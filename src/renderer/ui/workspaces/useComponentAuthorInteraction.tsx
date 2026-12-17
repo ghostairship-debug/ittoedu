@@ -134,11 +134,13 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
       }
       for (const spot of registered) {
         const capability = authorSpotEditCapabilities(current.runtime.project, spot, current.runtime.resources)
-        if (!capability.content || selectionMatchesSpot(selection, spot) || authorSpotIsWholeNative(current.runtime.project, spot)) continue
+        const selectedRun = selectionMatchesSpot(selection, spot)
+        const block = capability.geometry && spot.geometry?.textBlock
+        if (!capability.content || selectedRun && !block || authorSpotIsWholeNative(current.runtime.project, spot)) continue
         const element = current.runtime.world.contentElement?.(spot.instanceId), matrix = element && flowContentClientMatrix(element)
         if (!element || !owner.contains(element) || !matrix) continue
-        const points = capability.geometry && spot.geometry ? frameCorners(spot.geometry.frame, multiplyMatrices(matrix, spot.geometry.parentToInstance)) : frameCorners(spot.localBounds, matrix)
-        const active = hovered?.instanceId === spot.instanceId && hovered.authorKey === spot.authorKey
+        const points = capability.geometry && spot.geometry && !block ? frameCorners(spot.geometry.frame, multiplyMatrices(matrix, spot.geometry.parentToInstance)) : frameCorners(spot.localBounds, matrix)
+        const active = selectedRun || hovered?.instanceId === spot.instanceId && hovered.authorKey === spot.authorKey
         mark(element, `field:${spot.id}`, points, spot.kind, componentIsLocked(current.runtime.project, spot.instanceId), active)
       }
       for (const [id, mark] of marks) if (!shown.has(id)) { mark.remove(); marks.delete(id) }
@@ -351,6 +353,9 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     }
     if (authorPointer.current !== pointer || pointer.cancelled) return
     const spot = currentSpot(candidate), owner = latest.current
+    // Both host hits and forwarded iframe presses prevent the browser's
+    // default focus transfer. Return arrow keys from the sidebar to the canvas.
+    if (owner.workspaceOwnsObjectSelection) root.current?.focus({ preventScroll: true })
     const content = spot && owner.runtime.world.contentElement?.(spot.instanceId), instanceToSurface = content && flowContentClientMatrix(content)
     if (!spot?.geometry || !instanceToSurface || componentIsLocked(owner.runtime.project, spot.instanceId)
       || !authorSpotEditCapabilities(owner.runtime.project, spot, owner.runtime.resources).geometry) {
@@ -360,7 +365,7 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     pointer.gesture = new AuthorSpotTransformGesture({ spot, mode: 'drag', instanceToSurface, surfaceToPointer: IDENTITY_MATRIX, pointer: pointer.start })
     if (pointer.released) await finishAuthorPointer(pointer, pointer.latest)
     else updateAuthorPointer(pointer, pointer.latest)
-  }, [activate, bridge, finishAuthorPointer, updateAuthorPointer])
+  }, [activate, bridge, finishAuthorPointer, updateAuthorPointer, root])
   const newElementPointer = (event: AuthorElementPointer): AuthorDragPointer => {
     cancelAuthorPointer()
     const final = event.finalPointer
@@ -438,7 +443,7 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     if (confirmed || matrix) {
       const visible = confirmed ?? (matrix && await visibleComponentAuthorHit(root.current, transformPoint(matrix, request.localPoint), id => owner.runtime.world.contentElement?.(id)))
       if (visible?.instanceId !== request.instanceId) return { object: false }
-      if (visible.authorKey === null) return { object: true }
+      if (visible.authorKey === null || owner.runtime.project.instances[request.instanceId]?.authoring?.workbook) return { object: true }
       if (request.mountGeneration !== undefined && visible.mountGeneration !== undefined && request.mountGeneration !== visible.mountGeneration) return { object: false }
       if (visible.authorKey !== undefined) request = { ...request, authorKey: visible.authorKey, mountGeneration: request.mountGeneration ?? visible.mountGeneration }
     }
@@ -504,9 +509,9 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     try {
       const value = currentSpot(spot), captured = bridge.captureOwnedTarget(owner.documentId)
       const frame = captured.editingProject.instances[spot.instanceId]?.frame
-      if (!value?.geometry || !frame) { owner.report('当前字段尚未取得所属自由对象的位置，不能微移。'); return }
-      // Keyboard arrows retain the surface/world units used for whole objects.
-      const instanceToSurface = frameToSpaceMatrix(frame, componentParentMatrix(captured.editingProject, spot.instanceId))
+      if (!value?.geometry || !frame && captured.rootInstanceId !== spot.instanceId) { owner.report('当前字段尚未取得所属自由对象的位置，不能微移。'); return }
+      // A standalone program is its own surface and has no placement frame.
+      const instanceToSurface = frame ? frameToSpaceMatrix(frame, componentParentMatrix(captured.editingProject, spot.instanceId)) : IDENTITY_MATRIX
       const gesture = new AuthorSpotTransformGesture({ spot: value, mode: 'drag', instanceToSurface, surfaceToPointer: IDENTITY_MATRIX, pointer: { x: 0, y: 0 } })
       const { geometry } = gesture.update({ x: dx, y: dy })
       const edits = authorSpotGeometryEdits(captured.editingProject, value, geometry)
@@ -620,7 +625,7 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     const id = visible?.instanceId ?? target.closest<HTMLElement>('[data-component-instance]')?.dataset.componentInstance
     if (!id || visible?.authorKey === null) return undefined
     const instance = owner.runtime.project.instances[id]
-    if (!instance) return undefined
+    if (!instance || instance.authoring?.workbook) return undefined
     const implementation = instance.implementationOverride ?? owner.runtime.project.definitions[instance.definitionId]?.implementation
     const key = implementation?.kind === 'builtin' ? implementation.key : undefined
     // These whole native boxes keep the workspace's one object selection/drag
@@ -711,7 +716,7 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     if (!selectedSpot) return null
     const content = runtime.world.contentElement?.(selectedSpot.instanceId), matrix = content && flowContentClientMatrix(content)
     if (!matrix) return null
-    const points = authorTarget ? frameCorners(authorTarget.frame, authorTarget.parentToSurface)
+    const points = authorTarget && !selectedSpot.geometry?.textBlock ? frameCorners(authorTarget.frame, authorTarget.parentToSurface)
       : frameCorners(selectedSpot.localBounds).map(point => transformPoint(matrix, point))
     const left = Math.min(...points.map(point => point.x)), top = Math.min(...points.map(point => point.y))
     return { left, top, width: Math.max(...points.map(point => point.x)) - left, height: Math.max(...points.map(point => point.y)) - top }

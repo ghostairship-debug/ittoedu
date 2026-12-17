@@ -17,7 +17,7 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
   }, [leaseId, tabId])
   useEffect(() => { setIssue(development?.issue) }, [tabId, documentId, lease?.epoch, lease?.bindingVersion, development?.issue])
 
-  const operate = useCallback(async (action: 'start' | 'stop' | 'status') => {
+  const operate = useCallback(async (action: 'start' | 'current' | 'stop' | 'status') => {
     if (!leaseId || !documentId || !development || busy) return
     const ticket = ++request.current
     const manual = action !== 'status'
@@ -62,12 +62,18 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
   const title = [
     running && origin ? `当前网页标签页使用 ${origin}。` : '开发服务仅用于当前网页标签页。',
     '关闭标签页、更换入口文件或退出工作台时，服务会停止。',
-    '修改并保存项目代码后，在预览中选择“更多 → 重新加载预览”查看。',
+    development.currentDraft ? '正在预览上次取得的当前稿。继续修改后，请刷新当前稿。'
+      : '修改并保存项目代码后，在预览中选择“更多 → 重新加载预览”查看。',
   ].join('\n')
   return {
     models,
-    button: <button type="button" title={title} disabled={busy} aria-busy={busy}
-      onClick={() => void operate(running ? 'stop' : 'start')}>{running ? '停止开发服务' : '启动开发服务'}</button>,
+    button: <>
+      <button type="button" title={title} disabled={busy} aria-busy={busy}
+        onClick={() => void operate(running ? 'stop' : 'start')}>{running ? '停止开发服务' : '启动开发服务'}</button>
+      <button type="button" disabled={busy} aria-busy={busy} aria-pressed={!!development.currentDraft}
+        title="在临时副本预览项目，包含未保存修改。重新加载会重置页面运行状态。"
+        onClick={() => void operate('current')}>{development.currentDraft ? '刷新当前稿' : '预览当前稿'}</button>
+    </>,
     issue,
   }
 }

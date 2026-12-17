@@ -1,4 +1,5 @@
 import type { WorkspaceFilesAPI, WorkspaceListItem, ResolvedWorkspaceEntry, WorkspaceMediaFile } from '../../shared/workbench/workspaceFiles'
+import { workspaceSourceName } from '../../shared/workbench/workspaceLinks'
 
 /** File moves remain a separate tree operation. Neither drag format grants file access. */
 export const WORKSPACE_ENTRIES_DRAG_TYPE = 'application/x-guoling-workspace-entries'
@@ -8,12 +9,14 @@ const MAX_DRAG_ENTRIES = 200
 const MAX_MEDIA_ENTRIES = 200
 const MAX_PAYLOAD_LENGTH = 64 * 1024
 
-export type WorkspaceMediaKind = 'image' | 'video' | 'audio'
+export type WorkspaceMediaKind = WorkspaceMediaFile['mediaKind'] | 'workbook' | 'original'
+export type WorkspaceDropFile = WorkspaceMediaFile | (Omit<WorkspaceMediaFile, 'mediaKind' | 'mimeType'> & { mediaKind: 'workbook' })
 export type WorkspaceMediaDrag = { version: 1; workspaceId: string; entryIds: string[] }
 export type ResolvedWorkspaceMedia = ResolvedWorkspaceEntry & { kind: 'file'; mediaKind: WorkspaceMediaKind }
 type AccessibleEntry = Extract<WorkspaceListItem, { status: 'accessible' }>
 
 const mediaExtensions: Record<string, WorkspaceMediaKind> = {
+  xlsx: 'workbook',
   png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image', svg: 'image',
   mp4: 'video', webm: 'video',
   mp3: 'audio', ogg: 'audio', wav: 'audio', m4a: 'audio',
@@ -21,7 +24,7 @@ const mediaExtensions: Record<string, WorkspaceMediaKind> = {
 
 export function workspaceMediaKind(name: string): WorkspaceMediaKind | null {
   const extension = /\.([^.\\/]+)$/.exec(name)?.[1]?.toLowerCase()
-  return extension ? mediaExtensions[extension] ?? null : null
+  return extension ? mediaExtensions[extension] ?? (workspaceSourceName(name) ? 'original' : null) : null
 }
 
 function validIds(value: unknown, maximum: number): value is string[] {
@@ -39,7 +42,10 @@ export function writeWorkspaceEntryDrag(dataTransfer: Pick<DataTransfer, 'setDat
   if (!validWorkspaceId(workspaceId) || !validIds(entries.map(entry => entry.entryId), MAX_DRAG_ENTRIES)) return
   const ids = entries.map(entry => entry.entryId)
   dataTransfer.setData(WORKSPACE_ENTRIES_DRAG_TYPE, JSON.stringify({ workspaceId, ids }))
-  if (ids.length <= MAX_MEDIA_ENTRIES && entries.every(entry => entry.kind === 'file' && workspaceMediaKind(entry.name))) {
+  if (ids.length <= MAX_MEDIA_ENTRIES && entries.every(entry => {
+    const kind = entry.kind === 'file' && workspaceMediaKind(entry.name)
+    return kind && (kind !== 'original' || entries.length === 1)
+  })) {
     dataTransfer.setData(WORKSPACE_MEDIA_DRAG_TYPE, JSON.stringify({ version: 1, workspaceId, entryIds: ids } satisfies WorkspaceMediaDrag))
   }
   dataTransfer.effectAllowed = 'copyMove'
@@ -84,12 +90,23 @@ export async function resolveWorkspaceMediaDrag(raw: string, directory: string, 
   })
 }
 
-/** Every file is read through the host before a target begins any document mutation. */
-export async function readWorkspaceMediaDrag(raw: string, directory: string, files: WorkspaceFilesAPI): Promise<WorkspaceMediaFile[] | null> {
+/** Documents needing a page or link choice go to the same picker as the file tree. */
+export async function readWorkspaceMediaDrag(raw: string, directory: string, files: WorkspaceFilesAPI,
+  readWorkbook?: (path: string) => Promise<Uint8Array>): Promise<WorkspaceDropFile[] | ResolvedWorkspaceMedia | null> {
   const resolved = await resolveWorkspaceMediaDrag(raw, directory, files)
   if (!resolved) return null
+  const original = resolved.find(entry => entry.mediaKind === 'original')
+  if (original) {
+    if (resolved.length > 1) throw new Error('请逐份选择需要展示的原件。')
+    return original
+  }
   const items = await Promise.all(resolved.map(async entry => {
     try {
+      if (entry.mediaKind === 'workbook') {
+        if (!readWorkbook) throw new Error('当前无法读取 XLSX 工作簿。')
+        return { workspaceId: entry.workspaceId, entryId: entry.entryId, mediaKind: entry.mediaKind,
+          name: entry.resolvedPath.split(/[\\/]/).at(-1)!, bytes: await readWorkbook(entry.resolvedPath) }
+      }
       return await files({ type: 'read-media', workspaceId: entry.workspaceId, entryId: entry.entryId })
     } catch (error) {
       if (resolved.length === 1 || !(error instanceof Error)) throw error

@@ -3,6 +3,7 @@ import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import { useWorkbenchLayoutPrefs } from './useWorkbenchLayoutPrefs'
 import { WorkspaceChrome } from './WorkspaceChrome'
 import { WorkspaceResources } from './WorkspaceResources'
+import { useWorkspaceOriginalPlacement } from '../../composition/WorkspaceOriginalPlacement'
 import { WorkspaceContentHost } from './WorkspaceContentHost'
 import { XlsxChartSourceTabs } from '../../documentFiles/html/useXlsxChartSources'
 import { XlsxCourseTables } from '../../composition/XlsxCourseTables'
@@ -106,7 +107,9 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
       openStudio={window.desktopAPI?.execution ? openStudio : undefined}
       revealFiles={() => { layout.setExplorerOpen(true); actions.setMobilePane('navigation') }} />,
   }
-  return <WorkspaceMediaSourceProvider directory={state.workspace} files={props.workspaceFiles}>
+  const originals = useWorkspaceOriginalPlacement(state.workspace, props.workspaceFiles, mode === 'document' && tabs.isCourseActive)
+  return <WorkspaceMediaSourceProvider directory={state.workspace} files={props.workspaceFiles} workbookTabs={tabs} placeOriginal={originals.placeOriginal}>
+    {originals.dialog}
     <XlsxChartSourceTabs value={tabs.tabs}>
     <WorkbenchSessionPortalProvider><WorkbenchSurfaceContext.Provider value={surface}>
     <div className="lesson-workspace-shell" data-execution={true} data-surface={mode}>

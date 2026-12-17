@@ -7,6 +7,7 @@ import type { ExecutionTimelineBodyPage, ExecutionTimelineBodyRequest, Execution
 import './executionTimeline.css'
 import type { ImageResultsDesktopAPI } from '../../shared/workbench/imageResultsDesktop'
 import { ImageResultCard } from './ImageResultCard'
+import { WorkspaceImageThumbnail } from '../documentFiles/html/HtmlImageResults'
 import type { ConversationMessage } from '../../shared/workbench/conversations'
 import { captureRendererTiming, type RendererTimingStamp } from '../../shared/workbench/executionDesktop'
 import { ExecutionReplyContent, ReplyLink } from './ExecutionReplyContent'
@@ -182,7 +183,11 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   item: DisplayItem; expanded: boolean; onExpanded(open: boolean): void; conversationId: string; readBody?: ReadBody; snapshotVersion?: object
   facts: Pick<ExecutionTimelineItemFact, 'documentId' | 'application' | 'save'>; ended: boolean; endStatus?: string; parentLabel?: string; runCommitSequence?: number
 }) {
-  const source = item.source === 'external-mcp' ? '外部 MCP · 仅显示实际工具事实' : ''
+  const nativeResultId = item.type === 'image' && item.source === 'external-mcp'
+    ? item.data.resourceIds?.find(id => id.startsWith('workspace-image:')) : undefined
+  const nativeImage = useMemo(() => nativeResultId && workspaceId
+    ? { kind: 'workspace' as const, workspaceId, resourceId: nativeResultId } : undefined, [nativeResultId, workspaceId])
+  const source = nativeImage ? '可在图片编辑面板中选择这张原图。' : item.source === 'external-mcp' ? '外部 MCP · 仅显示实际工具事实' : ''
   if (item.type === 'tool' && item.source === 'builtin' && item.data.question) return <QuestionRecord item={item} ended={ended} />
   const incompleteAfterEnd = Boolean(ended && ['running', 'executing', 'pending', 'queued', 'stopping', 'waiting', 'approval'].includes(item.data.status ?? ''))
   const draftId = htmlDraftDocumentId(item)
@@ -200,6 +205,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   const savedFile = item.type === 'tool' && item.source === 'builtin' && item.data.saveStatus === 'saved'
     && (item.data.toolName === 'file.write' || item.data.toolName === 'file.save')
   const body = <>
+    {nativeImage && imageResults?.readChoice && <WorkspaceImageThumbnail source={nativeImage} read={imageResults.readChoice} alt="原生 Agent 返回图片" />}
     {item.type === 'image' && item.data.jobId && imageResults && workspaceId && conversationId
       ? <ImageResultCard api={imageResults} refreshVersion={runCommitSequence}
         owner={{ workspaceId, conversationId, runId: item.runId, jobId: item.data.jobId }} />
@@ -220,6 +226,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
         : ended || item.data.status !== 'approval' ? '等待已关闭，未提交决定' : '等待你在输入框上方批准'}</p>}
     {item.data.targetLabel && <p>对象：{readableExecutionData(item.data.targetLabel)}</p>}
     {executionDetailKeys.map(field => {
+      if (nativeImage && field === 'output') return null
       const text = item.data[field], ref = item.data[`${field}Ref`]
       if (text === undefined && !ref) return null
       return <section className="execution-timeline__detail" key={field} aria-label={detailLabels[field]}><h4>{detailLabels[field]} <small>敏感值已隐藏</small></h4>

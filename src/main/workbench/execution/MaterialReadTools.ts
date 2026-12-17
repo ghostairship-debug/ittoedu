@@ -169,9 +169,10 @@ export async function extractMaterial(service: AttachmentService, ids: ReadonlyS
   const input = materialExtractSchema.parse(raw)
   const original = await authorizedExtractionSource(service, ids, input.attachmentId)
   if (original.derivedFrom || original.representations.length !== 1 || original.representations[0]?.kind !== 'file')
-    throw new Error('只能从当前授权的 PDF/DOCX/PPTX 原件建立提取表示')
+    throw new Error('只能从当前授权的 PDF/DOCX/PPTX/XLSX 原件建立提取表示')
   const format = original.name.split('.').at(-1)?.toLowerCase()
-  if (format !== 'pdf' && format !== 'docx' && format !== 'pptx') throw new Error('该原件格式没有受支持的提取器')
+  if (format !== 'pdf' && format !== 'docx' && format !== 'pptx' && format !== 'xlsx') throw new Error('该原件格式没有受支持的提取器')
+  if (format === 'xlsx' && input.pages) throw new Error('工作簿按可见工作表提取，不支持页码。')
   if (format === 'docx' && input.pages) throw new Error('DOCX XML 没有可靠排版页码，只能提取全文')
   if (input.pages && input.pages.to < input.pages.from) throw new Error('页范围起止无效')
   let derived, reused = false

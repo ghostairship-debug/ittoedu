@@ -1,5 +1,6 @@
 import { freezeStudioPlan, studioRequiresWrite } from '../../../shared/workbench/studioPlan'
 import { AcpExecutionController } from '../external/acp/AcpExecutionController'
+import { receiveAcpImage } from '../external/acp/AcpImageResult'
 import type { AcpSnapshotEvent } from '../../../shared/workbench/acpDesktop'
 import type { AcpSessionSegment } from '../../../shared/workbench/acp'
 import { createHash, randomUUID } from 'node:crypto'
@@ -433,6 +434,10 @@ export class ExecutionDesktopService {
       const cwd = (await this.options.authorizeWorkspaceRoot(workspace.rootPath)).resolvedPath
       const controller = new AcpExecutionController({ ...input, cwd,
         runtimeDirectory: path.join(this.options.directory, 'acp'),
+        receiveImage: async (runId, image, assertActive) => receiveAcpImage(image, { cwd, root: workspace.rootPath, assertActive,
+          images: (await import('../workbenchToolServices.js')).workbenchImageService(),
+          readFile: filename => this.options.documents.agentFiles.readAuthorizedFile({ runId, workspaceRoot: cwd, permission: 'read-only', assertActive }, filename),
+        }),
         read: () => this.required(input.workspaceId, input.conversationId),
         readSegments: () => this.readAcpSegments(input.conversationId),
         readExecution: async () => { await this.events.flushPending(); return this.events.snapshot(input.conversationId) },

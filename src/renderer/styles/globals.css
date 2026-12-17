@@ -1430,6 +1430,17 @@ button:disabled {
   cursor: pointer;
 }
 
+.text-edit-toolbar > button.selection-quick-bar__button--text {
+  width: auto;
+  padding-inline: 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.text-edit-toolbar > .selection-quick-bar__label {
+  white-space: nowrap;
+}
+
 .text-edit-toolbar button:hover,
 .text-edit-toolbar label:hover {
   color: #fff;
@@ -1783,6 +1794,18 @@ button:disabled {
     var(--panel-bg-elevated);
   font-size: 12px;
   font-weight: 700;
+}
+
+.element-grid--primary .element-card--workspace-page {
+  cursor: pointer;
+  padding-inline: 8px;
+  gap: 6px;
+}
+
+.element-grid--primary .element-card--workspace-page:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+  padding-inline: 11px;
+  min-height: 52px;
 }
 
 .chart-picker-popover {

@@ -39,6 +39,31 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
   }
   const color = (value: string) => Boolean(value && value !== 'none' && value !== 'transparent'
     && !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(value) && !/\/\s*0(?:\.0+)?\s*\)$/.test(value))
+  // Chromium reports an ancestor twice when an absolutely positioned pseudo
+  // covers its own children. Its background paints behind the children, not
+  // on that first hit. Only let the clear centre of a frame pass through.
+  const frameInterior = (element: Element) => {
+    if (!(element instanceof win.HTMLElement)) return false
+    const box = element.getBoundingClientRect()
+    if (!element.offsetWidth || !element.offsetHeight || win.getComputedStyle(element).position === 'static') return false
+    const px = (x - box.left) * element.offsetWidth / box.width - element.clientLeft
+    const py = (y - box.top) * element.offsetHeight / box.height - element.clientTop
+    let frame = false
+    for (const pseudo of ['::before', '::after']) {
+      const css = win.getComputedStyle(element, pseudo)
+      if (css.content === 'none' || css.content === 'normal' || css.display === 'none') continue
+      if (css.content !== '""' || css.position !== 'absolute' || css.inset !== '0px' || css.margin !== '0px'
+        || color(css.backgroundColor) || css.backgroundImage !== 'none' || css.borderImageSource !== 'none'
+        || css.transform !== 'none' || css.translate !== 'none' || css.rotate !== 'none' || css.scale !== 'none'
+        || css.filter !== 'none' || css.backdropFilter !== 'none') return false
+      // A solid or stacked inset shadow can itself be an opaque overlay.
+      if (css.boxShadow !== 'none' && !/^rgba\([^)]*,\s*0?\.\d+\) [^,]+ inset$/.test(css.boxShadow)) return false
+      if (px < parseFloat(css.borderLeftWidth) || element.clientWidth - px < parseFloat(css.borderRightWidth)
+        || py < parseFloat(css.borderTopWidth) || element.clientHeight - py < parseFloat(css.borderBottomWidth)) return false
+      frame = true
+    }
+    return frame
+  }
   const shown = (element: Element): boolean => {
     const parents: Element[] = []
     let visible = true
@@ -120,7 +145,8 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
     }
     return (x, y) => border(x, y) || boxes.some(box => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom)
   }
-  return elements.flatMap(element => {
+  return elements.flatMap((element, index) => {
+    if (elements.indexOf(element, index + 1) !== -1 && frameInterior(element)) return []
     const shadow = shadowOf?.(element) ?? element.shadowRoot
     return shadow ? [...componentPaintStack(shadow, x, y, ignore, shadowOf, scope), element] : [element]
   }).filter(element => {

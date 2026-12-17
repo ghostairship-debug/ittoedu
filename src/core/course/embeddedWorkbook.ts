@@ -1,0 +1,341 @@
+import { nanoid } from 'nanoid'
+import { WEB_DEFINITION } from '../../components/web/data'
+import { hasWebContentData } from '../../components/web/sourcePreparation'
+import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
+import { hasEmbeddedDocumentView, type ComponentAsset, type ComponentInstance, type CourseProjectV10,
+  type WorkbookProgram, type WorkbookProgramSelection, type WorkbookView } from '../../shared/contracts/component-platform/project'
+import type { DocumentResources } from '../../shared/workbench/document'
+import { shiftEmbeddedWorkbookRef, shiftEmbeddedWorkbookSelection, type EmbeddedWorkbookRequest, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
+import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
+import { sameWorkbookMoves, structuralWorkbookEdits, workbookMovesBetween,
+  type WorkbookChanges, type WorkbookStructureEdit } from '../../shared/workbench/workbookStructure'
+import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
+import type { XlsxTrialSelection } from '../../shared/workbench/xlsxTrialSeries'
+import { cellName, position } from '../../shared/workbench/xlsxCoordinates'
+import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
+import { courseInsertionFrame, hasExplicitCourseInsertionPosition, placeCourseInsertionFrames } from './courseInsertionGeometry'
+import { courseAuthorData, definitionInsertionEdits, resolveCourseInsertionPlacement, type CourseInsertionOptions } from './courseElementInsertion'
+import { adoptSource, insertedSourceLink, planSourceLink, requireUsedOriginal, usedOriginalIds,
+  type EmbeddedSourceAddress, type SourceLinkInput, type SourceRevision } from './embeddedSourceLink'
+import { planWorkbookFields, type OfficeProjection } from './embeddedOfficeFields'
+import { planDesignWorkbookFields } from './embeddedDesignFields'
+export { SourceLinkConflict as WorkbookLinkConflict } from './embeddedSourceLink'
+
+type Model = { project: CourseProjectV10; resources: DocumentResources }
+type WorkbookSnapshot = EmbeddedWorkbookResult['snapshot']
+export type WorkbookRunner = (request: EmbeddedWorkbookRequest) => Promise<EmbeddedWorkbookResult>
+export type WorkbookInsertOptions = Pick<CourseInsertionOptions, 'x' | 'y' | 'width' | 'height' | 'center' | 'container' | 'destination'> & {
+  bytes?: Uint8Array; name?: string; sheet?: string; range?: string; assetId?: string
+  workspaceLink?: NonNullable<ComponentAsset['workspaceLink']>
+  workbookMoves?: WorkbookStructureEdit[]
+}
+
+export function embeddedSource(model: Model, address: EmbeddedSourceAddress) {
+  const authoring = typeof address === 'string' ? model.project.instances[address]?.authoring : undefined
+  const id = typeof address === 'string' ? (authoring?.workbook ?? authoring?.workbookProgram)?.assetId
+    : requireUsedOriginal(model.project, address.assetId)
+  if (!id) throw new Error('原位置的工作簿已移除。')
+  const asset = model.project.assets[id], bytes = model.resources.assets[id]
+  if (!asset || !bytes || typeof address !== 'string' && !asset.workbookVersion) throw new Error('工程缺少内嵌工作簿原件。')
+  return { id, bytes, name: asset.filename ?? '工作簿.xlsx' }
+}
+
+function visibleSheet(snapshot: WorkbookSnapshot, name: string) {
+  const sheet = snapshot.inspection.sheets.find(item => item.name === name && !item.state)
+  if (!sheet) throw new Error('找不到可见工作表 ' + name)
+  return sheet
+}
+
+const hidden = (sheet: Worksheet, column: number) => sheet.hiddenColumns?.some(col => column >= col.min && column <= col.max)
+const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const color = (value?: string) => value && /^#[0-9a-f]{6}$/i.test(value) ? value : undefined
+
+/** A placement contains a lightweight visible crop. The XLSX remains the only editable grid. */
+export function workbookViewHtml(snapshot: WorkbookSnapshot, view: Pick<WorkbookView, 'sheet' | 'range'>) {
+  const sheet = visibleSheet(snapshot, view.sheet), area = parseXlsxSelectionRange(view.range)
+  const cells = new Map(sheet.cells.map(cell => [cell.cell, cell]))
+  const rows: string[] = [], columns: number[] = []
+  for (let column = area.first.column; column <= area.last.column; column++) if (!hidden(sheet, column)) columns.push(column)
+  if (!columns.length || (area.last.row - area.first.row + 1) * columns.length > 100000)
+    throw new Error('请选择可见的局部表格范围，完整工作簿可双击编辑。')
+  const hiddenRows = new Set(sheet.hiddenRows)
+  for (let row = area.first.row; row <= area.last.row; row++) {
+    if (hiddenRows.has(row)) continue
+    rows.push('<tr>' + columns.map(column => {
+      const ref = cellName({ row, column }), cell = cells.get(ref)
+      const style = cell?.style, conditional = cell?.conditionalStyle
+      const css = [
+        style?.bold && 'font-weight:700', style?.italic && 'font-style:italic',
+        style?.horizontal && 'text-align:' + style.horizontal,
+        color(conditional?.background ?? style?.background) && 'background:' + (conditional?.background ?? style?.background),
+        color(conditional?.color ?? style?.color) && 'color:' + (conditional?.color ?? style?.color),
+      ].filter(Boolean).join(';')
+      return '<td data-cell="' + ref + '"' + (css ? ' style="' + css + '"' : '') + '>' +
+        escape(String(cell?.display ?? cell?.value ?? '')) + '</td>'
+    }).join('') + '</tr>')
+  }
+  if (!rows.length) throw new Error('所选行均已隐藏，请调整显示范围。')
+  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>' +
+    'html,body,table{width:100%;height:100%;margin:0}body{background:white;color:#203f39;font:clamp(12px,3.35vw,18px)/1.35 system-ui,sans-serif}' +
+    'table{border-collapse:collapse;table-layout:fixed;text-align:center}td{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid #c7ded4;padding:3px}' +
+    'tr:nth-child(even){background:#f2f8f3}tr:first-child{background:#dceee1;font-weight:600}</style></head>' +
+    '<body><table data-embedded-workbook-view><tbody>' + rows.join('') + '</tbody></table></body></html>'
+}
+
+function defaultRange(sheet: Worksheet) {
+  let row = 3, column = 3
+  for (const cell of sheet.cells) {
+    const at = position(cell.cell)
+    if (at) { row = Math.max(row, at.row); column = Math.max(column, at.column) }
+  }
+  return 'A1:' + cellName({ row: Math.min(12, row), column: Math.min(8, column) })
+}
+
+export async function planWorkbookInsertion(model: Model, surfaceId: string, options: WorkbookInsertOptions, run: WorkbookRunner) {
+  const { project } = model
+  if (project.instances[surfaceId]?.container?.kind === 'flow') throw new Error('请在演示页或空间画布插入可双击编辑的工作簿。正文仍可插入 Excel 选区表格。')
+  const id = options.assetId ?? 'xlsx_' + nanoid()
+  const existing = options.assetId && project.assets[id]
+  if (options.assetId && (!existing || !model.resources.assets[id])) throw new Error('要复用的工作簿已移除。')
+  const name = (existing && existing.filename) || options.name || '工作簿.xlsx'
+  const { snapshot } = await run({ id, name, bytes: existing ? model.resources.assets[id] : options.bytes })
+  const sheet = options.sheet ? visibleSheet(snapshot, options.sheet) : snapshot.inspection.sheets.find(tab => !tab.state)
+  if (!sheet) throw new Error('工作簿没有可显示的工作表。')
+  const workbook = { assetId: id, sheet: sheet.name, range: options.range || defaultRange(sheet) }
+  const target = { project, surfaceId }, instanceId = 'instance_' + nanoid()
+  const instance: ComponentInstance = { id: instanceId, name, definitionId: WEB_DEFINITION.id,
+    data: { html: workbookViewHtml(snapshot, workbook) }, authoring: { workbook },
+    frame: courseInsertionFrame(target, 620, 310, options) }
+  const edits: ComponentEdit[] = definitionInsertionEdits(target, WEB_DEFINITION)
+  const origin = options.workspaceLink?.embedded && options.workbookMoves?.length
+    ? { ...options, workspaceLink: { ...options.workspaceLink, workbookBase: { moves: options.workbookMoves, localCount: 0 } } }
+    : options
+  if (!existing) edits.push({ type: 'asset.add', bytes: snapshot.bytes, asset: { id, filename: name,
+    ...insertedSourceLink(origin, snapshot.binding.fileVersion, 'xlsx'),
+    workbookVersion: snapshot.binding.fileVersion, path: 'workbooks/' + id + '.xlsx', byteLength: snapshot.bytes.byteLength,
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } })
+  const placement = resolveCourseInsertionPlacement(target, options, [instanceId])
+  instance.frame = placeCourseInsertionFrames(project, placement.container, [
+    { frame: instance.frame, automatic: !hasExplicitCourseInsertionPosition(options) },
+  ]).frames[0]
+  edits.push({ type: 'instance.insert', instances: [instance], rootIds: [instanceId], container: placement.container, index: placement.index }, ...placement.edits)
+  return { instanceId, edits }
+}
+
+function viewEdits(instanceId: string, workbook: WorkbookView, html: string): ComponentEdit[] {
+  return [{ type: 'authoring.set', instanceId, path: ['workbook'], value: workbook },
+    { type: 'data.set', instanceId, path: ['html'], value: html }]
+}
+
+export async function planWorkbookView(model: Model, instanceId: string, view: Pick<WorkbookView, 'sheet' | 'range'>, run: WorkbookRunner) {
+  const source = embeddedSource(model, instanceId)
+  const { snapshot } = await run(source)
+  return viewEdits(instanceId, { assetId: source.id, sheet: view.sheet, range: view.range }, workbookViewHtml(snapshot, view))
+}
+
+function programValues(link: WorkbookProgram, result: EmbeddedWorkbookResult) {
+  const { snapshot, series } = result
+  const sheet = visibleSheet(snapshot, link.sheet)
+  const originalName = (address: string) => link.aliases?.[address] ?? address
+  const refs = new Set(link.read)
+  if (link.input !== undefined) refs.add(link.input)
+  const cells: Record<string, unknown> = {}
+  for (const ref of refs) {
+    const at = position(ref)
+    if (!at || hidden(sheet, at.column) || sheet.hiddenRows?.includes(at.row))
+      throw new Error('无法开放隐藏或无效的单元格 ' + ref)
+    const key = originalName(ref)
+    if (Object.hasOwn(cells, key)) throw new Error('插入或移动行列后，两格共用了网页原地址 ' + key + '，请只保留其中一格。')
+    cells[key] = sheet.cells.find(entry => entry.cell === ref)?.value ?? null
+  }
+  const readings = { name: link.sheet, originalName: link.sheetAlias, cells }
+  if (link.input === undefined) return JSON.stringify(readings)
+  if (!series) throw new Error(result.trialError || '当前工作簿无法按此范围试算。')
+  const columns = Object.fromEntries(series.cells.map(col => [originalName(col.cell), col.values]))
+  return JSON.stringify({ ...readings, columns,
+    input: originalName(link.input), minimum: series.minimum, maximum: series.maximum, original: series.original })
+}
+
+function programEdit(instanceId: string, value: WorkbookProgram): ComponentEdit {
+  const { input, range: _range, ...reader } = value
+  return { type: 'authoring.set', instanceId, path: ['workbookProgram'], value: input === undefined ? reader : value }
+}
+
+function trialSelection(link: WorkbookProgramSelection): XlsxTrialSelection | undefined {
+  if (link.input === undefined) return
+  return { sheet: link.sheet, input: link.input.toUpperCase(), range: link.range.toUpperCase() }
+}
+
+export async function planWorkbookBinding(model: Model, address: EmbeddedSourceAddress, programId: string, selection: WorkbookProgramSelection,
+  read: string[], run: WorkbookRunner): Promise<ComponentEdit[]> {
+  const source = embeddedSource(model, address), program = model.project.instances[programId]
+  if (!program || hasEmbeddedDocumentView(program) || !hasWebContentData(program.data)) throw new Error('请选择要联动的 HTML 程序。')
+  const previous = program.authoring?.workbookProgram
+  const trial = trialSelection(selection)
+  if (!trial && !read.length) throw new Error('请至少选择一个供网页读取的单元格。')
+  const same = previous && previous.assetId === source.id && previous.sheet === selection.sheet
+  const link: WorkbookProgram = { assetId: source.id, ...(trial ?? { sheet: selection.sheet }),
+    read: [...new Set(read.map(ref => ref.trim().replaceAll('$', '').toUpperCase()))],
+    ...(same && previous.aliases && { aliases: previous.aliases }),
+    ...(same && previous.sheetAlias && { sheetAlias: previous.sheetAlias }), values: '' }
+  link.values = programValues(link, await run({ ...source, selection: trial }))
+  if (program.authoring?.workbookSnapshot) {
+    const { workbookSnapshot: _snapshot, ...rest } = program.authoring
+    return [{ type: 'authoring.set', instanceId: programId, path: [], value: courseAuthorData({ ...rest, workbookProgram: link }) }]
+  }
+  return [programEdit(programId, link)]
+}
+
+/** Freeze only what the program could already read. Its HTML and source folder stay editable. */
+export function planWorkbookUnbinding(model: Model, address: EmbeddedSourceAddress, programId: string): ComponentEdit[] {
+  const source = embeddedSource(model, address)
+  const { workbookProgram, ...rest } = model.project.instances[programId]?.authoring ?? {}
+  if (workbookProgram?.assetId !== source.id) throw new Error('这段网页已不再关联所选工作簿。')
+  if (JSON.parse(workbookProgram.values).error) throw new Error('当前读数不可用，请先修复工作簿联动再保留读数。')
+  return [{ type: 'authoring.set', instanceId: programId, path: [], value: courseAuthorData({ ...rest, workbookSnapshot: workbookProgram.values }) }]
+}
+
+function shiftProgram(link: WorkbookProgram, content: OfficeEditContent): WorkbookProgram {
+  let sheet = link.sheet
+  const aliases: Record<string, string> = {}
+  const shift = (range: string) => {
+    const next = shiftEmbeddedWorkbookRef({ sheet: link.sheet, range }, content)
+    if (!next) throw new Error('程序引用的单元格 ' + range + ' 已删除。')
+    sheet = next.sheet
+    const original = link.aliases?.[range] ?? range
+    if (original !== next.range) aliases[next.range] = original
+    return next.range
+  }
+  const read = link.read.map(shift)
+  const next = { ...link, read, aliases }
+  if (next.input !== undefined) {
+    const selection = shiftEmbeddedWorkbookSelection(next, content)
+    if (!selection) throw new Error('已删除联动的工作表、试算输入或输出范围。')
+    next.input = shift(next.input)
+    next.range = selection.range
+    const current = new Map(Object.entries(link.aliases ?? {}).map(([ref, name]) => [name, ref]))
+    for (const key of Object.keys(JSON.parse(link.values).columns ?? {})) shift(current.get(key) ?? key)
+  }
+  next.sheet = sheet
+  if (sheet !== link.sheet) next.sheetAlias = link.sheetAlias ?? link.sheet
+  return next
+}
+
+export type WorkbookLinkInput = SourceLinkInput & { workbookChanges?: WorkbookChanges; workbookMoves?: WorkbookStructureEdit[] }
+
+type Source = ReturnType<typeof embeddedSource>
+
+/** The caller resolves the selected file or Git version in the active workspace.
+ * Nothing in an opened GLX can grant itself disk access or write to its source. */
+export async function planWorkbookLink(model: Model, address: EmbeddedSourceAddress, input: WorkbookLinkInput, run: WorkbookRunner,
+  host?: OfficeProjection): Promise<ComponentEdit[]> {
+  const source = embeddedSource(model, address), asset = model.project.assets[source.id]
+  const change = planSourceLink(asset, source.bytes, input)
+  if ('edits' in change) return change.edits
+  const previous = asset.workspaceLink
+  const origin = change.link.embedded
+  let structure: WorkbookStructureEdit[] | null | undefined
+  if (previous && previous.path === change.link.path) {
+    if (origin && previous.embedded?.projectId === origin.projectId && previous.embedded.assetId === origin.assetId) {
+      // An explicit overwrite also needs to undo local moves before moving
+      // readers to the selected saved version, including a pinned one.
+      if (previous.version === asset.workbookVersion || change.overwrite || change.version === asset.workbookVersion) {
+        const base = previous.workbookBase
+        const local = asset.workbookMoves?.slice(base?.localCount ?? 0) ?? []
+        structure = workbookMovesBetween([...(base?.moves ?? []), ...local], input.workbookMoves)
+      }
+    } else if (!origin && !previous.embedded && previous.mode !== 'pinned' && change.link.mode !== 'pinned'
+      && previous.version === asset.workbookVersion && change.version && change.version !== previous.version)
+      structure = input.workbookChanges?.[previous.version]
+  }
+  if (structure === null) throw new Error('来源工作簿的结构修改记录不完整，无法定位原引用。已保留当前稿，请核对工作表和单元格。')
+  const { edits } = await planWorkbookRevision(model, source, run, { ...change, structure, workbookMoves: input.workbookMoves }, host)
+  return edits
+}
+
+export async function planEmbeddedWorkbookEdit(model: Model, address: EmbeddedSourceAddress, content: OfficeEditContent, run: WorkbookRunner,
+  expectedVersion?: string, host?: OfficeProjection) {
+  return planWorkbookRevision(model, embeddedSource(model, address), run, { content, version: expectedVersion }, host)
+}
+
+/** One formal command replaces the source and every dependent projection. No
+ * event listener writes follow-up commands or derives facts from drawn text. */
+async function planWorkbookRevision(model: Model, source: Source, run: WorkbookRunner,
+  change: { content: OfficeEditContent; version?: string } |
+    (SourceRevision & { structure?: WorkbookStructureEdit[]; workbookMoves?: WorkbookStructureEdit[] }), host?: OfficeProjection) {
+  const asset = model.project.assets[source.id]
+  const content = 'content' in change ? change.content : undefined
+  const structure = 'link' in change ? change.structure : structuralWorkbookEdits(change.content)
+  // The saved workbook already contains these edits. Only its readers move.
+  const references: OfficeEditContent | undefined = structure?.length ? { format: 'xlsx', edits: structure } : content
+  const instances = Object.values(model.project.instances)
+  const programs = instances.flatMap(instance => {
+    const link = instance.authoring?.workbookProgram
+    if (!link || link.assetId !== source.id) return []
+    return [{ id: instance.id, link: references ? shiftProgram(link, references) : { ...link } }]
+  })
+  const firstTrial = programs.find(program => program.link.input !== undefined)
+  const first = firstTrial && trialSelection(firstTrial.link)
+  const result = await run({ ...source, bytes: 'bytes' in change ? change.bytes : source.bytes,
+    content, expectedVersion: change.version, selection: first })
+  const { snapshot } = result, bytes = snapshot.bytes
+  const next = { ...asset, workbookVersion: snapshot.binding.fileVersion, byteLength: bytes.byteLength }
+  // Downstream readers track this workbook. A source chosen today may
+  // already contain years of insertions that must never move them again.
+  if (structure?.length) next.workbookMoves = [...asset.workbookMoves ?? [], ...structure]
+  if ('link' in change) {
+    if (change.link.embedded) {
+      const moves = change.workbookMoves ?? [], localCount = next.workbookMoves?.length ?? 0
+      if (moves.length || localCount) change.link.workbookBase = { moves, localCount }
+      else delete change.link.workbookBase
+    }
+    const adopted = adoptSource(asset, source.bytes, change, next.workbookVersion)
+    if ('edits' in adopted && sameWorkbookMoves(asset.workbookMoves, next.workbookMoves)) return { snapshot, edits: adopted.edits }
+    next.workspaceLink = adopted.link
+  }
+  const edits: ComponentEdit[] = [{ type: 'asset.replace', asset: next, bytes, expectedBytes: source.bytes }]
+  if (!references && next.workbookVersion === asset.workbookVersion) return { snapshot, edits }
+  for (const current of instances) {
+    const view = current.authoring?.workbook
+    if (view?.assetId !== source.id) continue
+    const target = references ? shiftEmbeddedWorkbookRef(view, references) : view
+    if (!target) throw new Error('当前操作会删除“' + (current.name ?? view.sheet) + '”正在显示的区域。请先调整该视图。')
+    edits.push(...viewEdits(current.id, { assetId: source.id, ...target }, workbookViewHtml(snapshot, target)))
+  }
+  const calculated = new Map([[JSON.stringify(first), result]])
+  for (const { id, link } of programs) {
+    const request = trialSelection(link), key = JSON.stringify(request)
+    let trial = request ? calculated.get(key) : result
+    if (!trial) {
+      trial = await run({ ...source, bytes, selection: request })
+      calculated.set(key, trial)
+    }
+    try {
+      const values = programValues(link, trial)
+      if (!content && request) {
+        // A replacement may retain some formulas yet remove a column the HTML
+        // program still reads. Keep the last usable revision in that case.
+        const columns = JSON.parse(values).columns
+        const missing = Object.keys(JSON.parse(link.values).columns ?? {}).filter(ref => !Object.hasOwn(columns, ref))
+        if (missing.length) throw new Error('来源工作簿缺少试算输出 ' + missing.join('、'))
+      }
+      link.values = values
+    } catch (error) {
+      if (!content) throw error
+      link.values = JSON.stringify({ error: error instanceof Error ? error.message : String(error) })
+    }
+    edits.push(programEdit(id, link))
+  }
+  const used = usedOriginalIds(model.project)
+  const assets = Object.fromEntries(Object.entries(model.project.assets).filter(([id]) => used.has(id)))
+  const readers = { ...model, project: { ...model.project, assets } }
+  const [office, designs] = await Promise.all([
+    planWorkbookFields(readers, source.id, snapshot, references, host),
+    planDesignWorkbookFields(readers, source.id, snapshot, references, host?.renderDesign),
+  ])
+  edits.push(...office.edits, ...designs.edits)
+  const notices = [...office.notices, ...designs.notices]
+  if (notices.length) snapshot.diagnostics = [...snapshot.diagnostics ?? [],
+    ...notices.map(message => ({ code: 'office-field-local', message }))]
+  return { edits, snapshot }
+}

@@ -44,9 +44,13 @@ it('exposes the same new-project contract in the small and full schemas without 
   expect(workflowInputSchema.parse({ action: 'describe', detail: 'graph' })).toEqual({ action: 'describe', detail: 'graph' })
   for (const schema of [workflowTool.inputSchema, workflowAdvancedInputSchema]) {
     expect(schema).toMatchObject({ anyOf: expect.arrayContaining([expect.objectContaining({
-      properties: expect.objectContaining({ program: expect.objectContaining({ required: ['create', 'html'] }) }),
+      properties: expect.objectContaining({ program: expect.objectContaining({ required: ['create'],
+        properties: expect.objectContaining({ html: expect.anything(), from: expect.anything() }) }) }),
     })]) })
   }
+  expect(inlineProgramStart.safeParse({ action: 'start', program: { create, from: 'web/index.html' } }).success).toBe(true)
+  for (const program of [{ create }, { create, from: '../index.html' }, { create, from: 'index.html', html }])
+    expect(workflowInputSchema.safeParse({ action: 'start', program }).success).toBe(false)
   for (const invalid of [{ create: '../原件.glx' }, { create: '展品.html' }, { html: '  ' }, { target: 'prior' }, { finish: false }]) {
     expect(workflowInputSchema.safeParse({ action: 'start', program: { ...start.program, ...invalid } }).success).toBe(false)
   }

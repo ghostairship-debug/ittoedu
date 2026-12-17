@@ -62,6 +62,19 @@ it('does not query image results until the new conversation has a valid identity
   expect(list).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', conversationId: 'conversation' })
 })
 
+it('previews the active native reply image without leaking its internal source into the card', async () => {
+  const readChoice = vi.fn().mockResolvedValue({ bytes: Uint8Array.of(1), mimeType: 'image/png' })
+  const imageResults = { list: vi.fn().mockResolvedValue([]), readChoice } as unknown as ImageResultsDesktopAPI
+  const resourceId = 'workspace-image:original'
+  const native = { ...item(0, 'image', { resourceIds: [resourceId], output: 'internal-reference' }), source: 'external-mcp' as const }
+  const view = render(<ExecutionTimeline projection={{ conversationId: 'chat', cursor: 1, items: [native] }}
+    imageResults={imageResults} workspaceId="workspace" />)
+  const card = view.container.querySelector<HTMLElement>('.execution-timeline__card--image')!
+  await act(async () => { expand(card) })
+  expect(readChoice).toHaveBeenCalledWith({ kind: 'workspace', workspaceId: 'workspace', resourceId }, true)
+  expect(card).not.toHaveTextContent('internal-reference')
+})
+
 it('reads user turns and execution output in time order without duplicating the user history heading', () => {
   const projection: ExecutionProjection = { conversationId: 'conversation', cursor: 2, items: [
     { ...item(0, 'text', { label: '第一条回复' }), time: 15 },

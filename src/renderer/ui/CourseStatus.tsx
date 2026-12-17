@@ -1,6 +1,7 @@
 import { RECOMMENDED_PROJECT_SCENES, RECOMMENDED_SCENE_NODES } from '../../shared/constants'
 import { componentSurface, componentSurfaces, type ComponentInstance } from '../../shared/contracts/component-platform/project'
 import { useRuntimeAuthorSpots } from '../composition/runtime/runtimeLightEditCommands'
+import { officeViewLabel } from '../composition/officeViewLabel'
 import type { CourseV10ViewState } from '../documents/CourseV10DocumentBridge'
 import { selectionMatchesSpot } from '../documents/interactionSelection'
 import type { EditingScope } from '../store/editorStore'
@@ -13,6 +14,8 @@ function objectSelection(view: StatusView) {
   if (view.selectedInstanceIds.length > 1) return `已选 ${view.selectedInstanceIds.length} 个图层`
   const project = view.project, item = project?.instances[view.selectedInstanceId ?? '']
   if (!item || !project) return
+  const office = officeViewLabel(item)
+  if (office) return '已选：' + (item.name || office) + ' · ' + office
   const data = item.data && typeof item.data === 'object' && !Array.isArray(item.data) ? item.data : {}
   const name = typeof data.name === 'string' ? data.name : typeof data.text === 'string' ? data.text.slice(0, 60)
     : project.definitions[item.definitionId]?.title ?? item.id

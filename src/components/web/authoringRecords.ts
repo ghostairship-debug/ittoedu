@@ -11,6 +11,20 @@ export function assertAuthorRecordBinding(previous: ComponentAuthorRecord | unde
     throw new Error('此处对象绑定已变化，修改内容已保留，请重新选择')
 }
 
+/** Widen only the presentation of an identified readout. The program
+ * continues to own all values and the other states' captions. */
+export function prepareWebReadoutScopeEdits(project: CourseProjectV10, spot: ComponentAuthorField & { instanceId: string },
+  allStates: boolean): ComponentEdit[] {
+  const { authorKey, binding, instanceId } = spot
+  if (!authorKey || !binding?.textSlot || spot.bindingStatus !== 'bound') throw new Error('请重新选中要调整的动态读数')
+  const record = project.instances[instanceId]?.authoring?.records?.[authorKey]
+  assertAuthorRecordBinding(record, spot)
+  if (Boolean(binding.textSlot.allStates) === allStates) return []
+  const textSlot = { ...binding.textSlot, allStates }
+  if (!record) return prepareWebAuthoringRecordEdits(project, { ...spot, binding: { ...binding, textSlot } }, {})
+  return [{ type: 'authoring.set', instanceId, path: ['records', authorKey, 'binding', 'textSlot'], value: textSlot }]
+}
+
 /** Compile an observed local object into the canonical component author writer. */
 export function prepareWebAuthoringRecordEdits(project: CourseProjectV10,
   spot: ComponentAuthorField & { instanceId: string }, patch: ComponentAuthorRecord['overrides']): ComponentEdit[] {

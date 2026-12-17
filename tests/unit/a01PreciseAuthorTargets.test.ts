@@ -31,6 +31,39 @@ async function harness(f=fixture()){
  return {...f,driver,registry,session,gateway,handle}
 }
 describe('A01 exact author field targets',()=>{
+ it.each(['新剩余','剩余席位','交换两项'])('keeps a complete HTML field on its own element after %s', async change=>{
+  const html='<main><p id="a">剩余</p><p id="b">剩余</p></main>'
+  const f=fixture(html), start=html.indexOf('剩余')
+  f.target=courseAuthorFieldTarget(f.surfaceId,{...f.spot,initialValue:'剩余',authorKey:'title',bindingStatus:'bound',
+   binding:{kind:'dom',baseline:'剩余',path:[{tag:'body',index:1},{tag:'main',index:0},{tag:'p',index:0,attributes:{id:'a'}}]},
+   sourceRegion:{...f.spot.sourceRegion!,start,end:start+2}})
+  const h=await harness(f), before=h.session.read(), reordered=change==='交换两项'
+  const changed=reordered?'<main><p id="b">剩余</p><p id="a">剩余</p></main>':html.replace('剩余',change)
+  await h.session.execute({documentId:before.documentId,epoch:before.epoch,baseRevision:before.revision,operationId:'update-caption',actor:'human',
+   mutation:{type:'command',command:captureComponentOperation(f.project,[{type:'data.set',instanceId:'box',path:['html'],value:changed}])}})
+  const reply=await h.gateway.execute('r','edit-caption',{name:'text.replace',input:{target:h.handle,content:'余席'}})
+  if(reordered) {
+   expect(reply).toMatchObject({kind:'document-operation',result:{status:'applied'}})
+   expect(h.session.read().model).toMatchObject({project:{instances:{box:{data:{html:'<main><p id="b">剩余</p><p id="a">余席</p></main>'}}}}})
+  } else {
+   expect(reply).toMatchObject({kind:'error',code:'target-conflict'})
+   expect((await h.gateway.prepareQuestionDraft('r',h.handle)).content).toBe(change)
+   expect(h.session.read().model).toMatchObject({project:{instances:{box:{data:{html:changed}}}}})
+  }
+ })
+ it('keeps a late reply out of a child program whose feedback changed',async()=>{
+  const frame=(value:string)=>`<iframe data-cw-author-key="frame" srcdoc="<p id='result'></p><script>result.textContent='${value}'</script>"></iframe>`
+  const f=fixture(frame('Same'))
+  f.target=courseAuthorFieldTarget(f.surfaceId,{...f.spot,sourceRegion:undefined,authorKey:'result',
+    scope:{'document:path':'key:frame'},binding:{kind:'dom',path:[{tag:'p',index:0,attributes:{id:'result'}}],baseline:'Same'}})
+  const h=await harness(f),before=h.session.read()
+  if(before.model.kind!=='course-v10')throw Error('fixture')
+  await h.session.execute({documentId:before.documentId,epoch:before.epoch,baseRevision:before.revision,operationId:'replace-child',actor:'human',
+    mutation:{type:'command',command:captureComponentOperation(before.model.project,[{type:'data.set',instanceId:'box',path:['html'],value:frame('human')}])}})
+  const reply=await h.gateway.execute('r','late',{name:'text.replace',input:{target:h.handle,content:'stale'}})
+  expect(reply.kind).toBe('error')
+  expect(h.session.read().undoDepth).toBe(1)
+ })
  it('serializes only field identity and never grants the object or sibling',()=>{
   const f=fixture();expect(executionSelectionTargetSchema.parse(f.target)).toEqual(f.target)
   expect(elementCardKey('doc',f.target)).not.toBe(elementCardKey('doc',{kind:'course-instance',surfaceId:f.surfaceId,instanceId:'box'}))

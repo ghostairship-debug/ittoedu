@@ -5,6 +5,8 @@ import { attachmentSnapshotSchema, type AttachmentReader, type AttachmentSnapsho
 import { prepareImageResource } from '../admittedImageResource'
 import { getImageDecoder, ImageDecoderUnavailableError } from '../imageDecoder'
 import { MATERIAL_EXTRACTION_LIMITS } from '../../../shared/materialExtraction'
+import { extractWorkbookMaterial } from './workbookMaterial'
+import { officeAttachmentPreview } from '../../../shared/workbench/officeAttachmentPreview'
 
 export class AttachmentError extends Error {
   constructor(readonly code: string, message: string, options?: ErrorOptions) { super(message, options); this.name = 'AttachmentError' }
@@ -212,7 +214,7 @@ export class AttachmentService implements AttachmentReader {
     } else if (bytes.toString('ascii', 0, 5) === '%PDF-' || bytes.subarray(0, 2).equals(Buffer.from('PK'))) {
       mediaType = bytes.toString('ascii', 0, 5) === '%PDF-' ? 'application/pdf' : 'application/zip'
       representations.push({ id: 'original-file', kind: 'file', mediaType, blobRef, provenance: { ...provenance, producer: 'original-v1' } })
-      gaps.push({ code: 'extraction-unavailable', message: '原件已保存；请提取需要的页或全文后发送。' })
+      gaps.push({ code: 'extraction-unavailable', message: '原件已保存。可直接作为参考，也可先提取内容再选择发送方式。' })
     } else {
       let text: string
       try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); if (text.includes('\0')) throw new Error('binary') }
@@ -268,7 +270,13 @@ export class AttachmentService implements AttachmentReader {
     return snapshot
   }
 
-  /** Derivation creates a new immutable record; callers explicitly replace their draft reference. */
+  /** Keep the original attachment identity. A subsequent material.read uses
+   * the same cached extraction, even if the file on disk has since changed. */
+  async officePreview(source: AttachmentSnapshot, signal?: AbortSignal) {
+    const derived = await this.extract(source.id, { images: 'auto', maxPages: MATERIAL_EXTRACTION_LIMITS.pages, signal })
+    return officeAttachmentPreview(derived, this, signal)
+  }
+
   /** Process bounded batches but keep the immutable source and completed batches for resume. */
   async extract(attachmentId: string, options: { pages?: AttachmentPageRange; images?: 'auto' | 'all'; maxPages?: number; fromPage?: number; signal?: AbortSignal; onProgress?(loaded: number, total: number): void } = {}): Promise<AttachmentSnapshot> {
     abort(options.signal)
@@ -352,16 +360,20 @@ export class AttachmentService implements AttachmentReader {
   private async extractBatch(attachmentId: string, options: { pages?: AttachmentPageRange; images?: 'auto' | 'all'; maxPages?: number; fromPage?: number; signal?: AbortSignal } = {}): Promise<AttachmentSnapshot> {
     const pages = options.pages && structuredClone(options.pages)
     abort(options.signal)
-    if (!this.options.extractor) throw new AttachmentError('extraction-unavailable', '附件提取工作进程尚未配置')
     const original = await this.readSnapshot(attachmentId)
+    const workbook = /\.xlsx$/i.test(original.name)
+    if (workbook && pages) throw new AttachmentError('invalid-extraction', '工作簿按可见工作表提取，不支持页码。')
+    if (!workbook && !this.options.extractor) throw new AttachmentError('extraction-unavailable', '附件提取工作进程尚未配置')
     const bytes = await this.readFile(path.join(this.directory, 'blobs', original.digest))
     if (bytes.length !== original.byteLength || hash(bytes) !== original.digest) throw new AttachmentError('corrupt-blob', '附件原件快照已损坏')
-    const extracted = await this.options.extractor.extract({ bytes: Uint8Array.from(bytes), filename: original.name, images: options.images, maxPages: options.maxPages, fromPage: options.fromPage, ...(pages ? { pages } : {}) }, { signal: options.signal })
+    const extracted = workbook
+      ? await extractWorkbookMaterial(original.id, original.name, Uint8Array.from(bytes), options.signal)
+      : await this.options.extractor!.extract({ bytes: Uint8Array.from(bytes), filename: original.name, images: options.images, maxPages: options.maxPages, fromPage: options.fromPage, ...(pages ? { pages } : {}) }, { signal: options.signal })
     abort(options.signal)
     const { material, totalPages, selectedPages } = extracted
-    if (!['pdf', 'docx', 'pptx'].includes(material.format) || material.format !== original.name.split('.').pop()?.toLowerCase() ||
+    if (!['pdf', 'docx', 'pptx', 'xlsx'].includes(material.format) || material.format !== original.name.split('.').pop()?.toLowerCase() ||
         material.version !== 1 || !Array.isArray(material.fragments) || !Array.isArray(material.assets) || !Array.isArray(material.gaps)) throw new AttachmentError('invalid-extraction', '附件提取返回结构无效')
-    if (material.format !== 'docx' && (!Number.isSafeInteger(totalPages) || totalPages! < 1 || !selectedPages ||
+    if ((material.format === 'pdf' || material.format === 'pptx') && (!Number.isSafeInteger(totalPages) || totalPages! < 1 || !selectedPages ||
         !Number.isSafeInteger(selectedPages.from) || !Number.isSafeInteger(selectedPages.to) || selectedPages.from < 1 || selectedPages.to < selectedPages.from || selectedPages.to > totalPages! ||
         selectedPages.from !== (pages?.from ?? options.fromPage ?? 1) || selectedPages.to !== Math.min(pages?.to ?? totalPages!, (pages?.from ?? options.fromPage ?? 1) + (options.maxPages ?? totalPages!) - 1))) throw new AttachmentError('invalid-extraction', '附件提取页范围不一致')
     if (material.format === 'docx' && (pages || totalPages !== undefined || selectedPages)) throw new AttachmentError('invalid-extraction', 'Word XML 不提供可靠页范围')

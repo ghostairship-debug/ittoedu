@@ -54,6 +54,12 @@ export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall
   const { content } = input
   const { selection } = target
   if (!selection) throw new Error('当前引用没有可精确限定的选区。')
+  if ('field' in content) {
+    // Resolve paragraph and field ids against the exact observed package in
+    // AgentFileService, where the frozen text and part can be checked together.
+    if (selection.format !== content.format) throw new Error('修改超出此卡片的选区。')
+    return call
+  }
   let matches = false
   if (selection.format === 'docx' && content.format === 'docx') {
     const at = (a: typeof selection.start, b: typeof selection.start) => a.paragraph - b.paragraph || a.offset - b.offset
@@ -106,6 +112,7 @@ export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall
 
 export function officeCardProposal(target: OfficeCardTarget, call: ModelToolCall): string {
   const { content, onlySelection } = officeContentSchemas['office.edit'].parse(call.input)
+  if ('field' in content) return JSON.stringify(content.field, null, 2)
   if (content.format === 'docx') return content.edits.map(edit => {
     if (edit.type !== 'replaceRange') return JSON.stringify(edit, null, 2)
     const replacement = edit.paragraphs.map(paragraph => paragraph.runs.map(run => run.text).join('')).join('\n')

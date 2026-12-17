@@ -1,0 +1,260 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Sheet } from 'lucide-react'
+import type { WorkbookProgram, WorkbookProgramSelection, WorkbookView } from '../../../shared/contracts/component-platform/project'
+import type { OfficeDocumentSnapshot } from '../../../shared/workbench/officeDocument'
+import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
+import { xlsxTrialInputs } from '../../../shared/workbench/xlsxTrialSeries'
+import { displayCell } from '../../../shared/workbench/officeCellValue'
+import { position, rangeContains } from '../../../shared/workbench/xlsxCoordinates'
+import { parseXlsxSelectionRange } from '../../../shared/workbench/xlsxSelection'
+import type { WorkbookSourcePanel } from '../../composition/embeddedWorkbookLinks'
+import { WorkbookCellPicker, worksheetChoices } from '../../documentFiles/office/WorkbookCellPicker'
+import { EmbeddedWorkbookPropertiesSource } from './EmbeddedWorkbookPropertiesSource'
+
+type Program = { id: string; name: string; binding?: WorkbookProgram; snapshot: boolean; locked: boolean }
+export interface EmbeddedWorkbookContext {
+  name: string
+  view: WorkbookView
+  readOnly: boolean
+  programs: Program[]
+  source?: WorkbookSourcePanel
+  inspect(): Promise<OfficeDocumentSnapshot>
+  extract(): Promise<boolean>
+  display(view: { sheet: string; range: string }): Promise<void>
+  bind(program: string, selection: WorkbookProgramSelection | null, cells: string[]): Promise<void>
+}
+
+const address = (value: string) => value.trim().replaceAll('$', '').toUpperCase()
+const explain = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+function RangeFields({ sheets, value, onChange, label, showRange = true }: {
+  sheets: Worksheet[]; value: { sheet: string; range: string }
+  onChange(value: { sheet: string; range: string }): void; label: string; showRange?: boolean
+}) {
+  return <>
+    <label className="form-field">{label}工作表
+      <select className="form-input" value={value.sheet} onChange={e => onChange({ ...value, sheet: e.target.value })}>
+        {sheets.map(sheet => <option key={sheet.name}>{sheet.name}</option>)}
+      </select>
+    </label>
+    {showRange && <label className="form-field">{label}范围
+      <input className="form-input" value={value.range} placeholder="A1:D8"
+        onChange={e => onChange({ ...value, range: e.target.value })} />
+    </label>}
+  </>
+}
+
+function DisplaySettings({ context, sheets }: { context: EmbeddedWorkbookContext; sheets: Worksheet[] }) {
+  const [view, update] = useState({ sheet: context.view.sheet, range: context.view.range })
+  const sheet = sheets.find(item => item.name === view.sheet)
+  const cells = useMemo(() => sheet ? worksheetChoices(sheet) : [], [sheet])
+  const [busy, wait] = useState(false)
+  const [issue, report] = useState('')
+  async function display() {
+    wait(true)
+    report('')
+    try { await context.display({ sheet: view.sheet, range: address(view.range) }) }
+    catch (e) { report(explain(e)) }
+    finally { wait(false) }
+  }
+  return <>
+    <RangeFields label="显示" sheets={sheets} value={view} onChange={update} />
+    {sheet && <WorkbookCellPicker sheet={sheet.name} cells={cells} range value={address(view.range)}
+      disabled={busy} onPick={range => { update({ ...view, range }); report('') }} />}
+    <button type="button" className="secondary-button" disabled={busy || !view.range.trim() ||
+      (context.view.sheet === view.sheet && context.view.range === address(view.range))}
+      onClick={() => void display()}>更新显示区域</button>
+    {issue && <p role="alert" className="property-hint">{issue}</p>}
+  </>
+}
+
+function CellPicker({ sheet, refs, add, disabled }: {
+  sheet: Worksheet; refs: string[]; add(cell: string): void; disabled: boolean
+}) {
+  const cells = useMemo(() => worksheetChoices(sheet), [sheet])
+  // 网页也能读多行文本，原有地址下拉继续提供这些值。
+  const choices = useMemo(() => {
+    const items = []
+    for (const entry of sheet.cells) {
+      const value = displayCell(sheet, entry)
+      if (value) items.push({ cell: entry.cell, value })
+      if (items.length === 100) break
+    }
+    return items
+  }, [sheet])
+  if (!choices.length) return null
+  return <>
+    <label className="form-field">从表中添加单元格
+      <select className="form-input" disabled={disabled} value="" onChange={e => add(e.target.value)}>
+        <option value="" disabled>选择地址和当前值</option>
+        {choices.map(({ cell, value }) => <option key={cell} value={cell} disabled={refs.includes(cell)}>
+          {cell} · {value.length > 42 ? value.slice(0, 42) + '…' : value}
+        </option>)}
+      </select>
+    </label>
+    <WorkbookCellPicker sheet={sheet.name} cells={cells} disabled={disabled} onPick={add} />
+  </>
+}
+
+function ProgramSettings({ context, sheets, program }: {
+  context: EmbeddedWorkbookContext; sheets: Worksheet[]; program: Program
+}) {
+  const linked = program.binding?.assetId === context.view.assetId ? program.binding : undefined
+  const [area, setArea] = useState({ sheet: linked?.sheet ?? context.view.sheet, range: linked?.range ?? context.view.range })
+  const [input, select] = useState(linked?.input ?? '')
+  const [cells, read] = useState(linked?.read.join(', ') ?? '')
+  const [busy, wait] = useState(false)
+  const [issue, report] = useState('')
+  const sheet = sheets.find(item => item.name === area.sheet)
+  const choices = useMemo(() => sheet ? xlsxTrialInputs(sheet) : [], [sheet])
+  const [trial, setTrial] = useState(() => linked ? !!linked.input
+    : !!choices.length && !!sheet?.cells.some(cell => cell.formula && displayCell(sheet, cell)))
+  const selected = choices.find(item => item.input === input) ?? choices[0]
+  const range = address(area.range)
+  const refs = [...new Set(address(cells).split(/[\s,，、]+/).filter(Boolean))]
+  const sameSheet = linked?.sheet === area.sheet
+  const reference = (cell: string) => sameSheet ? linked?.aliases?.[cell] ?? cell : cell
+  const problem = useMemo(() => {
+    if (!linked) return
+    try { return JSON.parse(linked.values).error as string | undefined }
+    catch { return '联动数据无法读取，请重新关联。' }
+  }, [linked?.values])
+  const unchanged = linked && sameSheet && linked.read.join() === refs.join() &&
+    (trial ? linked.input === selected?.input && linked.range === range : !linked.input)
+  const invalid = refs.find(ref => !position(ref))
+  const hidden = sheet && refs.find(ref => {
+    const at = position(ref)
+    return at && (sheet.hiddenRows?.includes(at.row) || sheet.hiddenColumns?.some(col => col.min <= at.column && at.column <= col.max))
+  })
+  const warning = invalid ? '请把“' + invalid + '”改为单个单元格地址。' : hidden ? hidden + ' 在隐藏行或列中，请选择可见单元格。' : ''
+  const output = useMemo(() => {
+    if (!trial || !sheet) return
+    try {
+      const bounds = parseXlsxSelectionRange(range)
+      return sheet.cells.find(cell => {
+        const at = cell.formula && position(cell.cell)
+        return at && rangeContains(bounds, at) && !sheet.hiddenRows?.includes(at.row)
+          && !sheet.hiddenColumns?.some(col => at.column >= col.min && at.column <= col.max)
+      })?.cell
+    } catch { /* Keep the range editable while typing. */ }
+  }, [trial, sheet, range])
+  async function apply(detach = false) {
+    wait(true)
+    report('')
+    try {
+      if (detach) await context.bind(program.id, null, [])
+      else if (!trial) await context.bind(program.id, { sheet: area.sheet }, refs)
+      else if (selected) await context.bind(program.id, { sheet: area.sheet, range, input: selected.input }, refs)
+    } catch (e) { report(explain(e)) }
+    finally { wait(false) }
+  }
+  if (program.locked) return <p className="property-hint">先解锁这段网页程序，再调整联动。</p>
+  return <>
+    {problem && <p role="alert" className="property-hint">{problem}</p>}
+    {program.snapshot && <p className="property-hint">已解除联动。网页保留上次的读数和已开放的试算，不再随工作簿更新。</p>}
+    <label className="form-field">联动方式
+      <select className="form-input" disabled={busy} value={trial ? 'trial' : 'read'}
+        onChange={e => { setTrial(e.target.value === 'trial'); report('') }}>
+        <option value="read">读取单元格</option>
+        <option value="trial">读取并试算</option>
+      </select>
+    </label>
+    <RangeFields label={trial ? '试算结果' : '读取'} showRange={trial} sheets={sheets} value={area}
+      onChange={next => { setArea(next); report('') }} />
+    {trial && !selected ? <p className="property-hint">此表没有可试算的输入格。可改为「读取单元格」，或在 Excel 中为输入格设置最多 101 档的整数范围。</p> : <>
+      {trial && selected && <label className="form-field">开放试算的输入格
+        <select className="form-input" value={selected.input} onChange={e => select(e.target.value)}>
+          {choices.map(choice => <option key={choice.input} value={choice.input}>
+            {choice.input} · {choice.minimum} 至 {choice.maximum}（当前 {choice.original}）
+          </option>)}
+        </select>
+      </label>}
+      {sheet && <CellPicker sheet={sheet} refs={refs} disabled={busy} add={cell => {
+        if (refs.includes(cell)) return
+        read([...refs, cell].join(', '))
+        report('')
+      }} />}
+      <label className="form-field">{trial ? '另供网页读取的单元格' : '网页读取的单元格'}
+        <input className="form-input" value={cells} placeholder="例如 B2, C2" onChange={e => { read(e.target.value); report('') }} />
+      </label>
+      {warning && <p role="alert" className="property-hint">{warning}</p>}
+      <p className="property-hint">{trial ? '导出的网页会带上这些读数和各档试算结果。' :
+        '从表中选择或用逗号分隔输入地址。网页只读取选定单元格的值，空单元格返回 null。'}</p>
+      {!refs.length && !trial && <p className="property-hint">例如，选中 B2 后可在网页中这样读取。</p>}
+      {!warning && <code style={{ display: 'block', overflowWrap: 'anywhere', marginBottom: 8 }}>
+        const s = workbook.sheet({JSON.stringify(area.sheet)})<br />
+        {refs.slice(0, 3).map(ref => <span key={ref}>s.cell('{reference(ref)}')<br /></span>)}
+        {!refs.length && !trial && <>s.cell('B2')</>}
+        {trial && selected && <>s.trial({'{ ' + reference(selected.input) + ': ' + selected.original + ' }'}){output && '.' + reference(output)}</>}
+      </code>}
+      {!trial && linked?.input && <p className="property-hint">更新后将停止提供试算结果。请核对网页是否仍在调用 s.trial()。</p>}
+      <button type="button" className="secondary-button"
+        disabled={busy || !sheet || !!warning || !!unchanged && !problem || (trial ? !range || !selected : !refs.length)}
+        onClick={() => void apply()}>{busy ? '正在处理…' : unchanged ? problem ? '重新计算' : '已联动' :
+          linked ? '更新联动' : program.binding ? '替换原工作簿联动' : '联动网页'}</button>
+    </>}
+    {linked && <>
+      <p className="property-hint">解除后网页会保留当前读数和已开放的试算，后续不再自动更新。</p>
+      <button type="button" className="secondary-button" disabled={busy} onClick={() => void apply(true)}>解除网页联动</button>
+    </>}
+    {issue && <p role="alert" className="property-hint">{issue}</p>}
+  </>
+}
+
+export function EmbeddedWorkbookProperties({ context }: { context: EmbeddedWorkbookContext }) {
+  const [sheets, setSheets] = useState<Worksheet[]>()
+  const [expanded, show] = useState(false)
+  const [selection, select] = useState('')
+  const [issue, report] = useState('')
+  const [extracting, wait] = useState(false)
+  const { view, programs, inspect } = context
+  const linked = programs.filter(item => item.binding?.assetId === view.assetId)
+  const program = programs.find(item => item.id === selection) ?? linked[0] ?? programs[0]
+  useEffect(() => {
+    if (!expanded) return
+    let active = true
+    report('')
+    void inspect().then(({ inspection }) => {
+      if (active && inspection.format === 'xlsx') setSheets(inspection.sheets.filter(sheet => !sheet.state))
+    }).catch(e => { if (active) { setSheets(undefined); report(explain(e)) } })
+    return () => { active = false }
+  }, [expanded, inspect])
+  async function extract() {
+    report('')
+    wait(true)
+    try { await context.extract() }
+    catch (e) { report(explain(e)) }
+    finally { wait(false) }
+  }
+  return <section className="property-section" aria-label="内嵌工作簿">
+    <h3 className="property-title"><Sheet size={14} />内嵌工作簿</h3>
+    <p className="property-hint" style={{ overflowWrap: 'anywhere' }}>
+      {context.name} · {view.sheet}!{view.range}{linked.length > 0 && ' · 已关联 ' + linked.length + ' 个网页'}
+    </p>
+    <button type="button" className="secondary-button" disabled={extracting} onClick={() => void extract()}>取出 XLSX 文件</button>
+    {context.readOnly ? <p className="property-hint">请在母版中解锁工作簿后编辑。</p> : <>
+      <p className="property-hint">双击表格可编辑整本。当前显示区域会随网页交付。</p>
+      {context.source && <EmbeddedWorkbookPropertiesSource source={context.source} name={context.name}
+        key={context.source.key} />}
+      <details className="controller-property-details" onToggle={e => show(e.currentTarget.open)}>
+        <summary>显示范围与网页联动</summary>
+        {expanded && (sheets ? <>
+          <DisplaySettings context={context} sheets={sheets} key={JSON.stringify(view)} />
+          {program ? <>
+            <label className="form-field">网页程序
+              <select className="form-input" value={program.id} onChange={e => select(e.target.value)}>
+                {programs.map((item, index) => <option key={item.id} value={item.id}>
+                  {index + 1} · {item.name}{item.binding?.assetId === view.assetId && '（已关联）'}
+                </option>)}
+              </select>
+            </label>
+            <ProgramSettings key={JSON.stringify([view.assetId, program.id, program.binding?.assetId, program.binding?.sheet,
+              program.binding?.range, program.binding?.read, program.binding?.input])}
+              context={context} program={program} sheets={sheets} />
+          </> : <p className="property-hint">添加 HTML 程序后，可在这里关联单元格读数或试算结果。</p>}
+        </> : !issue && <p className="property-hint">正在读取工作簿…</p>)}
+      </details>
+    </>}
+    {issue && <p role="alert" className="property-hint">{issue}</p>}
+  </section>
+}

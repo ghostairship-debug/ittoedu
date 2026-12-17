@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { FileArtifactBinding, MediaArtifactBindingChanged, MediaFileDraftInput } from '../../shared/workbench/mediaFiles'
+import type { WorkbookChanges } from '../../shared/workbench/workbookStructure'
 import type { DocumentHostService } from './DocumentHostService'
 import { readDocumentFileVersion } from './documentJournal'
 import { AgentFileOutcomeUnknown } from '../../core/tools/AgentFileTools'
@@ -142,6 +143,11 @@ export class FileArtifactService {
     if (!['.pptx', '.docx', '.xlsx'].includes(path.extname(binding.path).toLowerCase())) throw new Error('此共同编辑历史入口支持 PPTX、DOCX、XLSX 原件')
     if (!this.histories) throw new Error('文件历史存储未配置；原件未修改')
     return this.histories
+  }
+  /** The caller has already read the authorised source and identified its
+   * bytes. This may run during a save notification inside the file lock. */
+  async workbookChanges(filename: string, from: readonly string[], to: string): Promise<WorkbookChanges | undefined> {
+    return this.histories?.workbookChanges(filename, from, to)
   }
   async history(binding: FileArtifactBinding, signal?: AbortSignal, offset = 0): Promise<ArtifactHistorySnapshot> {
     return this.host.fileCoordinator.withFileOperation(async () => {

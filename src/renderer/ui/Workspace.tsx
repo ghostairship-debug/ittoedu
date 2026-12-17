@@ -133,6 +133,7 @@ function ProgramEditHint({ documentId, rootId, spot }: {
       }}>这段文字由 {shared.length} 个位置共用，修改会同步生效 ▾</button>
     {menu.element}
   </>
+  if (spot?.geometry?.textBlock) return <span role="status" className="program-edit-hint">拖动整块，双击只改这一处文字，按 Esc 完成编辑</span>
   return <span role="status" className="program-edit-hint">单击选中，拖动对象，双击编辑，按 Esc 完成编辑</span>
 }
 
@@ -318,7 +319,7 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
     ...Object.fromEntries(Object.entries(preview).map(([id, frame]) => [id, { ...runtime.project.instances[id], frame }])) } } : runtime.project
   const inContent = (target: EventTarget | null): target is Element => target instanceof Element
     && Boolean(viewport.current?.contains(target)) && !target.closest('[data-component-professional-editor],.canvas-plain-text-editor,.selection-quick-bar,.text-edit-toolbar')
-  return <main ref={root} className="workspace workspace--program" data-testid="program-workspace"
+  return <main ref={root} tabIndex={-1} className="workspace workspace--program" data-testid="program-workspace"
     onPointerDownCapture={event => {
       const handle = (event.target as HTMLElement).closest<HTMLElement>('[data-handle]')?.dataset.handle as FreeResizeHandle | 'move' | 'rotate' | undefined
       if (handle && canvasMode === 'edit') {

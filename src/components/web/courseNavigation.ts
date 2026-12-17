@@ -1,7 +1,9 @@
 import type { TeacherControllerPort } from '../../shared/contracts/component-platform'
 
 /** The content-facing subset of the existing course navigation owner. */
-export type WebCourseNavigation = Pick<TeacherControllerPort, 'read' | 'readLocation' | 'subscribe' | 'canExecute' | 'execute' | 'bindControl'>
+export type WebCourseNavigation = Pick<TeacherControllerPort, 'read' | 'readLocation' | 'subscribe' | 'canExecute' | 'execute'> & {
+  bindControl?(element: HTMLElement, action: Parameters<NonNullable<TeacherControllerPort['bindControl']>>[1]): () => void
+}
 
 /** Serialized into the content realm before authored scripts are parsed. */
 export function installCourseNavigationReady(target: Window = window) {

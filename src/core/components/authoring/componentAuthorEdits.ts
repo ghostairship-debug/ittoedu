@@ -3,10 +3,12 @@ import type { DocumentResources } from '../../../shared/workbench/document'
 import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource, type HtmlSourceScan } from '../../../shared/html/htmlSourceScanner'
 import { componentSourceOwnerIsShared } from '../source/sourceAuthoringEdits'
 import { assertAuthorRecordBinding, prepareWebAuthoringRecordEdits } from '../../../components/web/authoringRecords'
+import { textBlockAddress } from '../../../components/web/authoringDom'
 import { encodeAuthorSourceText, readAuthorSourceText } from './sourceAuthorText'
 import { equalComponentValue } from '../../../shared/componentValue'
 import { locateHtmlAuthorRecordSource } from '../../../shared/html/htmlSourceLocator'
 import { imageDataSchema, replaceImageSource } from '../../../components/image/data'
+import { applyTrialFieldEdit } from '../../course/trialAuthorField'
 
 const authorHtmlScans = new WeakMap<object, { source: string; scan: HtmlSourceScan }>()
 
@@ -44,14 +46,9 @@ export function authorSpotEditCapabilities(project: CourseProjectV10, spot: Comp
 function geometryOwner(spot: ComponentAuthorSpot): ComponentAuthorSpot {
   const anchor = spot.geometry?.textBlock
   if (!anchor) return spot
-  const blockPath = (path: ComponentAuthorRecord['binding']['path']) => {
-    let end = path.length
-    while (end && /^(?:span|em|strong|b|i|u|small|s|mark|sub|sup|code)$/.test(path[end - 1]!.tag)) end--
-    return path.slice(0, end)
-  }
-  const owner = blockPath(anchor.binding.path)
-  if (!spot.binding || spot.kind !== 'text' || spot.bindingStatus !== 'bound' || !owner.length
-    || !equalComponentValue(blockPath(spot.binding.path), owner) || !equalComponentValue(spot.scope ?? {}, anchor.scope ?? {}))
+  const owner = textBlockAddress(anchor.binding, anchor.scope)
+  if (!spot.binding || spot.kind !== 'text' || spot.bindingStatus !== 'bound' || !owner?.path.length
+    || !equalComponentValue(textBlockAddress(spot.binding, spot.scope), owner))
     throw new Error('此处文字与排版块未能唯一对应，请重新选择')
   return { ...spot, authorKey: anchor.authorKey, binding: anchor.binding, scope: anchor.scope,
     sourceRegion: undefined, dataPath: undefined, initialValue: anchor.binding.baseline }
@@ -222,10 +219,6 @@ export function authorSpotEdit(project: CourseProjectV10, spot: ComponentAuthorF
 export function authorSpotEdits(project: CourseProjectV10, spot: ComponentAuthorField & { instanceId: string }, value: JsonValue, resources: DocumentResources): ComponentEdit[] {
   const instance = project.instances[spot.instanceId]
   if (!instance) throw new Error('原可编辑对象已不存在')
-  if (usesRecordOwner(project, spot)) {
-    if (typeof value !== 'string') throw new Error('此处需要文字或图片地址')
-    return prepareWebAuthoringRecordEdits(project, spot, spot.kind === 'text' ? { text: value } : { src: value })
-  }
   const implementation = instance.implementationOverride ?? project.definitions[instance.definitionId]?.implementation
   const withCurrentBinding = (edits: ComponentEdit[]): ComponentEdit[] => {
     const record = spot.authorKey && instance.authoring?.records?.[spot.authorKey]
@@ -235,6 +228,20 @@ export function authorSpotEdits(project: CourseProjectV10, spot: ComponentAuthor
     // unrelated geometry/style remain on that same object after the redraw.
     return [...edits, { type: 'authoring.set', instanceId: instance.id, path: ['records', spot.authorKey!, 'binding'],
       value: { ...record.binding, baseline: value } as unknown as JsonValue }]
+  }
+  // An embedded professional field has an editable definition. Drawing a
+  // second caption over it would hide later edits made in the chart inspector.
+  if (spot.kind === 'text' && typeof value === 'string' && spot.binding) {
+    const html = authorSpotValue(instance.data, ['html'])
+    if (typeof html === 'string') {
+      const changed = applyTrialFieldEdit(html, spot, value)
+      if (changed !== undefined) return changed === html ? []
+        : withCurrentBinding([{ type: 'data.set', instanceId: spot.instanceId, path: ['html'], value: changed }])
+    }
+  }
+  if (usesRecordOwner(project, spot)) {
+    if (typeof value !== 'string') throw new Error('此处需要文字或图片地址')
+    return prepareWebAuthoringRecordEdits(project, spot, spot.kind === 'text' ? { text: value } : { src: value })
   }
   if (spot.sourceRegion?.kind !== 'implementation' || implementation?.kind !== 'source' || !implementation.workspace)
     return withCurrentBinding([authorSpotEdit(project, spot, value)])
@@ -273,8 +280,15 @@ export function authorSpotImageEdits(project: CourseProjectV10, spot: ComponentA
   const region = spot.sourceRegion
   if (usesRecordOwner(project, spot) || region?.kind === 'data' && region.encoding === 'html-attribute' && region.path?.length === 1 && region.path[0] === 'html') {
     const token = 'cw-resource:spot-' + crypto.randomUUID()
-    const bindings = project.instances[spot.instanceId].authoring?.resourceBindings
-    edits.push(...authorSpotEdits(project, spot, token, resources), bindings && typeof bindings === 'object' && !Array.isArray(bindings)
+    const author = project.instances[spot.instanceId].authoring, bindings = author?.resourceBindings
+    // Keep a uniquely bound image replacement on the same record as its
+    // placement. A GLX-only resource token cannot live in the source folder.
+    if (author?.programOriginal && !author.programLink && spot.kind === 'image' && spot.bindingStatus === 'bound'
+      && spot.authorKey && spot.binding && region && !usesRecordOwner(project, spot)) {
+      authorSpotEdit(project, spot, spot.initialValue)
+      edits.push(...prepareWebAuthoringRecordEdits(project, spot, { src: token }))
+    } else edits.push(...authorSpotEdits(project, spot, token, resources))
+    edits.push(bindings && typeof bindings === 'object' && !Array.isArray(bindings)
       ? { type: 'authoring.set', instanceId: spot.instanceId, path: ['resourceBindings', token], value: imported.meta.id }
       : { type: 'authoring.set', instanceId: spot.instanceId, path: ['resourceBindings'], value: { [token]: imported.meta.id } })
   } else {

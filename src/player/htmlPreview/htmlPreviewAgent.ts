@@ -16,6 +16,28 @@ import { createAuthoringFrameGeometry } from '../../components/web/authoringFram
 
 type HtmlPreviewTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
 
+/** React 19 dev builds retain the JSX call stack on host fibers. Only report
+ * the caller within this frame; no local file or write instruction comes from the page. */
+function jsxCallSite(element: Element, text: Text): HtmlPreviewTargetReport['jsxCall'] {
+  try {
+    const key = Object.keys(element).find(name => name.startsWith('__reactFiber$'))
+    if (!key) return
+    const fiber = Reflect.get(element, key)
+    // React may retain a host node across two branches with identical text.
+    // The mounted fiber keeps its first stack; use the current element for an update.
+    const propsKey = key.replace('__reactFiber$', '__reactProps$')
+    const props = Reflect.get(element, propsKey)
+    const children = element.parentElement && Reflect.get(element.parentElement, propsKey)?.children
+    const current = props && [children].flat(Infinity).find(child => child?.props === props)
+    const stack = (current ?? (!fiber?.alternate && fiber))?._debugStack?.stack
+    if (typeof stack !== 'string') return
+    const match = /([a-z][\w+.-]*:\/\/[^\s]*?\.[jt]sx(?:\?[^\s]*)?):(\d+):(\d+)\)?$/im.exec(stack)
+    if (match && new URL(match[1]!).host === element.ownerDocument.location.host)
+      return { url: match[1]!, line: Number(match[2]), column: Number(match[3]),
+        child: Array.prototype.indexOf.call(element.childNodes, text), count: element.childNodes.length }
+  } catch { /* A component without dev metadata keeps the ordinary visual editor. */ }
+}
+
 type Init = { type: 'html-preview.init'; leaseId: string; loadId: string }
 type Patch = { type: 'html-preview.patch'; loadId: string; handle: string; kind: 'text' | 'image'; value: string; expected: string; authoringAnchor?: string; authoringRecords?: Record<string, ComponentAuthorRecord> }
 type Navigate = { type: 'html-preview.navigate'; loadId: string; index: number }
@@ -225,7 +247,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (!handle) { handle = `html-target-${++nextHandle}`; handles.set(node, handle); nodes.set(handle, node) }
     return handle
   }
-  const report = (node: Text | HTMLImageElement): HtmlPreviewTargetReport | null => {
+  const report = (node: Text | HTMLImageElement, selectedText = false): HtmlPreviewTargetReport | null => {
     const element = isImage(node) ? node : node.parentElement
     if (!element || !element.isConnected) return null
     const rect = authoring.rect(node)
@@ -238,7 +260,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const observation = authoring.describe(node)
     const geometry = authoring.geometry(node)
     const textStyle = authoring.textStyle(node)
+    const jsxCall = selectedText && node.ownerDocument === doc && isText(node)
+      && observation?.record.overrides.text === undefined && jsxCallSite(element, node)
     return { handle: handleOf(node), kind: isImage(node) ? 'image' : 'text',
+      ...(jsxCall && { jsxCall }),
       domPath: pathFor(element), sectionOrder: sectionOrder(element),
       rawText: isImage(node) ? node.getAttribute('src') ?? '' : node.data,
       attributeName: isImage(node) ? 'src' : null,
@@ -519,7 +544,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const target = pickTarget(event)
     if (isImage(target)) return report(target)
     const text = isText(target) ? target : null
-    const value = text && report(text)
+    const value = text && report(text, true)
     const offset = text && authoringCaretOffset(text.ownerDocument, text, event.clientX, event.clientY)
     if (value && offset !== null && offset !== undefined) value.selection = { anchor: offset, focus: offset, ...(event.type === 'dblclick' ? { word: true } : {}) }
     if (value && text) selectingText = { node: text, handle: value.handle, anchor: offset ?? 0 }
@@ -699,7 +724,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         const matching = [...element.childNodes].filter((node): node is Text => isText(node) && node.data === message.expectedText && editableText(node))
         if (matching.length === 1) node = matching[0]
       }
-      const value = node && report(node)
+      const value = node && report(node, true)
       if (value) { selected = value.handle; drawMarkers(); send({ event: 'targets', targets: [value] }) }
       return
     }
@@ -709,7 +734,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (message.type === 'html-preview.select-author' && typeof message.authorKey === 'string' && editMode && visible) {
       const node = [...nodes.values()].find(node => authoring.describe(node)?.authorKey === message.authorKey)
-      const value = isText(node) || isImage(node) ? report(node) : null
+      const value = isText(node) || isImage(node) ? report(node, true) : null
       if (value) { selected = value.handle; drawMarkers(); send({ event: 'targets', targets: [value] }) }
       return
     }
@@ -763,7 +788,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (message.type === 'html-preview.refresh-targets') {
       const node = selected ? nodes.get(selected) : undefined
-      const value = isText(node) || isImage(node) ? report(node) : undefined
+      const value = isText(node) || isImage(node) ? report(node, true) : undefined
       if (value) send({ event: 'targets', targets: [value], intent: 'observe' })
       scheduleDiscovery()
     }

@@ -2,6 +2,7 @@ import { componentSurfaces, componentContainers } from '../shared/contracts/comp
 import { captureCourseDocumentReference, workbenchSelection } from './workbench/SelectionContextController'
 import { CourseEditorFrame } from './documents/CourseEditorChromeContext'
 import { CourseLightToolbar } from './documents/CourseLightToolbar'
+import { ProgramDraftSaveContext, type ProgramDraftSave } from './documents/ProgramFilesDialog'
 import { openCoursePageProperties } from './composition/properties/openCoursePageProperties'
 import { HtmlImportDialog, type HtmlImportDestination } from './documents/HtmlImportDialog'
 import { planFlowImport } from './project/flowImportTransaction'
@@ -233,6 +234,14 @@ export default function App() {
   } : null, [rawDocuments])
   const setSaveDirectory = useCallback((directory: SaveDirectoryContext | null) => { saveDirectory.current = directory }, [])
   const [lessonDirty, setLessonDirty] = useState(false)
+  // Window-close subscriptions live for the whole session. Read the live
+  // dialog even when its owner was opened after the subscription was made.
+  const programDraft = useRef<ProgramDraftSave | null>(null)
+  const [programDirty, setProgramDirty] = useState(false)
+  const registerProgramDraft = useCallback((draft: ProgramDraftSave | null) => {
+    programDraft.current = draft
+    setProgramDirty(!!draft)
+  }, [])
   const [activeWorkspaceDocument, setActiveWorkspaceDocument] = useState<{ kind: string; name: string } | null>(null)
   const activeWorkspaceKind = useRef<string | null>(null)
   activeWorkspaceKind.current = activeWorkspaceDocument?.kind ?? null
@@ -351,7 +360,9 @@ export default function App() {
         await courseInputs.suspend(ids)
         ready = isCurrent()
       }
-      return { ready, dirty: courseInputs.hasDirty(ids) || Boolean(lessonShell.current?.hasDirtyInputs(ids)),
+      const draft = programDraft.current
+      return { ready, dirty: Boolean(draft && (!ids || ids.includes(draft.documentId)))
+        || courseInputs.hasDirty(ids) || Boolean(lessonShell.current?.hasDirtyInputs(ids)),
         ...(ready && saveDirectory.current ? { suggestedDirectory: saveDirectory.current } : {}) }
     } finally {
       if (preparingCloseInputs.current.get(key) === attempt) preparingCloseInputs.current.delete(key)
@@ -368,6 +379,16 @@ export default function App() {
     courseInputs.resume(documentIds)
     lessonShell.current?.resumeAfterCloseCancelled(documentIds)
   }
+  // Renderer-only projection. Do not flush or read a document here: an AI
+  // change may already be waiting for this view before its single commit.
+  useEffect(() => window.desktopAPI?.onRequestRenderOffice?.(async ({ snapshot, view }) => {
+    const { buildEmbeddedOfficeHtml } = await import('./composition/officePreview')
+    return buildEmbeddedOfficeHtml(snapshot, view)
+  }), [])
+  useEffect(() => window.desktopAPI?.onRequestRenderDesign?.(async bytes => {
+    const { renderEmbeddedDesign } = await import('./composition/embeddedDesign')
+    return renderEmbeddedDesign(bytes)
+  }), [])
   useEffect(() => {
     const api = window.desktopAPI
     const prepareSource = api?.onRequestPrepareDocumentInput?.(async documentId => {
@@ -493,7 +514,7 @@ export default function App() {
         return snapshot
       },
     },
-    hasUnsavedChanges: () => selectHasUnsavedCourseChanges(useEditorStore.getState()),
+    hasUnsavedChanges: () => !!programDraft.current || selectHasUnsavedCourseChanges(useEditorStore.getState()),
     projectPath: () => useEditorStore.getState().projectPath,
     runBusy: run,
     commitStatus: setStatus,
@@ -511,6 +532,12 @@ export default function App() {
     beginForeground: beginWorkspaceNavigation,
     onProjectReplaced: foreground => lessonShell.current?.detachLesson(foreground),
     preserveBeforeClose: async (mode, ids, canFinalize) => {
+      const draft = programDraft.current
+      if (draft && (!ids || ids.includes(draft.documentId))) {
+        if (mode === 'save') {
+          if (!await draft.prepare()) return false
+        } else if (canFinalize) return false
+      }
       if (!ids) {
         await elementCards.flushDrafts()
         if (!await flowRecovery.flush()) return false
@@ -536,7 +563,7 @@ export default function App() {
       return window.desktopAPI.onRequestSaveAndClose((ids, finalizeInputs) => prepareCloseInputs(handler, ids, finalizeInputs))
     },
   }, {
-    dirty: allCourseDirty || lessonDirty,
+    dirty: allCourseDirty || lessonDirty || programDirty,
     projectTitle: activeWorkspaceDocument?.kind === 'course' ? activeCourseDocument?.title ?? activeWorkspaceDocument.name : activeWorkspaceDocument?.name ?? '',
     projectPath,
     documentTrigger: activeCourseDocument,
@@ -705,7 +732,16 @@ export default function App() {
   useEffect(() => window.desktopAPI?.onRequestSave(() => {
     void (async () => {
       const target = await lessonShell.current?.saveActiveDocument()
-      if (target === 'course') await courseProjectLifecycle.saveProject(false)
+      if (target !== 'course') return
+      const draft = programDraft.current
+      if (draft) {
+        const isCurrent = () => {
+          const snapshot = useEditorStore.getState().courseView.snapshot
+          return snapshot?.documentId === draft.documentId && snapshot.epoch === draft.epoch
+        }
+        if (!isCurrent() || !await draft.prepare() || !isCurrent()) return
+      }
+      await courseProjectLifecycle.saveProject(false)
     })().catch(error => setError(error instanceof Error ? error.message : '当前文档保存失败'))
   }), [courseProjectLifecycle.saveProject, setError])
 
@@ -782,12 +818,14 @@ export default function App() {
   const dropWorkspaceMedia: WorkspaceMediaDropHandler = async request => {
     if (!request.target.documentId) return { ok: false, reason: '请先打开一份课件再拖入媒体。' }
     const placed = await mediaImport.importWorkspaceMedia(request)
-    if (!placed.ok || !placed.assetId) return { ok: false, reason: placed.reason ?? '媒体拖入未完成。' }
+    if (!placed.ok || !placed.instanceIds?.length) return { ok: false, reason: placed.reason ?? '文件拖入未完成。' }
     try {
       const confirmed = await useEditorStore.getState().drainCourseDocument(request.target.documentId)
-      if (confirmed.documentId !== request.target.documentId || confirmed.revision <= request.target.revision
-        || confirmed.model.kind !== 'course-v10' || !confirmed.model.project.assets[placed.assetId]) {
-        return { ok: false, reason: '当前文档没有确认这次媒体插入，请检查后重新拖入。' }
+      const model = confirmed.model
+      if (confirmed.documentId !== request.target.documentId || confirmed.epoch !== request.target.captured.epoch
+        || confirmed.revision <= request.target.revision || model.kind !== 'course-v10'
+        || !placed.instanceIds.every(id => Object.hasOwn(model.project.instances, id))) {
+        return { ok: false, reason: '当前文档未确认这次插入，请检查画布上的内容。' }
       }
       return { ok: true }
     } catch (error) {
@@ -1124,8 +1162,12 @@ export default function App() {
         {flowRecovery.retained.length + preservedInputCount > 0 && <button type="button" title="查看保留的输入原稿" onClick={() => setRetainedFlowOpen(true)}><FileClock size={14} />输入原稿 ({flowRecovery.retained.length + preservedInputCount})</button>}
       </>}
 >
-    <BundledFontBoundary><CourseEditorFrame toolbar={courseToolbar} readOnly={courseSnapshot?.humanEditingBlocked}>
+    <BundledFontBoundary><CourseEditorFrame
+      toolbar={<ProgramDraftSaveContext.Provider value={registerProgramDraft}>{courseToolbar}</ProgramDraftSaveContext.Provider>}
+      readOnly={courseSnapshot?.humanEditingBlocked}>
       {courseDelivery.exportSettingsOpen && <CourseExportSettingsDialog pages={courseDelivery.exportSettingsPages}
+        flowIds={courseDelivery.exportSettingsFlowIds} nonPages={courseDelivery.exportSettingsNonPages}
+        programs={courseDelivery.exportSettingsPrograms}
         onCancel={courseDelivery.closeExportSettings} onConfirm={courseDelivery.confirmExportSettings} />}
       <EditorPanelLayout
         className={`app-main${activeTab === 'developer' ? ' app-main--developer' : ''}`}

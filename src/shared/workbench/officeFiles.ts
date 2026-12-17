@@ -1,3 +1,4 @@
+import { workbookStructureOperations } from './workbookStructureSchema'
 import { docxCreate } from './docxCreation'
 import { xlsxCreate, cellValue } from './xlsxCreation'
 import { chartText, pptxCreate, pptxToolCreate } from './pptxCreation'
@@ -11,6 +12,7 @@ import { xlsxProductivityEditSchema } from './xlsxProductivity'
 import { xlsxRangeTransferEditSchema } from './xlsxRangeTransfer'
 import type { XlsxValidationInspection, XlsxConditionalInspection, XlsxCellValidationFeedback } from './xlsxRules'
 import type { XlsxChartInspection } from './xlsxCharts'
+import type { OfficeField } from './officeFields'
 export { docxParagraphStyleSchema, docxTextStyleSchema }
 export type { DocxParagraphStyle, DocxTextStyle }
 export type { DocxTableColumnSizing } from './docxAdvancedEditing'
@@ -53,16 +55,12 @@ const xlsxEdit = z.object({
       dataLabels: z.boolean().optional(),
     }),
     z.object({ sheet: z.string(), cell: z.string().regex(/^[A-Z]{1,3}[1-9][0-9]*$/i), value: cellValue }),
-    z.object({ type: z.literal('sheetAdd'), name: z.string().min(1).max(31) }),
-    z.object({ type: z.literal('sheetRename'), sheet: z.string(), name: z.string().min(1).max(31) }),
-    z.object({ type: z.literal('sheetDelete'), sheet: z.string() }),
+    ...workbookStructureOperations,
     z.object({ type: z.literal('sheetMove'), sheet: z.string(), index: z.number().int().nonnegative() }),
     z.object({ type: z.literal('columnWidth'), sheet: z.string(), column: z.number().int().min(1).max(16384), width: z.number().finite().min(0).max(255) }),
     z.object({ type: z.literal('rowHeight'), sheet: z.string(), row: z.number().int().min(1).max(1048576),
       height: z.union([z.number().finite().min(0).max(409), z.literal('auto')]).describe('行高（磅）。auto 恢复自动行高，合并单元格可显式设置足够的行高。') }),
     z.object({ type: z.literal('rowHidden'), sheet: z.string(), row: z.number().int().min(1).max(1048576), hidden: z.boolean() }),
-    z.object({ type: z.enum(['insertRows', 'deleteRows']), sheet: z.string(), index: z.number().int().min(1).max(1048576), count: z.number().int().min(1).max(20000) }),
-    z.object({ type: z.enum(['insertColumns', 'deleteColumns']), sheet: z.string(), index: z.number().int().min(1).max(16384), count: z.number().int().min(1).max(16384) }),
     z.object({ type: z.literal('columnHidden'), sheet: z.string(), column: z.number().int().min(1).max(16384), hidden: z.boolean() }),
     z.object({ type: z.enum(['mergeCells', 'unmergeCells']), sheet: z.string(), range: z.string().regex(/^[A-Z]{1,3}[1-9][0-9]*(?::[A-Z]{1,3}[1-9][0-9]*)?$/i) }),
     z.object({ type: z.literal('rangeStyle'), sheet: z.string(), range: z.string().regex(/^[A-Z]{1,3}[1-9][0-9]*(?::[A-Z]{1,3}[1-9][0-9]*)?$/i),
@@ -215,7 +213,7 @@ export interface PptxObjectInspection {
   editable: Array<'text' | 'runText' | 'replacePhrase' | 'transform' | 'textStyle' | 'shapeStyle' | 'layer' | 'replaceImage' | 'imageCrop' | 'tableCell'>
 }
 export type OfficeContentInspection =
-  | { format: 'docx'; paragraphs: Array<{ index: number; text: string; style?: DocxParagraphStyle; readonly numbering?: DocxListNumbering; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; editable?: boolean; structureEditable?: boolean; paginationSafe?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
+  | { format: 'docx'; workspaceFields?: OfficeField[]; paragraphs: Array<{ index: number; paraId?: string; text: string; style?: DocxParagraphStyle; readonly numbering?: DocxListNumbering; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; editable?: boolean; structureEditable?: boolean; paginationSafe?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
   | { format: 'xlsx'; diagnostics?: OfficeDiagnostic[]; sheets: Array<{ name: string; part?: string; sheetId?: string; state?: 'hidden' | 'veryHidden'; mergedRanges?: string[];
       columnWidths?: Array<{ min: number; max: number; width: number }>; rowHeights?: Array<{ row: number; height: number }>;
       hiddenRows?: number[]; hiddenColumns?: Array<{ min: number; max: number }>;
@@ -226,5 +224,5 @@ export type OfficeContentInspection =
         validation?: XlsxCellValidationFeedback; conditionalStyle?: { color?: string; background?: string };
         style?: { bold?: boolean; italic?: boolean; color?: string; background?: string; horizontal?: 'left' | 'center' | 'right'; wrapText?: boolean;
           fontFamily?: string; fontSize?: number; underline?: boolean; border?: Partial<Record<'left' | 'right' | 'top' | 'bottom', { style: string; color?: string }>> } }> }> }
-  | { format: 'pptx'; width: number; height: number; slides: Array<{ index: number; part: string; partVersion: string;
+  | { format: 'pptx'; workspaceFields?: OfficeField[]; width: number; height: number; slides: Array<{ index: number; slideId?: string; part: string; partVersion: string;
       notes?: string; notesPart?: string; notesVersion?: string; shapes: PptxObjectInspection[]; animations?: PptxAnimationInspection[] }> }

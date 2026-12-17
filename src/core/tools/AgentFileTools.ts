@@ -115,6 +115,7 @@ export interface AgentFileOutcome {
 }
 export interface AgentFileService {
   releaseRun?(runId: string): void
+  workspaceScripts?(context: AgentFileContext): Promise<string[]>
   captureOfficeDraftTargets?(runId: string, context: ExecutionFileContext): void
   verifyOfficeDraftTarget?(target: { path: string; fileVersion: string; bindingVersion: number }): Promise<string>
   preflightCreate(context: AgentFileContext, input: unknown): Promise<{ directory: string; outside: boolean }>

@@ -11,7 +11,13 @@ for (const format of ['docx', 'xlsx', 'pptx'] as const) it(`describes every exis
   const expectedRegular: any = z.toJSONSchema(regular); delete expectedRegular.$schema
   // Every constraint and operation comes from the same formal schema. A card
   // must not lose uncommon edits merely because its manual editor lacks them.
-  expect(edit.properties.content).toEqual(expectedRegular)
+  if (format === 'xlsx') expect(edit.properties.content).toEqual(expectedRegular)
+  else {
+    const [ordinary, links] = edit.properties.content.anyOf
+    expect(ordinary).toEqual(expectedRegular)
+    expect(links.properties.format.const).toBe(format)
+    expect(links.properties.field.properties.action.enum).toEqual(['bind', 'relink', 'refresh', 'unlink'])
+  }
   const matching = officeAgentObjectEditSchema.options.filter(branch => branch.shape.format.safeParse(format).success)
   expect(deep.properties.content.anyOf).toHaveLength(matching.length)
   for (const [index, branch] of matching.entries()) {

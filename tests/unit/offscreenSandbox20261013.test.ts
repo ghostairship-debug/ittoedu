@@ -11,6 +11,7 @@ let bundled: Promise<string> | undefined
 async function fixture() {
   bundled ??= build({ stdin: { contents: `
     export {preparePublishedNativeComponent} from './src/player/components/runtime/SandboxComponentRuntime';
+    export {prepareSandboxComponent} from './src/renderer/components/SandboxComponentImplementation';
     export {resolveWebResourceBindings} from './src/components/web/resources';
     export {webRuntimeResourceAddress} from './src/components/web/resourceUrlLease';
     export {webContentRealmSource} from './src/components/web/contentRealmImplementation';`, resolveDir: process.cwd(), loader: 'ts' },
@@ -59,6 +60,41 @@ async function record(name: string, value: unknown) {
   const directory = resolve('output/repair-offscreen-20261013/sandbox')
   await mkdir(directory, { recursive: true }); await writeFile(join(directory, `${name}.json`), JSON.stringify(value, null, 2))
 }
+
+it('does not mistake a redrawn same-value placeholder for static source or update its sibling', async () => {
+  const f = await fixture()
+  try {
+    await f.page.evaluate(async () => {
+      const q = (window as any).__offscreenSandbox, api = (window as any).OffscreenSandbox
+      q.instance = { id: 'source', definitionId: 'web', data: { html: '<!doctype html><html><body>'
+        + '<h1>观察记录</h1><div id="first"><strong>未完成</strong></div><div id="second"><strong>未完成</strong></div>'
+        + '<button onclick="document.querySelectorAll(\'strong\').forEach(n=>n.textContent=\'未完成\')">重新观察</button></body></html>' } }
+      q.spots = new Map()
+      q.prepared = await api.prepareSandboxComponent({ format: 'esm', code: api.webContentRealmSource(), css: '', diagnostics: [] }, q.abort.signal,
+        { builtinKey: 'guoling.html-program', nativeDocument: true, htmlAuthoring: true, state: () => ({}), targets: () => [] })
+      q.mounted = await q.prepared.implementation.mount({ root: document.getElementById('source'), instance: q.instance, scope: q.scope,
+        authoring: { register(spot: any) {
+          const id = spot.binding?.path.findLast((step: any) => step.attributes?.id)?.attributes?.id ?? spot.initialValue
+          q.spots.set(id, spot)
+          return () => { if (q.spots.get(id) === spot) q.spots.delete(id) }
+        } } })
+    })
+    const frame = f.page.frameLocator('#source iframe')
+    const spot = (id: string) => f.page.evaluate(id => (window as any).__offscreenSandbox.spots.get(id), id)
+    await expect.poll(async () => (await spot('first'))?.sourceRegion?.encoding).toBe('html-text')
+    await frame.getByRole('button').click()
+    await expect.poll(async () => (await spot('first'))?.fieldScope).toBe('authoring')
+    expect((await spot('观察记录')).sourceRegion.encoding).toBe('html-text')
+    await f.page.evaluate(async () => {
+      const q = (window as any).__offscreenSandbox, first = q.spots.get('first')
+      q.instance.authoring = { records: { [first.authorKey]: { kind: 'text', binding: first.binding, overrides: { text: '先看左侧' } } } }
+      await q.mounted.update(q.instance)
+    })
+    await frame.getByRole('button').click()
+    await expect.poll(() => frame.locator('strong').allTextContents()).toEqual(['先看左侧', '未完成'])
+    expect(f.errors).toEqual([])
+  } finally { await f.close() }
+}, 20000)
 
 it('keeps hidden parking out of Flow size reports and still measures a visible empty document', async () => {
   const f = await fixture()

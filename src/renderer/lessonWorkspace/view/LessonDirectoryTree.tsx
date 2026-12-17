@@ -4,11 +4,13 @@ import { File, FileText, Folder, Presentation } from 'lucide-react'
 import type { LessonDesktopRequest, LessonDesktopResult, LessonDirectoryEntry } from '../../../shared/lessonDesktopContract'
 import type { WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
 import type { SaveDirectoryContext } from '../../../shared/workbench/desktop'
-import { WorkspaceFilesTree } from './WorkspaceFilesTree'
+import { WorkspaceFilesTree, type WorkspaceFileTarget } from './WorkspaceFilesTree'
 function fileIcon(name: string) { return /\.md$/i.test(name) ? <FileText size={15} /> : isNativeProjectFilename(name) ? <Presentation size={15} /> : <File size={15} /> }
 export function LessonDirectoryTree(props: {
   directory: string; operation(request: LessonDesktopRequest): Promise<LessonDesktopResult>; files?: WorkspaceFilesAPI; refreshVersion?: number
-  onFile(entry: LessonDirectoryEntry): void; onDirectory(path: string): void
+  onFile(entry: LessonDirectoryEntry, target?: WorkspaceFileTarget): void
+  onDirectory(path: string): void
+  onOpenFolder?(workspaceId: string, entryId: string): void
   onScope?(path: string, kind: 'folder' | 'file', workspaceId?: string): void
   onSaveDirectoryChange?(directory: SaveDirectoryContext | null): void
   onImportHtml?(directory: SaveDirectoryContext, sourceEntryId?: string): void

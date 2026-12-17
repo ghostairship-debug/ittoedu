@@ -1,7 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { position } from '../../shared/workbench/xlsxCoordinates'
 import { HtmlSourceAnalysis } from '../documentFiles/html/htmlSourceAnalysis'
 import { insertTableFigure } from '../documentFiles/html/htmlTableFigureSource'
-import { xlsxTrialBrief } from '../documentFiles/html/xlsxTrialBrief'
+import { createProfessionalTrialFigure } from '../documentFiles/html/professionalTrialFigure'
+import { trialPercent, xlsxTrialAttachmentBrief, xlsxTrialBrief } from '../documentFiles/html/xlsxTrialBrief'
 import type { useXlsxChartSources } from '../documentFiles/html/useXlsxChartSources'
 import type { AttachmentActions } from './attachments/AttachmentComposer'
 import { writeXlsxLinks } from './xlsxSourceStorage'
@@ -32,21 +34,27 @@ export default function ExcelTrialAttachment({ excel, range, choices, actions, i
   insert(text: string): void
 }) {
   const [cell, select] = useState(choices[0].input)
-  const [category, setCategory] = useState(0)
-  const [value, setValue] = useState(1)
+  const [categoryChoice, setCategory] = useState<number>()
+  const [valueChoice, setValue] = useState<number>()
   const [headers, setHeaders] = useState(1)
   const [attach, setAttach] = useState(actions.canAdd)
   const [takeaway, setTakeaway] = useState(false)
-  const [readerLabel, setReaderLabel] = useState('')
+  const [readerLabel, setReaderLabel] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
   const live = useRef(true)
   useLayoutEffect(() => { live.current = true; return () => { live.current = false } }, [])
   const trial = choices.find(choice => choice.input === cell) ?? choices[0]
+  const preview = useMemo(() => trial.preview(), [trial])
   let table: ReturnType<Excel['read']>
   try { table = excel.read(range.id) }
   catch (e) { return <p role="alert">{(e as Error).message}</p> }
 
+  const point = preview && position(preview.reading)
+  const suggested = point ? table.coordinates.columns.indexOf(point.column) : -1
+  const value = valueChoice ?? (suggested >= 0 ? suggested : 1)
+  const category = categoryChoice ?? (suggested > 0 ? suggested - 1 : suggested === 0 ? 1 : 0)
+  const label = readerLabel ?? preview?.inputLabel ?? ''
   const columns = table.rows[0].map((title, i) =>
     <option key={i} value={i}>{headers && title || '第 ' + (i + 1) + ' 列'}</option>)
   const canChart = columns.length >= 2 && table.rows.length > 1
@@ -57,16 +65,19 @@ export default function ExcelTrialAttachment({ excel, range, choices, actions, i
     try {
       const series = await trial.calculate()
       if (!live.current) return
-      const summary = xlsxTrialBrief(table, series)
+      const readerInputLabel = label.trim() || series.decision?.inputLabel || '试算值'
+      const summary = xlsxTrialBrief(table, series, readerInputLabel)
       if (attach && canChart) {
         const tableId = 'table-' + crypto.randomUUID()
-        const source = insertTableFigure(new HtmlSourceAnalysis(blankPage), { ...table, headers },
-          { category, value, reading: table.rows.length - 1, headers, takeaway, readerInputLabel: readerLabel.trim() || '试算值' },
-          tableId, series)
+        const focus = series.decision && position(series.decision.reading)
+        const reading = focus ? table.coordinates.rows.indexOf(focus.row) : -1
+        const professional = !!focus && headers === 1 && reading >= headers && table.coordinates.columns[value] === focus.column
+        const options = { category, value, reading: professional ? reading : table.rows.length - 1, headers, takeaway, readerInputLabel }
+        const source = professional ? createProfessionalTrialFigure(table, options, tableId, series)
+          : insertTableFigure(new HtmlSourceAnalysis(blankPage), { ...table, headers }, options, tableId, series)
         await actions.addHtmlResource('试算-' + series.input + '.html', source, name => {
           if (!live.current) throw new Error('本次试算已取消。')
-          insert(summary + '\n\n若成稿需要试算，请直接嵌入“' + name
-            + '”作为试算区，按页面设计安排位置。原表已算好范围内的每个整数，附件内可拖动、输入或恢复原值，图表、读数和表格会同步变化，无需在外层重复计算。')
+          insert(summary + '\n\n' + xlsxTrialAttachmentBrief(name, series, professional, table.rows.length - headers))
         })
         // The selection id includes the source path. Only the local workspace may recover it.
         if (workspace && typeof indexedDB !== 'undefined') {
@@ -81,24 +92,29 @@ export default function ExcelTrialAttachment({ excel, range, choices, actions, i
   }
   return <div className="execution-assistant__trial">
     <span>{table.label}</span>
-    <label>试算输入<select aria-label="试算输入" disabled={busy} value={trial.input} onChange={event => { select(event.target.value); setReaderLabel('') }}>
+    <label>试算输入<select aria-label="试算输入" disabled={busy} value={trial.input} onChange={event => { select(event.target.value); setReaderLabel(undefined) }}>
       {choices.map(choice => <option key={choice.input} value={choice.input}>
         {choice.input}　原值 {choice.original}　范围 {choice.minimum} 到 {choice.maximum}
       </option>)}
     </select></label>
+    {preview && <small>{preview.reading} 对照 {preview.threshold.cell} 的{preview.threshold.label} {trialPercent.format(preview.threshold.value)}。
+      {preview.numerator && '附上公式所用的合计与总量。'}</small>}
     {canChart && <label><input type="checkbox" disabled={busy || !actions.canAdd} checked={attach}
       onChange={event => setAttach(event.target.checked)} />附上可操作的试算网页</label>}
     {canChart && attach && <>
-      <label>读者看到的输入名称<input type="text" placeholder="试算值" disabled={busy} value={readerLabel}
+      <label>读者看到的输入名称<input type="text" placeholder="试算值" disabled={busy} value={label}
         onChange={event => setReaderLabel(event.target.value)} /></label>
-      <label><input type="checkbox" disabled={busy} checked={headers === 1}
-        onChange={event => setHeaders(Number(event.target.checked))} />首行是表头</label>
-      <label>分类列<select disabled={busy} value={category} onChange={event => setCategory(Number(event.target.value))}>{columns}</select></label>
-      <label>数值列<select disabled={busy} value={value} onChange={event => setValue(Number(event.target.value))}>{columns}</select></label>
-      <label><input type="checkbox" disabled={busy} checked={takeaway}
-        onChange={event => setTakeaway(event.target.checked)} />允许读者带走试算结果</label>
+      <details open={!preview}>
+        <summary>图表列和读者选项</summary>
+        <label><input type="checkbox" disabled={busy} checked={headers === 1}
+          onChange={event => setHeaders(Number(event.target.checked))} />首行是表头</label>
+        <label>分类列<select disabled={busy} value={category} onChange={event => setCategory(Number(event.target.value))}>{columns}</select></label>
+        <label>数值列<select disabled={busy} value={value} onChange={event => setValue(Number(event.target.value))}>{columns}</select></label>
+        <label><input type="checkbox" disabled={busy} checked={takeaway}
+          onChange={event => setTakeaway(event.target.checked)} />允许读者带走试算结果</label>
+      </details>
     </>}
-    <small>用工作簿副本计算，原表保持不变。{attach && canChart && '消息中会建议直接嵌入试算页。'}发送前可修改。</small>
+    <small>用工作簿副本计算，原表保持不变。发送前可修改消息。</small>
     {issue && <span role="alert">{issue}</span>}
     <button className="primary-button" type="button" disabled={busy || (attach && canChart && (category === value || !actions.canAdd))}
       onClick={() => void prepare()}>{busy ? '正在准备…' : '放入消息'}</button>

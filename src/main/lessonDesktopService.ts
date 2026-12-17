@@ -1,6 +1,6 @@
 import { isNativeProjectFilename } from '../shared/nativeProjectFile'
 import { fileCapabilities } from '../shared/workbench/sourceFileKind'
-import { authorizeWorkspaceFilesRoot } from './workbench/workspaceFilesDesktopService'
+import { authorizeWorkspaceFilesRoot, operateWorkspaceFiles } from './workbench/workspaceFilesDesktopService'
 import { app, dialog, shell, type BrowserWindow } from 'electron'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -108,6 +108,11 @@ export async function operateLessonDesktop(window: BrowserWindow, request: unkno
       return { directory: await fs.realpath(result.filePaths[0]) }
     }
     case 'open-workspace': return openWorkspace(input.directory, true)
+    case 'open-workspace-folder': {
+      const entry = await operateWorkspaceFiles({ type: 'resolve', workspaceId: input.workspaceId, entryId: input.entryId })
+      if (entry.kind !== 'directory') throw new Error('请选择工作空间目录')
+      return openWorkspace(entry.resolvedPath, false)
+    }
     case 'list-directory': {
       const directory = await fs.realpath(input.directory)
       const entries = await fs.readdir(directory, { withFileTypes: true })

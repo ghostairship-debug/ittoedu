@@ -152,6 +152,9 @@ export function ProfessionalContentEditor(props: ProfessionalContentEditorProps)
   const runtimeRules = richData && runtimeStyle ? `[data-professional-presentation="${presentationId}"] .component-text-editor>div{${Object.entries(draft.authorSpot?.textStyle ?? {})
     .filter(([key, value]) => value && !['background-color', 'width', 'transform', 'transform-origin', 'fill'].includes(key))
     .map(([key, value]) => `${key}:${value!.replace(/[{};]/g, '')}!important`).join(';')}}` : ''
+  const plainActions = !richData && draft.authorSpot && <PlainTextActions
+    web={kind === 'guoling.html-program' || kind === 'guoling.web'}
+    selectAll={() => plain.current?.selectAll()} complete={() => needsRetention ? reportCommit() : plain.current?.complete()} />
   return <>{createPortal(<div ref={root} data-component-professional-editor="" data-author-field-identity={draft.authorSpot ? identity : undefined} className="text-edit-overlay"
     data-professional-presentation={presentationId}
     style={{ ...(frame ? componentFrameStyle(frame) : draft.authorSpot ? componentFrameStyle(draft.authorSpot.localBounds) : { position: 'absolute' as const, inset: 0 }),
@@ -168,7 +171,7 @@ export function ProfessionalContentEditor(props: ProfessionalContentEditorProps)
       reportCommit(true, event.target)
     }}>
     {!props.floatingToolbar && <div className="text-edit-toolbar" ref={setToolbar}>
-      {!richData && draft.authorSpot && <PlainTextActions selectAll={() => plain.current?.selectAll()} complete={() => needsRetention ? reportCommit() : plain.current?.complete()} />}
+      {plainActions}
     </div>}
     {needsRetention && props.preserve && <div role="status" style={{ background: '#fff', fontSize: 12, padding: '4px 6px', position: 'absolute', bottom: '100%', left: 0, whiteSpace: 'nowrap' }}>
       此处输入尚未应用。{draft.commitError && <button type="button" onPointerDown={event => event.preventDefault()} onClick={() => reportCommit()}>重试此处</button>}
@@ -188,12 +191,16 @@ export function ProfessionalContentEditor(props: ProfessionalContentEditorProps)
       selectionKey={`${draft.target.epoch}:${identity}`} aboveOffset={34}>
       <div className="text-edit-toolbar native-text-toolbar-host" ref={setToolbar}
         style={{ maxWidth: toolbarPlace ? Math.max(0, toolbarPlace.bounds.right - toolbarPlace.bounds.left - 18) : undefined }}>
-        {!richData && draft.authorSpot && <PlainTextActions selectAll={() => plain.current?.selectAll()} complete={() => needsRetention ? reportCommit() : plain.current?.complete()} />}
+        {plainActions}
       </div>
     </SelectionQuickBar>}
   </>
 }
 
-function PlainTextActions({ selectAll, complete }: { selectAll(): void; complete(): void }) {
-  return <><QuickBarLabel>纯文本</QuickBarLabel><QuickBarButton label="全选文字" text="全选" onClick={selectAll} /><QuickBarButton label="完成编辑" text="完成" onClick={complete} /></>
+function PlainTextActions({ web, selectAll, complete }: { web: boolean; selectAll(): void; complete(): void }) {
+  return <>
+    <QuickBarLabel>{web ? '改字可能重置互动进度' : '纯文本'}</QuickBarLabel>
+    <QuickBarButton label="全选文字" text="全选" onClick={selectAll} />
+    <QuickBarButton label="完成编辑" text="完成" onClick={complete} />
+  </>
 }

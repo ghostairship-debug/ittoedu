@@ -1,31 +1,77 @@
 {
-  "description": "运行原生 Python 计算，优先复用已有 Python；没有时按需自动下载，缺少 NumPy、pandas、Matplotlib 时补装到所用环境，保留已有库版本，冲突明确报告。以当前用户权限运行本地进程，不是浏览器沙箱。sources 点名本任务输入，软件冻结字节与版本。通过 os.environ['GUOLING_INPUT_DIR'] 和 os.environ['GUOLING_OUTPUT_DIR'] 获取真实输入/输出目录；当前目录即输出目录，不使用 /job 路径。可用 outputNames 点名成果，省略时发现实际产物。ready 仅表示成果可用，未保存到用户文件；最终交付沿 artifact.save。",
+  "description": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传整件 project 句柄时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或用脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程内路径）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]。命令行脚本可设 inputArgs:true 将两组文件路径依次传入 sys.argv[1:]。当前目录即 GUOLING_OUTPUT_DIR，outputNames 可省略。ready 后用 artifact.save 另存。",
   "inputSchema": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "additionalProperties": false,
-    "properties": {
-      "code": {
+    "$defs": {
+      "__schema0": {
         "minLength": 1,
         "type": "string"
       },
-      "outputNames": {
+      "__schema1": {
+        "$ref": "#/$defs/__schema2"
+      },
+      "__schema2": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema3": {
         "items": {
-          "minLength": 1,
-          "type": "string"
+          "$ref": "#/$defs/__schema2"
         },
         "type": "array"
       },
-      "sources": {
+      "__schema4": {
+        "$ref": "#/$defs/__schema2"
+      },
+      "__schema5": {
         "items": {
-          "minLength": 1,
-          "type": "string"
+          "$ref": "#/$defs/__schema2"
+        },
+        "type": "array"
+      },
+      "__schema6": {
+        "items": {
+          "$ref": "#/$defs/__schema2"
+        },
+        "type": "array"
+      },
+      "__schema7": {
+        "type": "boolean"
+      },
+      "__schema8": {
+        "items": {
+          "$ref": "#/$defs/__schema2"
         },
         "type": "array"
       }
     },
-    "required": [
-      "code"
-    ],
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "code": {
+        "$ref": "#/$defs/__schema0"
+      },
+      "dependencies": {
+        "$ref": "#/$defs/__schema3"
+      },
+      "inputArgs": {
+        "$ref": "#/$defs/__schema7"
+      },
+      "outputNames": {
+        "$ref": "#/$defs/__schema8"
+      },
+      "project": {
+        "$ref": "#/$defs/__schema4"
+      },
+      "projectSources": {
+        "$ref": "#/$defs/__schema5"
+      },
+      "script": {
+        "$ref": "#/$defs/__schema1"
+      },
+      "sources": {
+        "$ref": "#/$defs/__schema6"
+      }
+    },
     "type": "object"
   },
   "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",

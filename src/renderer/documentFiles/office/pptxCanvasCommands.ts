@@ -63,27 +63,31 @@ export function pptxFocus(editor: Editor, slideId: SlideId, table?: ReturnType<t
   return { page: editor.doc.slideOrder.indexOf(slideId), part, shapeIds, ...(tableCells ? { tableCells } : {}) }
 }
 
-function selectPptxElements(editor: Editor, ids: ElementId[]): void {
-  if (!ids.length) { editor.select({ kind: 'none' }); return }
+function elementSelection(editor: Editor, ids: ElementId[]): Selection {
+  if (!ids.length) return { kind: 'none' }
   // The SDK also uses the entered group as the destination for duplicate and paste.
   const parent = editor.doc.elements[ids[0]].parent
   const enteredGroup = editor.doc.elements[parent]?.src.kind === 'group' && ids.every(id => editor.doc.elements[id].parent === parent)
     ? parent : null
-  editor.select({ kind: 'elements', ids, enteredGroup })
+  return { kind: 'elements', ids, enteredGroup }
 }
 
-export function restorePptxSelection(editor: Editor, slideId: SlideId, shapeIds: readonly string[], tableCells?: readonly PptxTableCell[]): void {
+/** Resolve against this canvas before changing slides or disturbing the current selection. */
+export function pptxOriginSelection(editor: Editor, slideId: SlideId, shapeIds: readonly string[], tableCells?: readonly PptxTableCell[]): Selection {
   const part = editor.doc.slides[slideId]?.origin?.part, wanted = new Set(shapeIds)
   const ids = Object.values(editor.doc.elements).filter(record => record.meta.origin?.part === part
     && wanted.has(String(record.meta.origin?.spid)) && slideOfElement(editor.doc, record.id) === slideId).map(record => record.id)
   if (ids.length === 1 && tableCells?.length && editor.doc.elements[ids[0]].src.kind === 'table') {
     const grid = queryTableGrid(editor.doc, ids[0])
     if (tableCells.every(({ row, column }) => grid.rows[row] && grid.columns[column])) {
-      editor.select({ kind: 'table', id: ids[0], cells: tableCells.map(({ row, column }) => ({ r: row, c: column })) })
-      return
+      return { kind: 'table', id: ids[0], cells: tableCells.map(({ row, column }) => ({ r: row, c: column })) }
     }
   }
-  selectPptxElements(editor, ids)
+  return elementSelection(editor, ids)
+}
+
+export function restorePptxSelection(editor: Editor, slideId: SlideId, shapeIds: readonly string[], tableCells?: readonly PptxTableCell[]): void {
+  editor.select(pptxOriginSelection(editor, slideId, shapeIds, tableCells))
 }
 
 export function selectPptxContextTarget(editor: Editor, slideId: SlideId, targetId: ElementId | null): void {
@@ -97,7 +101,7 @@ export function selectPptxContextTarget(editor: Editor, slideId: SlideId, target
     if (!parent || !editor.doc.elements[parent]) break
     id = parent
   }
-  selectPptxElements(editor, writable(editor, id) ? [id] : [])
+  editor.select(elementSelection(editor, writable(editor, id) ? [id] : []))
 }
 
 export function selectAllPptxObjects(editor: Editor, slideId: SlideId): void {

@@ -20,6 +20,7 @@ export interface SelectionCapture {
   restrictToSelection?: boolean
   /** Only used to map a live Markdown highlight; never a writer or an authorization. */
   source?: string
+  visibleContext?: string
 }
 export interface ContextualEditRequest { selection: SelectionCapture; instruction: string; contentOutput?: ExecutionContentOutput; draftOnly?: boolean }
 export function captureSelection(snapshot: DocumentSnapshot, targets: readonly ExecutionSelectionTarget[], label: string, source?: string): SelectionCapture {

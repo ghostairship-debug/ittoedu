@@ -1,6 +1,8 @@
 import { isNativeProjectFilename } from '../shared/nativeProjectFile'
+import { originalImageExtensions } from '../shared/document/fileResourceMime'
 import { installDocumentExportBuildListeners } from './workbench/delivery/DocumentExportBuildListeners'
 import { saveDocumentWithDialog } from './workbench/documentSaveDialog'
+import { saveIndependentCourseCopy, previewOfficeCopy } from './workbench/independentCourseCopy'
 import { acceptWorkbenchExportBuildReply, acceptWorkbenchExportBuildProgress, disposeWorkbenchExportPort, installWorkbenchToolServices, workbenchImageService, workbenchImageSelection, setWorkbenchHtmlPreview, workbenchHtmlActions, releaseWorkbenchHtmlDocument, buildWorkbenchDocumentExport, buildWorkbenchPptxImport } from './workbench/workbenchToolServices'
 import { pptxImportBuildSchema, pptxImportCancelSchema } from '../shared/workbench/pptxImport'
 import { FrozenDocumentExportService } from './workbench/delivery/FrozenDocumentExportService'
@@ -23,6 +25,12 @@ import { saveFileArtifactAs } from './workbench/fileArtifactSaveAs'
 import { officeDocumentRequestSchema } from '../shared/workbench/officeDocument'
 import { operateOfficeDocument, prepareXlsxTrialSeries } from './workbench/officeDocumentDesktopService'
 import { xlsxTrialSeriesRequest } from '../shared/workbench/xlsxTrialSeries'
+import { embeddedWorkbook } from './workbench/office/embeddedWorkbook'
+import { embeddedWorkbookRequestSchema } from '../shared/workbench/embeddedWorkbook'
+import { embeddedProgramFilesSchema } from '../shared/workbench/embeddedProgramFiles'
+import { embeddedOffice } from './workbench/office/embeddedOffice'
+import { embeddedOfficeRequestSchema, extractOfficeRequestSchema } from '../shared/workbench/embeddedOffice'
+import { extractOfficeFile, extractWorkbookFile } from './fileDialogs'
 import { docxPreviewCancelSchema, docxPreviewRequestSchema, pptxPreviewRequestSchema } from '../shared/workbench/officePreview'
 import { WordPreviewError } from './workbench/office/WordPreviewError'
 import { UserFacingError } from '../shared/errors'
@@ -38,6 +46,7 @@ import { attachHtmlPreviewHost, operateWorkspaceFiles, subscribeWorkspaceFilesCh
 import { workbenchSkillCatalog } from './workbench/workbenchToolServices'
 import { skillCatalogRequestSchema } from '../shared/workbench/skillCatalogDesktop'
 import { HtmlPreviewService } from './workbench/htmlPreview/HtmlPreviewService'
+import { captureProjectSources } from './workbench/viteProjectCopy'
 import { HtmlSourceEditService } from './workbench/htmlPreview/HtmlSourceEditService'
 import { ViewObservationDesktopService } from './workbench/observation/ViewObservationDesktopService'
 import { publishedCourseV3Schema } from '../shared/contracts/component-platform/published'
@@ -190,7 +199,7 @@ const htmlSchema = z
 
 const binaryExportSchema = z.object({
   suggestedName: z.string().trim().min(1),
-  extension: z.enum(['pptx', 'json', 'docx', 'h5component', 'webm', 'zip', 'png']),
+  extension: z.enum(['pptx', 'json', 'docx', 'h5component', 'webm', 'zip', ...originalImageExtensions]),
   bytes: bytesSchema,
   projectPath: projectPathSchema.optional(),
 }).strict()
@@ -561,6 +570,10 @@ export function registerIpcHandlers(context: IpcContext): void {
   })
   documents.setSpatialViewportPreparer(input => requestRendererInput(requireWindow(context),
     IPC_CHANNELS.requestCaptureSpatialViewport, IPC_CHANNELS.captureSpatialViewportResult, input, value => spatialViewportCaptureSchema.parse(value)))
+  documents.setOfficeRenderer((snapshot, view) => requestRendererInput(requireWindow(context),
+    IPC_CHANNELS.requestRenderOffice, IPC_CHANNELS.renderOfficeResult, { snapshot, view }, value => z.string().min(1).parse(value)))
+  documents.setDesignRenderer(bytes => requestRendererInput(requireWindow(context),
+    IPC_CHANNELS.requestRenderDesign, IPC_CHANNELS.renderDesignResult, bytes, value => z.string().min(1).parse(value)))
   documents.setMediaCopyPreparer((source, kind) => requestRendererInput(requireWindow(context),
     IPC_CHANNELS.requestCaptureMediaCopy, IPC_CHANNELS.captureMediaCopyResult, { source, kind }, value => z.array(mediaFileDraftInputSchema).parse(value)))
   stopMediaBindingEvents?.()
@@ -571,11 +584,14 @@ export function registerIpcHandlers(context: IpcContext): void {
   htmlPreviewClosedCleanup?.()
   htmlPreview?.dispose()
   const preview = new HtmlPreviewService({
-    confirmDevelopment: async ({ root, script, command }) => {
+    captureProjectSources: root => captureProjectSources(documents, root),
+    confirmDevelopment: async ({ root, script, command, drafts }) => {
       const { response } = await dialog.showMessageBox(requireWindow(context), {
         type: 'question', title: '启动开发服务', message: '允许在这台电脑上运行该项目的开发服务吗？',
         detail: [
           `项目目录　${root}`, `执行命令　${command}`, `项目脚本　${script}`, '',
+          ...(drafts ? ['本次在临时副本运行当前稿，原文件不变。重新预览会重置页面运行状态。',
+            ...(drafts.length ? ['含未保存修改　' + drafts.join('、')] : [])] : []),
           '项目的配置和插件会以你的本机权限运行。只启动你信任的项目。',
           '可随时停止，关闭此标签页也会停止。果铃不会自动安装依赖或运行构建。',
         ].join('\n'),
@@ -704,6 +720,14 @@ export function registerIpcHandlers(context: IpcContext): void {
       return
     }
     await saveEventsReady
+    if (input.type === 'inspect-course-sources') {
+      const { model, revision, epoch } = await documents.internalAPI.read(input.documentId)
+      if (epoch !== input.epoch || model.kind !== 'course-v10') throw new Error('工程已关闭或重开，请重新选择。')
+      const { currentEmbeddedSources } = await import('./workbench/workspaceEmbeddedReferences.js')
+      return { projectId: model.project.id, revision, internal: currentEmbeddedSources(model) }
+    }
+    if (input.type === 'preview-office-copy') return previewOfficeCopy(documents.internalAPI, input.documentId, input.epoch, input.directory)
+    if (input.type === 'independent-course-copy') return saveIndependentCourseCopy(requireWindow(context), documents.internalAPI, input.documentId, input.epoch, input.office)
     if (input.type === 'reveal') {
       const snapshot = await documents.internalAPI.read(input.documentId)
       if (snapshot.binding.kind !== 'file') throw new Error('文档尚未保存，没有所在文件夹')
@@ -729,6 +753,36 @@ export function registerIpcHandlers(context: IpcContext): void {
     code: 'COMPONENT_COMPILE_FAILED', title: '组件源码未能编译',
     message: '源码和参数已保留。', suggestion: '请查看组件诊断并修复源码。',
   }, async (_event, args) => documents.compilation.compile(componentCompilationInputSchema.parse(requireSingleArgument(args))))
+  registerSafeHandler(IPC_CHANNELS.embeddedProgram, context, {
+    code: 'COMPONENT_COMPILE_FAILED', title: '网页源码未能应用',
+    message: '工程中的网页未变化。', suggestion: '请检查入口和引用的文件。',
+  }, async (_event, args) => {
+    const { prepareEmbeddedProgramFiles } = await import('./workbench/htmlImport/embeddedProgramFiles.js')
+    return prepareEmbeddedProgramFiles(embeddedProgramFilesSchema.parse(requireSingleArgument(args)))
+  })
+  registerSafeHandler(IPC_CHANNELS.embeddedWorkbook, context, {
+    code: 'OFFICE_EDIT_FAILED', title: '内嵌工作簿编辑未完成',
+    message: '原件仍保留在工程内。', suggestion: '请核对公式或当前工作表。',
+  }, (_event, args) => embeddedWorkbook(embeddedWorkbookRequestSchema.parse(requireSingleArgument(args))))
+  registerSafeHandler(IPC_CHANNELS.extractWorkbook, context, {
+    code: 'OFFICE_EDIT_FAILED', title: '工作簿取出失败',
+    message: '工程内的工作簿未改变。', suggestion: '请选择可写入的 Excel 文件位置。',
+  }, (_event, args) => {
+    const { name, bytes } = embeddedWorkbookRequestSchema.parse({ ...requireSingleArgument(args) as object, id: 'extract' })
+    if (!bytes) throw new Error('内嵌工作簿缺少原件')
+    return extractWorkbookFile(requireWindow(context), name ?? '工作簿.xlsx', bytes)
+  })
+  registerSafeHandler(IPC_CHANNELS.embeddedOffice, context, {
+    code: 'OFFICE_EDIT_FAILED', title: '内嵌文档编辑未完成',
+    message: '工程内原件保持不变。', suggestion: '请核对选中的文档与编辑内容。'
+  }, (_event, args) => embeddedOffice(embeddedOfficeRequestSchema.parse(requireSingleArgument(args))))
+  registerSafeHandler(IPC_CHANNELS.extractOffice, context, {
+    code: 'OFFICE_EDIT_FAILED', title: '内嵌文档取出失败',
+    message: '工程内原件保持不变。', suggestion: '请选择可写入的文件位置。'
+  }, (_event, args) => {
+    const { format, name, bytes } = extractOfficeRequestSchema.parse(requireSingleArgument(args))
+    return extractOfficeFile(requireWindow(context), format, name, bytes)
+  })
   registerSafeHandler(IPC_CHANNELS.xlsxTrialSeries, context, {
     code: 'XLSX_TRIAL_FAILED', title: '试算未完成',
     message: '未能从当前工作簿生成试算结果。', suggestion: '请检查原公式和输入范围，也可以只插入图表和读数。',
@@ -1475,6 +1529,8 @@ export function unregisterIpcHandlers(): void {
   documentHost().setEventSink(undefined)
   documentHost().setDocumentInputPreparer(undefined)
   documentHost().setSpatialViewportPreparer(undefined)
+  documentHost().setOfficeRenderer(undefined)
+  documentHost().setDesignRenderer(undefined)
   documentHost().setMediaCopyPreparer(undefined)
   stopMediaBindingEvents?.(); stopMediaBindingEvents = undefined
   for (const channel of Object.values(IPC_CHANNELS)) {

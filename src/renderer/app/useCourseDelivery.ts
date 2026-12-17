@@ -1,7 +1,7 @@
 import { componentSurfaces } from '../../shared/contracts/component-platform/project'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { sameDeliveryDocument, type CourseDeliverySnapshot } from './courseDeliverySnapshot'
-import { buildComponentDelivery, type BuiltComponentDelivery, type ComponentDeliveryFinding, type ComponentDeliveryFormat, type ComponentDeliveryReport, type ComponentOutputCapture } from '../export/componentPlatform/delivery'
+import { buildComponentDelivery, componentDeliveryPrograms, type BuiltComponentDelivery, type ComponentDeliveryFinding, type ComponentDeliveryFormat, type ComponentDeliveryReport, type ComponentOutputCapture } from '../export/componentPlatform/delivery'
 import { buildComponentPublished, type ComponentCompilePort } from '../export/componentPlatform/buildHtml'
 import type { PublishedCourseV3 } from '../../shared/contracts/component-platform/published'
 import type { SingleHtmlExportMode } from '../export/course/coursePackagePreflight'
@@ -12,7 +12,8 @@ import { beginSerializedSessionMount, enqueueSerial } from '../ui/serializedSess
 import { createComponentDeliveryCapture, type ComponentScreenshot } from '../export/componentPlatform/capture'
 import type { ExportPageOptions } from '../../shared/workbench/toolPorts'
 import { componentDeliveryPages, type ComponentDeliveryPage } from '../export/componentPlatform/deliveryPages'
-import type { StaticCourseExportFormat } from './CourseExportSettingsDialog'
+import { nonPageRoots } from '../export/componentPlatform/presentation'
+import type { CourseSettingsFormat } from './CourseExportSettingsDialog'
 import type { FrozenDeliveryBuildInput } from '../../shared/workbench/frozenDelivery'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import { setDeliveryImageDocuments } from '../export/componentPlatform/encodeDeliveryImage'
@@ -56,9 +57,12 @@ export interface CourseDeliveryApi {
   exportCourse(format: CourseDeliveryFormat, mode?: SingleHtmlExportMode, options?: ExportPageOptions): void
   readonly exportSettingsOpen: boolean
   readonly exportSettingsPages: readonly ComponentDeliveryPage[]
+  readonly exportSettingsFlowIds: readonly string[]
+  readonly exportSettingsNonPages: readonly string[]
+  readonly exportSettingsPrograms: readonly { id: string; name: string }[]
   openExportSettings(): void
   closeExportSettings(): void
-  confirmExportSettings(format: StaticCourseExportFormat, options: ExportPageOptions): void
+  confirmExportSettings(format: CourseSettingsFormat, options: ExportPageOptions): void
   cancelPreflight(): void
   continuePreflightExport(): void
   locatePreflightItem(item: ComponentDeliveryFinding): void
@@ -67,7 +71,7 @@ export interface CourseDeliveryApi {
   continueLargeHtml(): void
   exportLargeHtmlAsWebPackage(): void
 }
-interface PendingDelivery { snapshot: CourseDeliverySnapshot; format: CourseDeliveryFormat; mode: SingleHtmlExportMode; built: BuiltComponentDelivery }
+interface PendingDelivery { snapshot: CourseDeliverySnapshot; built: BuiltComponentDelivery }
 
 export function useCourseDelivery(ports: CourseDeliveryPorts, watch: CourseDeliveryWatch): CourseDeliveryApi {
   const ownsImageCache = watch.liveDocuments !== undefined
@@ -133,25 +137,34 @@ export function useCourseDelivery(ports: CourseDeliveryPorts, watch: CourseDeliv
   }, [])
   const present = useCallback(async (value: PendingDelivery, beforeSave: () => void, signal: AbortSignal) => {
     const html = value.built.artifacts[0]?.extension === 'html' ? value.built.artifacts[0].html : undefined
-    if (html && utf8ByteLength(html) > SINGLE_HTML_WARNING_BYTES) { large.current = value; setLargeHtmlByteLength(utf8ByteLength(html)); return }
+    const size = html ? utf8ByteLength(html) : 0
+    if (size > SINGLE_HTML_WARNING_BYTES) { large.current = value; setLargeHtmlByteLength(size); return }
     await write(value, beforeSave, signal)
   }, [write])
+  const prepare = useCallback(async (snapshot: CourseDeliverySnapshot, format: CourseDeliveryFormat,
+    mode: SingleHtmlExportMode, signal: AbortSignal, beforeSave: () => void) => {
+    const built = await build(snapshot, format, signal, mode)
+    signal.throwIfAborted()
+    const value = { snapshot, built }
+    if (built.report.items.some(item => item.severity !== 'info')) {
+      pending.current = value
+      setExportPreflightReport(built.report)
+    } else await present(value, beforeSave, signal)
+  }, [build, present])
   const exportCourse = useCallback((format: CourseDeliveryFormat, mode: SingleHtmlExportMode = 'offline-portable', options?: ExportPageOptions) => {
     const expected = ref.current.readCanonicalSnapshot()
     const deliveryOptions = options ? structuredClone(options) : undefined
     generate(async (signal, beforeSave) => {
-      const snapshot = { ...await capture(expected), ...(deliveryOptions ? { deliveryOptions } : {}) }, built = await build(snapshot, format, signal, mode)
-      const value = { snapshot, format, mode, built }
-      if (built.report.items.some(item => item.severity !== 'info')) { pending.current = value; setExportPreflightReport(built.report) }
-      else await present(value, beforeSave, signal)
+      const snapshot = { ...await capture(expected), ...(deliveryOptions ? { deliveryOptions } : {}) }
+      await prepare(snapshot, format, mode, signal, beforeSave)
     })
-  }, [build, capture, generate, present])
+  }, [capture, generate, prepare])
   const openExportSettings = useCallback(() => {
     const snapshot = ref.current.readCanonicalSnapshot()
     if (!snapshot) { ref.current.reportError('当前会话没有可导出的课程。'); return }
     setSettingsSnapshot(snapshot)
   }, [])
-  const confirmExportSettings = useCallback((format: StaticCourseExportFormat, options: ExportPageOptions) => {
+  const confirmExportSettings = useCallback((format: CourseSettingsFormat, options: ExportPageOptions) => {
     const current = ref.current.readCanonicalSnapshot()
     if (!settingsSnapshot || !current || !sameDeliveryDocument(settingsSnapshot, current)) {
       ref.current.reportError('导出设置的目标文档已切换，请在当前文档重新打开设置。'); return
@@ -159,26 +172,35 @@ export function useCourseDelivery(ports: CourseDeliveryPorts, watch: CourseDeliv
     setSettingsSnapshot(null); exportCourse(format, 'offline-portable', options)
   }, [exportCourse, settingsSnapshot])
   const cancelPreflight = useCallback(() => { pending.current = null; setExportPreflightReport(null) }, [])
+  // The author reviewed this output. A linked source can advance the open
+  // document in the meantime, but that must not change what was reviewed.
+  const checkDocument = useCallback((value: PendingDelivery) => {
+    const current = ref.current.readCanonicalSnapshot()
+    if (!current || !sameDeliveryDocument(current, value.snapshot))
+      throw new Error('准备交付期间已切换文档，请在目标文档重新执行。')
+  }, [])
   const continuePreflightExport = useCallback(() => {
     const value = pending.current
     if (!value) return
     generate(async (signal, beforeSave) => {
-      const current = { ...await capture(value.snapshot), deliveryOptions: value.snapshot.deliveryOptions }
       if (pending.current !== value) return
-      // New edits refresh the actual producer; revision is not a user-supplied delivery gate.
-      const built = current.revision === value.snapshot.revision ? value.built : await build(current, value.format, signal, value.mode)
-      cancelPreflight(); await present({ ...value, snapshot: current, built }, beforeSave, signal)
+      checkDocument(value)
+      cancelPreflight()
+      await present(value, beforeSave, signal)
     })
-  }, [build, cancelPreflight, capture, generate, present])
+  }, [cancelPreflight, checkDocument, generate, present])
   const cancelLargeHtml = useCallback(() => { large.current = null; setLargeHtmlByteLength(null) }, [])
-  const continueLargeHtml = useCallback(() => {
-    const value = large.current; cancelLargeHtml()
-    if (value) generate(async (signal, beforeSave) => {
-      const current = { ...await capture(value.snapshot), deliveryOptions: value.snapshot.deliveryOptions }
-      const built = current.revision === value.snapshot.revision ? value.built : await build(current, value.format, signal, value.mode)
-      await write({ ...value, snapshot: current, built }, beforeSave, signal)
+  const finishLargeHtml = useCallback((asPackage: boolean) => {
+    const value = large.current
+    if (!value) return
+    generate(async (signal, beforeSave) => {
+      if (large.current !== value) return
+      checkDocument(value)
+      cancelLargeHtml()
+      if (asPackage) await prepare(value.snapshot, 'web-package', 'offline-portable', signal, beforeSave)
+      else await write(value, beforeSave, signal)
     })
-  }, [build, cancelLargeHtml, capture, generate, write])
+  }, [cancelLargeHtml, checkDocument, generate, prepare, write])
   const savePreflightReport = useCallback(() => {
     if (!exportPreflightReport) return
     const snapshot = pending.current?.snapshot
@@ -215,15 +237,19 @@ export function useCourseDelivery(ports: CourseDeliveryPorts, watch: CourseDeliv
   }, [previewHost, previewOpen, previewSnapshot])
   // An open preview is a frozen run. Author updates do not remount its answer state.
   void watch
+  const settingsSurfaces = settingsSnapshot ? componentSurfaces(settingsSnapshot.project) : []
   return {
     exportProgress, cancelExport: () => { if (phase.current === 'generating') { job.current?.abort(); phase.current = 'cancelling'; setExportProgress('cancelling') } },
     previewOpen, previewFeedback, previewDiagnostics, exportPreflightReport, largeHtmlByteLength, bindPreviewHost: setPreviewHost,
     previousPreview: () => { void preview.current?.previous() }, nextPreview: () => { void preview.current?.next() },
     closePreview: () => setPreviewOpen(false), openPreview, exportCourse, cancelPreflight, continuePreflightExport,
-    exportSettingsOpen: settingsSnapshot !== null, exportSettingsPages: settingsSnapshot ? componentDeliveryPages(componentSurfaces(settingsSnapshot.project)) : [],
+    exportSettingsOpen: settingsSnapshot !== null, exportSettingsPages: componentDeliveryPages(settingsSurfaces),
+    exportSettingsFlowIds: settingsSurfaces.filter(surface => surface.kind === 'flow').map(surface => surface.id),
+    exportSettingsNonPages: settingsSnapshot ? nonPageRoots(settingsSnapshot.project).map(item => item.name) : [],
+    exportSettingsPrograms: settingsSnapshot ? componentDeliveryPrograms(settingsSnapshot.project) : [],
     openExportSettings, closeExportSettings: () => setSettingsSnapshot(null), confirmExportSettings,
     locatePreflightItem: item => { const current = ref.current.readCanonicalSnapshot(); if (current && pending.current && sameDeliveryDocument(current, pending.current.snapshot)) ref.current.navigateFinding(item); cancelPreflight() },
-    savePreflightReport, cancelLargeHtml, continueLargeHtml,
-    exportLargeHtmlAsWebPackage: () => { cancelLargeHtml(); exportCourse('web-package') },
+    savePreflightReport, cancelLargeHtml, continueLargeHtml: () => finishLargeHtml(false),
+    exportLargeHtmlAsWebPackage: () => finishLargeHtml(true),
   }
 }

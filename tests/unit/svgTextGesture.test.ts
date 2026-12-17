@@ -91,8 +91,28 @@ it('keeps presentation on a keyed live SVG readout without forcing the old numbe
       const styled = getComputedStyle(label).translate
       host.records[authorKey]!.overrides.text = '固定值'
       host.adapter.refresh()
-      return { key: current.authorKey, value: current.initialValue, styled, after: label.textContent, cleared: getComputedStyle(label).translate }
+      const inspect = () => {
+        host.adapter.refresh()
+        const field = host.adapter.describe(label.firstChild!)!
+        const style = getComputedStyle(label)
+        return { shown: label.textContent, observed: field.initialValue, status: field.bindingStatus,
+          translate: style.translate, fill: style.fill }
+      }
+      const different = inspect()
+      label.textContent = '45%'
+      const restored = inspect()
+      label.textContent = '71%'
+      const redrawn = inspect()
+      label.insertAdjacentHTML('afterend', '<text id="value" x="110" y="120">45%</text>')
+      host.adapter.refresh()
+      const ambiguous = [...document.querySelectorAll('#value')].map(el => [el.textContent, getComputedStyle(el).translate])
+      return { key: current.authorKey, value: current.initialValue, styled, different, restored, redrawn, ambiguous }
     }, value!)
-    expect(result).toEqual({ key: value!.authorKey, value: '70%', styled: '12px', after: '70%', cleared: 'none' })
+    const presentation = { translate: '12px', fill: 'rgb(255, 0, 0)' }
+    expect(result).toEqual({ key: value!.authorKey, value: '70%', styled: '12px',
+      different: { ...presentation, shown: '70%', observed: '70%', status: 'unresolved' },
+      restored: { ...presentation, shown: '固定值', observed: '固定值', status: 'bound' },
+      redrawn: { ...presentation, shown: '71%', observed: '71%', status: 'unresolved' },
+      ambiguous: [['71%', 'none'], ['45%', 'none']] })
   } finally { await page.close() }
 })

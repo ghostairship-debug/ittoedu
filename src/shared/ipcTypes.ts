@@ -1,7 +1,10 @@
 import type { MaterialRequest, MaterialRecordV1 } from './materialContract'
+import type { originalImageExtensions } from './document/fileResourceMime'
 import type { DynamicAdmissionRequest, DynamicAdmissionResult } from './dynamicAdmissionContract'
 import type { SaveDirectoryContext } from './workbench/desktop'
 import type { SpatialViewportRequest, SpatialViewportCapture } from './workbench/spatialViewport'
+import type { OfficeDocumentSnapshot } from './workbench/officeDocument'
+import type { OfficeView } from './contracts/component-platform/project'
 import type {
   ComponentCatalogPackageFile,
   ComponentCatalogSnapshot,
@@ -14,6 +17,9 @@ export interface OpenBinaryFileResult {
 }
 
 export interface LegacyPptImportResult { name: string; bytes: Uint8Array }
+
+/** One adopted document and its requested crop. No project graph or file access. */
+export interface OfficeProjectionRequest { snapshot: OfficeDocumentSnapshot; view: OfficeView }
 
 export interface OpenProjectFileResult extends OpenBinaryFileResult {
   /** Opaque, process-local acknowledgement for one project-open attempt. */
@@ -136,6 +142,12 @@ export interface DesktopAPI {
   skillCatalog?: import('./workbench/skillCatalogDesktop').SkillCatalogAPI
   officeDocument?(input: import('./workbench/officeDocument').OfficeDocumentRequest): Promise<import('./workbench/officeDocument').OfficeDocumentSnapshot | undefined>
   xlsxTrialSeries?(input: import('./workbench/xlsxTrialSeries').XlsxTrialRequest): Promise<import('./workbench/xlsxTrialSeries').XlsxTrialSeries>
+  getPathForFile?(file: File): string
+  embeddedWorkbook?(input: import('./workbench/embeddedWorkbook').EmbeddedWorkbookRequest): Promise<import('./workbench/embeddedWorkbook').EmbeddedWorkbookResult>
+  embeddedProgram?: import('./workbench/embeddedProgramFiles').EmbeddedProgramRunner
+  extractWorkbook?(input: { name: string; bytes: Uint8Array }): Promise<boolean>
+  embeddedOffice?(input: import('./workbench/embeddedOffice').EmbeddedOfficeRequest): Promise<import('./workbench/embeddedOffice').EmbeddedOfficeSnapshot>
+  extractOffice?(input: import('./workbench/embeddedOffice').ExtractOfficeRequest): Promise<boolean>
   pptxPreview?(input: import('./workbench/officePreview').PptxPreviewRequest): Promise<import('./workbench/officePreview').PptxPreviewSnapshot>
   docxPreview?(input: import('./workbench/officePreview').DocxPreviewRequest): Promise<import('./workbench/officePreview').DocxPreviewSnapshot>
   cancelDocxPreview?(input: { requestId: string }): Promise<void>
@@ -206,7 +218,7 @@ export interface DesktopAPI {
   peekProjectArchive(input: { path: string }): Promise<OpenBinaryFileResult | null>
   exportBinary(input: {
     suggestedName: string
-    extension: 'pptx' | 'json' | 'docx' | 'h5component' | 'webm' | 'zip' | 'png'
+    extension: 'pptx' | 'json' | 'docx' | 'h5component' | 'webm' | 'zip' | typeof originalImageExtensions[number]
     bytes: Uint8Array
     projectPath?: string
   }): Promise<{ path: string } | null>
@@ -231,6 +243,8 @@ export interface DesktopAPI {
   onRequestFocusDocument?(handler: (documentId: string) => void): () => void
   onRequestPrepareDocumentInput?(handler: (documentId: string) => Promise<void>): () => void
   onRequestCaptureSpatialViewport?(handler: (input: SpatialViewportRequest) => Promise<SpatialViewportCapture>): () => void
+  onRequestRenderOffice?(handler: (input: OfficeProjectionRequest) => Promise<string>): () => void
+  onRequestRenderDesign?(handler: (bytes: Uint8Array) => Promise<string>): () => void
   onRequestCaptureMediaCopy?(handler: (source: string, kind: 'file' | 'directory') => readonly import('./workbench/mediaFiles').MediaFileDraftInput[] | Promise<readonly import('./workbench/mediaFiles').MediaFileDraftInput[]>): () => void
   onMediaArtifactBindingChanged?(handler: (change: import('./workbench/mediaFiles').MediaArtifactBindingChanged) => void): () => void
   onRequestPreserveAndClose?(handler: (documentIds?: readonly string[], finalizeInputs?: boolean) => Promise<PreserveAndCloseResult>): () => void
@@ -267,6 +281,11 @@ export const IPC_CHANNELS = {
   skillCatalog: 'skills:catalog',
   officeDocument: 'office-document:operate',
   xlsxTrialSeries: 'office-document:xlsx-trial-series',
+  embeddedWorkbook: 'office-document:embedded-workbook',
+  embeddedProgram: 'component:embedded-program-files',
+  extractWorkbook: 'office-document:extract-workbook',
+  embeddedOffice: 'office-document:embedded-office',
+  extractOffice: 'office-document:extract-office',
   pptxPreview: 'pptx-preview:read',
   docxPreview: 'docx-preview:read',
   docxPreviewCancel: 'docx-preview:cancel',
@@ -339,6 +358,10 @@ export const IPC_CHANNELS = {
   prepareDocumentInputResult: 'document-input:prepare-result',
   requestCaptureSpatialViewport: 'spatial-viewport:capture-request',
   captureSpatialViewportResult: 'spatial-viewport:capture-result',
+  requestRenderOffice: 'embedded-office:render-request',
+  renderOfficeResult: 'embedded-office:render-result',
+  requestRenderDesign: 'embedded-design:render-request',
+  renderDesignResult: 'embedded-design:render-result',
   requestCaptureMediaCopy: 'media-copy:capture-request',
   captureMediaCopyResult: 'media-copy:capture-result',
   mediaArtifactBindingChanged: 'media-file:binding-changed',

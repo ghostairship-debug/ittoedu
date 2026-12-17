@@ -9,7 +9,21 @@ export const xlsxTrialSeriesRequest = selection.extend({ binding: fileArtifactBi
 export type XlsxTrialSelection = z.infer<typeof selection>
 export type XlsxTrialRequest = z.infer<typeof xlsxTrialSeriesRequest>
 type IntegerInput = { input: string; original: number; minimum: number; maximum: number }
-export type XlsxTrialSeries = IntegerInput & { cells: Array<{ cell: string; values: string[] }> }
+/** Optional facts about a worksheet IF test. All series start at the same minimum. */
+export interface XlsxTrialDecision {
+  cell: string
+  reading: string
+  threshold: { cell: string; value: number; label: string }
+  achieved: boolean[]
+  numerator?: number[]
+  denominator?: number
+  unit?: string
+  inputLabel?: string
+}
+export type XlsxTrialSeries = IntegerInput & {
+  cells: Array<{ cell: string; values: string[] }>
+  decision?: XlsxTrialDecision
+}
 
 /** Only offer a finite, visible input already defined by the workbook. */
 export function xlsxTrialInputs(sheet: Worksheet): IntegerInput[] {

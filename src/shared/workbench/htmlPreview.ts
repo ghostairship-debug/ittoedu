@@ -69,6 +69,21 @@ export type HtmlPointProbeRequest = {
 /** A transient UI handle chosen by the workbench; never a persistent identity. */
 const targetHandle = id
 
+/** A generated call site observed inside the preview. Only Main can map it to an actual project file. */
+const jsxCallSite = z.object({
+  url: id, line: z.number().int().positive(), column: z.number().int().positive(),
+  child: z.number().int().nonnegative(), count: z.number().int().positive(),
+}).strict()
+export interface HtmlJsxText {
+  name: string
+  path: string
+  line: number
+  source: string
+  from: number
+  to: number
+  expression: boolean
+}
+
 /**
  * The page's description of what it believes it is pointing at. Main never
  * trusts this: it re-resolves against the current canonical source and rejects
@@ -83,10 +98,12 @@ export const htmlPreviewTargetReportSchema = z.object({
   /** Raw (entity-encoded) source text or attribute value the page displayed. */
   rawText: text,
   displayText: z.string().optional(),
+  readingState: z.enum(['hidden', 'selected', 'current']).optional(),
   attributeName: z.string().nullable(),
   rect,
   /** True when the page created this node at runtime rather than parsing it. */
   scriptCreated: z.boolean(),
+  jsxCall: jsxCallSite.optional(),
   authoring: z.object({ authorKey: id, record: componentAuthorRecordSchema }).strict().optional(),
   bindingStatus: z.enum(['bound', 'unmounted', 'unresolved', 'source-required']).optional(),
   geometry: componentAuthorGeometryObservationSchema.optional(),
@@ -95,9 +112,11 @@ export const htmlPreviewTargetReportSchema = z.object({
 }).strict()
 
 export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('html-preview.jsx-text'), leaseId: id, loadId: id,
+    call: jsxCallSite, tag: id, value: text }).strict(),
   z.object({
     type: z.literal('html-preview.development'), leaseId: id, tabId: id,
-    action: z.enum(['start', 'stop', 'status']),
+    action: z.enum(['start', 'current', 'stop', 'status']),
   }).strict(),
   z.object({ type: z.literal('html-preview.edit-source'), operationId: id, documentId: id, epoch: id, baseRevision: revision, bindingVersion, leaseId: id, loadId: id, command: htmlSourceEditCommandSchema }).strict(),
   /** Open a preview lease for an already-open HTML document in a given tab. */
@@ -169,6 +188,7 @@ export type HtmlPreviewResolvedTarget =
 
 export interface HtmlDevelopmentStatus {
   running: boolean
+  currentDraft?: boolean
   origin?: string
   issue?: string
   localModels?: Array<{ name: string; path: string }>
@@ -193,6 +213,7 @@ export type HtmlPreviewEditOutcome =
 
 export type HtmlPreviewResponse<T extends HtmlPreviewRequest> =
   T extends { type: 'html-preview.open' } ? HtmlPreviewLease
+  : T extends { type: 'html-preview.jsx-text' } ? HtmlJsxText | null
   : T extends { type: 'html-preview.development' } ? HtmlDevelopmentStatus
   : T extends { type: 'html-preview.release' } ? { released: boolean }
   : T extends { type: 'html-preview.resolve-target' } ? { revision: number; targets: HtmlPreviewResolvedTarget[] }
@@ -313,6 +334,7 @@ type HtmlPreviewEditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.
  * fail closed rather than falling back to any workspace mutation path.
  */
 export interface HtmlPreviewHost {
+  jsxText(request: Extract<HtmlPreviewRequest, { type: 'html-preview.jsx-text' }>): Promise<HtmlJsxText | null>
   development(request: Extract<HtmlPreviewRequest, { type: 'html-preview.development' }>): Promise<HtmlDevelopmentStatus>
   open(request: HtmlPreviewOpenRequest): Promise<HtmlPreviewLease>
   release(request: HtmlPreviewReleaseRequest): Promise<{ released: boolean }>

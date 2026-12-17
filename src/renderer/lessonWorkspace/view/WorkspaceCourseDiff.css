@@ -1,0 +1,20 @@
+.workspace-course-diff table {
+  width: 100%;
+  margin: 6px 0;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font: inherit;
+}
+.workspace-course-diff :is(th, td) {
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.workspace-course-diff th { font-weight: 550; }
+.workspace-course-diff thead th { position: sticky; top: 0; background: var(--panel-bg-hover); }
+.workspace-course-diff thead th:first-child { width: 28%; }
+.workspace-course-diff small { display: block; margin-top: 2px; font-weight: 400; }
+.workspace-course-diff td:last-child { color: var(--green-deep); }

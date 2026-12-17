@@ -12,6 +12,10 @@
       "__schema1": {
         "minLength": 1,
         "type": "string"
+      },
+      "__schema2": {
+        "minLength": 1,
+        "type": "string"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -55,6 +59,10 @@
               "surface-native"
             ],
             "type": "string"
+          },
+          "programId": {
+            "$ref": "#/$defs/__schema2",
+            "description": "网页交付可指定可独立运行的网页程序或工作簿联动程序实例，只导出其读者视图。"
           }
         },
         "type": "object"

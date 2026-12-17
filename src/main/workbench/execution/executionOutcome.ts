@@ -461,6 +461,13 @@ export function newFileDeliveryFacts(record: ExecutionRunRecord): NewFileDeliver
   }
   for(const fact of facts.values()){
     const current=(record as SettledExecutionRun).currentDocuments?.[fact.documentId]
+    // A written companion webpage completes a particular saved pair. A later
+    // human edit is not another instruction to save the user's live draft.
+    if (current && fact.savedRevision != null && record.tools.some(tool => {
+      const pair = writtenCompanion(record, tool)
+      return pair && pair.documentId === fact.documentId && pair.epoch === current.epoch
+        && pair.exportedRevision === fact.savedRevision
+    })) continue
     if(current&&(current.dirty||current.revision>0))fact.revision=Math.max(fact.revision??0,current.revision)
   }
   return [...facts.values()]
@@ -523,6 +530,15 @@ function deliveryInput(tool:ExecutionToolRecord):{format?:string;destination?:st
   const input=tool.call.input as {format?:string;destination?:string;delivery?:{format?:string;destination?:string}}|null
   return tool.call.name==='task.finish'?input?.delivery??null:input
 }
+export function writtenCompanion(record: ExecutionRunRecord, tool: ExecutionToolRecord) {
+  const expected = tool.hostExpectedDocument
+  if (tool.origin !== 'host' || tool.call.name !== 'document.export' || !expected) return
+  const receipt = exportFact(tool.call.name, tool.result), input = deliveryInput(tool)
+  if (receipt?.status === 'written' && receipt.documentId === expected.documentId && receipt.epoch === expected.epoch
+    && receipt.exportedRevision === expected.revision && receipt.format === input?.format
+    && receipt.path && input.destination && deliveryPath(record, receipt.path) === deliveryPath(record, input.destination))
+    return receipt
+}
 /** Delivery obligations use the final typed intent and actual save/export facts,
  * not the sequence of content-writing attempts which led to that result. */
 function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletionIssue[] {
@@ -580,6 +596,7 @@ function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletion
     }else if(!terminalKeys.has(key))requests.set(key,tool)
   }
   for(const tool of requests.values()){
+    if (writtenCompanion(record, tool)) continue
     const input=deliveryInput(tool)
     const documentId=deliveryDocument(record,tool)
     const original=exportFact(tool.call.name,tool.result)

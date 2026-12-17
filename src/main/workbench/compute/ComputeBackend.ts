@@ -5,6 +5,8 @@ export interface ComputeBackendRequest {
   argv: readonly string[]
   executionId: string
   code?: string
+  dependencies?: readonly string[]
+  scope?: string
   inputs?: readonly { name: string; bytes: Uint8Array }[]
   onLog?(line: string): void
 }

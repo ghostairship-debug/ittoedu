@@ -1,10 +1,10 @@
-/** A prefix of retained owner logs, with a cursor that never skips an omitted entry. */
-export function shortJobOutput(logs: unknown, job: string) {
+/** A prefix of program output, with its position in the full job.logs stream. */
+export function shortJobOutput(logs: unknown, job: string, after = 0) {
   const value = logs as { entries?: Array<{ cursor: number; message: string; stream: string }> }
   if (!Array.isArray(value?.entries)) throw new Error('作业日志快照不可用')
   const entries: NonNullable<typeof value.entries> = []
-  const output = { entries, complete: false, nextAfter: 0,
-    source: { tool: 'job.logs', input: { job, after: 0 } } }
+  const output = { entries, complete: false, nextAfter: after, ...(after && { setupLogEntries: after }),
+    source: { tool: 'job.logs', input: { job, after } } }
   for (const entry of value.entries.slice(0, 32)) {
     if (!Number.isSafeInteger(entry.cursor) || entry.cursor <= output.nextAfter || typeof entry.message !== 'string')
       throw new Error('作业日志游标无效')

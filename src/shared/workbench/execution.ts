@@ -31,6 +31,8 @@ export interface ExecutionContentOutput {
   target: EditTarget
   /** The inspector picked a complete HTML element, not an arbitrary source selection. */
   htmlElement?: true
+  /** A short view of neighboring labels at selection time, never an address or a grant. */
+  visibleContext?: string
 }
 
 /** Main freezes this from the user's action; model output never supplies authority. */

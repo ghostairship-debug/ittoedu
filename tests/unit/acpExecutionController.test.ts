@@ -1,6 +1,8 @@
 import { afterEach, describe, it, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { AcpExecutionController, type AcpExecutionControllerOptions } from '../../src/main/workbench/external/acp/AcpExecutionController';
+import { receiveAcpImage } from '../../src/main/workbench/external/acp/AcpImageResult';
+import { pathToFileURL } from 'node:url';
 import type { AcpHostSnapshot } from '../../src/shared/workbench/acp';
 import type { AcpSendInput } from '../../src/shared/workbench/acpDesktop';
 import type { ConversationRecord } from '../../src/shared/workbench/conversations';
@@ -61,6 +63,50 @@ function fixture() {
 afterEach(() => vi.restoreAllMocks());
 
 describe('ACP submission acceptance', () => {
+  it('retains only explicitly delivered Agent pictures and settles receipt before the turn ends', async () => {
+    const f = fixture(), result = deferred<string>();
+    const receive = vi.fn(() => result.promise);
+    f.options.receiveImage = receive;
+    await f.controller.send(f.input);
+    const content = { type: 'image', data: 'controlled-image', mimeType: 'image/png' };
+    const update = { sessionUpdate: 'agent_message_chunk', content };
+    f.controller['onEvent']({ type: 'update', update, replay: true });
+    f.controller['onEvent']({ type: 'update', update: { ...update, sessionUpdate: 'agent_thought_chunk' } });
+    f.controller['onEvent']({ type: 'update', update });
+    f.native.resolve({ stopReason: 'end_turn' });
+    await tick();
+    assert.equal(receive.mock.calls.length, 1);
+    assert.equal(f.events.some(event => event.type === 'run.end'), false);
+    result.resolve('workspace-image:reference');
+    await f.controller.dispose();
+    assert.deepEqual(f.events.map(event => event.type), ['run.state', 'image', 'run.end']);
+    assert.deepEqual(f.events[1]?.data.resourceIds, ['workspace-image:reference']);
+    assert.equal(JSON.stringify(f.events).includes(content.data), false);
+  });
+
+  it('keeps received images but stops queued file reads and new picture messages on cancel', async () => {
+    const f = fixture(), waiting = deferred<void>();
+    const registerWorkspaceResource = vi.fn(async () => 'workspace-image:first');
+    const readFile = vi.fn(async (path: string) => { await waiting.promise; return { path, bytes: Uint8Array.of(1) }; });
+    const cwd = process.cwd();
+    f.options.receiveImage = (_run, image, assertActive) => receiveAcpImage(image,
+      { root: cwd, cwd, assertActive, images: { registerWorkspaceResource }, readFile });
+    await f.controller.send(f.input);
+    const deliver = (content: unknown) => f.controller['onEvent']({ type: 'update', update: { sessionUpdate: 'agent_message_chunk', content } });
+    deliver({ type: 'image', mimeType: 'image/png', data: 'AQ==' });
+    await tick();
+    const file = { type: 'resource_link', uri: pathToFileURL(cwd + '/map.png').href };
+    deliver(file);
+    const cancelled = f.controller.operate({ action: 'cancel', workspaceId: f.input.workspaceId, conversationId: f.input.conversationId });
+    deliver(file);
+    waiting.resolve(); f.native.resolve({ stopReason: 'cancelled' });
+    await cancelled;
+    assert.equal(readFile.mock.calls.length, 1);
+    assert.equal(registerWorkspaceResource.mock.calls.length, 1);
+    assert.deepEqual(f.events.filter(event => event.type === 'image').map(event => event.data.resourceIds), [['workspace-image:first']]);
+    await f.controller.dispose();
+  });
+
   it('passes frozen task choices and the prepared references to the native host', async () => {
     const f = fixture(), preparing = deferred<void>();
     const documents = [{ documentId: 'task-document', epoch: 'epoch', revision: 4, writable: [],

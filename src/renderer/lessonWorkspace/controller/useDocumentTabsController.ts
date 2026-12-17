@@ -13,6 +13,9 @@ import type { DocxPreviewSnapshot, PptxPreviewRequest, PptxPreviewSnapshot } fro
 import type { PptxObjectEdit, OfficeEditContent } from '../../../shared/workbench/officeFiles'
 import type { OfficeDocumentRequest, OfficeDocumentSnapshot } from '../../../shared/workbench/officeDocument'
 import type { OfficeEditorHandle } from '../../documentFiles/office/officeEditorHandle'
+import type { WorkspaceCellTarget, WorkspaceWordTarget } from '../../../shared/workbench/workspaceLinks'
+
+type OfficeDestination = { id: string } | WorkspaceCellTarget | WorkspaceWordTarget
 
 export type LessonFileTab = {
   id: string
@@ -87,6 +90,8 @@ export interface DocumentTabsController {
   flushAll(): Promise<boolean>
   prepareOfficeFiles(paths: readonly string[]): Promise<boolean>
   captureOfficeForImport(id: string): Promise<LessonFileTab | null>
+  revealOfficeField(path: string, target: OfficeDestination): Promise<void>
+  officeFieldTarget?: { tabId: string; handled(): void } & OfficeDestination
   saveOffice(id: string): Promise<boolean>
   saveOfficeAs(id: string): Promise<boolean>
   setOfficeAutoSave(id: string, enabled: boolean): void
@@ -113,10 +118,15 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
 }): DocumentTabsController {
   const [tabs, setTabs] = useState<LessonFileTab[]>([])
   const [activeTab, setActiveState] = useState('')
+  const [officeFieldTarget, setOfficeFieldTarget] = useState<DocumentTabsController['officeFieldTarget']>()
   // Switching to Studio or chat keeps live editors mounted, without giving hidden files keyboard commands.
   const documentVisible = useRef(true)
   const activeTabRef = useRef(activeTab)
-  function setActive(id: string) { activeTabRef.current = id; setActiveState(id) }
+  function setActive(id: string) {
+    if (id !== activeTabRef.current) setOfficeFieldTarget(undefined)
+    activeTabRef.current = id
+    setActiveState(id)
+  }
   const navigation = useRef(0)
   const courseRef = useRef(courseDocuments); courseRef.current = courseDocuments
   const previousCourse = useRef<string | null>(null)
@@ -315,10 +325,32 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
       for (const tab of tabsRef.current) scheduleOfficeAutoSave(tab.id)
     }
   }
+  function attachSourceTab(snapshot: DocumentSnapshot, requested?: Pick<LessonFileTab, 'path' | 'name' | 'lesson'>) {
+    const id = snapshot.documentId
+    if (tabsRef.current.some(tab => tab.id === id)) return
+    const path = snapshot.binding.kind === 'file' ? snapshot.binding.path : requested?.path ?? ''
+    const name = snapshot.binding.kind === 'file' ? path.split(/[\\/]/).pop()! : requested?.name ?? snapshot.binding.suggestedName
+    // The document host owns the source. Replace only its read-only preview, after opening succeeded.
+    const preview = path && tabsRef.current.find(tab => isSvgPreview(tab) && normalized(tab.path) === normalized(path))
+    const opened: LessonFileTab = { id, documentId: id, path, name, kind: 'document', dirty: snapshot.dirty,
+      lesson: requested?.lesson ?? (preview ? preview.lesson : null) }
+    const attach = (current: LessonFileTab[]) => {
+      if (current.some(tab => tab.id === id)) return current
+      if (preview && current.some(tab => tab.id === preview.id)) return current.map(tab => tab.id === preview.id ? opened : tab)
+      return [...current, opened]
+    }
+    if (preview) {
+      mediaEditors.current.delete(preview.id)
+      mediaEditorRefs.current.delete(preview.id)
+      if (activeTabRef.current === preview.id) setActive(id)
+    }
+    tabsRef.current = attach(tabsRef.current)
+    setTabs(attach)
+  }
   async function openTab(tab: Omit<LessonFileTab, 'dirty' | 'id' | 'documentId'>) {
     const ticket = ++navigation.current
     const existing = tabsRef.current.find(item => tab.path && normalized(item.path) === normalized(tab.path))
-    if (existing) { setActiveTab(existing.id); return }
+    if (existing && !(tab.kind === 'document' && isSvgPreview(existing))) { setActiveTab(existing.id); return }
     if (tab.kind === 'presentation' || tab.kind === 'word' || tab.kind === 'spreadsheet') {
       const id = crypto.randomUUID()
       const opened: LessonFileTab = { ...tab, id, dirty: false, officePending: true, officeWindowSuspended: officeAutoSaveSuspended.current,
@@ -330,14 +362,19 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
       await readOfficeTab(id).catch(() => {})
       return
     }
-    const snapshot = tab.kind === 'document' ? await documentPort.documents?.open(tab.path) : undefined
+    if (tab.kind === 'document') {
+      const snapshot = await documentPort.documents?.open(tab.path)
+      if (!snapshot) throw new Error('文档服务尚未连接')
+      attachSourceTab(snapshot, tab)
+      if (ticket === navigation.current) setActive(snapshot.documentId)
+      return
+    }
     const mediaSnapshot = tab.kind === 'media' ? await requestMediaFiles({ type: 'media-file.open-path', path: tab.path }) : undefined
-    if (tab.kind === 'document' && !snapshot) throw new Error('文档服务尚未连接')
     const filename = mediaSnapshot?.binding.path ?? tab.path
     const alreadyOpened = mediaSnapshot && tabsRef.current.find(item => normalized(item.path) === normalized(filename))
     if (alreadyOpened) { if (ticket === navigation.current) setActiveTab(alreadyOpened.id); return }
-    const id = snapshot?.documentId ?? crypto.randomUUID()
-    const opened = { ...tab, path: filename, id, documentId: snapshot?.documentId, mediaSnapshot, dirty: snapshot?.dirty ?? false }
+    const id = crypto.randomUUID()
+    const opened = { ...tab, path: filename, id, mediaSnapshot, dirty: false }
     if (mediaSnapshot) tabsRef.current = [...tabsRef.current, opened]
     setTabs(current => current.some(item => item.id === id) ? current : [...current, opened])
     if (ticket === navigation.current) setActive(id)
@@ -377,11 +414,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
       } finally { if (pendingCourse.current === pending) pendingCourse.current = null }
       return
     }
-    if (!tabsRef.current.some(tab => tab.id === documentId)) {
-      const path = snapshot.binding.kind === 'file' ? snapshot.binding.path : ''
-      const name = snapshot.binding.kind === 'file' ? path.split(/[\\/]/).pop()! : snapshot.binding.suggestedName
-      setTabs(current => current.some(tab => tab.id === documentId) ? current : [...current, { id: documentId, documentId, path, name, kind: 'document', dirty: snapshot.dirty, lesson: null }])
-    }
+    attachSourceTab(snapshot)
     if (isCurrent()) { setActive(documentId); return true }
     return false
   }
@@ -835,6 +868,16 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     if (tab.officeStale) throw new Error('当前文件版本已改变，请重新读取再导入。')
     return tab
   }
+  async function revealOfficeField(path: string, target: OfficeDestination) {
+    const tab = tabsRef.current.find(item => item.id === activeTabRef.current && normalized(item.path) === normalized(path))
+    if (!tab || !isOfficeTab(tab)) return
+    const current = await captureOfficeForImport(tab.id)
+    if (!current?.officeSnapshot && !current?.pptxSnapshot) return
+    const request = { tabId: tab.id, ...target, handled() {
+      setOfficeFieldTarget(previous => previous === request ? undefined : previous)
+    } }
+    setOfficeFieldTarget(request)
+  }
   function updateDirty(path: string, dirty: boolean) {
     updateOfficeTab(path, tab => {
       const clearNotice = !dirty && tab.officeError === '请先应用或取消对象面板中的修改，再关闭或切换工作空间。'
@@ -901,11 +944,15 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     }
     return drafts
   }
-  return { tabs, activeTab, setDocumentVisible(visible) { documentVisible.current = visible }, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, showCurrentCourse, isCourseActive: tabs.some(tab => tab.id === activeTab && tab.kind === 'course'), createMarkdown, createText, createHtml, setActiveTab, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
+  return { tabs, activeTab, revealOfficeField, officeFieldTarget, setDocumentVisible(visible) { documentVisible.current = visible }, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, showCurrentCourse, isCourseActive: tabs.some(tab => tab.id === activeTab && tab.kind === 'course'), createMarkdown, createText, createHtml, setActiveTab, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
 }
 
 function isOfficeTab(tab: LessonFileTab) {
   return tab.kind === 'presentation' || tab.kind === 'word' || tab.kind === 'spreadsheet'
 }
 
+function isSvgPreview(tab: LessonFileTab) {
+  const content = tab.mediaSnapshot?.content
+  return tab.kind === 'media' && !tab.dirty && content?.kind === 'image' && !content.editable && content.mimeType === 'image/svg+xml'
+}
 function normalized(value: string) { return value.replace(/\\/g, '/').toLowerCase() }

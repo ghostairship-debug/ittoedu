@@ -6,7 +6,9 @@ import { LessonDirectoryTree } from './LessonDirectoryTree'
 import { WorkbenchSplitter } from './WorkbenchSplitter'
 import { WorkbenchSessionDock } from '../../workbench/WorkbenchSessionPortal'
 import { useWorkbenchSurface } from './WorkbenchSurface'
-import { WorkspaceFileToolsHost } from './WorkspaceFilesTree'
+import { WorkspaceFileToolsHost, type WorkspaceFileTarget } from './WorkspaceFilesTree'
+import { currentCourseAt, revealCourseObject } from '../../documents/revealCourseObject'
+
 export function WorkspaceResources({ props, layout }: {
  props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController
 }) {
@@ -23,10 +25,23 @@ export function WorkspaceResources({ props, layout }: {
  const { explorerOpen, conversationsOpen } = layout.prefs
  const split = explorerOpen && conversationsOpen && !!state.workspace
  const toolbar = surface && explorerOpen && state.workspace && props.workspaceFiles
- const selectFile = (entry: Parameters<typeof actions.openFile>[0]) => {
+ const selectFile = (entry: Parameters<typeof actions.openFile>[0], target?: WorkspaceFileTarget) => {
    if (surface) surface.showDocument()
    else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
-   void actions.run(() => actions.openFile(entry))
+   if (!target) { void actions.run(() => actions.openFile(entry)); return }
+   if (target === 'source') {
+     void actions.run(() => props.tabs.openTab({ kind: 'document', path: entry.path, name: entry.name, lesson: state.lesson }))
+     return
+   }
+   void actions.run(async () => {
+     if ('fieldId' in target || 'word' in target || 'cell' in target && !target.embedded) {
+       await actions.openFile(entry)
+       await props.tabs.revealOfficeField(entry.path, 'fieldId' in target ? { id: target.fieldId } : target)
+       return
+     }
+     if (!props.tabs.isCourseActive || !currentCourseAt(entry.path)) await actions.openFile(entry)
+     await revealCourseObject(target, entry.path)
+   })
  }
  return <nav className="lesson-workspace-navigation" aria-label="工作空间导航" data-explorer-open={explorerOpen} data-conversations-open={conversationsOpen}>
    <div className="workspace-sidebar-groups" ref={navigation}>
@@ -46,6 +61,7 @@ export function WorkspaceResources({ props, layout }: {
        <WorkspaceFileToolsHost.Provider value={fileTools}>
        <LessonDirectoryTree refreshVersion={state.treeVersion} files={props.workspaceFiles} directory={state.workspace} operation={props.operation}
          onFile={selectFile}
+         onOpenFolder={(workspaceId, entryId) => void actions.run(() => actions.openWorkspace({ workspaceId, entryId }))}
          onDirectory={actions.setSelectedDirectory} onSaveDirectoryChange={props.onSaveDirectoryChange} onImportHtml={props.onImportHtml} onImportFlow={props.onImportFlow} />
        </WorkspaceFileToolsHost.Provider>
      </div> : <div className="lesson-pane-body workspace-empty-files"><p>打开文件夹后可管理文件。</p>

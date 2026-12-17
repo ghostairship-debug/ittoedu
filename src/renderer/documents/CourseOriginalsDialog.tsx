@@ -1,0 +1,264 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { FileArchive, Files, FolderOpen, RotateCw, X } from 'lucide-react'
+import { usedOriginalIds } from '../../core/course/embeddedSourceLink'
+import { isLinkableProgram } from '../../core/course/embeddedProgram'
+import { planProgramMemberEdit } from '../../core/course/embeddedProgramFiles'
+import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
+import type { DocumentHostAPI } from '../../shared/workbench/desktop'
+import { useEditorStore } from '../store/editorStore'
+import { captureOfficePlacement, useCourseTableSources } from '../composition/XlsxCourseTables'
+import type { WorkspaceSourcePanel } from '../composition/embeddedWorkbookLinks'
+import { EmbeddedOfficeSource } from '../ui/properties/EmbeddedWorkbookPropertiesSource'
+import { checkLinkTarget } from '../composition/workspaceLinkTarget'
+import { extractExistingOriginal, placeExistingOriginal } from '../composition/placeExistingOriginal'
+import { expandProgramOriginal, packProgramOriginal, packProgramWithCanvas } from '../composition/programOriginal'
+import { commitEmbeddedEdits } from '../composition/embeddedOffice'
+import { ProgramFilesDialog } from './ProgramFilesDialog'
+import { originalImageExtension } from '../../shared/document/fileResourceMime'
+import { EmbeddedSources, matchesSource } from '../lessonWorkspace/view/WorkspaceLinksDialog'
+import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
+import { dispatchRevealInExplorer } from '../workbench/revealInExplorer'
+import { proEditorRailController } from '../ui/proEditorRailController'
+import { revealCourseObject } from './revealCourseObject'
+import { OfficeBundleDialog, type OfficeBundleStart } from './OfficeBundleDialog'
+
+type Inspect = NonNullable<DocumentHostAPI['inspectCourseSources']>
+type Inventory = Awaited<ReturnType<Inspect>>
+
+export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close }: {
+  documentId: string; epoch: string; inspect: Inspect; place: boolean; close(): void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [inventory, setInventory] = useState<Inventory>()
+  const [reload, setReload] = useState(0)
+  const [issue, setIssue] = useState('')
+  const [pending, setPending] = useState('')
+  const [notice, setNotice] = useState('')
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState('all')
+  const [bundle, setBundle] = useState<OfficeBundleStart>()
+  const [programFiles, setProgramFiles] = useState<{ target: OfficeBundleStart['target']; instanceId: string }>()
+  const { directory, files } = useWorkspaceMediaSource()
+  const links = useCourseTableSources()?.workbooks
+  const project = useEditorStore(state => state.courseView.project)
+  const used = useMemo(() => project && usedOriginalIds(project), [project])
+  const revision = useEditorStore(state => state.courseView.snapshot?.revision)
+  const stale = !!inventory && inventory.revision !== revision
+
+  useLayoutEffect(() => {
+    const node = dialog.current!
+    node.showModal()
+    return () => node.close()
+  }, [])
+  useEffect(() => {
+    let active = true
+    setInventory(undefined); setIssue(''); setNotice('')
+    void useEditorStore.getState().flushAllCourseDocuments([documentId])
+      .then(() => inspect(documentId, epoch))
+      .then(data => { if (active) setInventory(data) })
+      .catch(reason => { if (active) setIssue(reason instanceof Error ? reason.message : String(reason)) })
+    return () => { active = false }
+  }, [documentId, epoch, inspect, reload])
+
+  async function act(source: WorkspaceEmbeddedSource, action: 'place' | 'extract' | 'reveal' | 'expand' | 'edit' | 'canvas') {
+    if (pending || !inventory) return
+    setIssue(''); setNotice('')
+    setPending(action === 'place' ? '正在放置原件…' : action === 'extract' || action === 'canvas' ? '正在取出原件…'
+      : action === 'expand' ? '正在展开网页源码…' : '正在查找来源…')
+    try {
+      const { kernel, target, placement } = captureOfficePlacement()
+      if (target.documentId !== documentId || target.epoch !== epoch || target.project.id !== inventory.projectId || stale)
+        throw new Error('当前稿已变化，请刷新原件列表。')
+      if (action === 'edit') {
+        setProgramFiles({ target, instanceId: source.id })
+      } else if (action === 'expand') {
+        const panel = panels.get(source.id), folder = target.project.instances[source.id]?.authoring?.programOriginal
+        if (!directory || !files || !panel?.workspaceId || !folder || panel.link)
+          throw new Error('请在当前工作空间选择一份未关联的网页源码。')
+        const root = await files({ type: 'root', directory })
+        await checkLinkTarget(kernel, target, files, root, panel.workspaceId)
+        const { path, count } = await expandProgramOriginal(target, source.id, files, root)
+        dispatchRevealInExplorer({ workspaceId: root.workspaceId, path, kind: 'file' })
+        try {
+          const changed = await panel.apply({ action: 'link', mode: 'live', path, expectedSourceVersion: folder.version })
+          if (changed !== true) throw new Error('请在工作空间关联中确认来源。')
+          setNotice('已展开 ' + count + ' 个文件并实时关联「' + path + '」。请保存工程。撤销关联会保留目录。')
+        } catch (reason) {
+          throw new Error('源码已展开至「' + path + '」，工程保留原稿。' + (reason instanceof Error ? reason.message : String(reason)))
+        }
+      } else if (action === 'canvas') {
+        const { notices, ...data } = await packProgramWithCanvas(target, source.id)
+        if (await window.desktopAPI.exportBinary({ extension: 'zip', ...data }))
+          setNotice(['已取出含画布修改的源码。', ...notices].join(' '))
+      } else if (action === 'extract' && source.format === 'html') {
+        const data = await packProgramOriginal(target, source.id)
+        if (await window.desktopAPI.exportBinary({ extension: 'zip', ...data }))
+          setNotice('已取出采用时的网页源码。画布内的修改保留在工程中。')
+      } else if (action === 'extract' && source.format === 'image') {
+        const asset = target.project.assets[source.id], bytes = target.resources.assets[source.id]
+        const extension = originalImageExtension(source.name, asset?.mimeType)
+        if (!extension || !bytes) throw new Error('当前图片没有可取出的内嵌原文件。')
+        const suggestedName = (source.name.split(/[\\/]/).at(-1)?.replace(/\.[^.]+$/, '') || '图片') + '.' + extension
+        if (await window.desktopAPI.exportBinary({ extension, suggestedName, bytes }))
+          setNotice('已取出「' + suggestedName + '」原图，画框和裁切保留在工程中。')
+      } else if (action === 'extract') {
+        if (await extractExistingOriginal(kernel, target, source.id)) setNotice('已取出「' + source.name + '」。工程内原件保持不变。')
+      } else if (action === 'place') {
+        await placeExistingOriginal(kernel, target, source.id, placement)
+        close()
+        proEditorRailController.open('properties')
+      } else {
+        if (!directory || !files || !source.origin) throw new Error('请打开来源所在的工作空间。')
+        const root = await files({ type: 'root', directory })
+        await checkLinkTarget(kernel, target, files, root, root.workspaceId)
+        dispatchRevealInExplorer({ workspaceId: root.workspaceId, path: source.origin.path, kind: 'file' })
+        close()
+      }
+    } catch (reason) { setIssue(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setPending('') }
+  }
+
+  async function editProgramFiles(changes: Record<string, string>) {
+    if (!programFiles || !window.desktopAPI?.embeddedProgram) throw new Error('当前环境无法编辑网页原件。')
+    const { target, instanceId } = programFiles
+    const { courseKernel } = useEditorStore.getState()
+    const result = await planProgramMemberEdit(target, instanceId, changes, window.desktopAPI.embeddedProgram)
+    if (!result.edits.length) return
+    await commitEmbeddedEdits(courseKernel, { ...target, activeStateId: null }, result.edits, result.readPaths)
+    setNotice(['已更新工程内的网页和源码。可在画布一次撤销。', ...result.notices].join(' '))
+    try { setInventory(await inspect(documentId, epoch)) }
+    catch { setIssue('网页已更新。请刷新原件列表查看最新内容。') }
+  }
+
+  function sourcePanel(source: WorkspaceEmbeddedSource): WorkspaceSourcePanel | undefined {
+    if (!links || !inventory || !project || project.id !== inventory.projectId) return
+    // The first image link changes only one placement. Leave this choice
+    // to the author when a single unlinked image has more than one view.
+    if (source.format === 'image' && !source.origin && source.views.length > 1) return
+    const view = source.views[0]?.instanceId
+    if (!view && (!(source.format === 'docx' || source.format === 'xlsx') || !used?.has(source.id))) return
+    const page = source.format === 'html' ? project.instances[source.id] : undefined
+    if (source.format === 'html' && (!page || !isLinkableProgram(project, page))) return
+    const owner = page ?? project.assets[source.id]
+    if (!owner) return
+    const panel = links.panel(documentId, epoch, owner, view, () => {
+      const { courseKernel, courseView } = useEditorStore.getState()
+      const target = courseKernel.captureOwnedTarget?.() ?? courseKernel.captureTarget()
+      if (target.documentId !== documentId || target.epoch !== epoch || target.project.id !== inventory.projectId ||
+        courseView.snapshot?.revision !== inventory.revision) throw new Error('当前稿已变化，请刷新原件列表。')
+      return target
+    })
+    return { ...panel, async apply(choice) {
+      setIssue(''); setNotice(''); setPending('正在更新原件关联…')
+      try {
+        const changed = await panel.apply(choice)
+        // Keep the source picker open and refresh downstream field labels
+        // after this dialog's own edit. Unrelated revisions still require review.
+        if (changed === true) {
+          try { setInventory(await inspect(documentId, epoch)) }
+          catch { setIssue('关联已更新，未能读取最新使用位置，请刷新原件列表。') }
+          setNotice('已更新「' + source.name + '」的关联。可撤销，保存后写入工程。')
+        }
+        return changed
+      } finally { setPending('') }
+    } }
+  }
+
+  const sources = inventory?.internal ?? []
+  const linkedDocuments = sources.filter(source => (source.format === 'docx' || source.format === 'pptx')
+    && Object.keys(project?.assets[source.id]?.officeCells ?? {}).length)
+  function openBundle() {
+    if (!inventory || stale || pending) return
+    try {
+      const { target } = captureOfficePlacement()
+      if (target.documentId !== documentId || target.epoch !== epoch || target.project.id !== inventory.projectId)
+        throw new Error('当前稿已变化，请刷新原件列表。')
+      setIssue(''); setNotice('')
+      setBundle({ target, documents: linkedDocuments })
+    } catch (reason) { setIssue(reason instanceof Error ? reason.message : String(reason)) }
+  }
+  const panels = new Map(sources.map(item => [item.id, sourcePanel(item)]))
+  const status = (item: WorkspaceEmbeddedSource) => {
+    const panel = panels.get(item.id)
+    return panel?.movedTo ? '已移动' : panel?.notice ? '待核对' : panel?.locallyEdited ? '工程内已修改' : ''
+  }
+  const keyword = query.trim().toLowerCase()
+  const filtered = sources.filter(item => {
+    if (filter === 'linked' && !item.origin || filter === 'review' && !status(item)) return false
+    return matchesSource(item, keyword, panels.get(item.id)?.dependencies)
+  })
+  function actions(source: WorkspaceEmbeddedSource) {
+    const original = source.format !== 'html' && source.format !== 'image'
+    const folder = source.format === 'html' && project?.instances[source.id]?.authoring?.programOriginal
+    const panel = panels.get(source.id)
+    const disabled = !!pending || stale
+    return <div className="workspace-links__actions">
+      {source.origin && <div>
+        <span>{source.origin.path}{source.origin.embedded && ' · ' + source.origin.embedded.name}
+          {source.origin.commit && ' · ' + source.origin.commit.slice(0, 8)}</span>
+        {files && directory && source.origin.mode !== 'pinned' &&
+          <button type="button" disabled={disabled} onClick={() => void act(source, 'reveal')}><FolderOpen size={14} />在文件树定位</button>}
+      </div>}
+      {original && <div>
+        {place && <button type="button" disabled={disabled} title={source.format === 'pptx' ? '从第一页开始，可在属性中切换' : '新视图共用这一份原件'}
+          onClick={() => void act(source, 'place')}>放到当前页</button>}
+        <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出原件</button>
+      </div>}
+      {folder && <div>
+        <span>入口 {folder.entry}，共 {folder.files.length} 个文件</span>
+        {!source.origin && window.desktopAPI?.embeddedProgram && <button type="button" disabled={disabled}
+          onClick={() => void act(source, 'edit')}>编辑内嵌源码</button>}
+        <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出采用时源码</button>
+        <button type="button" disabled={disabled} onClick={() => void act(source, 'canvas')}
+          title="取出独立副本，包含网页内部改字、拖动等修改。工作簿联动请交付 GLX 或读者网页。">取出含画布修改的源码</button>
+        {panel?.workspaceId && !panel.link && <button type="button" disabled={disabled}
+          title="在工作空间新建源码目录。保存源码会重载网页，互动进度可能重置。撤销关联不会删除目录。"
+          onClick={() => void act(source, 'expand')}>展开并实时关联</button>}
+      </div>}
+      {source.format === 'image' && <div>
+        <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出原图</button>
+        {!source.origin && source.views.length > 1 && <span>多处共用原图。先定位到要关联的图片，再在属性中选择来源。</span>}
+      </div>}
+      {panel && <fieldset disabled={disabled} aria-label={source.name + '的来源'} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+        <EmbeddedOfficeSource key={panel.key} source={panel} name={source.name} />
+      </fieldset>}
+    </div>
+  }
+  return createPortal(<dialog ref={dialog} className="workspace-links course-originals" aria-label="工程原件与关联"
+    onKeyDown={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); if (!pending) close() }}>
+    <header>
+      <Files size={18} aria-hidden="true" /><h2>工程原件与关联</h2>
+      {!!linkedDocuments.length && <button type="button" disabled={!!pending || stale} onClick={openBundle}>
+        <FileArchive size={16} aria-hidden="true" />取出联动 Office 文件</button>}
+      <button type="button" title="刷新原件列表" aria-label="刷新原件列表" disabled={!!pending} onClick={() => setReload(value => value + 1)}><RotateCw size={16} /></button>
+      <button type="button" aria-label="关闭工程原件" disabled={!!pending} onClick={close}><X size={17} /></button>
+    </header>
+    <p>当前稿包含已确认的未保存修改。展开原件可管理来源或定位使用处。</p>
+    {!!sources.length && <div className="course-originals__filter">
+      <input type="search" className="form-input" aria-label="查找工程原件" placeholder="搜索名称、来源路径、页名或单元格"
+        value={query} disabled={!!pending} onChange={e => setQuery(e.target.value)} />
+      <select className="form-input" aria-label="筛选工程原件" value={filter} disabled={!!pending}
+        onChange={e => setFilter(e.target.value)}>
+        <option value="all">全部原件 · {sources.length}</option>
+        <option value="linked">已关联来源 · {sources.filter(item => item.origin).length}</option>
+        <option value="review">待核对或有手改 · {sources.filter(status).length}</option>
+      </select>
+    </div>}
+    {inventory?.internal.length ? <EmbeddedSources sources={inventory.internal} actions={actions}
+      filtered={filtered} status={status}
+      locate={pending ? undefined : instanceId => { close(); void revealCourseObject({ projectId: inventory.projectId, instanceId }) }} />
+      : inventory ? <p>当前没有内嵌文稿、设计、程序或原图。可从元素面板或工作空间文件树放入。</p>
+        : !issue && <p role="status">正在读取原件…</p>}
+    <footer>
+      {issue && <span role="alert">{issue}</span>}
+      {pending || stale || notice ? <span role="status">{pending || (stale ? '当前稿已变化，请刷新原件列表。' : notice)}</span>
+        : !issue && <span>重新放置使用同一份原件。取出的文件可单独编辑。</span>}
+    </footer>
+    {programFiles && <ProgramFilesDialog {...programFiles} apply={editProgramFiles} close={() => setProgramFiles(undefined)} />}
+    {bundle && <OfficeBundleDialog start={bundle} changed={stale} close={path => {
+      setBundle(undefined)
+      if (path) setNotice('已取出至「' + path + '」。解压到空文件夹，再将该文件夹作为工作空间打开。')
+    }} />}
+  </dialog>, document.body)
+}

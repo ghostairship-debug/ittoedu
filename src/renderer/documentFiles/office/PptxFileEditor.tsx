@@ -16,11 +16,12 @@ import { PptxObjectPanel } from './PptxObjectPanel'
 import { PptxTableTools } from './PptxTableTools'
 import { localOfficeProjection } from './localOfficeProjection'
 import type { PptxObjectEdit } from '../../../shared/workbench/officeFiles'
-import { arrangePptxObjects, copyPptxObjects, deletePptxObjects, editPptxTable, formatPptxObjectText, formatPptxTable, insertPptxShape, pastePptxObjects, pptxClipboardNeedsTableProjection, pptxFocus, pptxObjectSelection, pptxSelectionIds, queryPptxObjectRunProps, queryPptxTableSelection, restorePptxSelection, selectAllPptxObjects, selectPptxContextTarget } from './pptxCanvasCommands'
+import { arrangePptxObjects, copyPptxObjects, deletePptxObjects, editPptxTable, formatPptxObjectText, formatPptxTable, insertPptxShape, pastePptxObjects, pptxClipboardNeedsTableProjection, pptxFocus, pptxObjectSelection, pptxOriginSelection, pptxSelectionIds, queryPptxObjectRunProps, queryPptxTableSelection, restorePptxSelection, selectAllPptxObjects, selectPptxContextTarget } from './pptxCanvasCommands'
 import type { PptxTableAction, PptxTextFormat } from './pptxCanvasCommands'
 import { QuickBarButton, QuickBarPopoverButton } from '../../editing/quickbar/SelectionQuickBar'
 import { unionBoxes } from '../../editing/quickbar/placeQuickBar'
 import { OfficeSelectionTools, type OfficeSelection } from './OfficeSelectionTools'
+import { OfficeFieldButton } from './OfficeFieldLinks'
 import { pptxTableCellsLabel } from '../../workbench/officeFocus'
 import './pptxFileEditor.css'
 import { registerRegionShapes } from './pptxRegionShapes'
@@ -33,6 +34,10 @@ import { centerPptxViewport, fitPptxViewport, usePptxPan } from './pptxViewport'
 
 export interface PptxFileEditorProps {
   snapshot: PptxPreviewSnapshot
+  revealField?: { id: string; handled(): void }
+  initialSlidePart?: string
+  isDisplayedSlide?(part: string): boolean
+  onDiscardLocalChanges?(): Promise<void>
   name: string
   active?: boolean
   autoSave?: boolean
@@ -52,6 +57,19 @@ export interface PptxFileEditorProps {
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i])
 const sameBinding = (a: FileArtifactBinding, b: FileArtifactBinding) => a.path === b.path && a.bindingVersion === b.bindingVersion && a.fileVersion === b.fileVersion
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+function fieldTarget(editor: EditorSession['editor'], snapshot: PptxPreviewSnapshot, id: string) {
+  const matches = snapshot.inspection?.workspaceFields?.filter(field => field.id === id)
+  if (matches?.length !== 1 || matches[0].duplicateId) return
+  const { paragraphId, tableCell } = matches[0]
+  const address = /^(.+)#([^#:]+):\d+$/.exec(paragraphId)
+  if (!address) return
+  const slides = editor.doc.slideOrder.filter(slide => editor.doc.slides[slide]?.origin?.part === address[1])
+  if (slides.length !== 1) return
+  const selection = pptxOriginSelection(editor, slides[0], [address[2]], tableCell && [tableCell])
+  if (tableCell ? selection.kind !== 'table' : selection.kind !== 'elements' || selection.ids.length !== 1) return
+  return { slide: slides[0], selection }
+}
 
 function capturePptxText(known: Extract<Selection, { kind: 'text' }>, paragraphs: readonly { runs: readonly { text: string; field?: string }[] }[]) {
   const order = (a: TextPosition, b: TextPosition) => a.p - b.p || a.r - b.r || a.off - b.off
@@ -96,7 +114,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const source = useRef(props.snapshot)
   const submitted = useRef<Uint8Array | null>(null), pending = useRef<Promise<boolean> | null>(null)
   const composing = useRef(false), pointerDown = useRef(false), sequence = useRef(0), alive = useRef(true)
-  const rememberedPart = useRef<string | undefined>(undefined), rememberedIndex = useRef(0)
+  const rememberedPart = useRef(props.initialSlidePart), rememberedIndex = useRef(0)
+  const handledReveal = useRef<PptxFileEditorProps['revealField']>(undefined)
   const rememberedSelection = useRef<ReturnType<typeof pptxFocus> | null>(null), deferredSnapshot = useRef(false)
   const unwatch = useRef<(() => void) | null>(null)
   const [ready, setReady] = useState(0), [slides, setSlides] = useState<SlideId[]>([])
@@ -113,6 +132,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const [playbackIndex, setPlaybackIndex] = useState(0)
   const [error, setError] = useState<string | null>(null), [openError, setOpenError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
+  const [discard, setDiscard] = useState<'confirm' | 'reloading' | null>(null)
   const [propertyTarget, setPropertyTarget] = useState<{ part: string; shapeId: string } | null>(null)
   const propertyProjection = useRef<{ part: string; shapeId: string;
     slide: NonNullable<PptxPreviewSnapshot['inspection']>['slides'][number];
@@ -138,6 +158,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   }
   const historyPending = useRef<Promise<boolean> | null>(null)
   async function flush(fromHistory = false): Promise<boolean> {
+    if (discard === 'reloading') return false
+    if (discard === 'confirm') setDiscard(null)
     if (!fromHistory && historyPending.current && !await historyPending.current) return false
     if (propertyDraft.current) { setError('请先应用或取消属性中的输入。'); return false }
     if (pending.current) { if (!await pending.current) return false }
@@ -155,17 +177,17 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       setSaving(true); setError(null)
       try {
         if (!current.editor.doc.package || current.editor.doc.meta.readonly) throw new Error('当前文件缺少可保全原件的编辑上下文；原件未修改。')
-        const { serializeEditDoc } = await import('@web-ppt/edit-core/save')
-        const result = await serializeEditDoc(current.editor.doc)
+        const { serializePptxCanvas } = await import('./serializePptxCanvas')
+        const result = await serializePptxCanvas(current.editor.doc)
         try {
           if (version !== sequence.current || composing.current || pointerDown.current) {
             throw new Error('保存准备期间内容发生变化，当前草稿已保留，请完成输入后保存。')
           }
           submitted.current = result.bytes
           const saved = await latest.current.onCommit(expected, result.bytes)
-          // The shared draft acknowledges this exact canvas savepoint.
+          // Main may have merged other Excel readouts into this save. Keep
+          // the submitted bytes as the identity of the actual canvas.
           source.current = saved
-          submitted.current = saved.bytes
           confirm(); reportDirty(); publishFocus()
           // The canvas stays editable while onCommit is pending. A savepoint
           // acknowledges only its captured prefix, not any later input.
@@ -215,10 +237,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   }, [])
 
   useEffect(() => {
-    if (session.current && sameBytes(source.current.bytes, props.snapshot.bytes)) {
-      source.current = props.snapshot; deferredSnapshot.current = false; return
-    }
-    if (session.current && submitted.current && sameBytes(submitted.current, props.snapshot.bytes)) {
+    if (session.current && sameBytes(submitted.current ?? source.current.bytes, props.snapshot.bytes)) {
       source.current = props.snapshot; deferredSnapshot.current = false; return
     }
     if (session.current?.editor.isDirty() || composing.current || pointerDown.current || propertyDraft.current || pending.current) {
@@ -442,12 +461,46 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     selectPptxContextTarget(editor, slideId, targetId)
     setContextMenu({ x: Math.max(0, Math.min(x - box.left, box.width - 190)), y: Math.max(0, Math.min(y - box.top, box.height - 360)) })
   }
-  function navigate(id: SlideId) {
+  function navigate(id: SlideId, target?: Selection) {
     if (composing.current || propertyDraft.current) { setError('请先完成当前输入。'); return }
     setPropertyTarget(null); setContextMenu(null)
-    try { view.current?.setSlide(id); setPage(id); publishFocus() }
+    try {
+      view.current?.setSlide(id)
+      if (target) session.current?.editor.select(target)
+      setPage(id); publishFocus()
+    }
     catch (reason) { setError(message(reason)) }
   }
+  useEffect(() => {
+    const request = props.revealField, current = session.current
+    if (!request || request === handledReveal.current || props.active === false || playing || saving || dirty || propertyDirty) return
+    if (!ready || !current || !view.current || deferredSnapshot.current) return
+    const reveal = () => {
+      if (handledReveal.current === request || current.editor.isDirty() || composing.current || pointerDown.current || propertyDraft.current || pending.current) return
+      handledReveal.current = request
+      try {
+        const target = fieldTarget(current.editor, props.snapshot, request.id)
+        if (!target) { setError('当前文稿无法唯一定位此关联字段，请刷新文件关联。'); return }
+        setError(null)
+        navigate(target.slide, target.selection)
+        // A previously panned or enlarged slide can leave the target off screen.
+        if (zoomRef.current) setZoom(0)
+        else if (viewport.current) centerPptxViewport(viewport.current)
+        requestAnimationFrame(() => {
+          if (view.current?.slideId === target.slide)
+            root.current?.querySelector('.pptx-editor__pages [aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' })
+        })
+      } catch (reason) { setError(message(reason)) }
+      finally { request.handled() }
+    }
+    if (!pointerDown.current) { reveal(); return }
+    window.addEventListener('pointerup', reveal)
+    window.addEventListener('pointercancel', reveal)
+    return () => {
+      window.removeEventListener('pointerup', reveal)
+      window.removeEventListener('pointercancel', reveal)
+    }
+  }, [props.revealField, props.active, props.snapshot, ready, playing, saving, dirty, propertyDirty])
   function changeSlide(action: 'add' | 'duplicate' | 'delete' | 'up' | 'down') {
     const editor = session.current?.editor
     if (!editor || !page) return
@@ -463,8 +516,12 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         const created = [...result.createdSlides][0]; if (created) navigate(created)
       } else if (action === 'delete') {
         if (editor.doc.slideOrder.length <= 1) throw new Error('请至少保留一张幻灯片。')
+        const part = editor.doc.slides[page]?.origin?.part
+        if (part && props.isDisplayedSlide?.(part))
+          throw new Error('工程中有视图正在展示这一页。请先在属性中切换这些视图的展示页，再删除。')
         editor.exec({ type: 'RemoveSlide', id: page })
         navigate(editor.doc.slideOrder[Math.min(index, editor.doc.slideOrder.length - 1)]!)
+        setError(null)
       } else {
         const order = editor.doc.slideOrder
         const after = action === 'up' ? (index > 1 ? order[index - 2]! : null) : order[index + 1]
@@ -530,6 +587,10 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     ? capturePptxText(textSelection, textObject.text.paragraphs) : undefined
   const tableSelection = selection.kind === 'table' || selection.kind === 'text' && Boolean(selection.cell)
   const tableCells = tableSelection ? focus?.tableCells : undefined
+  // Clicking an empty table can select the object before a cell receives
+  // focus. The range preview names the first target and shows every offset.
+  const rangeCells = tableCells?.length ? tableCells
+    : single?.src.kind === 'table' && selection.kind === 'elements' ? [{ row: 0, column: 0 }] : undefined
   const selectionLabel = tableCells ? pptxTableCellsLabel(tableCells) + (textSelection ? ' · 所选文字' : '')
     : textSelection ? '所选文字' : tableSelection ? '表格选区'
     : selectedIds.length === 1 ? objectName || '所选对象' : `${selectedIds.length} 个对象`
@@ -666,7 +727,16 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const design = ready && editor && page && !playing ? {
     editor, page, disabled: !canEdit, currentView: () => view.current, canvas, onError: (reason: unknown) => setError(message(reason)),
   } : null
+  const fieldSpan = editableText?.rendered.length === 1 ? editableText.spans[0] : undefined
   const actions = <>
+    {!playing && <OfficeFieldButton disabled={!canEdit || saving} table={focus?.part && focus.shapeIds.length === 1 && rangeCells ? {
+      label: '第 ' + (focus.page + 1) + ' 页 · ' + (objectName || '表格 #' + focus.shapeIds[0]),
+      target: { format: 'pptx', part: focus.part, shapeId: focus.shapeIds[0],
+        row: Math.min(...rangeCells.map(cell => cell.row)), column: Math.min(...rangeCells.map(cell => cell.column)) },
+    } : undefined} target={focus?.shapeIds.length === 1 && !tableSelection
+      ? { slide: focus.page, shapeId: focus.shapeIds[0], paragraph: fieldSpan?.paragraph ?? 0,
+        start: fieldSpan ? editableText!.rendered[0].slice(0, fieldSpan.run).join('').length + fieldSpan.from : 0,
+        text: fieldSpan ? editableText!.selected : '' } : undefined} />}
     {props.onAutoSaveChange && <label className="office-autosave-toggle"><input type="checkbox" role="switch" checked={props.autoSave ?? false}
       onChange={event => props.onAutoSaveChange?.(event.target.checked)} />自动保存</label>}
     <span className="file-save-pair">
@@ -766,7 +836,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         disabled={!canEdit || saving || converting} title="用当前草稿新建可编辑的果铃演示工程，保留原件" onClick={() => void convertToSlides()} />
     </RibbonGroup>}
   </>
-  return <div className="pptx-editor" ref={root} aria-label="PPT 原件编辑器">
+  return <div className="pptx-editor" ref={root} aria-label="PPT 原件编辑器" inert={discard === 'reloading' || undefined}>
     <div className="pptx-editor__head" ref={toolbar} data-playing={playing || undefined}>
       <OfficeRibbon label="演示文稿功能区" header={actions} tabs={[
         { label: '开始', content: home, className: 'pptx-editor__toolbar', toolbarLabel: '演示文稿编辑工具' },
@@ -779,7 +849,18 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         </> }] : []),
       ]} />
     </div>
-    {error && <div className="pptx-editor__notice" role="alert">{error}</div>}
+    {error && <div className="pptx-editor__notice" role="alert">{error}
+      {props.onDiscardLocalChanges && dirty && !saving && (discard
+        ? <span className="embedded-office__discard">
+          仅放弃这份 PPT 尚未写入工程的修改，其他内容保留。
+          <button type="button" onClick={() => {
+            setDiscard('reloading')
+            void props.onDiscardLocalChanges!().catch(reason => { setError(message(reason)); setDiscard(null) })
+          }}>确认放弃并重载</button>
+          <button type="button" onClick={() => setDiscard(null)}>继续编辑</button>
+        </span>
+        : <button type="button" onClick={() => setDiscard('confirm')}>放弃本次 PPT 修改…</button>)}
+    </div>}
     {props.snapshot.history?.notice && <div className="pptx-editor__notice" role="status">{props.snapshot.history.notice}</div>}
     {openError ? <><div className="pptx-editor__notice" role="alert">{openError}</div>
       <PptxFilePreview bytes={props.snapshot.bytes} name={props.name} active={props.active}

@@ -27,8 +27,8 @@ export const isMaterialTool = (name: string): name is MaterialToolName => Object
 const descriptions: Record<MaterialToolName, string> = {
   'material.list': '列出本次显式材料或宿主冻结来源的不可变原件、表示、实际页段与缺口。省略 attachmentId 时列授权目录；path 可读取已授权工作空间内的具体材料，软件负责登记来源；指定 attachmentId 时分页列表示。目录不是正文，普通读取或检索直接用原材料 attachmentId，无需手工提取或搬派生编号。读取参考不扩大作品修改权限。',
   'material.read': '直接给工作区文件 path 或已授权材料 attachmentId，软件登记并读取所需页段，无需先 list 或 extract。可指定 pages 和 representation=text/image，省略时优先正文。续读用返回的 attachmentId 与 nextCursor，representationId 仅供回读命中表示。图片进入下一轮输入，准备好图片不表示已理解。不会自动全件 OCR 或执行文件内容。',
-  'material.find': '在一份授权 PDF/DOCX/PPTX 或文本材料中按原文字面量检索，软件按需准备缓存，不必先提取。可指定 pages；省略时分批扫描，nextCursor 配合同一原材料/query 续扫。返回真实页/段落、短上下文、缺口与未读页段；未扫描、图片或提取失败不冒充没有命中。用 material.read 回读命中表示。',
-  'material.extract': '从授权 PDF/DOCX/PPTX 原件或已有派生来源建立不可变提取快照。PDF/PPTX pages 使用真实页/slide，DOCX 只能全文/段落。auto 优先文字并保留扫描/图形页图，all 为所有选定 PDF 页准备页图；Office 保留文字与嵌入图像。软件分批、复用并保留原件及局部缺口，返回派生 attachmentId 后用 material.list/find/read，不执行文件内容。',
+  'material.find': '在授权 PDF/DOCX/PPTX、XLSX 可见单元格或文本材料中按原文字面量检索，无需手工提取。PDF/PPTX 可指定 pages。nextCursor 配合同一原材料/query 续扫。返回来源、短上下文、缺口与未读页段。用 material.read 回读命中表示。',
+  'material.extract': '从授权原件或已有派生来源建立不可变提取快照。PDF/PPTX pages 使用真实页/slide，DOCX 只能全文/段落，XLSX 提取可见单元格、公式和重算结果。auto 优先文字并保留扫描/图形页图，all 为所有选定 PDF 页准备页图；Word 和 PPT 保留文字与嵌入图像。软件保留原件及局部缺口，返回派生 attachmentId 后用 material.list/find/read，不执行文件内容。',
 }
 
 export interface MaterialToolContext {

@@ -14,6 +14,7 @@ vi.mock('../../src/main/workbench/compute/nativePythonProcess', () => ({
 }))
 import { NativePythonRuntime } from '../../src/main/workbench/compute/NativePythonRuntime'
 import { NativePythonComputeBackend } from '../../src/main/workbench/compute/NativePythonComputeBackend'
+import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
 const roots: string[] = []
 afterEach(async () => { runner.run.mockReset(); processes.spawn.mockReset(); vi.useRealTimers(); for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
 async function fixture() { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-python-')); roots.push(root); return root }
@@ -25,22 +26,43 @@ it('reuses an existing usable Python including its user site without downloading
   expect(runner.run.mock.calls[0][1]).toContain('-E')
   expect(runner.run.mock.calls[0][1]).not.toContain('-I')
 })
-it('supplements the selected environment with missing packages and constrains existing versions, without creating a venv', async () => {
+it('supplements missing libraries in an independent venv without installing into the selected Python', async () => {
   const directory = await fixture(), executable = path.join(directory, 'existing/python.exe')
   await fs.mkdir(path.join(directory, 'uv-0.13.6')); await fs.writeFile(path.join(directory, 'uv-0.13.6/uv.exe'), 'fixture')
-  let installed = false, constraints = ''
+  let installed = false
   runner.run.mockImplementation(async (command: string, args: string[]) => {
-    if (args.includes('install')) { constraints = await fs.readFile(args[args.indexOf('--constraint') + 1], 'utf8'); installed = true; return { code: 0, stdout: '', stderr: '' } }
-    if (args.at(-1)?.includes('distributions()')) return { code: 0, stdout: 'numpy==2.4.0\n', stderr: '' }
-    if (command !== executable) throw new Error('missing')
-    return { code: 0, stdout: JSON.stringify({ executable, version: [3, 12], missing: installed ? [] : ['pandas'] }), stderr: '' }
+    if (args[0] === 'venv') await fs.mkdir(args.at(-2)!, { recursive: true })
+    if (args.includes('install')) installed = true
+    return { code: 0, stdout: JSON.stringify({ executable: command, version: [3, 12], missing: installed ? [] : ['pandas'] }), stderr: '' }
   })
-  expect(await new NativePythonRuntime({ directory, candidates: [{ executable }] }).ensure(new AbortController().signal, () => {})).toBe(executable)
+  const child = await new NativePythonRuntime({ directory, candidates: [{ executable }] }).ensure(new AbortController().signal, () => {})
+  expect(child.startsWith(path.join(directory, 'envs') + path.sep)).toBe(true)
   const commands = runner.run.mock.calls.map(call => call[1] as string[])
-  expect(commands.some(args => args.includes('venv'))).toBe(false)
-  expect(commands.find(args => args.includes('install'))).toEqual(expect.arrayContaining(['--python', executable, 'pandas', '--constraint']))
+  expect(commands.find(args => args.includes('venv'))).toEqual(expect.arrayContaining(['--python', executable]))
+  expect(commands.find(args => args.includes('install'))).toEqual(expect.arrayContaining(['--python', child, 'pandas']))
   expect(commands.find(args => args.includes('install'))).not.toContain('numpy')
-  expect(constraints).toContain('numpy==2.4.0')
+  expect(commands.find(args => args.includes('install'))).not.toContain(executable)
+})
+it('reopens an installed project tool across sessions and isolates different scopes and versions', async () => {
+  const directory = await fixture(), executable = path.join(directory, 'existing/python.exe')
+  await fs.mkdir(path.join(directory, 'uv-0.13.6')); await fs.writeFile(path.join(directory, 'uv-0.13.6/uv.exe'), 'fixture')
+  runner.run.mockImplementation(async (command: string, args: string[]) => {
+    if (args[0] === 'venv') await fs.mkdir(args.at(-2)!, { recursive: true })
+    return { code: 0, stdout: JSON.stringify({ executable: command, version: [3, 13], missing: [] }), stderr: '' }
+  })
+  const acquire = (scope: string, spec = 'openpyxl>=3.1,<4') => new NativePythonRuntime({ directory, candidates: [{ executable }] })
+    .ensure(new AbortController().signal, () => {}, { scope, dependencies: [spec] })
+  const first = await acquire('../project1')
+  expect(first.startsWith(path.join(directory, 'envs') + path.sep)).toBe(true)
+  expect(await acquire('../project1')).toBe(first)
+  expect(await acquire('project2')).not.toBe(first)
+  expect(await acquire('../project1', 'openpyxl==3.1.5')).not.toBe(first)
+  const installs = runner.run.mock.calls.map(call => call[1] as string[]).filter(args => args.includes('install'))
+  expect(installs).toHaveLength(3)
+  expect(installs[0]).toEqual(expect.arrayContaining(['--python', first, '--only-binary', ':all:', '--link-mode', 'copy', 'openpyxl>=3.1,<4']))
+  for (const value of ['--target', '../local', 'some @ https://example.org/project.whl']) {
+    await expect(acquire('project2', value)).rejects.toThrow('PyPI')
+  }
 })
 it('cancels a queued caller promptly but waits for the active download cleanup', async () => {
   const directory = await fixture(), a = new AbortController(), b = new AbortController()
@@ -146,4 +168,29 @@ it.each([false, true])('preserves native stop confirmation %s in backend cancell
   expect(await process.cancel()).toBe(confirmed)
   expect(await process.done).toMatchObject({ exitCode: null, cancelled: confirmed })
   backend.dispose()
+})
+it.each([false, true])('propagates uv install stop confirmation %s through the compute job', async confirmed => {
+  const directory = await fixture(), executable = path.join(directory, 'python.exe')
+  await fs.mkdir(path.join(directory, 'uv-0.13.6'))
+  await fs.writeFile(path.join(directory, 'uv-0.13.6/uv.exe'), 'fixture')
+  let entered!: () => void
+  const installing = new Promise<void>(resolve => { entered = resolve })
+  runner.run.mockImplementation(async (_command: string, args: string[], options: { signal: AbortSignal; onStop?(value: boolean): void }) => {
+    if (args[0] !== 'pip') return { code: 0, stdout: JSON.stringify({ executable, version: [3, 13], missing: [] }), stderr: '' }
+    entered()
+    return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => {
+      options.onStop?.(confirmed)
+      reject(options.signal.reason)
+    }, { once: true }))
+  })
+  const backend = new NativePythonComputeBackend({ directory, candidates: [{ executable }] })
+  const service = new ComputeJobService({ directory: path.join(directory, 'jobs'), backend })
+  try {
+    await service.start({ runId: 'spring', jobId: 'install', language: 'python', code: 'import openpyxl', dependencies: ['openpyxl'] })
+    await installing
+    const expected = { status: confirmed ? 'cancelled' : 'unknown', stopped: true, artifacts: [] }
+    expect(await service.cancel('spring', 'install')).toMatchObject(expected)
+    expect(await service.status('spring', 'install')).toMatchObject(expected)
+    expect(runner.run.mock.calls.at(-1)?.[1].slice(0, 2)).toEqual(['pip', 'install'])
+  } finally { backend.dispose() }
 })

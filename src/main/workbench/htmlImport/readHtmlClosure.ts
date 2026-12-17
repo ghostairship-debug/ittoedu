@@ -25,6 +25,8 @@ function confined(root: string, target: string): boolean {
   return path === '' || (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path))
 }
 
+export const isHtmlDirectoryImage = (name: string) => /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|apng)$/i.test(name)
+
 /** Only a concrete image directory already named by a resource expression is
  * expanded. Each file stays inside the same authorized realpath closure. */
 export async function readHtmlMediaDirectory(base: string, root: string, reference: string,
@@ -35,7 +37,7 @@ export async function readHtmlMediaDirectory(base: string, root: string, referen
   if (!confined(root, directory)) return new Map()
   const files = new Map<string, Uint8Array>()
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (!entry.isFile() || !/\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|apng)$/i.test(entry.name)) continue
+    if (!entry.isFile() || !isHtmlDirectoryImage(entry.name)) continue
     const filename = await realpath(resolve(directory, entry.name))
     if (confined(root, filename)) files.set(`${reference}/${entry.name}`, await readBytes(filename))
   }

@@ -74,6 +74,42 @@ async function ready() {
 }
 
 describe('PPT host draft, clipboard and focus boundaries', () => {
+  it('protects slides displayed in GLX and offers local recovery if another change is rejected', async () => {
+    if (!(new TextEncoder().encode('') instanceof Uint8Array)) {
+      vi.stubGlobal('TextEncoder', class extends TextEncoder {
+        override encode(input?: string) { return Uint8Array.from(super.encode(input)) }
+      })
+    }
+    const ppt = new PptxGenJS()
+    ppt.addSlide().addText('共享页面')
+    ppt.addSlide().addText('尚未使用')
+    const bytes = await ppt.write({ outputType: 'uint8array' })
+    if (!(bytes instanceof Uint8Array)) throw new Error('PPT fixture expected')
+    const inspection = inspectOfficeContent(bytes, 'pptx')
+    if (inspection.format !== 'pptx') throw new Error('PPT inspection expected')
+    const callbacks = props(), ref = createRef<OfficeEditorHandle>(), discard = vi.fn(async () => {})
+    callbacks.onCommit.mockRejectedValue(new Error('写入失败'))
+    render(<PptxFileEditor {...callbacks} ref={ref} snapshot={{ ...original, bytes, inspection }}
+      isDisplayedSlide={part => part === inspection.slides[0].part} onDiscardLocalChanges={discard} />)
+    const editor = await ready()
+    const remove = screen.getByRole('button', { name: '删除幻灯片' })
+    fireEvent.click(remove)
+    expect(screen.getByRole('alert')).toHaveTextContent('请先在属性中切换')
+    expect(editor.doc.slideOrder).toHaveLength(2)
+    expect(editor.isDirty()).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '幻灯片 2' }))
+    fireEvent.click(remove)
+    expect(editor.doc.slideOrder).toHaveLength(1)
+    expect(editor.isDirty()).toBe(true)
+    await act(async () => { expect(await ref.current?.flush()).toBe(false) })
+    expect(screen.getByRole('alert')).toHaveTextContent('写入失败')
+    fireEvent.click(screen.getByRole('button', { name: '放弃本次 PPT 修改…' }))
+    expect(discard).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '确认放弃并重载' }))
+    expect(discard).toHaveBeenCalledOnce()
+    expect(callbacks.onUndo).not.toHaveBeenCalled()
+  })
+
   it('hands a single table cell to chat and the AI card and resumes manual work there after a draft edit', async () => {
     const ppt = new PptxGenJS()
     ppt.addSlide().addTable([[{ text: '相同' }, { text: '相同' }], [{ text: '下一行' }, { text: '保留' }]], { x: 1, y: 1, w: 6, h: 2 })

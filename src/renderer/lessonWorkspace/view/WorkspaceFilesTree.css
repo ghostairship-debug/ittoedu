@@ -64,7 +64,7 @@
 .lesson-workspace-navigation .workspace-sidebar-groups .lesson-workspace-pane > header {
   box-sizing: border-box;
   height: 40px;
-  padding: 4px 8px;
+  padding: 4px;
   white-space: nowrap;
   gap: 0;
   justify-content: start;
@@ -107,7 +107,7 @@
   justify-content: space-between;
 }
 .workspace-file-tools-host .workspace-tree-root {
-  padding: 0 3px;
+  padding: 0 1px;
   min-width: 0;
   text-align: left;
 }
@@ -121,10 +121,10 @@
   flex-direction: row-reverse;
   align-items: center;
   flex: none;
-  gap: 1px;
+  gap: 0;
 }
 .workspace-file-tools-host .workspace-files-primary-actions > button,
-.workspace-file-tools-host .workspace-files-create-menu > summary { width: 25px; }
+.workspace-file-tools-host .workspace-files-create-menu > summary { width: 24px; }
 .workspace-file-tools-host .workspace-files-primary-actions > button:disabled { opacity: .45; cursor: default; }
 .workspace-file-tools-host .workspace-files-create-options {
   max-height: min(340px, calc(100dvh - 200px));

@@ -7,6 +7,11 @@ export interface ExplorerCommandPorts {
   importFlow?(): void
   importHtml(): void
   openExternal(): void
+  openFolder?(): void
+  editSvgSource?(): void
+  placeOriginal?: { label: string; run(): void }
+  links?(): void
+  versions?(): void
   rename(): void
   copy(): void
   cut(): void
@@ -37,10 +42,15 @@ export function explorerContextCommands(state: { blocked: string | null; selecte
   const any = state.selected ? null : '请先选择文件或文件夹'
   const one = state.selected === 1 ? null : '请只选择一项'
   return [
+    ...(ports.openFolder ? [{ id: 'file.open-folder', label: '作为工作空间打开', group: 'open', run: ports.openFolder, disabledReason: busy ?? one }] : []),
+    ...(ports.editSvgSource ? [{ id: 'file.edit-svg-source', label: '编辑 SVG 源码', group: 'open', run: ports.editSvgSource, disabledReason: busy ?? one }] : []),
+    ...(ports.placeOriginal ? [{ id: 'file.place-original', ...ports.placeOriginal, group: 'open', disabledReason: busy ?? one }] : []),
     ...(state.flowImport && ports.importFlow ? [{ id: 'file.import-flow', label: '导入为可编辑 Flow', group: 'open', run: ports.importFlow, disabledReason: busy }] : []),
     ...(state.externalFile ? [{ id: 'file.open-external', label: '使用系统默认应用打开', group: 'open', run: ports.openExternal, disabledReason: busy ?? one ?? state.externalBlocked ?? null }] : []),
     ...(state.htmlImport ? [{ id: 'file.import-html', label: state.htmlImport === 'selected' ? '作为互动页导入' : '导入 HTML 页面…', group: 'open', run: ports.importHtml, disabledReason: busy }] : []),
     ...explorerNewCommands(busy, ports),
+    ...(ports.links ? [{ id: 'file.links', label: '文件关联', group: 'project', run: ports.links, disabledReason: busy }] : []),
+    ...(ports.versions ? [{ id: 'file.versions', label: '本地版本', group: 'project', run: ports.versions, disabledReason: busy }] : []),
     { id: 'file.rename', label: '重命名', shortcut: 'F2', group: 'edit', run: ports.rename, disabledReason: busy ?? one },
     { id: 'file.copy', label: '复制', shortcut: 'Ctrl+C', group: 'edit', run: ports.copy, disabledReason: busy ?? any },
     { id: 'file.cut', label: '剪切', shortcut: 'Ctrl+X', group: 'edit', run: ports.cut, disabledReason: busy ?? any },

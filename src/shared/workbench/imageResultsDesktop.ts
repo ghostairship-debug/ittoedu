@@ -10,7 +10,7 @@ const choiceRef = z.discriminatedUnion('kind', [
 ])
 export interface WorkspaceImageChoice {
   ref: z.infer<typeof choiceRef>
-  kind: ImageJobSnapshot['operation'] | 'search'
+  kind: ImageJobSnapshot['operation'] | 'search' | 'agent'
   width: number
   height: number
   source?: AssetSource

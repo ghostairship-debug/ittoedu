@@ -1,9 +1,10 @@
 import {expandFreeGroupBounds,equivalentFreeFrameCompensations} from '../course/freeGroupBounds'
+import { remapDesignLayerJumps } from '../course/designLayerJumps'
 import { equalComponentValue } from '../../shared/componentValue'
 import { componentTextRelationshipEdits, type TextRelationshipPlanOptions } from '../course/componentTextRelationshipEdits'
 import { canonicalNavigationGuard, removeNavigationGuardSurfaces } from '../../shared/courseNavigationGuards'
 import { allDocumentTextSlots, documentComponentDataVersions, inlineComponentIds } from '../../shared/document/textInteraction'
-import { createComponentReferenceCapture } from '../components/library/references'
+import { createComponentReferenceCapture, lockedAssetReader } from '../components/library/references'
 import { componentBackgroundAssetIds } from '../../shared/componentBackgroundPaint'
 import type { DocumentResources } from '../../shared/workbench/document'
 import type { ComponentAppliedChanges, ComponentEdit, ComponentExpectation, ComponentOperationBatch } from '../../shared/contracts/component-platform/operations'
@@ -12,7 +13,7 @@ import { componentOperationBatchSchema, componentAuthoringSchema, componentInsta
 import { componentInteractionDataSchema } from '../../shared/componentInteractionData'
 import type { ComponentFrame } from '../../shared/contracts/component-platform/frame'
 import { frameLinkOrder, resolveLinkedFrame } from '../../shared/contracts/component-platform/frameLink'
-import type { BehaviorAttachment, ComponentPresentation } from '../../shared/contracts/component-platform/project'
+import { embeddedSourceId, type BehaviorAttachment, type ComponentPresentation } from '../../shared/contracts/component-platform/project'
 import { DEFAULT_SLIDE_CANVAS, sharedSlideFrameMapping } from '../../shared/slideCanvas'
 import { IDENTITY_MATRIX, multiplyMatrices, type AffineMatrix } from '../components/geometry'
 import { isNativeFlowLayoutGroup } from '../../shared/flowNativeLayout'
@@ -79,7 +80,42 @@ function insertSurface(project: CourseProjectV10, surface: ComponentSurface, ind
   if (wasEmpty && !project.entry) project.entry = { rootInstanceId: surface.id }
 }
 
+/** Capture every declared reader, including Excel → Word → PPT without
+ * a visible Word view. A change of the paragraph anchor is a new binding. */
+function officeFieldReaders(project: CourseProjectV10, sourceId: string): string[][] {
+  const bySource = new Map<string, string[][]>()
+  for (const id of Object.keys(project.assets).sort()) {
+    const cells = project.assets[id].officeCells
+    if (!cells) continue
+    for (const field of Object.keys(cells).sort()) {
+      const cell = cells[field]
+      const rows = bySource.get(cell.assetId) ?? []
+      rows.push('target' in cell ? [id, field, cell.assetId, cell.target.kind,
+        cell.target.kind === 'field' ? cell.target.id : cell.target.kind === 'paragraph' ? cell.target.paraId : '']
+        : [id, field, cell.sheet, cell.cell, ...(cell.text ? [cell.text.prefix, cell.text.suffix, cell.text.lastValue] : [])])
+      bySource.set(cell.assetId, rows)
+    }
+  }
+  const readers: string[][] = [], pending = new Set([sourceId])
+  for (const source of pending) {
+    for (const row of bySource.get(source) ?? []) {
+      readers.push(row)
+      pending.add(row[0])
+    }
+  }
+  return readers
+}
+
 export function componentValueAt(project: CourseProjectV10, path: string[], resources?: DocumentResources): { exists: boolean; value?: JsonValue } {
+  if (path[0] === '@workbookReaders' || path[0] === '@officeReaders' || path[0] === '@sourceReaders') {
+    const fields = path[0] === '@sourceReaders' ? officeFieldReaders(project, path[1]) : []
+    const sources = new Set([path[1], ...fields.map(([id]) => id)])
+    const views = Object.values(project.instances).filter(({ authoring }) => {
+      const id = embeddedSourceId(authoring)
+      return id && sources.has(id)
+    }).map(instance => instance.id).sort()
+    return { exists: true, value: [...views, ...fields] }
+  }
   if (path[0] === '@component-files' && path.length === 2) {
     const files = resources?.components[path[1]!]
     return files ? { exists: true, value: documentOperationDigest(files) } : { exists: false }
@@ -159,6 +195,9 @@ function removalReferencePaths(project: CourseProjectV10, removed: ReadonlySet<s
       || state.order?.some(id => removed.has(id)))) paths.push(['@surface', surface.id, 'presentation'])
   }
   for (const instance of Object.values(project.instances)) {
+    const jumps = instance.authoring?.designView?.layerJumps
+    if (jumps && Object.values(jumps).some(id => removed.has(id)))
+      paths.push(['instances', instance.id, 'authoring', 'designView'], ['instances', instance.id, 'data', 'html'])
     if (instance.flowPlacement?.paragraphAnchor && removed.has(instance.flowPlacement.paragraphAnchor.blockId)) paths.push(['instances', instance.id, 'flowPlacement'])
     if (instance.visibility?.surfaceIds.some(id => removed.has(id))) paths.push(['instances', instance.id, 'visibility'])
     if (instance.attachments?.some(attachment => referencesRemovedInstance(attachment, removed))) paths.push(['instances', instance.id, 'attachments'])
@@ -233,6 +272,13 @@ function removeDeletedReferences(project: CourseProjectV10, removed: ReadonlySet
   for (const instance of Object.values(project.instances)) {
     if (instance.flowPlacement?.paragraphAnchor && removed.has(instance.flowPlacement.paragraphAnchor.blockId)) delete instance.flowPlacement.paragraphAnchor
     if (instance.visibility && removedSurfaces.size) instance.visibility.surfaceIds = instance.visibility.surfaceIds.filter(id => !removedSurfaces.has(id))
+    if (removedSurfaces.size && instance.authoring?.designView?.layerJumps) {
+      const updated = remapDesignLayerJumps(instance, id => removedSurfaces.has(id) ? undefined : id)
+      if (updated !== instance) {
+        if (componentIsLocked(project, instance.id)) throw new Error('含有图层跳转的设计稿已锁定，请先解锁。')
+        project.instances[instance.id] = updated
+      }
+    }
   }
   if (project.logic && removedSurfaces.size) project.logic.navigationGuards = project.logic.navigationGuards.flatMap(guard => {
     const remaining = removeNavigationGuardSurfaces(guard, removedSurfaces)
@@ -511,12 +557,28 @@ function componentPlan(project: CourseProjectV10, edits: ComponentEdit[]) {
       continue
     }
     if (edit.type === 'definition.remove') { paths.push(['definitions', edit.definitionId], ['instances'], ['definitions']); continue }
-    if (edit.type === 'asset.remove') { paths.push(['assets', edit.assetId], ['instances'], ['background'], ['media'], ['theme']); continue }
-    if (edit.type === 'asset.add' || edit.type === 'asset.replace') { paths.push(['assets', edit.asset.id]); continue }
+    if (edit.type === 'asset.remove') {
+      paths.push(['assets', edit.assetId], ['instances'], ['background'], ['media'], ['theme'])
+      if (project.assets[edit.assetId]?.workbookVersion || project.assets[edit.assetId]?.officeVersion) paths.push(['@sourceReaders', edit.assetId])
+      continue
+    }
+    if (edit.type === 'asset.add' || edit.type === 'asset.replace') {
+      paths.push(['assets', edit.asset.id])
+      // A field may have been evaluated against the old workbook while an
+      // independent workbook commit was in flight.
+      for (const cell of Object.values(edit.asset.officeCells ?? {})) paths.push(['assets', cell.assetId])
+      if (edit.type === 'asset.replace' && (edit.asset.workbookVersion || edit.asset.officeVersion || edit.asset.designVersion))
+        paths.push(['@sourceReaders', edit.asset.id])
+      continue
+    }
     // Resource bytes carry their own owner-scoped baseline on this edit.
     if (edit.type === 'component.files.set') continue
     if (edit.type === 'instance.insert') {
       paths.push(containerPath(project, edit.container))
+      for (const { authoring } of edit.instances) {
+        const id = embeddedSourceId(authoring)
+        if (id) paths.push(['assets', id])
+      }
       for (const instance of edit.instances) paths.push(['instances', instance.id], ['definitions', instance.definitionId])
       for (const instance of edit.instances) Object.defineProperty(structure.instances, instance.id,
         { value: structuredClone(instance), enumerable: true, configurable: true, writable: true })
@@ -845,6 +907,13 @@ export function presentationComponentEdits(project: CourseProjectV10, surfaceId:
     } else if (edit.type === 'authoring.set') {
       if (!edit.path.length) override.authoring = componentAuthoringSchema.parse(edit.value)
       else { override.authoring ??= structuredClone(effective.instances[edit.instanceId].authoring ?? {}); writeField(override.authoring, edit.path, edit.value) }
+      delete override.authoring.workbook
+      delete override.authoring.workbookProgram
+      delete override.authoring.workbookSnapshot
+      delete override.authoring.officeView
+      delete override.authoring.designView
+      delete override.authoring.programLink
+      delete override.authoring.programOriginal
     } else if (edit.type === 'style.set') {
       if (!edit.path.length) {
         if (!edit.value || typeof edit.value !== 'object' || Array.isArray(edit.value)) throw new Error('样式必须是对象')
@@ -1063,14 +1132,9 @@ function applyComponentOperationCandidate(project: CourseProjectV10, raw: Compon
       const implementation = instance.implementationOverride ?? next.definitions[instance.definitionId]?.implementation
       if (implementation && references.sourceOwners(implementation).owners.has(edit.ownerId)) requireUnlocked(instance.id)
     }
-    if (edit.type === 'asset.replace') for (const instance of Object.values(next.instances)) {
-      if (!project.instances[instance.id] || !componentIsLocked(next, instance.id)) continue
-      const versions = [instance, ...componentContainers(next).flatMap(surface => surface.presentation?.states.flatMap(state => {
-        const override = state.overrides[instance.id]
-        return override ? [{ ...instance, ...(override.data !== undefined ? { data: override.data } : {}),
-          ...(override.authoring !== undefined ? { authoring: override.authoring } : {}) }] : []
-      }) ?? [])]
-      if (versions.some(value => references.componentAssetIds(value, next.definitions[instance.definitionId]).includes(edit.asset.id))) requireUnlocked(instance.id)
+    if (edit.type === 'asset.replace') {
+      const locked = lockedAssetReader(next, edit.asset.id, references, project)
+      if (locked) requireUnlocked(locked.id)
     }
     if (edit.type === 'surface.presentation.set' || edit.type === 'container.patch' && Object.hasOwn(edit.patch, 'presentation')) {
       const surfaceId = edit.type === 'surface.presentation.set' ? edit.surfaceId : edit.instanceId
@@ -1156,7 +1220,8 @@ function applyComponentOperationCandidate(project: CourseProjectV10, raw: Compon
     }
     if (edit.type === 'asset.remove') {
       if (!Object.hasOwn(next.assets, edit.assetId)) throw new Error('素材已不存在')
-      const referenced = Object.values(next.instances).some(instance => references.componentAssetIds(instance, next.definitions[instance.definitionId]).includes(edit.assetId))
+      const referenced = officeFieldReaders(next, edit.assetId).length > 0
+        || Object.values(next.instances).some(instance => references.componentAssetIds(instance, next.definitions[instance.definitionId]).includes(edit.assetId))
         || componentBackgroundAssetIds(next.background).includes(edit.assetId) || componentContainers(next).some(surface => componentBackgroundAssetIds(surface.background).includes(edit.assetId)
           || surface.presentation?.states.some(state => componentBackgroundAssetIds(state.background).includes(edit.assetId) || Object.entries(state.overrides).some(([instanceId, override]) => {
             if (override.data === undefined && override.authoring === undefined) return false

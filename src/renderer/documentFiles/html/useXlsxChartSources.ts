@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useSyncExternalStore } from 'react'
 import { cellName } from '../../../shared/workbench/xlsxCoordinates'
 import { xlsxTrialInputs } from '../../../shared/workbench/xlsxTrialSeries'
+import { xlsxTrialDecision } from '../../../shared/workbench/xlsxTrialDecision'
 import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
 import { parseXlsxSelectionRange } from '../../../shared/workbench/xlsxSelection'
 import type { LessonFileTab } from '../../lessonWorkspace/controller/useDocumentTabsController'
@@ -92,6 +93,9 @@ export function useXlsxChartSources() {
       const binding = tab.officeSnapshot!.binding
       return xlsxTrialInputs(sheet).map(choice => ({
         ...choice,
+        preview() {
+          return xlsxTrialDecision(sheet, parseXlsxSelectionRange(selection.range), choice)?.facts
+        },
         async calculate() {
           const calculate = window.desktopAPI?.xlsxTrialSeries
           if (!calculate) throw new Error('当前环境无法试算，请打开桌面工作台。')

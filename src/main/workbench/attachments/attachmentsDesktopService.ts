@@ -2,6 +2,7 @@ import { app, dialog, type BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { AttachmentError, AttachmentService } from './AttachmentService'
+import { MATERIAL_EXTRACTION_LIMITS } from '../../../shared/materialExtraction'
 import type { AttachmentExtractionInput, PdfPageSinkOptions, StreamingAttachmentExtractor } from '../../../shared/workbench/attachments'
 import { createSandboxedAttachmentExtractor } from './SandboxedAttachmentExtraction'
 import { attachmentsDesktopRequestSchema } from '../../../shared/workbench/attachmentsDesktop'
@@ -74,7 +75,7 @@ export class AttachmentsDesktopService {
     this.retainWindow(window)
     switch (input.type) {
       case 'select': {
-        const result = await dialog.showOpenDialog(window, { title: '添加附件', properties: ['openFile', 'multiSelections'], filters: [{ name: '图片与文档', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'docx', 'pptx', 'md', 'markdown', 'txt', 'csv'] }] })
+        const result = await dialog.showOpenDialog(window, { title: '添加附件', properties: ['openFile', 'multiSelections'], filters: [{ name: '图片与文档', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'docx', 'pptx', 'xlsx', 'md', 'markdown', 'txt', 'csv'] }] })
         return result.canceled ? [] : result.filePaths.map(filename => this.grant(filename, window))
       }
       case 'clipboard-files': {
@@ -114,6 +115,7 @@ export class AttachmentsDesktopService {
         return
       }
       case 'extract': return this.controlled(input.requestId, window, signal => this.attachments.extract(input.attachmentId, { pages: input.pages, images: input.images ?? 'auto', signal,
+        ...(input.preview ? { maxPages: MATERIAL_EXTRACTION_LIMITS.pages } : {}),
         onProgress: (loaded, total) => onProgress?.({ requestId: input.requestId, loaded, total, unit: 'pages' }) }))
 
     }

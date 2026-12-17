@@ -79,7 +79,7 @@ export function ExportPreflightDialog({
             <p className="modal__message" id="export-preflight-summary">
               {summary.error} 个错误、{summary.warning} 个警告、{summary.info} 条说明。
               {summary.canExport
-                ? '可以继续导出；请确认警告和静态格式差异。'
+                ? '请核对以下差异。继续导出将使用本次预检的版本。若要包含之后的修改，请取消并重新导出。'
                 : '错误会造成缺失、裁切或离线失败，必须先修复。'}
             </p>
           </div>

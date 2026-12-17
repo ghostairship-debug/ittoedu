@@ -106,12 +106,13 @@ it('drops an audio batch into the frozen original document after switching tabs,
   await vi.waitFor(() => expect(decode.calls).toBe(1))
   await h.bridge.activate(h.other.documentId)
   const otherBefore = h.registry.get(h.other.documentId).read()
-  await act(async () => { decoding.resolve(); expect(await pending).toMatchObject({ ok: true }) })
+  await act(async () => { decoding.resolve(); await pending })
   const snapshot = h.first.read()
   if (snapshot.model.kind !== 'course-v10') throw new Error('Expected V10')
   expect(snapshot.undoDepth).toBe(1)
   const roots = testContainerInstance(snapshot.model.project, 0).childIds
   expect(roots).toHaveLength(2)
+  expect(await pending).toMatchObject({ ok: true, instanceIds: roots })
   roots.forEach((id, index) => {
     const instance = snapshot.model.kind === 'course-v10' ? snapshot.model.project.instances[id] : undefined
     const data = audioDataSchema.parse(instance?.data)
@@ -124,6 +125,6 @@ it('drops an audio batch into the frozen original document after switching tabs,
   await h.bridge.undo(h.first.documentId)
   const undone = h.first.read()
   expect(undone.undoDepth).toBe(0)
-  expect(undone.model.kind === 'course-v10' && undone.model.project.instances).toEqual({})
+  expect(undone.model.kind === 'course-v10' && undone.model.project.instances).toEqual(target.project.instances)
   expect(undone.model.kind === 'course-v10' && undone.model.resources.assets).toEqual({})
 })

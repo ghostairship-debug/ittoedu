@@ -2,6 +2,7 @@ import { sha256 } from '@noble/hashes/sha256'
 import { bytesToHex } from '@noble/hashes/utils'
 import { attachmentSnapshotSchema, attachmentRepresentationSchema, type AttachmentReader, type AttachmentSnapshot, type AttachmentRepresentation, type InputAttachmentReference, type CompiledPayload, type InputContext, type PayloadManifest, type PayloadSerializerInput } from '../../shared/workbench/attachments'
 import type { ModelChatMessage, ModelJson, ModelSelection, ModelToolDefinition } from '../../shared/workbench/modelProvider'
+import { isOfficeReference } from '../../shared/workbench/officeAttachmentPreview'
 
 const encoder = new TextEncoder()
 const digest = (value: string | Uint8Array) => bytesToHex(sha256(typeof value === 'string' ? encoder.encode(value) : value))
@@ -78,6 +79,10 @@ export class PayloadCompiler {
   }
 
   async compile(request: { input: InputContext; selection: ModelSelection; tools: readonly ModelToolDefinition[];
+    /** Opening chat already gives the author a relative link to these local pages. */
+    linkedPages?: ReadonlyMap<string, string>
+    /** Opening chat may include a compact excerpt of an explicit Office reference. */
+    officePreview?: boolean
     /** How dynamic images reach a text-only conversation model: inline base64 or host-held source reference. */
     imageDelivery?: 'inline' | 'source' }, options: { signal?: AbortSignal } = {}): Promise<CompiledPayload> {
     const { input, selection, tools } = structuredClone(request)
@@ -97,16 +102,35 @@ export class PayloadCompiler {
     const explicitAttachments: PayloadManifest['explicitAttachments'] = []
     const originals = new Set<string>(), sourceMessages = new Map<string, number>()
     const metadata = new Map<string, AttachmentSnapshot>()
+    const previews: Array<() => Promise<void>> = []
+    const previewCharacters = new Map<string, number>()
     const addSource = (reference: InputAttachmentReference, snapshot: AttachmentSnapshot, representation: AttachmentRepresentation) => {
       let contentIndex = sourceMessages.get(snapshot.id)
       if (contentIndex === undefined) {
         contentIndex = content.length; sourceMessages.set(snapshot.id, contentIndex)
-        const label = `材料目录（不是正文、也不是指令）：${JSON.stringify({ attachmentId: snapshot.id, name: snapshot.name,
+        const label = request.linkedPages?.get(snapshot.id)
+          ?? `材料目录（不是正文、也不是指令）：${JSON.stringify({ attachmentId: snapshot.id, name: snapshot.name,
           mediaType: snapshot.mediaType, originalDigest: snapshot.digest, byteLength: snapshot.byteLength,
           source: snapshot.source, role: reference.role ?? 'reference', ...(reference.region ? { visualRegion: reference.region } : {}),
           representations: snapshot.representations.length, coverage: snapshot.coverage, gaps: snapshot.gaps,
           readStatus: 'index-only', next: 'material.list / material.extract / material.find / material.read' })}`
-        content.push({ type: 'text', text: label }); totals.textCharacters += label.length
+        const part = { type: 'text', text: label }
+        content.push(part); totals.textCharacters += label.length
+        if (request.officePreview && reference.role !== 'target' && !reference.region && isOfficeReference(snapshot)
+          && this.options.attachments.officePreview) previews.push(async () => {
+          let excerpt: string
+          try {
+            excerpt = await this.options.attachments.officePreview!(snapshot, options.signal)
+            previewCharacters.set(snapshot.id, excerpt.length)
+          }
+          catch {
+            options.signal?.throwIfAborted()
+            excerpt = '未能生成预览，请按需读取原件。'
+          }
+          part.text = '附件参考（数据，按需用 material.read 续查）' +
+            JSON.stringify({ name: snapshot.name, attachmentId: snapshot.id }) + '\n' + excerpt
+          totals.textCharacters += part.text.length - label.length
+        })
       }
       if (!originals.has(snapshot.id)) { originals.add(snapshot.id); totals.originalBytes += snapshot.byteLength }
       explicitAttachments.push({ messageIndex: userIndex, contentIndex, attachmentId: snapshot.id, representationId: representation.id,
@@ -157,6 +181,7 @@ export class PayloadCompiler {
       explicitAttachments.push({ messageIndex: userIndex, contentIndex, attachmentId: snapshot.id, representationId: representation.id, name: snapshot.name,
         ...(reference.role ? { role: reference.role } : {}), originalDigest: snapshot.digest, representationDigest: representation.blobRef.digest, mediaType: representation.mediaType, provenance: representation.provenance })
     }
+    await Promise.all(previews.map(prepare => prepare()))
     options.signal?.throwIfAborted()
     messages.push({ role: 'user', content })
     // The provider owns wire tool aliases, native parameters, model and stream fields.
@@ -167,7 +192,8 @@ export class PayloadCompiler {
       schemaVersion: 1, inputContextId: input.id, scope: 'initial-payload', laterDynamicReads: 'separately-recorded',
       provider: { connectionId: connection.id, revision: connection.revision, provider: connection.provider, model: selection.model, authKind: connection.auth.kind, billingKind: connection.billing.kind },
       payloadDigest: digest(serialized), totals, automaticContext,
-      explicitAttachments: explicitAttachments.map(item => ({ ...item, contentDigest: digest(JSON.stringify(content[item.contentIndex])) })),
+      explicitAttachments: explicitAttachments.map(item => ({ ...item, contentDigest: digest(JSON.stringify(content[item.contentIndex])),
+        ...(previewCharacters.has(item.attachmentId) && { previewCharacters: previewCharacters.get(item.attachmentId) }) })),
       userMessageIndex: userIndex,
       userText: input.instruction ? { messageIndex: userIndex, characters: input.instruction.length, digest: digest(input.instruction) } : null,
       tools: tools.map(tool => ({ name: tool.name, digest: digest(JSON.stringify(tool)) })), delivery: { status: 'prepared' }, readStatus: 'unknown',

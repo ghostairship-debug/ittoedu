@@ -43,7 +43,7 @@ export interface LessonDocumentEditorProps {
   port: RecoverableDocumentFilePort
   onDirtyChange?(dirty: boolean): void
   onClosed?(): void
-  onOpenMarkdownCopy?(path: string): Promise<void>
+  onOpenDocument?(path: string): Promise<void>
   onOpenModel?(path: string): Promise<void>
   onSelectionChange?(target: ContextualEditTarget | null): void
   onContextualCommand?(instruction: string, target: ContextualEditTarget): void
@@ -73,7 +73,7 @@ function ConflictHunk({ hunk, index, session }: { hunk: DocumentConflictHunk; in
   </fieldset>
 }
 
-export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, LessonDocumentEditorProps>(function LessonDocumentEditor({ documentRef, documentId, sessionKey, active = true, port, onDirtyChange, onClosed, onOpenMarkdownCopy, onOpenModel, onSelectionChange, onContextualCommand, onContextualDismiss }, ref) {
+export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, LessonDocumentEditorProps>(function LessonDocumentEditor({ documentRef, documentId, sessionKey, active = true, port, onDirtyChange, onClosed, onOpenDocument, onOpenModel, onSelectionChange, onContextualCommand, onContextualDismiss }, ref) {
   const identity = sessionKey ?? JSON.stringify(documentRef)
   const session = useMemo(() => new DocumentFileSession(documentRef, port, documentId), [identity, port])
   const lifetime = useMemo(() => ({ leases: 0, opened: false }), [session])
@@ -238,7 +238,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
   }
   async function saveMarkdownCopy() {
     const documents = port.documents
-    if (!documents || !onOpenMarkdownCopy || copyingMarkdown) return
+    if (!documents || !onOpenDocument || copyingMarkdown) return
     setCopyingMarkdown(true)
     let copyId: string | undefined
     try {
@@ -249,7 +249,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       copyId = copy.documentId
       const saved = await documents.saveWithDialog(copyId)
       if (saved?.binding.kind === 'file') {
-        await onOpenMarkdownCopy(saved.binding.path)
+        await onOpenDocument(saved.binding.path)
         copyId = undefined
       }
     } catch (reason) { setError((reason as Error).message) }
@@ -329,7 +329,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       <FitRow className="document-toolbar lesson-document-editor__actions">
         {documentActions}
         {isTxt && <button type="button" aria-pressed={lightFormat} disabled={switchingView || state.composing || state.saving || state.conflictHunks.length > 0} onClick={() => { void switchTextView() }}>{lightFormat ? '查看纯文本' : '启用轻量格式'}</button>}
-        {lightFormat && onOpenMarkdownCopy && <button type="button" disabled={copyingMarkdown || state.composing || state.saving || state.conflictHunks.length > 0} onClick={() => { void saveMarkdownCopy() }}>另存为 Markdown</button>}
+        {lightFormat && onOpenDocument && <button type="button" disabled={copyingMarkdown || state.composing || state.saving || state.conflictHunks.length > 0} onClick={() => { void saveMarkdownCopy() }}>另存为 Markdown</button>}
       </FitRow>
       {isMarkdown && <FitRow className="lesson-document-editor__format">
         <div ref={setMarkdownToolbar} className="lesson-document-editor__markdown-toolbar" inert={state.conflictHunks.length > 0} />
@@ -345,7 +345,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       {!state.conflictHunks.length && <>{state.conflict !== 'deleted' && <><details><summary>查看{state.conflictOrigin === 'session' ? '当前稿' : '磁盘稿'}</summary><pre>{state.conflict.source}</pre></details><button type="button" onClick={() => { void session.resolveConflict('disk') }}>采用{state.conflictOrigin === 'session' ? '当前稿' : '磁盘稿'}</button></>}
       <button type="button" disabled={state.saving || state.composing || state.conflictHunks.length > 0} onClick={() => { void (state.conflict === 'deleted' ? saveAs() : session.resolveConflict('local')) }}>{state.conflict === 'deleted' ? '另存当前稿' : '保留当前稿并保存'}</button></>}
     </aside>}
-    {isHtml && committed && <div className="lesson-document-editor__html-body" inert={state.conflictHunks.length > 0}><HtmlDocumentEditor ref={htmlEditor} active={active} tabId={htmlTabId} committed={committed} source={state.source} documents={port.documents} onOpenModel={onOpenModel} documentActions={documentActions} onPendingDraftChange={setHtmlPendingDraft} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} onSave={() => { void flush() }} /></div>}
+    {isHtml && committed && <div className="lesson-document-editor__html-body" inert={state.conflictHunks.length > 0}><HtmlDocumentEditor ref={htmlEditor} active={active} tabId={htmlTabId} committed={committed} source={state.source} documents={port.documents} onOpenDocument={onOpenDocument} onOpenModel={onOpenModel} documentActions={documentActions} onPendingDraftChange={setHtmlPendingDraft} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} onSave={() => { void flush() }} /></div>}
     {isText && !isHtml && !lightFormat && committed && <div className="lesson-document-editor__text-body" inert={state.conflictHunks.length > 0}><PlainTextDocumentEditor snapshot={committed} documentEpoch={committed.epoch} documentId={session.documentId ?? undefined} active={active} ref={textEditor} source={state.source} revision={committed.revision} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} /></div>}
     {committed && isMarkdown && parsedSource && <div className="lesson-document-editor__markdown-body" inert={state.conflictHunks.length > 0}><SharedDocumentEditor ref={editor} toolbarHost={markdownToolbar} compactDocumentToolbar lightTextFormatting={lightFormat} cardDocumentId={session.documentId ?? undefined} active={active} document={document} revision={state.source} sourceDraft={state.source} target="file" initialMode={parsedSource.status === 'valid' ? 'layout' : 'source'} resolveImage={resolveImage}
       projectionDiagnostics={parsedSource.diagnostics}

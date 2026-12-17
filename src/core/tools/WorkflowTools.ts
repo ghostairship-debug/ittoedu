@@ -70,7 +70,7 @@ export const workflowPresets: Readonly<Record<WorkflowPresetId, WorkflowDefiniti
 const presetStart = z.object({ action: z.literal('start'), preset: z.enum(workflowPresetIds) }).strict()
 const customStart = z.object({ action: z.literal('start'), definition: workflowDefinitionSchema }).strict()
 const planStart = z.object({ action: z.literal('start'), plan: workflowPlanSchema }).strict()
-export const inlineProgramDescription = '新建 GLX，软件装配素材并保存。讲演每页一份 HTML，连续作品用单份。仅需交付工程时设 finish 为 true。'
+export const inlineProgramDescription = '新建 GLX 并保存，提交 HTML、逐页 HTML 或工作空间网页入口。可同时导出离线网页，仅需交付时设 finish 为 true。'
 export const inlineProgramStart = z.object({ action: z.literal('start'), program: inlineProgramSchema }).strict()
 const creationStart = creationWorkflowSchema.safeExtend({ action: z.literal('start'), preset: z.literal('creation') }).strict()
 const planRevise = z.object({ action: z.literal('revise'), plan: workflowPlanSchema,

@@ -338,6 +338,8 @@ export interface DocumentDeliveryServicePort {
     documentId: string
     epoch: string
     revision: number
+    /** Only a delivery explicitly tied to a host-confirmed save pins its version before draft flush. */
+    expectedRevision?: number
     format: ExportFormat
     destination?: string
     options?: ExportPageOptions
@@ -349,6 +351,8 @@ export type ExportFormat = 'html-offline' | 'html-online' | 'web-package' | 'ppt
 
 /** Output choices belong to the captured request, never to mutable editor state. */
 export interface ExportPageOptions {
+  /** Deliver a linked standalone program without the surrounding teacher canvas. */
+  programId?: string
   /** Static formats: surface ids, or surfaceId:frameId for Spatial cameras. List order is output order. */
   pageIds?: readonly string[]
   pageSize?: 'A4' | 'letter' | 'surface-native'

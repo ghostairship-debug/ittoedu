@@ -484,7 +484,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
         : `已连接到正在运行的果铃。本会话绑定工作空间「${session.workspaceName}」（${session.workspaceRoot}），权限为「${permissionLabels[session.permission]}」，由果铃主进程执行。`,
       '用 file.* 按路径在空间内打开、新建、读写文件与文档；打开后用返回的 target 句柄调用读取和编辑工具。tools.load({}) 发现可用能力，按 names 或 families 取得所需定义；固定工具表或旧参数的客户端可用 tools.call({name,input}) 调用规范工具。已有工具直接使用。',
       this.options.managedConversation
-        ? '每轮以宿主随任务装配的指定 Skill 正文为准，无需再次读取；仅在正文缺少、读取错误、截断续页或需要链接方法时用 skills.read 补读。未指定 Skill 的可编辑创作，用 skills.read 读取 orchestrate-courseware 的入口并按阶段选读。'
+        ? '指定 Skill 随任务提供，缺失或需查方法时用 skills.read。普通创作可直接使用现有工具。采用图片时复用原图，可通过回复图片块或工作空间内的图片文件链接交回，无需再次生成。'
         : '创作可编辑作品时，用 skills.read 读取 orchestrate-courseware 的入口并按阶段选读。任务已指定 Skill 时，读取指定正文。',
       'workspace.list / workspace.switch 查看和切换空间；workbench.state 只读查看用户当前打开的文档与选中内容。',
       '操作票据由果铃自动编号，不需要填写 ticket。同一授权范围内，未送达修改可原样重发取回回执。切空间/调权后重试原操作须带原 ticket 与 _meta[guoling/operation]=operationScope；普通新调用在新范围执行。operation.recent 可核对最近事实。',

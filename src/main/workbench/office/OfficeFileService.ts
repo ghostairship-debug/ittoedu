@@ -6,16 +6,18 @@ import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import type { WorkspaceOperationResult } from '../../../shared/workbench/workspaceFiles'
 import { WorkspaceFilesError, validateWorkspaceEntryName } from '../WorkspaceFiles'
 import { AgentFileOutcomeUnknown } from '../../../core/tools/AgentFileTools'
-import { applyOfficeContentOffThread, applyOfficeObjectEditOffThread, inspectOfficeContentOffThread, mergeOfficeDraftOffThread, prepareOfficeFileCandidateOffThread } from './officeContentWorker'
+import { applyOfficeContentOffThread, applyOfficeFieldsOffThread, applyOfficeObjectEditOffThread, inspectOfficeContentOffThread, mergeOfficeDraftOffThread, prepareOfficeFileCandidateOffThread } from './officeContentWorker'
+import type { OfficeExcelCell, OfficeFieldEdit } from '../../../shared/workbench/officeFields'
 import type { OfficeCandidateContent } from '../../../shared/workbench/officeCandidate'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import { officeContentRequestSchema, type OfficeCalculation, type OfficeContentInspection, type OfficeContentRequest, type OfficeContentResult, type OfficeDiagnostic, type OfficeFormat, type OfficeHistoryEntry, type OfficeHistorySnapshot } from '../../../shared/workbench/officeFiles'
 import type { OfficeObjectEdit } from '../../../shared/workbench/officeObjectEdit'
+import { structuralWorkbookEdits, type WorkbookStructureEdit } from '../../../shared/workbench/workbookStructure'
 import { validateOfficeCandidate } from './officeCandidate'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 import type { ArtifactHistoryMetadata, ArtifactHistorySnapshot, OfficeDraftRecovery } from '../FileArtifactHistory'
-import { advanceOfficeDraft, assertOfficeDraft, assertOfficeDraftSession, closeOfficeDraft, findOfficeDraft, OfficeDraftUpdatedError,
-  openOfficeDraft, readOfficeDraftObservation, type OfficeDraft } from './OfficeDrafts'
+import { advanceOfficeDraft, appendWorkbookEdits, assertOfficeDraft, assertOfficeDraftSession, closeOfficeDraft, findOfficeDraft, mergedWorkbookEdits,
+  OfficeDraftUpdatedError, officeDraftSession, openOfficeDraft, readOfficeDraftObservation, type OfficeDraft, type OfficeDraftChange } from './OfficeDrafts'
 
 export interface OfficeFileContext {
   signal?: AbortSignal
@@ -66,6 +68,30 @@ export interface OfficeFileHost {
   }
   files: {
     createFile(input: OfficeFileDestination & { format: 'file'; bytes: Uint8Array }, beforeCommit?: () => void): Promise<WorkspaceOperationResult>
+  }
+}
+
+// A background cell read can finish after typing begins but before the editor
+// submits its local input. Only recorded live refreshes may be reapplied by
+// field id. Any other intervening change still requires the normal merge.
+function liveChangesSince(draft: OfficeDraft, original: Uint8Array) {
+  let cursor = draft.bytes
+  const values: Record<string, string> = Object.create(null)
+  const adoptedVersions: Record<string, string> = Object.create(null)
+  const cells: Record<string, OfficeExcelCell> = Object.create(null)
+  for (let i = draft.past.length - 1; i >= 0; --i) {
+    const { before, after, liveRefresh } = draft.past[i]
+    if (!liveRefresh || after !== cursor) return
+    for (const [id, value] of Object.entries(liveRefresh.values)) {
+      if (Object.hasOwn(values, id)) continue
+      values[id] = value
+      const version = liveRefresh.adoptedVersions?.[id]
+      if (version) adoptedVersions[id] = version
+      const cell = liveRefresh.cells?.[id]
+      if (cell) cells[id] = cell
+    }
+    if (before === original) return { type: 'refresh' as const, values, adoptedVersions, cells }
+    cursor = before
   }
 }
 
@@ -120,6 +146,15 @@ export class OfficeFileService {
     assertOfficeDraft(this.host.artifacts, draft, binding)
     return draft.binding.path
   }
+  /** A foreground AI operation may have observed a physical file. Never
+   * reinterpret an expired draft as permission to write its disk original. */
+  verifyFieldTarget(binding: FileArtifactBinding, context: OfficeFileContext): string {
+    this.active(context)
+    if (context.expectedVersion !== undefined && context.expectedVersion !== binding.fileVersion)
+      throw new Error('Office 文件版本已改变，请重新读取后修改关联。')
+    if (context.actor === 'ai' && !officeDraftSession(binding.fileVersion) && !this.draft(binding.path)) return binding.path
+    return this.verifyDraftTarget(binding)
+  }
   verifyDraftSession(binding: FileArtifactBinding): string {
     const draft = this.draft(binding.path)
     if (!draft) throw new Error('目标 Office 文件已关闭，请重新打开并选择。')
@@ -164,7 +199,7 @@ export class OfficeFileService {
     return this.readWorking(binding, context)
   }
   private async recordDraft(draft: OfficeDraft, binding: FileArtifactBinding, before: Uint8Array, after: Uint8Array,
-    context: OfficeFileContext): Promise<FileArtifactBinding> {
+    context: OfficeFileContext, { liveRefresh, workbookEdits }: Pick<OfficeDraftChange, 'liveRefresh' | 'workbookEdits'> = {}): Promise<FileArtifactBinding> {
     const historyGroup = context.actor === 'human' ? undefined : context.historyGroup
     const previous = draft.past.at(-1)
     const entry: OfficeHistoryEntry = { id: context.operationId ?? randomUUID(), actor: context.actor ?? 'ai',
@@ -184,8 +219,12 @@ export class OfficeFileService {
     draft.branchOffset = draft.offset
     if (historyGroup && previous?.historyGroup === historyGroup && !draft.future.length) {
       previous.after = after
+      if (previous.workbookEdits !== undefined || workbookEdits !== undefined)
+        previous.workbookEdits = appendWorkbookEdits(previous.workbookEdits, workbookEdits)
     } else {
-      draft.past.push({ before, after, entry, ...persisted, ...(historyGroup ? { historyGroup } : {}) })
+      draft.past.push({ before, after, entry, ...persisted, ...(historyGroup ? { historyGroup } : {}), ...(liveRefresh ? { liveRefresh } : {}),
+        ...(workbookEdits !== undefined && { workbookEdits }),
+        ...(persisted && path.extname(binding.path).toLowerCase() === '.xlsx' && { extendsHead: true }) })
     }
     draft.future = []
     advanceOfficeDraft(this.host.artifacts, draft, after, !Buffer.from(draft.original!).equals(after))
@@ -315,10 +354,16 @@ export class OfficeFileService {
     this.active(context)
     const prepared = await applyOfficeContentOffThread(current, request, context.signal)
     this.active(context)
-    if (draft) return this.stageContent(draft, binding, current, prepared, request.format, context, undefined, Boolean(transfer))
+    const workbookEdits = structuralWorkbookEdits(request)
+    if (draft) return this.stageContent(draft, binding, current, prepared, request.format, context, { workbookEdits, requireUnchangedVersion: Boolean(transfer) })
+    return this.saveDirectEdit(binding, current, prepared, context, workbookEdits)
+  }
+  private async saveDirectEdit(binding: FileArtifactBinding, current: Uint8Array,
+    prepared: Pick<OfficeContentResult, 'format' | 'bytes' | 'diagnostics' | 'calculation'>, context: OfficeFileContext,
+    workbookEdits?: WorkbookStructureEdit[]): Promise<OfficeFileResult> {
     if (Buffer.from(current).equals(prepared.bytes)) {
       // Revalidate through the physical owner, but do not manufacture a new file version for a no-op.
-      const snapshot = await this.inspect(binding, request.format, context)
+      const snapshot = await this.inspect(binding, prepared.format, context)
       return { status: 'saved', ...snapshot, diagnostics: prepared.diagnostics,
         ...(prepared.calculation ? { calculation: prepared.calculation } : {}) }
     }
@@ -326,10 +371,11 @@ export class OfficeFileService {
       actor: context.actor ?? 'ai', label: context.historyLabel ?? (context.actor === 'human' ? '手动编辑 Office 文件' : 'AI 编辑 Office 文件'),
       ...(context.operationId ? { operationId: context.operationId } : {}),
       ...(context.historyGroup ? { historyGroup: context.historyGroup } : {}),
+      ...(workbookEdits !== undefined && { workbookEdits }),
     }
     const saved = await this.host.artifacts.replace(binding, prepared.bytes, context.signal, () => this.beforeDirectWrite(binding, context), metadata)
     let snapshot
-    try { snapshot = await this.readPublished(saved, request.format) }
+    try { snapshot = await this.readPublished(saved, prepared.format) }
     catch (cause) { throw new AgentFileOutcomeUnknown(`Office 修改已写入，但回读结果未确认；请先读取原件后继续：${cause instanceof Error ? cause.message : String(cause)}`) }
     return { status: 'saved', ...snapshot, diagnostics: prepared.diagnostics,
       ...(prepared.calculation ? { calculation: prepared.calculation } : {}) }
@@ -343,13 +389,41 @@ export class OfficeFileService {
       throw new Error('对象编辑格式与当前文件不一致')
     const current = await this.readMutationBase(draft, binding, context)
     const prepared = await applyOfficeObjectEditOffThread(current, input, context.signal)
-    return this.stageContent(draft, binding, current, prepared, input.format, context, input)
+    return this.stageContent(draft, binding, current, prepared, input.format, context, { objectEdit: input })
+  }
+  /** Field positions must match the exact inspection. Automatic changes belong
+   * only to an open draft. Explicit AI edits share the ordinary physical writer. */
+  async editWorkspaceFields(binding: FileArtifactBinding, edit: OfficeFieldEdit, automatic = false, context: OfficeFileContext = {}) {
+    this.verifyFieldTarget(binding, context)
+    const draft = this.draft(binding.path)
+    if (!draft && automatic) throw new Error('请先打开要自动刷新的文稿。')
+    const before = await this.readWorking(binding, context)
+    const { bytes, changed, inspection, conflicts, range } = await applyOfficeFieldsOffThread(before, edit, context.signal)
+    this.verifyFieldTarget(binding, context)
+    const labels = { bind: '关联文件内容', bindRange: '关联 Excel 区域', relink: '更换关联来源', relocate: '重新连接移动的来源', unlink: '解除文件关联',
+      unlinkMany: '解除所选文件关联', recover: '找回文稿关联', mode: '更改关联更新方式', refresh: '刷新关联内容' }
+    const author = { ...context, actor: context.actor ?? 'human', historyLabel: context.historyLabel ?? labels[edit.type] }
+    if (!draft) {
+      const officeResult = await this.saveDirectEdit(binding, before, { bytes, format: inspection.format, diagnostics: [] }, author)
+      return { binding: officeResult.binding, inspection, changed, conflicts, officeResult }
+    }
+    // Prepare the tool receipt before accepting the edit. A cancelled worker or
+    // an intervening human edit cannot leave a changed draft with no receipt.
+    const content = author.actor === 'ai' ? await inspectOfficeContentOffThread(bytes, inspection.format, context.signal) : undefined
+    assertOfficeDraft(this.host.artifacts, draft, binding); this.active(context)
+    const liveRefresh = automatic && edit.type === 'refresh' ? { ...edit,
+      values: Object.fromEntries(Object.entries(edit.values).filter(([id]) => !conflicts.includes(id))) } : undefined
+    const next = changed ? await this.recordDraft(draft, binding, before, bytes, author, { liveRefresh }) : binding
+    const officeResult: OfficeFileResult | undefined = content && { status: 'draft', binding: next, inspection: content,
+      diagnostics: [], observedBytes: bytes, applied: changed }
+    return { binding: next, inspection, changed, conflicts, ...(range && { rangeCells: range }), ...(officeResult && { officeResult }) }
   }
   private staleRangeTransfer() {
     return new UserFacingError('复制来源已改变', '复制或剪切后共同草稿发生了变化，当前粘贴未应用，源单元格仍保留。', '请重新复制或剪切所需区域后再粘贴。')
   }
   private async stageContent(draft: OfficeDraft, binding: FileArtifactBinding, original: Uint8Array, prepared: OfficeContentResult,
-    format: OfficeFormat, context: OfficeFileContext, objectEdit?: OfficeObjectEdit, requireUnchangedVersion = false): Promise<OfficeFileResult> {
+    format: OfficeFormat, context: OfficeFileContext, { objectEdit, requireUnchangedVersion, workbookEdits }:
+      { objectEdit?: OfficeObjectEdit; requireUnchangedVersion?: boolean; workbookEdits?: WorkbookStructureEdit[] } = {}): Promise<OfficeFileResult> {
     // Rebase the original intent against the latest draft every time. An intervening
     // edit during off-thread inspection or merge must also be retained on undo.
     for (;;) {
@@ -361,12 +435,17 @@ export class OfficeFileService {
       if (requireUnchangedVersion && (binding.fileVersion !== latest.fileVersion || binding.bindingVersion !== latest.bindingVersion)) throw this.staleRangeTransfer()
       try {
         const current = draft.bytes ?? await this.readWorking(latest, context)
+        const refresh = binding.fileVersion !== latest.fileVersion && context.actor === 'human' && format !== 'xlsx'
+          ? liveChangesSince(draft, original) : undefined
         const result = binding.fileVersion === latest.fileVersion ? prepared
+          : refresh ? { ...prepared, bytes: (await applyOfficeFieldsOffThread(prepared.bytes, refresh, context.signal)).bytes }
           : await mergeOfficeDraftOffThread(original, prepared, current, context.signal, objectEdit)
         const inspection = await inspectOfficeContentOffThread(result.bytes, format, context.signal)
         assertOfficeDraft(this.host.artifacts, draft, latest); this.active(context)
         const unchanged = Buffer.from(current).equals(result.bytes)
-        const accepted = unchanged ? latest : await this.recordDraft(draft, latest, current, result.bytes, context)
+        const accepted = unchanged ? latest : await this.recordDraft(draft, latest, current, result.bytes, context, {
+          workbookEdits: binding.fileVersion === latest.fileVersion ? workbookEdits : mergedWorkbookEdits(draft, original, workbookEdits),
+        })
         return { status: 'draft', binding: accepted, inspection, diagnostics: result.diagnostics, observedBytes: result.bytes, applied: !unchanged,
           changedParts: unchanged ? [] : result.changedParts,
           ...(result.calculation ? { calculation: result.calculation } : {}) }

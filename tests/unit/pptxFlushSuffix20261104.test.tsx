@@ -6,6 +6,7 @@ import PptxGenJS from 'pptxgenjs'
 import type { EditorSession, SlideEditor, SlideEditorOptions } from '@web-ppt/editor'
 import type { OfficeEditorHandle } from '../../src/renderer/documentFiles/office/officeEditorHandle'
 import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import { PptxFileEditor } from '../../src/renderer/documentFiles/office/PptxFileEditor'
 
 const sessions = vi.hoisted(() => [] as EditorSession[])
@@ -25,6 +26,34 @@ vi.mock('@web-ppt/editor', async original => {
 })
 vi.mock('../../src/renderer/documentFiles/office/PptxFilePreview', () => ({ PptxFilePreview: () => null }))
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessions.length = 0 })
+
+test('a save merged with a separate Excel reading repaints the actual accepted canvas', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const ppt = new PptxGenJS(); ppt.addSlide().addText('23', { x: 1, y: 1, w: 3, h: 1 })
+  const bytes = await ppt.write({ outputType: 'uint8array' }) as Uint8Array
+  const snapshot = { binding: { path: 'test.pptx', bindingVersion: 1, fileVersion: 'v1' }, bytes }
+  const ref = createRef<OfficeEditorHandle>()
+  function Parent() {
+    const [current, setCurrent] = React.useState(snapshot)
+    return <PptxFileEditor ref={ref} snapshot={current} name="test.pptx" onCommit={async (binding, submitted) => {
+      const pkg = new OfficePackage(submitted), part = 'ppt/slides/slide1.xml'
+      descendants(pkg.xml(part), NS.drawing, 't')[0].textContent = '30'
+      pkg.write(part)
+      const accepted = { binding: { ...binding, bindingVersion: 2, fileVersion: 'v2' }, bytes: pkg.save() }
+      setCurrent(accepted)
+      return accepted
+    }} onUndo={async () => {}} onRedo={async () => {}} onReload={async () => {}} onDirtyChange={() => {}} />
+  }
+  render(<Parent />)
+  await waitFor(() => expect(screen.getByTestId('pptx-edit-surface').firstElementChild).not.toBeNull())
+  const editor = sessions[0].editor, id = editor.doc.slides[editor.doc.slideOrder[0]].children[0]
+  act(() => editor.exec({ type: 'SetXfrm', id, x: 200 }))
+  await act(async () => { expect(await ref.current!.flush()).toBe(true) })
+  await waitFor(() => expect(sessions).toHaveLength(2))
+  const next = sessions[1].editor, shape = next.effectiveElement(next.doc.slides[next.doc.slideOrder[0]].children[0])
+  expect(shape.x).toBeCloseTo(200)
+  expect(shape.kind === 'shape' && shape.text?.paragraphs[0].runs[0].text).toBe('30')
+})
 
 test('flush preserves later canvas edits and reports that the draft still needs synchronization', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

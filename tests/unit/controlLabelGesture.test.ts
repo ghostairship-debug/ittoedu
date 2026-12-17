@@ -11,6 +11,7 @@ import { IDENTITY_MATRIX } from '../../src/core/components/geometry'
 import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { LocalAuthorTransformGesture } from '../../src/renderer/componentPlatform/surfaces/slide/freeTransformGesture'
+import { filterProgramLayers, programLayerTree } from '../../src/renderer/ui/programLayerTree'
 import { componentAuthorGeometryObservationSchema } from '../../src/shared/contracts/component-platform/schema'
 import type { ComponentAuthorRecord, ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
 
@@ -54,6 +55,41 @@ async function center(page: Page, selector = '#marker') {
 }
 
 type Label = Awaited<ReturnType<typeof mount>>['labels'][number]
+it('moves the shadow lesson heading as a unit while keeping the emphasized word addressable in reading order', async () => {
+  const page = await openPage()
+  const source = html.replace('</main>', `<section>
+    <h1 style="display:flex">影子为什么<em style="position:relative">变大</em>了？<svg aria-hidden="true" width="35" height="35"><path d="M3 5h15"/></svg></h1>
+    <p>把小兔纸偶<strong>移近灯</strong>，白幕上的影子会怎么变？</p>
+    <p id="more">打开<a href="#end">答案</a></p>
+  </section></main>`)
+  try {
+    const { labels } = await mount(page, source)
+    const fields = ['影子为什么', '变大', '了？', '把小兔纸偶', '移近灯', '，白幕上的影子会怎么变？']
+      .map(text => labels.find(item => item.initialValue === text)!)
+    const spots: ComponentAuthorSpot[] = fields.map(({ authorKey, initialValue, record, geometry }) => ({
+      authorKey, initialValue, binding: record.binding, id: authorKey, instanceId: 'lesson', kind: 'text', mountGeneration: 1,
+      geometry: componentAuthorGeometryObservationSchema.parse(geometry), localBounds: geometry!.frame,
+    }))
+    const [heading, emphasis, , paragraph] = spots
+    expect(spots.map(s => s.geometry?.textBlock?.authorKey))
+      .toEqual([heading.authorKey, heading.authorKey, heading.authorKey, paragraph.authorKey, paragraph.authorKey, paragraph.authorKey])
+    expect(labels.find(item => item.initialValue === '打开')?.geometry?.textBlock).toBeUndefined()
+    const tree = programLayerTree([...spots].reverse())
+    expect(filterProgramLayers(tree, '么变大了')[0].blocks.map(b => b.fields.map(f => f.label)))
+      .toEqual([['影子为什么', '变大', '了？']])
+    const [x, y] = await center(page, 'em')
+    const before = await center(page, 'h1'), rest = await center(page, 'p:first-of-type')
+    const hit = (x: number, y: number) => page.evaluate(({ x, y }) => (window as Harness).adapter.hit(x, y)?.authorKey, { x, y })
+    expect(await hit(x, y)).toBe(emphasis.authorKey)
+    await page.evaluate(key => (window as Harness).adapter.previewGeometry(key!, { textBlock: true, translateX: 40 }), emphasis.authorKey)
+    expect(await center(page, 'h1')).toEqual([before[0] + 40, before[1]])
+    expect(await center(page, 'em')).toEqual([x + 40, y])
+    expect(await center(page, 'p:first-of-type')).toEqual(rest)
+    expect(await hit(x + 40, y)).toBe(emphasis.authorKey)
+    expect(await hit(x, y)).not.toBe(emphasis.authorKey)
+  } finally { await page.close() }
+})
+
 function dragAndReopen(field: Label) {
   const geometry = componentAuthorGeometryObservationSchema.parse(field.geometry)
   expect(geometry.frame.width).toBe(40)
@@ -78,6 +114,37 @@ function dragAndReopen(field: Label) {
   expect(source).toBe(html.replace('月亮', '新月'))
   return { delta, key, instance, source }
 }
+
+it('keeps a move on the keyed paragraph after a reorder, even when both paragraphs have the same text', async () => {
+  const page = await openPage()
+  const row = (id: string) => `<p data-id="${id}">还剩<strong>六</strong>席</p>`
+  const source = html.replace('</main>', row('early') + row('late') + '</main>')
+  try {
+    const { labels } = await mount(page, source)
+    const project = createBlankProgramProject(), instanceId = project.rootIds[0]!
+    project.instances[instanceId].data = { html: source }
+    const toSpot = (field: Label): ComponentAuthorSpot => ({
+      id: field.authorKey, instanceId, mountGeneration: 1, kind: 'text', initialValue: field.initialValue,
+      authorKey: field.authorKey, geometry: field.geometry, binding: field.record.binding, bindingStatus: field.bindingStatus,
+      scope: field.record.scope, localBounds: field.geometry!.frame,
+    })
+    const words = labels.filter(field => field.initialValue === '六').map(toSpot)
+    const first = words[0], second = words[1], delta = { textBlock: true, translateX: 40 } as const
+    expect(first.geometry!.textBlock!.authorKey).not.toEqual(second.geometry!.textBlock!.authorKey)
+    expect(() => authorSpotGeometryEdits(project, { ...first, geometry: second.geometry }, delta)).toThrow(/唯一对应/)
+    const moved = applyComponentOperation(project, captureComponentOperation(project, authorSpotGeometryEdits(project, first, delta)))
+    await page.reload()
+    const reordered = await mount(page, html.replace('</main>', row('late') + row('early') + '</main>'), moved.instances[instanceId].authoring!.records!)
+    const next = toSpot(reordered.labels.filter(field => field.initialValue === '六')[1])
+    expect(await page.locator('p').evaluateAll(rows => rows.map(el => getComputedStyle(el).translate))).toEqual(['none', '40px'])
+    expect(next.geometry!.textBlock!.authorKey).toBe(first.geometry!.textBlock!.authorKey)
+    const edits = authorSpotGeometryEdits(moved, next, { ...delta, translateX: 48 })
+    const again = applyComponentOperation(moved, captureComponentOperation(moved, edits))
+    const records = again.instances[instanceId].authoring!.records!
+    expect(Object.keys(records)).toEqual([first.geometry!.textBlock!.authorKey])
+    expect(Object.values(records)[0].overrides.geometry!.translateX).toBe(48)
+  } finally { await page.close() }
+})
 
 it('persists the same control anchor through native gesture, text edit and GLX serialization', () => {
   const { instance, key, delta } = dragAndReopen({

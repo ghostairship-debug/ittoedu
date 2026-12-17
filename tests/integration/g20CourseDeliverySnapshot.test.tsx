@@ -13,6 +13,7 @@ import { jsonValueSchema } from '../../src/shared/contracts/component-platform/s
 import { buildComponentWebPackage } from '../../src/renderer/export/componentPlatform/buildHtml'
 import { courseDeliverySnapshot } from '../../src/renderer/app/courseDeliverySnapshot'
 import { useCourseDelivery, type CourseDeliveryPorts } from '../../src/renderer/app/useCourseDelivery'
+import * as size from '../../src/renderer/export/exportSize'
 vi.mock('../../src/renderer/export/loadPlayerBundle', async () => { const { readFileSync } = await import('node:fs'); return { loadPlayerBundle: () => readFileSync('dist-player/player.iife.js', 'utf8') } })
 vi.mock('../../src/renderer/export/loadCompiledPlayerBundle', async () => { const { readFileSync } = await import('node:fs'); return { loadCompiledPlayerBundle: () => readFileSync('dist-player/compiled-player.iife.js', 'utf8') } })
 const fonts = vi.hoisted(() => ({ gate: null as Promise<void> | null }))
@@ -21,10 +22,20 @@ vi.mock('../../src/renderer/export/bundledFontEmbedding', async original => {
   return { ...actual, prepareBundledFontEmbedding: async () => { if (fonts.gate) await fonts.gate; await actual.prepareBundledFontEmbedding() } }
 })
 const directories: string[] = []
+const pngImage = document.defaultView!.HTMLImageElement.prototype
+const originalDecode = Object.getOwnPropertyDescriptor(pngImage, 'decode')
+afterEach(() => {
+  if (originalDecode) Object.defineProperty(pngImage, 'decode', originalDecode)
+  else Reflect.deleteProperty(pngImage, 'decode')
+})
 afterEach(async () => { cleanup(); vi.unstubAllGlobals(); fonts.gate = null; for (const directory of directories.splice(0)) { if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('invalid fixture'); await fs.rm(directory, { recursive: true, force: true }) } })
 async function setup(warning = false) {
   // Main structuredClone returns Node buffers; preserve that actual byte realm in jsdom.
   vi.stubGlobal('Uint8Array', Object.getPrototypeOf(Buffer.prototype).constructor)
+  // jsdom lacks image.decode. The sole fixture is the 1 × 1 PNG below.
+  Object.defineProperty(pngImage, 'decode', { configurable: true, value: async function (this: HTMLImageElement) {
+    Object.defineProperties(this, { naturalWidth: { value: 1 }, naturalHeight: { value: 1 } })
+  } })
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-delivery-')); directories.push(directory)
   const host = new DocumentHostService(directory), project = createBlankCourseProjectV10('完整交付')
   const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN6kAAAAASUVORK5CYII=', 'base64'))
@@ -60,31 +71,86 @@ it('keeps the export default directory bound to the captured GLX when the active
   await waitFor(() => expect(f.hook.result.current.exportProgress).toBe('generating'))
   f.setActive(f.b.documentId)
   await act(async () => { release(); await fonts.gate })
-  await waitFor(() => expect(f.ports.exportHtml).toHaveBeenCalledTimes(1))
-  expect(vi.mocked(f.ports.exportHtml).mock.calls[0][0].projectPath).toBe(projectPath)
+  await waitFor(() => expect(f.hook.result.current.exportProgress).toBeNull())
   expect(f.errors).toEqual([])
+  expect(f.hook.result.current.exportPreflightReport?.items ?? []).toEqual([])
+  expect(f.ports.exportHtml).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(f.ports.exportHtml).mock.calls[0][0].projectPath).toBe(projectPath)
 })
 it('keeps a pending output notice bound to its document and cancels a delayed continuation before any write', async () => {
   const f = await setup(true)
   await act(async () => f.hook.result.current.exportCourse('single-html'))
   await waitFor(() => expect(f.hook.result.current.exportPreflightReport?.summary.warning).toBeGreaterThan(0))
   expect(f.ports.exportHtml).not.toHaveBeenCalled()
-  const capture = f.ports.captureSnapshot
+  // App.run can still have a native operation ahead of this confirmation.
+  const run = f.ports.runBusy
   let release!: () => void
   const barrier = new Promise<void>(resolve => { release = resolve })
-  f.ports.captureSnapshot = async () => { await barrier; return capture() }
+  f.ports.runBusy = async (action, fallback) => { await barrier; return run(action, fallback) }
   act(() => f.hook.result.current.continuePreflightExport())
   act(() => f.hook.result.current.cancelPreflight())
   await act(async () => { release(); await barrier })
   await waitFor(() => expect(f.hook.result.current.exportProgress).toBeNull())
   expect(f.ports.exportHtml).not.toHaveBeenCalled()
-  f.ports.captureSnapshot = capture
+  f.ports.runBusy = run
   await act(async () => f.hook.result.current.exportCourse('single-html'))
   await waitFor(() => expect(f.hook.result.current.exportPreflightReport).not.toBeNull())
   f.setActive(f.b.documentId)
   await act(async () => f.hook.result.current.continuePreflightExport())
   await waitFor(() => expect(f.errors).toHaveLength(1))
   expect(String(f.errors[0])).toContain('切换文档'); expect(f.ports.exportHtml).not.toHaveBeenCalled()
+})
+it('writes the output shown in preflight even when the same document changes before confirmation', async () => {
+  const f = await setup(true)
+  const capture = vi.spyOn(f.ports, 'captureSnapshot')
+  await act(async () => f.hook.result.current.exportCourse('single-html'))
+  await waitFor(() => expect(f.hook.result.current.exportPreflightReport?.summary.warning).toBeGreaterThan(0))
+  const session = f.host.registry.get(f.a.documentId)
+  const before = courseDeliverySnapshot(session.read())!
+  const result = await session.execute({
+    documentId: before.documentId, epoch: before.epoch, baseRevision: before.revision, operationId: 'after-review', actor: 'human',
+    mutation: { type: 'command', command: captureComponentOperation(before.project, [{ type: 'project.title.set', title: '预检之后的修改' }]) },
+  })
+  expect(result.status).toBe('applied')
+  await act(async () => f.hook.result.current.continuePreflightExport())
+  await waitFor(() => expect(f.ports.exportHtml).toHaveBeenCalledTimes(1))
+  const output = vi.mocked(f.ports.exportHtml).mock.calls[0][0]
+  expect(output.suggestedName).toBe(before.project.title + '.html')
+  expect(output.html).not.toContain('预检之后的修改')
+  expect(capture).toHaveBeenCalledTimes(1)
+  expect(courseDeliverySnapshot(session.read())?.project.title).toBe('预检之后的修改')
+  expect(f.errors).toEqual([])
+})
+it.each(['html', 'zip'])('keeps the program and revision at the size warning when choosing %s', async format => {
+  const f = await setup(true)
+  const estimate = vi.spyOn(size, 'utf8ByteLength').mockReturnValue(size.SINGLE_HTML_WARNING_BYTES + 1)
+  try {
+    const before = f.ports.readCanonicalSnapshot()!
+    const builds: Parameters<NonNullable<CourseDeliveryPorts['buildOutput']>>[0][] = []
+    f.ports.buildOutput = async input => {
+      builds.push(input)
+      return {
+        artifacts: input.format === 'single-html' ? [{ extension: 'html', html: '已检查的投票', suggestedName: '投票.html' }]
+          : [{ extension: 'zip', bytes: Uint8Array.of(1), suggestedName: '投票.zip' }],
+        report: { reportVersion: 1, schemaVersion: 11, projectId: before.project.id, target: input.format, generatedAt: '',
+          items: [], summary: { error: 0, warning: 0, info: 0, total: 0, canExport: true } },
+      }
+    }
+    await act(async () => f.hook.result.current.exportCourse('single-html', 'online-lightweight', { programId: 'web' }))
+    await waitFor(() => expect(f.hook.result.current.largeHtmlByteLength).toBeGreaterThan(0))
+    const later = { ...before, revision: before.revision + 1 }
+    f.ports.readCanonicalSnapshot = () => later
+    f.ports.captureSnapshot = vi.fn(async () => later)
+    await act(async () => format === 'html' ? f.hook.result.current.continueLargeHtml() : f.hook.result.current.exportLargeHtmlAsWebPackage())
+    await waitFor(() => expect(format === 'html' ? f.ports.exportHtml : f.ports.exportWebPackage).toHaveBeenCalledOnce())
+    expect(f.ports.captureSnapshot).not.toHaveBeenCalled()
+    expect(builds.map(input => input.format)).toEqual(format === 'html' ? ['single-html'] : ['single-html', 'web-package'])
+    for (const request of builds) {
+      expect(request.identity.revision).toBe(before.revision)
+      expect(request.options).toEqual({ programId: 'web' })
+    }
+    expect(f.errors).toEqual([])
+  } finally { estimate.mockRestore() }
 })
 it('exports the captured revision and resource bytes while Main commits a newer revision, and cancels a new generation without writes', async () => {
   const f = await setup()

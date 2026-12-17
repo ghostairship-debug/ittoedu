@@ -1,4 +1,4 @@
-import { componentSurface, componentDefinitionBuiltinKey } from '../../../shared/contracts/component-platform/project'
+import { componentSurface, hasEmbeddedDocumentView, componentDefinitionBuiltinKey } from '../../../shared/contracts/component-platform/project'
 import { componentSurfaces } from '../../../shared/contracts/component-platform/project'
 import type { TextRangeProjection } from '../../../shared/document/textInteraction'
 import type { DocumentResources } from '../../../shared/workbench/document'
@@ -29,6 +29,7 @@ import type { NativeLineGeometry } from '../../../shared/contracts/native-v1/typ
 import { shapeDataSchema } from '../../../components/shape'
 import { SlideLayerSelectionOverlay, selectionHandleGesture } from './SlideLayerSelectionOverlay'
 import { useSlideNativeTextEditor } from './useSlideNativeTextEditor'
+import { useEmbeddedOfficeEditor } from './EmbeddedOfficeEditor'
 import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSourceContext'
 import { deliverWorkspaceMediaDrop, type WorkspaceMediaDropHandler } from '../../lessonWorkspace/workspaceMediaDrop'
 import { WORKSPACE_MEDIA_DRAG_TYPE } from '../../lessonWorkspace/workspaceMediaDrag'
@@ -160,7 +161,7 @@ function SlideInstance({ id, project, surfaceId, preview, ports, renderRoots, cl
   const variants = teacherData?.sceneStyles, variant = variants && typeof variants === 'object' && !Array.isArray(variants) ? variants[surfaceId] : null
   const teacherEnabled = variant && typeof variant === 'object' && !Array.isArray(variant) && typeof variant.enabled === 'boolean' ? variant.enabled : teacherData?.enabled
   const authoredStyle = componentPaintStyle(instance, project.definitions[instance.definitionId]) as CSSProperties
-  return <div ref={bindTarget} data-component-instance={id} data-layer-item-id={id} data-controller-authoring-id={isViewportComponent(project, id) ? id : undefined} hidden={!isComponentVisibleAtSurface(instance, surfaceId)}
+  return <div ref={bindTarget} data-component-instance={id} data-layer-item-id={id} data-embedded-workbook-view={instance.authoring?.workbook?.assetId} data-embedded-office-view={instance.authoring?.officeView?.assetId} data-embedded-design-view={instance.authoring?.designView?.assetId} data-controller-authoring-id={isViewportComponent(project, id) ? id : undefined} hidden={!isComponentVisibleAtSurface(instance, surfaceId)}
     style={{ ...authoredStyle, ...componentFrameStyle(shownFrame),
       ...(pageClip ? { clipPath: pageClip } : {}), ...(teacher ? { pointerEvents: teacherEnabled === false ? 'none' : authoredStyle.pointerEvents ?? 'auto', display: teacherEnabled === false ? 'none' : undefined } : {}) }}>
     <div ref={bind} data-component-render={id} style={{ width: '100%', height: '100%' }} />
@@ -366,6 +367,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     return () => observer.disconnect()
   }, [Boolean(project)])
   const baseGestureContext=JSON.stringify([snapshot.documentId,snapshot.epoch,snapshot.rootInstanceId,snapshot.editingContainerId,snapshot.surfaceId,snapshot.activeStateId,snapshot.canvasMode,snapshot.editingScope])
+  const office = useEmbeddedOfficeEditor(outlineHost, baseGestureContext)
   const priorBaseGestureContext=useRef(baseGestureContext)
   useEffect(() => {
     const sameBase=priorBaseGestureContext.current===baseGestureContext;priorBaseGestureContext.current=baseGestureContext
@@ -481,6 +483,11 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       const id = (event as CustomEvent<{ itemId: string }>).detail.itemId, current = latest.current.ports.read()
       if (current.canvasMode !== 'edit' || !current.project?.instances[id]) return
       const instance = current.project.instances[id], kind = componentDefinitionPresentation(current.project.definitions[instance.definitionId]).builtinKey
+      if (hasEmbeddedDocumentView(instance)) {
+        event.preventDefault()
+        if (!componentIsLocked(current.project, id)) office.open(instance)
+        return
+      }
       if (kind === 'guoling.text' || kind === 'guoling.formula') {
         if (latest.current.ports.beginTextEdit(id)) event.preventDefault()
       } else {
@@ -493,7 +500,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     }
     root.addEventListener(OBJECT_EDIT_EVENT, edit)
     return () => root.removeEventListener(OBJECT_EDIT_EVENT, edit)
-  }, [Boolean(project)])
+  }, [Boolean(project), office.open])
   const recoveredNativeField = nativeText.resolveSelection(snapshot.interactionSelection)
   const nativeObservation = (nativeField.current?.read ? nativeField.current.read() : nativeField.current?.spot) ?? recoveredNativeField?.spot
   const observedSpots = nativeObservation && selectionMatchesSpot(snapshot.interactionSelection, nativeObservation)
@@ -502,6 +509,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     const grouped = new Map<string, ComponentAuthorSpot[]>()
     if (!project || snapshot.canvasMode !== 'edit' || !observedSpots.length) return grouped
     for (const spot of observedSpots) {
+      if (hasEmbeddedDocumentView(project.instances[spot.instanceId])) continue
       const capability = authorSpotEditCapabilities(project, spot, snapshot.resources)
       if (!capability.content) continue
       const value = capability.geometry ? spot : { ...spot, geometry: undefined }
@@ -511,10 +519,17 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     }
     return grouped
   }, [observedSpots, project, snapshot.canvasMode, snapshot.resources])
-  const spotTargets = listSlideWorkspaceHitTargets(state()).flatMap(target => (spotsByInstance.get(target.instanceId) ?? []).map(spot => ({
-    spot, target, frame: { ...(spot.geometry?.frame ?? spot.localBounds), transform: [...frameToSpaceMatrix(spot.geometry?.frame ?? spot.localBounds,
-      spot.geometry ? multiplyMatrices(frameToSpaceMatrix(target.frame, target.parentToSurface), spot.geometry.parentToInstance) : frameToSpaceMatrix(target.frame, target.parentToSurface))] as ComponentFrame['transform'] },
-  })))
+  const spotTargets = listSlideWorkspaceHitTargets(state()).flatMap(target => (spotsByInstance.get(target.instanceId) ?? []).map(spot => {
+    const instance = frameToSpaceMatrix(target.frame, target.parentToSurface)
+    const box = spot.geometry?.frame ?? spot.localBounds
+    const transformFrame = { ...box, transform: [...frameToSpaceMatrix(box,
+      spot.geometry ? multiplyMatrices(instance, spot.geometry.parentToInstance) : instance)] as ComponentFrame['transform'] }
+    // The handles move the entire sentence. Hit testing and the AI card refer
+    // to the run, including when it is a tiny word inside a much larger heading.
+    const frame = spot.geometry?.textBlock ? { ...spot.localBounds,
+      transform: [...frameToSpaceMatrix(spot.localBounds, instance)] as ComponentFrame['transform'] } : transformFrame
+    return { spot, target, frame, transformFrame }
+  }))
   const spotTargetsByOwner = new Map<string, typeof spotTargets>()
   for (const target of spotTargets) {
     const values = spotTargetsByOwner.get(target.spot.instanceId)
@@ -535,7 +550,10 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     }), exclude, canvas), scale, disabled).point
   const resolveVisibleAt = async (client: GeometryPoint): Promise<VisibleComponentAuthorHit | null> => {
     const group = hitFreeGroupEdge(listSlideWorkspaceHitTargets(state()), client, mapping())
-    const hit = await visibleComponentAuthorHit(workspaceRef.current, client, id => renderRoots.current.get(id))
+    // The whole placement belongs to its professional editor. The generated
+    // HTML owns no independently editable fields.
+    const hit = await visibleComponentAuthorHit(workspaceRef.current, client, id =>
+      hasEmbeddedDocumentView(latest.current.snapshot.project?.instances[id]) ? null : renderRoots.current.get(id))
     return hit ?? (group ? { instanceId: group.instanceId, authorKey: null } : null)
   }
   const spotFromHit = (hit: VisibleComponentAuthorHit | null, at: GeometryPoint) => {
@@ -685,12 +703,14 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       const id = resolveGroupSelectionIntent(current.project, current.surfaceId, request.instanceId)?.instanceId
       if (!id) return
       const target = targets.find(value => value.instanceId === id)
-      const candidate = id === request.instanceId && request.authorKey ? latest.current.ports.authorSpots?.().find(spot => spot.instanceId === id
+      const instance = current.project.instances[id]
+      const candidate = !hasEmbeddedDocumentView(instance) && id === request.instanceId && request.authorKey ? latest.current.ports.authorSpots?.().find(spot => spot.instanceId === id
         && spot.authorKey === request.authorKey && (request.mountGeneration === undefined || spot.mountGeneration === request.mountGeneration)) : undefined
       const builtin = componentDefinitionBuiltinKey(current.project.definitions[current.project.instances[id]?.definitionId])
       const wholeNative = wholeNativeKey(builtin)
       if (event.type === 'component-author-double-click') {
         if (componentIsLocked(current.project, id)) return
+        if (hasEmbeddedDocumentView(instance)) { latest.current.ports.select([id]); office.open(instance, client); return }
         if (builtin === 'guoling.group') { latest.current.ports.select([id]); return }
         if (current.project.instances[id]?.container) { void latest.current.ports.enterContainer?.(id); return }
         if (builtin === 'guoling.image') {
@@ -1342,6 +1362,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       }
       const id = visible && resolveGroupSelectionIntent(project, surface.id, visible.instanceId)?.instanceId
       if (!id || componentIsLocked(project, id)) return
+      if (hasEmbeddedDocumentView(project.instances[id])) { ports.select([id]); office.open(project.instances[id], client); return }
       const builtin = componentDefinitionBuiltinKey(project.definitions[project.instances[id]?.definitionId])
       if (builtin === 'guoling.group') { ports.select([id]); return }
       if (project.instances[id]?.container) { event.preventDefault(); event.stopPropagation(); void ports.enterContainer?.(id); return }
@@ -1373,7 +1394,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       }
     }}>
     <NativeSelectionContext authorSpot={selectedInternal?.spot} authorBounds={selectedFieldBounds} documentId={snapshot.documentId} revision={project.revision} locationId={surface.id} itemIds={snapshot.selectedInstanceIds}
-      stateId={snapshot.activeStateId} sceneItemIds={surface.childIds} enabled={snapshot.canvasMode === 'edit'} textEditing={Boolean(snapshot.contentEdit)}
+      stateId={snapshot.activeStateId} sceneItemIds={surface.childIds} enabled={snapshot.canvasMode === 'edit'} textEditing={Boolean(snapshot.contentEdit || office.editor)}
       bounds={id => {
         if (snapshot.selectedInstanceIds.length === 1 && selectedInternal?.spot.instanceId === id) {
           const points = frameCorners(selectedInternal.frame).map(point => transformPoint(mapping(), point))
@@ -1388,6 +1409,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           top: (viewportBounds?.top ?? 0) + bounds.top * viewportScale, width: bounds.width * viewportScale, height: bounds.height * viewportScale }
         return { left: rect.left + bounds.left * scale, top: rect.top + bounds.top * scale, width: bounds.width * scale, height: bounds.height * scale }
       }} />
+    {office.editor}
     <CourseNavigationControls canvasMode={snapshot.canvasMode} onCanvasModeChange={ports.setCanvasMode}
       navigation={ports.teacherController} beforeNavigate={ports.commitTextEdit} resetPlayback={ports.resetPlayback} report={ports.report} />
     {viewBar.render(<div className="canvas-view-bar">
@@ -1443,7 +1465,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     {snapshot.canvasMode === 'edit' && !preciseSelection && <><SlideLayerSelectionOverlay targets={selectedContent} scale={scale} surfaceToPointer={chromeMatrix} lineHandles={Boolean(linePoints)} movable={canTransformSelection} resizable={canTransformSelection} rotatable={canTransformSelection} />
       <div data-controller-selection="true"><SlideLayerSelectionOverlay targets={selectedHud} scale={viewportScale} surfaceToPointer={hudPointerMatrix} movable={canTransformSelection} resizable={canTransformSelection} rotatable={canTransformSelection} /></div></>}
     {snapshot.canvasMode === 'edit' && selectedInternal && <div data-internal-selection="true">
-      <SlideLayerSelectionOverlay targets={[{ ...selectedInternal.target, frame: internalPreview ?? selectedInternal.frame,
+      <SlideLayerSelectionOverlay targets={[{ ...selectedInternal.target, frame: internalPreview ?? selectedInternal.transformFrame,
         parentToSurface: [1, 0, 0, 1, 0, 0], ancestors: [], preserveAspectRatio: selectedInternal.spot.kind === 'image' }]} scale={scale} surfaceToPointer={chromeMatrix} movable={canTransformField} resizable={canTransformField} rotatable={canTransformField} />
     </div>}
     {snapshot.canvasMode === 'edit' && unframedSelection && <div data-selection-only="true" style={{ position: 'fixed', pointerEvents: 'none', border: '1px solid #2563eb', left: unframedSelection.left, top: unframedSelection.top, width: unframedSelection.width, height: unframedSelection.height }} />}

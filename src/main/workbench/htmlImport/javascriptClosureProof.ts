@@ -694,6 +694,20 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     return localContainer(binding.initial, new Set(seen).add(binding))
   }
   const dataReceiver = (node: JsNode): boolean => !!localContainer(node)
+  // The local data binding index above does not include module specifiers.
+  const conversions = new Set(['String', 'Number', 'Boolean', 'BigInt'])
+  for (const statement of root.body as JsNode[]) if (statement.type === 'ImportDeclaration') {
+    for (const specifier of statement.specifiers as JsNode[]) conversions.delete(String((specifier.local as JsNode).name))
+  }
+  // These consumers use the value immediately. They cannot pass a method or a DOM receiver
+  // through the indexed read. A surrounding URL, style or network sink still checks its input.
+  const scalarRead = (node: JsNode, parent: JsNode): boolean => {
+    if (parent.type === 'BinaryExpression') return parent.operator !== 'in' && parent.operator !== 'instanceof'
+    if (parent.type === 'TemplateLiteral') return parents.get(parent)?.type !== 'TaggedTemplateExpression'
+    if (parent.type !== 'CallExpression' || (parent.arguments as JsNode[])[0] !== node) return false
+    const callee = parent.callee as JsNode
+    return callee.type === 'Identifier' && !bindingOf(callee) && conversions.has(String(callee.name))
+  }
   const provenResourceNodes = new Set(resourceInputs.filter(input => input.proof.kind === 'proven-resource').map(input => input.value))
   const inertNodes = new Map<JsNode, boolean>()
   const inInert = (node: JsNode): boolean => {
@@ -717,6 +731,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     const name = node.type === 'MemberExpression' ? memberName(node) : node.type === 'Identifier' && isReference(node) && !bindingOf(node) ? String(node.name) : undefined
     if (node.type === 'MemberExpression' && node.computed && name === undefined
       && !dataReceiver(node.object as JsNode)
+      && !scalarRead(node, parent)
       && ((parent.type === 'CallExpression' && parent.callee === node) || !dataValue(node.object as JsNode))
       && !(indexedDomUse(node) && domCollection(node.object as JsNode))
       && !provenResourceNodes.has(node)

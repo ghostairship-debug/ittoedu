@@ -10,6 +10,7 @@ export const lessonDesktopRequestSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('choose-project-directory'), directory }).strict(),
   z.object({ operation: z.literal('recent-workspaces') }).strict(),
   z.object({ operation: z.literal('open-workspace'), directory }).strict(),
+  z.object({ operation: z.literal('open-workspace-folder'), workspaceId: z.string().min(1).max(256), entryId: z.string().min(1).max(256) }).strict(),
   z.object({ operation: z.literal('remove-workspace'), directory }).strict(),
   z.object({ operation: z.literal('list-directory'), directory }).strict(),
   z.object({ operation: z.literal('open-project'), path: directory }).strict(),
@@ -24,6 +25,7 @@ export const lessonDesktopRequestSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('register-document'), lesson: lessonIdentitySchema, role: lessonDocumentRoleSchema, relativePath: lessonRelativePathSchema }).strict(),
 ])
 export type LessonDesktopRequest = z.infer<typeof lessonDesktopRequestSchema>
+export type WorkspaceFolderSelection = Pick<Extract<LessonDesktopRequest, { operation: 'open-workspace-folder' }>, 'workspaceId' | 'entryId'>
 export interface LessonDirectoryEntry { name: string; path: string; kind: 'directory' | 'file' }
 export interface LessonDesktopResult {
   projectFile?: OpenProjectFileResult

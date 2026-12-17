@@ -1,4 +1,5 @@
 import { isNativeProjectFilename, nativeProjectFilename, NATIVE_PROJECT_OPEN_EXTENSIONS } from '../shared/nativeProjectFile'
+import type { originalImageExtensions } from '../shared/document/fileResourceMime'
 import { nativeProjectSaveSelection } from './nativeProjectSaveSelection'
 import { publishNewFile } from './workbench/publishNewFile'
 import { DocumentSaveFailure } from '../shared/workbench/documentSave'
@@ -377,6 +378,7 @@ export async function openRecentProjectFile(
 export async function saveProjectFile(
   window: BrowserWindow,
   input: SaveBinaryFileInput,
+  mode: 'save' | 'independent-copy' = 'save',
 ): Promise<SaveBinaryFileResult | null> {
   if (!hasZipSignature(input.bytes)) {
     throw new DesktopOperationError(
@@ -387,7 +389,9 @@ export async function saveProjectFile(
     )
   }
 
+  const copy = mode === 'independent-copy'
   let targetPath =
+    !copy &&
     input.path &&
     isNativeProjectFilename(input.path) &&
     isApprovedProjectPath(input.path)
@@ -404,20 +408,22 @@ export async function saveProjectFile(
 
   if (!targetPath) {
     const result = await dialog.showSaveDialog(window, {
-      title: '保存 果铃工程',
+      title: copy ? '另存独立 GLX 副本' : '保存 果铃工程',
       defaultPath: input.suggestedDirectory ? path.join(input.suggestedDirectory, sanitizeSuggestedName(nativeProjectFilename(input.suggestedName), '.glx')) : sanitizeSuggestedName(nativeProjectFilename(input.suggestedName), '.glx'),
       filters: [{ name: '果铃工程', extensions: ['glx'] }],
       properties: ['showOverwriteConfirmation', 'dontAddToRecent'],
     })
     if (result.canceled || !result.filePath) return null
     const selected = nativeProjectSaveSelection(result.filePath)
-    targetPath = selected.path; overwriteConfirmed = selected.overwriteConfirmed
+    targetPath = selected.path; overwriteConfirmed = !copy && selected.overwriteConfirmed
   }
 
   try {
     await atomicWrite(targetPath, input.bytes, overwriteConfirmed)
   } catch (error) {
     if (!overwriteConfirmed && (error as NodeJS.ErrnoException).code === 'EEXIST') {
+      if (copy) throw new DesktopOperationError('PROJECT_SAVE_TARGET_EXISTS', '独立副本未保存',
+        '所选文件已存在，原件已保留。', '请为副本选择新文件名。', { cause: error })
       throw new DesktopOperationError('PROJECT_SAVE_TARGET_EXISTS', '另存目标已存在',
         `实际保存目标 ${targetPath} 已存在，尚未确认覆盖该文件。`, '请重新选择实际 .glx 文件确认覆盖，或使用新文件名。', { cause: error })
     }
@@ -702,6 +708,26 @@ export async function writeHtmlFile(
   }
 }
 
+export async function extractWorkbookFile(window: BrowserWindow, name: string, bytes: Uint8Array): Promise<boolean> {
+  return extractOfficeFile(window, 'xlsx', name, bytes)
+}
+
+export async function extractOfficeFile(window: BrowserWindow, format: 'docx' | 'pptx' | 'xlsx', name: string, bytes: Uint8Array): Promise<boolean> {
+  const label = { xlsx: 'Excel 工作簿', docx: 'Word 文档', pptx: 'PowerPoint 演示文稿' }[format]
+  if (!hasZipSignature(bytes)) throw new Error(label + '原件数据无效。')
+  const extension = '.' + format
+  const filename = path.basename(name)
+  const stem = filename.toLowerCase().endsWith(extension) ? filename.slice(0, -extension.length) : filename
+  const result = await dialog.showSaveDialog(window, {
+    title: format === 'xlsx' ? '取出工作簿' : '取出 ' + label, defaultPath: (stem || label) + ' - 副本' + extension,
+    filters: [{ name: label, extensions: [format] }], properties: ['showOverwriteConfirmation'],
+  })
+  if (result.canceled || !result.filePath) return false
+  const target = ensureExtension(result.filePath, extension)
+  await atomicWrite(target, bytes, target === result.filePath)
+  return true
+}
+
 export async function writeWebPackageFile(
   window: BrowserWindow,
   suggestedName: string,
@@ -772,7 +798,7 @@ export async function peekProjectArchiveFile(
 export async function writeBinaryExportFile(
   window: BrowserWindow,
   suggestedName: string,
-  extension: 'pptx' | 'pdf' | 'json' | 'docx' | 'h5component' | 'webm' | 'zip' | 'png',
+  extension: 'pptx' | 'pdf' | 'json' | 'docx' | 'h5component' | 'webm' | 'zip' | typeof originalImageExtensions[number],
   bytes: Uint8Array,
   projectPath?: string,
   signal?: AbortSignal,
@@ -793,6 +819,11 @@ export async function writeBinaryExportFile(
     docx: 'Word 讲义',
     h5component: '结构资产',
     png: 'PNG 图片',
+    jpg: 'JPEG 图片',
+    jpeg: 'JPEG 图片',
+    gif: 'GIF 图片',
+    webp: 'WebP 图片',
+    svg: 'SVG 图片',
     webm: 'WebM 视频',
     zip: 'ZIP 压缩包',
   } as const

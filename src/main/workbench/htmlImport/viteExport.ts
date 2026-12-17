@@ -6,7 +6,7 @@ import { UserFacingError } from '../../../shared/errors'
 import type { HtmlDocumentExportRequest } from '../../../shared/workbench/htmlDocumentExport'
 import type { DocumentHostService } from '../DocumentHostService'
 import { readViteDevScript } from '../htmlPreview/localDevelopment'
-import { isContainedPath } from '../htmlPreview/htmlPreviewProtocol'
+import { captureProjectSources, viteProjectCopy } from '../viteProjectCopy'
 import { resolveHtmlPreviewResource } from '../htmlPreview/htmlPreviewResources'
 import { readViteBuild, runViteBuild, viteBuildCommand } from './localViteBuild'
 
@@ -19,7 +19,7 @@ export interface HtmlBuildControl {
  * leave the temporary directory, never file handles or an implicit fallback. */
 export async function captureViteExport(
   window: BrowserWindow, documents: DocumentHostService, input: HtmlDocumentExportRequest,
-  sourcePath: string | undefined, capture: (entry: string) => ReturnType<DocumentHostService['captureHtmlExport']>,
+  sourcePath: string | undefined, capture: (entry: string, frozenEntry?: string) => ReturnType<DocumentHostService['captureHtmlExport']>,
   control?: HtmlBuildControl,
 ) {
   if (!sourcePath || path.basename(sourcePath).toLowerCase() !== 'index.html') return
@@ -33,21 +33,24 @@ export async function captureViteExport(
     '未找到构建入口 ' + path.join(root, 'dist', 'index.html') + '，也没有可单独运行的 Vite 构建命令。',
     '请先在项目中完成构建，或打开已有构建的 HTML 入口再导出。')
 
-  const pending = documents.registry.listIdentities().flatMap(item =>
-    item.dirty && item.binding.kind === 'file' && isContainedPath(root, item.binding.path)
-      ? [path.relative(root, item.binding.path)] : [])
+  const sources = spec ? await captureProjectSources(documents, root) : []
+  const pending = sources.filter(s => s.dirty).map(s => s.name)
   const signal = control?.signal ?? new AbortController().signal
   const outDir = spec ? await fs.mkdtemp(path.join(tmpdir(), 'guoling-vite-')) : undefined
+  let copy: Awaited<ReturnType<typeof viteProjectCopy>> | undefined
   try {
-    const buttons = [...(spec ? ['构建并导出'] : []), ...(existing ? ['使用已有构建'] : []), '取消']
+    const buildOptions = !spec ? [] : pending.length ? ['构建当前稿', '构建已存版'] : ['构建并导出']
+    const buttons = [...buildOptions, ...(existing ? ['使用已有构建'] : []), '取消']
     const details = spec && outDir ? [
       `项目目录　${root}`,
       `项目脚本　${spec.script || '未设置 build'}`,
       `执行命令　${viteBuildCommand(outDir, spec.direct)}`,
       ...(spec.direct ? ['直接使用已安装的 Vite，不运行 TypeScript 工程编译。'] : []),
       '项目配置和插件会以你的本机权限运行。只构建你信任的工程。',
-      '使用已保存的源码，在独立临时目录构建。网页上的可视编辑记录会另外带入。',
-      ...(pending.length ? [`未保存到磁盘的源码不会参与构建。当前有修改的文件包括 ${pending.slice(0, 4).join('、')}${pending.length > 4 ? ' 等' : ''}。`] : []),
+      ...(pending.length ? [
+        `当前稿含未保存的修改　${pending.slice(0, 4).join('、')}${pending.length > 4 ? ' 等' : ''}`,
+        '构建当前稿会在临时副本中使用这些修改。构建已存版只使用磁盘文件。两者都不会替你保存源文件。',
+      ] : ['使用已保存的源码，在独立临时目录构建。网页上的可视编辑记录会另外带入。']),
     ] : []
     if (existing) details.push(`已有构建　${existing}`,
       '使用已有构建时只带入当前网页的可视编辑记录，可能缺少后续源码修改。')
@@ -60,7 +63,7 @@ export async function captureViteExport(
     if (signal.aborted) return null
     if (existing && buttons[response] === '使用已有构建')
       return { captured: await capture(existing), entry: existing, existingBuildRoot, fresh: false }
-    if (!spec || !outDir || buttons[response] !== '构建并导出') return null
+    if (!spec || !outDir || !buildOptions.includes(buttons[response])) return null
 
     const [confirmed, identity] = await Promise.all([
       readViteBuild(root), documents.registry.get(input.documentId).drainIdentity(),
@@ -71,19 +74,28 @@ export async function captureViteExport(
     if (identity.epoch !== input.epoch || identity.revision !== input.revision || identity.binding.kind !== 'file'
       || identity.binding.path !== sourcePath || identity.binding.bindingVersion !== input.bindingVersion)
       throw new UserFacingError('网页已变化', '确认期间网页内容或文件位置已变化。', '请重新导出。')
+    // Even a clean project can change while Vite is loading its graph. Start
+    // the build only once every project file and the entry's records are held.
+    copy = await viteProjectCopy(root, buttons[response] === '构建当前稿' ? sources : [], signal)
+    const selected = await readViteBuild(copy.directory)
+    if (selected?.script !== spec.script || selected.direct !== spec.direct)
+      throw new UserFacingError('构建命令已变化', '所选版本的命令与已确认的命令不同。', '请核对 package.json。')
+    const frozenEntry = await fs.readFile(path.join(copy.directory, path.basename(sourcePath)), 'utf8')
+    if (signal.aborted) return null
     control?.started()
-    await runViteBuild(root, outDir, signal, spec.direct)
+    await runViteBuild(copy.directory, outDir, signal, spec.direct)
     if (signal.aborted) return null
     const entry = await resolveHtmlPreviewResource(await fs.realpath(outDir), 'index.html')
     if (!entry) throw new UserFacingError('构建未生成网页入口', '本次构建的独立目录中没有 index.html。',
       '请检查项目的入口和输出设置。未使用旧构建。')
-    return { captured: await capture(entry), entry, existingBuildRoot, fresh: true }
+    return { captured: await capture(entry, frozenEntry), entry, existingBuildRoot, fresh: true }
   } catch (error) {
     if (signal.aborted && error === signal.reason) return null
     if (error instanceof UserFacingError) throw error
     throw new UserFacingError('未能完成项目构建', error instanceof Error ? error.message : '构建失败。',
       '请检查本机 Node.js、工程依赖和项目配置。未自动切换到旧构建。')
   } finally {
+    await copy?.dispose()
     if (outDir) await fs.rm(outDir, { recursive: true, force: true, maxRetries: 3 })
       .catch(error => console.warn('本次构建临时目录未能回收', outDir, error))
   }

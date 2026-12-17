@@ -1,0 +1,97 @@
+// @vitest-environment node
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { expect, it } from 'vitest'
+import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
+import { operateWorkspaceVersions } from '../../src/main/workbench/workspaceVersions'
+import { readWorkspaceProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
+
+async function scene(home: string, sources: Record<string, string>) {
+  const root = join(home, '方案'), store = join(home, '历史')
+  const put = async (name: string, source: string) => {
+    const file = join(root, name)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, source)
+  }
+  await Promise.all(Object.entries(sources).map(([file, body]) => put(file, body)))
+  const files = new WorkspaceFiles()
+  const { workspaceId, rootEntryId } = await files.registerRoot(root)
+  async function entryId(name: string) {
+    let id = rootEntryId
+    for (const part of name.split('/')) {
+      const item = (await files.listChildren({ workspaceId, directoryEntryId: id })).entries.find(entry => entry.name === part)
+      if (item?.status !== 'accessible') throw new Error('Missing fixture ' + name)
+      id = item.entryId
+    }
+    return id
+  }
+  const capture = (name: string, commit?: string) => readWorkspaceProgramFiles(files, workspaceId, name, commit, store)
+  const save = async (names: string[]) => operateWorkspaceVersions(files, { type: 'workspace-versions', workspaceId,
+    request: { action: 'create', name: '试用稿', entryIds: await Promise.all(names.map(entryId)) } }, store)
+  const restore = (commit: string) => operateWorkspaceVersions(files, { type: 'workspace-versions', workspaceId,
+    request: { action: 'restore', commit } }, store)
+  return { root, put, capture, save, restore }
+}
+
+it('follows local page, stylesheet, module and data references, and never patches a historical source from disk', async ({ onTestFinished }) => {
+  const home = await mkdtemp(join(tmpdir(), 'html-reference-'))
+  onTestFinished(() => rm(home, { recursive: true, force: true }))
+  const entry = '项目/index.html'
+  const html = '<link rel="stylesheet" href="../公共/入口.css"><iframe src="view.html"></iframe>' +
+    '<script type="module" src="js/main.js"></script><script>fetch("result.json")</script>'
+  const sources = {
+    [entry]: html,
+    '公共/入口.css': '@import "./主题.css";',
+    '公共/主题.css': 'body{ background:url("./插图%20一.svg") }',
+    '公共/插图 一.svg': '<svg></svg>',
+    '项目/view.html': '<p>内容</p>',
+    '项目/js/main.js': 'import "./helper.js";throw new Error("must not execute");',
+    '项目/js/helper.js': 'export const count=12',
+    '项目/result.json': '{"total":24}',
+  }
+  const { root, put, capture, save } = await scene(home, { ...sources, '项目/未引用.txt': '独立文件' })
+  const current = await capture(entry)
+  expect(current.html).toBe(html)
+  expect(current.paths).toEqual(Object.keys(sources).filter(item => item !== entry).sort())
+  expect(new TextDecoder().decode(current.siblingFiles.get('../公共/主题.css'))).toBe(sources['公共/主题.css'])
+  const complete = await save(Object.keys(sources))
+  const partial = await save([entry, ...current.paths.filter(item => item !== '公共/主题.css')])
+  await put('项目/未引用.txt', '不影响网页')
+  expect((await capture(entry)).version).toBe(current.version)
+  await put('项目/js/helper.js', 'export const count=24')
+  expect((await capture(entry)).version).not.toBe(current.version)
+  await expect(capture(entry, partial.commit)).rejects.toMatchObject({ paths: expect.arrayContaining(['公共/主题.css']) })
+  await rename(join(root, '公共'), join(home, '移出工作空间'))
+  await expect(capture(entry)).rejects.toMatchObject({ paths: expect.arrayContaining(['公共/入口.css']) })
+  const historical = await capture(entry, complete.commit)
+  expect(historical.version).toBe(current.version)
+  expect(historical.paths).toEqual(current.paths)
+  expect(new TextDecoder().decode(historical.siblingFiles.get('js/helper.js'))).toBe(sources['项目/js/helper.js'])
+}, 30_000)
+
+it('limits an explicit dynamic image folder and refuses links, escaped references and restored copies', async ({ onTestFinished }) => {
+  const home = await mkdtemp(join(tmpdir(), 'html-reference-scope-'))
+  onTestFinished(() => rm(home, { recursive: true, force: true }))
+  const html = '<script>const P="图/";target.innerHTML=`<img src="${P+file}">`;</script>'
+  const { root, put, capture, save, restore } = await scene(home, {
+    '展示.html': html, '图/a.svg': '<svg/>', '图/非图片.txt': '1', '图/nested/b.svg': '<svg/>',
+  })
+  expect((await capture('展示.html')).paths).toEqual(['图/a.svg'])
+  const version = await save(['图/a.svg'])
+  const copy = await restore(version.commit)
+  await put('展示.html', '<img src="' + copy.directory + '/图/a.svg">')
+  await expect(capture('展示.html')).rejects.toThrow('副本目录')
+  await symlink(join(root, '图'), join(root, '链接'), 'junction')
+  await put('展示.html', '<img src="链接/a.svg">')
+  await expect(capture('展示.html')).rejects.toThrow('链接')
+  await writeFile(join(home, '外部.svg'), '<svg/>')
+  await put('展示.html', '<img src="../外部.svg">')
+  await expect(capture('展示.html')).rejects.toMatchObject({ paths: [] })
+  await put('展示.html', '<img src="https://example.org/photo.jpg"><script>document.querySelector("p").style.backgroundImage=location.hash;</script>')
+  const unresolved = await capture('展示.html')
+  expect(unresolved.notices?.join(' ')).toContain('离线')
+  expect(unresolved.notices?.join(' ')).toContain('静态依赖分析未覆盖')
+  expect(unresolved.paths).toEqual([])
+  await expect(capture('移走的页面.html')).rejects.toMatchObject({ message: expect.stringContaining('移走的页面.html'), paths: [] })
+}, 20_000)

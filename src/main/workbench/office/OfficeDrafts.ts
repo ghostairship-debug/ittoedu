@@ -1,7 +1,18 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
+import type { OfficeFieldEdit } from '../../../shared/workbench/officeFields'
 import type { ArtifactHistoryChange, ArtifactHistorySnapshot } from '../FileArtifactHistory'
+
+export type OfficeDraftChange = ArtifactHistoryChange & { liveRefresh?: Extract<OfficeFieldEdit, { type: 'refresh' }> }
+
+/** Only unsaved edits belonging to one undo group are combined here. A
+ * structural step next to an unknown edit cannot safely move a reference. */
+export function appendWorkbookEdits(previous: OfficeDraftChange['workbookEdits'], next: OfficeDraftChange['workbookEdits']) {
+  if (previous === null || next === null) return null
+  if (previous && next) return [...previous, ...next]
+  return previous?.length || next?.length ? null : undefined
+}
 
 export interface OfficeDraft {
   sessionId: string
@@ -19,8 +30,21 @@ export interface OfficeDraft {
   branchOffset: number
   history: Map<number, ArtifactHistorySnapshot>
   observations: Map<string, WeakRef<Uint8Array>>
-  past: ArtifactHistoryChange[]
-  future: ArtifactHistoryChange[]
+  past: OfficeDraftChange[]
+  future: OfficeDraftChange[]
+}
+
+/** A three-way XML merge can coalesce an insertion made by both sides.
+ * A continuous run of ordinary edits leaves the proposed shift unambiguous. */
+export function mergedWorkbookEdits(draft: OfficeDraft, original: Uint8Array, edits: OfficeDraftChange['workbookEdits']) {
+  if (!edits?.length) return edits
+  let cursor = draft.bytes
+  for (let i = draft.past.length - 1; cursor !== original && i >= 0; --i) {
+    const step = draft.past[i]
+    if (step.after !== cursor || step.workbookEdits?.length !== 0) return null
+    cursor = step.before
+  }
+  return cursor === original ? edits : null
 }
 
 const key = (filename: string) => process.platform === 'win32' ? path.normalize(filename).toLowerCase() : path.normalize(filename)

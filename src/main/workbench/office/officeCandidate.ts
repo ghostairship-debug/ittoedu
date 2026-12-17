@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { OfficePackage, descendants, NS } from './officePackage'
+import { pptxFieldExtension, tagPrefix } from './workspaceFieldsMarker'
 import type { OfficeFormat } from '../../../shared/workbench/officeFiles'
 
 const equals = (a: Uint8Array | undefined, b: Uint8Array | undefined) => Boolean(a && b && a.length === b.length && a.every((value, i) => value === b[i]))
@@ -47,12 +48,26 @@ function canonical(node: Node): unknown {
   return [element.namespaceURI ?? '', element.localName, attributes, Array.from(element.childNodes).map(canonical)]
 }
 
-function opaqueSlideNodes(pkg: OfficePackage, part: string): Map<string, number> {
+// A field belongs to its text run. Never exempt a list containing another payload,
+// even if that payload shares the same extension container with a cell reference.
+function onlyCellFields(node: Element): boolean {
+  if (node.namespaceURI !== NS.drawing || node.localName !== 'extLst') return false
+  const elements = (parent: Element) => Array.from(parent.childNodes).filter((child): child is Element => child.nodeType === 1)
+  const entries = elements(node)
+  return entries.length > 0 && entries.every(entry => {
+    if (entry.namespaceURI !== NS.drawing || entry.localName !== 'ext' || entry.getAttribute('uri') !== pptxFieldExtension) return false
+    const fields = elements(entry), field = fields[0]
+    return fields.length === 1 && field.namespaceURI === pptxFieldExtension && field.localName === 'cell'
+      && !!field.getAttribute('ref')?.startsWith(tagPrefix) && !elements(field).length
+  })
+}
+
+function opaqueSlideNodes(pkg: OfficePackage, part: string, retainedIds?: ReadonlySet<string | null>): Map<string, number> {
   const result = new Map<string, number>()
-  const visit = (node: Element, anchor: string, ancestry: string): void => {
+  const visit = (node: Element, objectId: string | undefined, ancestry: string): void => {
     if (node.namespaceURI === NS.slide && ['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp'].includes(node.localName)) {
-      const id = descendants(node, NS.slide, 'cNvPr')[0]?.getAttribute('id')
-      if (id) { anchor = 'object:' + id; ancestry = '' }
+      objectId = descendants(node, NS.slide, 'cNvPr')[0]?.getAttribute('id') || undefined
+      ancestry = ''
     }
     const location = ancestry + '/' + node.namespaceURI + ':' + node.localName
     const protectedNode = node.localName === 'extLst'
@@ -61,21 +76,22 @@ function opaqueSlideNodes(pkg: OfficePackage, part: string): Map<string, number>
       || node.namespaceURI === NS.drawing && node.localName === 'graphicData' && node.getAttribute('uri') !== 'http://schemas.openxmlformats.org/drawingml/2006/table'
       || Boolean(node.namespaceURI && ![NS.slide, NS.drawing, MC].includes(node.namespaceURI))
     if (protectedNode) {
-      const key = JSON.stringify([anchor, location, canonical(node)])
+      if (objectId && retainedIds && !retainedIds.has(objectId) && onlyCellFields(node)) return
+      const key = JSON.stringify([objectId, location, canonical(node)])
       result.set(key, (result.get(key) ?? 0) + 1)
       return
     }
-    for (const child of Array.from(node.childNodes)) if (child.nodeType === 1) visit(child as Element, anchor, location)
+    for (const child of Array.from(node.childNodes)) if (child.nodeType === 1) visit(child as Element, objectId, location)
   }
-  visit(pkg.xml(part).documentElement, 'slide', '')
+  visit(pkg.xml(part).documentElement, undefined, '')
   return result
 }
 
 function assertSlidePreserved(before: OfficePackage, after: OfficePackage, part: string): void {
-  const expected = opaqueSlideNodes(before, part), actual = opaqueSlideNodes(after, part)
-  for (const [key, count] of expected) if ((actual.get(key) ?? 0) < count) fail('幻灯片的动画、扩展或复杂对象改变：' + part)
   const previousIds = new Set(descendants(before.xml(part), NS.slide, 'cNvPr').map(node => node.getAttribute('id')))
   const currentIds = new Set(descendants(after.xml(part), NS.slide, 'cNvPr').map(node => node.getAttribute('id')))
+  const expected = opaqueSlideNodes(before, part, currentIds), actual = opaqueSlideNodes(after, part)
+  for (const [key, count] of expected) if ((actual.get(key) ?? 0) < count) fail('幻灯片的动画、扩展或复杂对象改变：' + part)
   for (const target of descendants(after.xml(part), NS.slide, 'spTgt')) {
     const id = target.getAttribute('spid')
     if (previousIds.has(id) && !currentIds.has(id)) fail('删除对象后仍有动画引用：' + part + '#' + id)

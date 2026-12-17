@@ -6,15 +6,22 @@ import { pythonEnvironment, runPythonProcess } from './nativePythonProcess'
 import { systemProxyRoute } from '../network/systemProxy'
 
 const UV_VERSION = '0.13.6'
-const probe = `import sys,json,importlib,importlib.util
+const probe = `import sys,json,importlib
 missing=[]
-for name in ['numpy','pandas','matplotlib']:
+for name in sys.argv[1:]:
     try:
         importlib.import_module(name)
     except ImportError:
         missing.append(name)
 print(json.dumps({'executable':sys.executable,'version':list(sys.version_info[:2]),'missing':missing}))`
 interface PythonInfo { executable: string; version: number[]; missing: string[] }
+interface ProjectEnvironment { scope: string; dependencies: readonly string[] }
+interface ProcessControl { signal: AbortSignal; onStop?(confirmed: boolean): void }
+
+// Pass only wheel requirements to the installer. Arbitrary flags, paths, URLs and
+// editable installs have different effects from acquiring an ordinary dependency.
+const requirement = /^[a-z\d][\w.-]*(?:\[[\w.-]+(?:\s*,\s*[\w.-]+)*\])?(?:\s*(?:!=|~=|==|[<>]=?)\s*[\w.*+!-]+(?:\s*,\s*(?:!=|~=|==|[<>]=?)\s*[\w.*+!-]+)*)?$/i
+
 export interface NativePythonRuntimeOptions {
   directory: string
   /** Explicit candidates are also useful for hosts with a selected interpreter. Empty means provision. */
@@ -22,18 +29,22 @@ export interface NativePythonRuntimeOptions {
   download?: (url: string, signal: AbortSignal) => Promise<Response>
 }
 
-/** Provision only on first compute. Reuse and supplement the user's actual environment. */
+/** Reuse an available interpreter, but install only into app-owned virtual environments. */
 export class NativePythonRuntime {
-  private ready?: string
+  private readonly ready = new Map<string, string>()
   private tail: Promise<unknown> = Promise.resolve()
   constructor(private readonly options: NativePythonRuntimeOptions) {}
-  ensure(signal: AbortSignal, log: (line: string) => void): Promise<string> {
+  ensure(signal: AbortSignal, log: (line: string) => void, project?: ProjectEnvironment, onStop?: ProcessControl['onStop']): Promise<string> {
     let entered = false
     const work = this.tail.catch(() => undefined).then(async () => {
       signal.throwIfAborted()
       entered = true
-      if (this.ready) return this.ready
-      return this.ready = await this.prepare(signal, log)
+      const invalid = project?.dependencies.find(item => !requirement.test(item))
+      if (invalid !== undefined) throw new Error('请使用 PyPI 包名及可选版本要求，例如 openpyxl==3.1.5。无法安装：' + invalid)
+      const key = JSON.stringify([project?.dependencies.length ? project.scope : undefined, project?.dependencies])
+      const executable = this.ready.get(key) ?? await this.prepare({ signal, onStop }, log, project)
+      this.ready.set(key, executable)
+      return executable
     })
     this.tail = work.catch(() => undefined)
     return new Promise<string>((resolve, reject) => {
@@ -54,13 +65,13 @@ export class NativePythonRuntime {
       UV_PYTHON_BIN_DIR: path.join(this.options.directory, 'bin'),
       UV_CACHE_DIR: path.join(this.options.directory, 'cache'), UV_NO_PROGRESS: '1', UV_PYTHON_DOWNLOADS: 'automatic' }
   }
-  private async inspect(executable: string, args: readonly string[], signal: AbortSignal): Promise<PythonInfo | undefined> {
+  private async inspect(executable: string, args: readonly string[], control: ProcessControl, libraries: string[]): Promise<PythonInfo | undefined> {
     try {
-      const result = await runPythonProcess(executable, [...args, '-E', '-X', 'utf8', '-c', probe], { signal, timeoutMs: 10_000 })
+      const result = await runPythonProcess(executable, [...args, '-E', '-X', 'utf8', '-c', probe, ...libraries], { ...control, timeoutMs: 10_000 })
       if (result.code !== 0) return undefined
       const info = JSON.parse(result.stdout.trim()) as PythonInfo
       return path.isAbsolute(info.executable) && info.version[0] === 3 && info.version[1] >= 10 ? info : undefined
-    } catch (error) { signal.throwIfAborted(); return undefined }
+    } catch (error) { control.signal.throwIfAborted(); return undefined }
   }
   private async candidates() {
     if (this.options.candidates) return this.options.candidates
@@ -76,58 +87,85 @@ export class NativePythonRuntime {
     }
     return result
   }
-  private async prepare(signal: AbortSignal, log: (line: string) => void): Promise<string> {
+  private async prepare(control: ProcessControl, log: (line: string) => void, project?: ProjectEnvironment): Promise<string> {
+    const { signal } = control
     const receipt = path.join(this.options.directory, 'python.json')
     const managed = await fs.readFile(receipt, 'utf8').then(text => (JSON.parse(text) as { executable: string }).executable, () => undefined)
+    // A script declaring its own dependencies should not need an unrelated
+    // numerical/plotting stack. Plain compute requests retain the default stack.
+    const builtins = project ? [] : ['numpy', 'pandas', 'matplotlib']
     let existing: PythonInfo | undefined
-    // Prefer an already usable user environment, then our previously prepared environment.
     for (const candidate of [...await this.candidates(), ...(managed ? [{ executable: managed }] : [])]) {
-      const info = await this.inspect(candidate.executable, candidate.args ?? [], signal)
+      const info = await this.inspect(candidate.executable, candidate.args ?? [], control, builtins)
       if (!info) continue
-      if (!info.missing.length) { log(`使用原生 Python：${info.executable}`); return info.executable }
+      if (!info.missing.length) { existing = info; break }
       existing ??= info
     }
-    log(existing ? `正在向已有 Python 补装缺少的计算库：${existing.executable}` : '未发现可用 Python，正在按需下载原生 Python。')
+    if (!project?.dependencies.length && existing && !existing.missing.length) {
+      log(`使用原生 Python：${existing.executable}`)
+      return existing.executable
+    }
+
+    // Per-scope environments are immutable between jobs. A version change must
+    // not mutate another running script's imports, or write through workspace links.
+    const key = createHash('sha256').update(JSON.stringify([project?.scope, project?.dependencies, existing?.executable, existing?.version])).digest('hex').slice(0, 24)
+    const directory = path.join(this.options.directory, 'envs', key)
+    const executable = path.join(directory, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+    const ready = path.join(directory, 'dependencies.json')
+    if (await fs.stat(ready).then(stat => stat.isFile(), () => false)) {
+      const current = await this.inspect(executable, [], control, builtins)
+      if (current && !current.missing.length) {
+        log(`复用独立 Python 环境：${current.executable}`)
+        return current.executable
+      }
+    }
     const uv = await this.prepareUv(signal, log)
     const run = async (args: string[]) => {
-      const result = await runPythonProcess(uv, args, { signal,
-        env: await this.environment(args[0] === 'python' ? 'https://github.com' : 'https://pypi.org'), log })
+      const result = await runPythonProcess(uv, [...args, '--no-config'], { ...control,
+        env: await this.environment(args[0] === 'python' ? 'https://github.com' : 'https://pypi.org') })
       if (result.code !== 0) throw new Error(`Python 环境准备失败：${result.stderr || result.stdout}`)
+      if (result.stderr) log(result.stderr)
       return result.stdout.trim()
     }
     let interpreter = existing?.executable
     if (!interpreter) {
-      await run(['python', 'install', '3.13', '--no-config'])
-      interpreter = await run(['python', 'find', '--managed-python', '3.13', '--no-config'])
+      log('未发现可用 Python，正在按需下载原生 Python。')
+      await run(['python', 'install', '3.13'])
+      interpreter = await run(['python', 'find', '--managed-python', '3.13'])
+      if (project?.dependencies.length === 0) {
+        await fs.writeFile(receipt, JSON.stringify({ executable: interpreter }))
+        return interpreter
+      }
     }
-    // Preserve installed versions while supplementing missing libraries. An actual
-    // conflict is reported instead of silently upgrading/downgrading the environment.
-    await fs.mkdir(this.options.directory, { recursive: true })
-    const constraints = path.join(this.options.directory, `constraints-${randomUUID()}.txt`)
-    const installed = await runPythonProcess(interpreter, ['-E', '-X', 'utf8', '-c',
-      "from importlib.metadata import distributions; print('\\n'.join(d.metadata['Name']+'=='+d.version for d in distributions() if d.metadata['Name']))"], { signal })
-    if (installed.code !== 0) throw new Error(`无法读取已有 Python 依赖：${installed.stderr}`)
-    await fs.writeFile(constraints, installed.stdout)
-    try {
-      const interpreterRoot = path.join(this.options.directory, 'interpreters')
-      const [realInterpreter, realRoot] = await Promise.all([fs.realpath(interpreter).catch(() => interpreter), fs.realpath(interpreterRoot).catch(() => interpreterRoot)])
-      const relative = path.relative(realRoot, realInterpreter)
-      const owned = relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
-      await run(['pip', 'install', '--python', interpreter, '--no-config', '--only-binary', ':all:', '--constraint', constraints,
-        ...(owned ? ['--break-system-packages'] : []),
-        ...(existing?.missing ?? ['numpy', 'pandas', 'matplotlib'])])
-    } finally { await fs.rm(constraints, { force: true }) }
-    const info = await this.inspect(interpreter, [], signal)
+    log('正在为本次计算准备独立环境，保留已有 Python 和工程依赖。')
+    await fs.mkdir(path.dirname(directory), { recursive: true })
+    await run(['venv', '--no-project', '--allow-existing', ...(!project ? ['--system-site-packages'] : []), '--python', interpreter, directory])
+    // A venv derived from another venv can see its base installation, but
+    // need not inherit its packages. Inspect the actual child before installing.
+    const libraries = project?.dependencies ?? (await this.inspect(executable, [], control, builtins))?.missing
+    if (!libraries) throw new Error('无法启动独立 Python 环境。')
+    if (libraries.length) await run(['pip', 'install', '--python', executable, '--only-binary', ':all:', '--link-mode', 'copy', ...libraries])
+    const info = await this.inspect(executable, [], control, builtins)
     if (!info || info.missing.length) throw new Error('Python 计算库未准备完整，请检查环境或重试计算。')
-    await fs.writeFile(receipt, JSON.stringify({ executable: info.executable }))
-    log(`使用原生 Python：${info.executable}`)
-    return info.executable
+    signal.throwIfAborted()
+    await fs.writeFile(ready, JSON.stringify(libraries))
+    if (!project) await fs.writeFile(receipt, JSON.stringify({ executable }))
+    log(`使用独立 Python 环境：${executable}`)
+    return executable
   }
   private async prepareUv(signal: AbortSignal, log: (line: string) => void): Promise<string> {
-    if (process.platform !== 'win32' || !['x64', 'arm64'].includes(process.arch))
-      throw new Error('当前自动安装支持 Windows x64/ARM64；其他平台请先安装 Python 和 NumPy、pandas、Matplotlib。')
     const executable = path.join(this.options.directory, `uv-${UV_VERSION}`, 'uv.exe')
     if (await fs.stat(executable).then(s => s.isFile(), () => false)) return executable
+    // An explicit empty candidate list requests managed provisioning.
+    if (this.options.candidates?.length !== 0) {
+      for (const directory of (process.env.PATH ?? '').split(path.delimiter)) {
+        if (!path.isAbsolute(directory)) continue
+        const installed = path.join(directory, process.platform === 'win32' ? 'uv.exe' : 'uv')
+        if (await fs.stat(installed).then(s => s.isFile(), () => false)) return installed
+      }
+    }
+    if (process.platform !== 'win32' || !['x64', 'arm64'].includes(process.arch))
+      throw new Error('未发现 uv。自动下载支持 Windows x64/ARM64，其他平台请先安装 uv。')
     const platform = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
     const base = `https://releases.astral.sh/github/uv/releases/download/${UV_VERSION}/uv-${platform}-pc-windows-msvc.zip`
     const download = this.options.download ?? ((url, signal) => fetch(url, { signal }))

@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type PointerEvent, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Circle, Copy, Download, Ellipsis, Eye, EyeOff, FileDown, FileUp, Focus, Group, Hand, ImagePlus, Layers, Lock, LockOpen, MessageSquarePlus, Minus, MousePointer2, Plus, Redo2, Sparkles, Square, Trash2, Type, Undo2, Ungroup, X } from 'lucide-react'
 import { placeQuickBar, rotatedBoundingBox, unionBoxes } from '../../editing/quickbar/placeQuickBar'
+import { WorkspaceImagePicker } from '../../editing/image/WorkspaceImagePicker'
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
 import { StudioPopover, StudioToolbar } from './StudioToolbar'
 import { useStudioViewport } from './StudioViewport'
@@ -11,11 +12,25 @@ import { decodeDesignImage, designPng, renderDesign, type TextOverflow } from '.
 import { packDesign, unpackDesign } from './designArchive'
 import { applyDesignLayers, designLayerHint, designLayerItem, layerRanges, layerTextLimit, resolveDesignLayout } from './designLayerAi'
 import { StudioObjectAi } from './StudioObjectAi'
+import './studio.css'
 import './studioDesign.css'
 
 interface Props { workspaceId: string; onInsert(text: string): void }
+export interface EmbeddedDesignHandle { flush(): boolean }
+export interface EmbeddedStudioDesignProps {
+  ref?: Ref<EmbeddedDesignHandle>
+  board: DesignBoard
+  workspaceId?: string
+  initialSelection?: string[]
+  disabled?: boolean
+  onChange(board: DesignBoard, historyGroup?: string): void
+  canUndo?: boolean
+  canRedo?: boolean
+  onUndo?(): void
+  onRedo?(): void
+}
 type DesignEdit = { from: DesignDesk; to: DesignDesk }
-type History = { before: DesignEdit[]; after: DesignEdit[]; field?: string }
+type History = { before: DesignEdit[]; after: DesignEdit[]; field?: string; group?: string }
 type Gesture = { id: number; startX: number; startY: number; targets: string[]; resizing: boolean; next?: DesignBoard }
 const sizes = [['海报', 1080, 1440], ['宽屏', 1920, 1080], ['方形', 1080, 1080], ['竖屏', 1080, 1920]] as const
 const alignments = [
@@ -61,30 +76,53 @@ function Numeric({ label, value, min = -64000, max = 64000, set }: {
 }
 
 export function StudioDesign(props: Props) {
-  return <DesignEditor key={props.workspaceId} {...props} />
+  return <DesignEditor key={props.workspaceId} local={props} />
 }
+
+/** The project owns this board and its history. The editor only owns the
+ * current selection, viewport and transient gestures. */
+export function EmbeddedStudioDesign(props: EmbeddedStudioDesignProps) {
+  return <div className="studio embedded-studio-design">
+    <DesignEditor key={props.board.id} embedded={props} />
+  </div>
+}
+
 function canvasSnapshot(board: DesignBoard, selected: string[]) {
   return '【' + (board.name || '未命名设计') + ' · 画布快照】\n' + designContext(board, selected)
 }
 
-function DesignEditor({ workspaceId, onInsert }: Props) {
-  const surface = useWorkbenchSurface()
+function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | { local?: never; embedded: EmbeddedStudioDesignProps }) {
+  const workbench = useWorkbenchSurface()
+  const surface = embedded ? null : workbench
+  const workspaceId = local?.workspaceId ?? embedded?.workspaceId
   const { inspectorHost, studioMenuHost, setStudioTitle } = surface ?? {}
-  const [desk, setDesk] = useState<DesignDesk>(), [error, setError] = useState(''), [status, setStatus] = useState('正在打开本机设计…')
+  const [localDesk, setDesk] = useState<DesignDesk>(), [error, setError] = useState(''), [status, setStatus] = useState('正在打开本机设计…')
+  const desk = embedded ? { active: embedded.board.id, boards: [embedded.board] } : localDesk
   const [saveError, setSaveError] = useState('')
   const [exported, setExported] = useState('')
   const [clippedText, setClippedText] = useState<Map<string, TextOverflow>>(() => new Map())
   const [floatingTools, setFloatingTools] = useState(false)
-  const [selected, select] = useState<string[]>([]), [preview, setPreview] = useState<DesignBoard>()
+  const [selected, select] = useState<string[]>(() => embedded?.initialSelection ?? []), [preview, setPreview] = useState<DesignBoard>()
   const [hand, setHand] = useState(false), [panel, setPanel] = useState(true)
   const [layersOpen, setLayersOpen] = useState(true), [propertiesOpen, setPropertiesOpen] = useState(true)
   const [busy, setBusy] = useState(false), [images, setImages] = useState(new Map<Blob, HTMLImageElement>())
   const owner = useRef({ revision: 0 }), saveTick = useRef(0), alive = useRef(false)
+  const editor = useRef<HTMLElement>(null), composing = useRef(false)
+  const [preedit, setPreedit] = useState<{ key: string; text: string }>()
   const canvas = useRef<HTMLCanvasElement>(null), stage = useRef<HTMLDivElement>(null)
   const project = useRef<HTMLInputElement>(null)
   const fileInput = useRef<HTMLInputElement>(null), textInput = useRef<HTMLTextAreaElement>(null)
   const stack = useRef<History>({ before: [], after: [] }), gesture = useRef<Gesture | undefined>(undefined)
   const board = desk?.boards.find(item => item.id === desk.active), visible = preview ?? board
+  useImperativeHandle(embedded?.ref, () => ({
+    flush() {
+      if (busy || gesture.current || composing.current) return false
+      const active = editor.current?.ownerDocument.activeElement
+      if (active instanceof HTMLInputElement && active.type === 'number' && editor.current?.contains(active)) active.blur()
+      stack.current.field = undefined
+      return true
+    },
+  }))
   const canvasReference = surface?.mode === 'studio' && surface.section === 'design' ? surface.canvasReference : null
   useLayoutEffect(() => {
     if (!canvasReference || !board) return
@@ -122,13 +160,13 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
   useEffect(() => {
     let active = true
     alive.current = true
-    void loadDesign(workspaceId).then(value => {
+    if (local) void loadDesign(local.workspaceId).then(value => {
       if (!active) return
       owner.current.revision = value.revision
       setDesk(value.desk); setStatus(value.revision ? '已从本机恢复' : '可编辑示例 · 修改后自动保存')
     }).catch(reason => { if (active) { setError(message(reason)); setStatus('') } })
     return () => { active = false; alive.current = false }
-  }, [workspaceId])
+  }, [local?.workspaceId])
   useEffect(() => {
     let active = true
     if (!board) return
@@ -152,14 +190,23 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
   const editable = chosen.filter(l => !l.locked)
   const drawing = !!preview
   const put = (next: DesignDesk) => {
+    if (!local) return
     setDesk(next); setError(''); setStatus('正在保存…')
     const tick = ++saveTick.current
-    void saveDesign(workspaceId, owner.current, next).then(() => {
+    void saveDesign(local.workspaceId, owner.current, next).then(() => {
       if (alive.current && tick === saveTick.current) { setSaveError(''); setStatus('已保存在本机') }
     }).catch(reason => { if (alive.current && tick === saveTick.current) { setStatus('尚未保存'); setSaveError(message(reason)) } })
   }
   const commit = (next: DesignDesk, field?: string) => {
     const history = stack.current
+    if (embedded) {
+      if (embedded.disabled) return
+      if (!field || history.field !== field) history.group = field ? crypto.randomUUID() : undefined
+      history.field = field
+      setError('')
+      embedded.onChange(next.boards[0], history.group)
+      return
+    }
     const last = history.before.at(-1)
     if (last && field && field === history.field) last.to = next
     else history.before = [...history.before.slice(-59), { from: desk, to: next }]
@@ -167,6 +214,13 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
     put(next)
   }
   const update = (patch: Partial<DesignBoard>, field?: string) => {
+    if (embedded && (Object.keys(patch) as Array<keyof DesignBoard>).every(key => {
+      if (key !== 'layers') return patch[key] === board[key]
+      return patch.layers?.length === board.layers.length && patch.layers.every((layer, i) => {
+        const previous = board.layers[i]
+        return previous === layer || (Object.keys(layer) as Array<keyof DesignLayer>).every(name => previous[name] === layer[name])
+      })
+    })) return
     commit({ ...desk, boards: desk.boards.map(item => item === board ? { ...item, ...patch } : item) }, field)
   }
   const layers = (values: DesignLayer[], field?: string) => update({ layers: values }, field)
@@ -174,6 +228,12 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
     layers(board.layers.map(l => selected.includes(l.id) && !l.locked ? { ...l, ...edits } : l), field && selected.join(',') + field)
   const undo = (redo = false) => {
     if (busy || gesture.current) return
+    if (embedded) {
+      stack.current.field = undefined
+      if (redo && embedded.canRedo) embedded.onRedo?.()
+      if (!redo && embedded.canUndo) embedded.onUndo?.()
+      return
+    }
     const history = stack.current, edit = (redo ? history.after : history.before).pop()
     if (!edit) return
     const next = redo ? edit.to : edit.from
@@ -210,7 +270,13 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
     append([newLayer(type, { width, height, fontSize: Math.max(1, Math.round(board.width / 20)), x: (board.width - width) / 2, y: (board.height - height) / 2 })])
     if (type === 'text' && panelVisible) showProperties(true)
   }
-  const addImages = async (files: File[]) => {
+  const imageLayer = (name: string, image: Blob, originalWidth: number, originalHeight: number, index = 0) => {
+    const ratio = Math.min(board.width * .65 / originalWidth, board.height * .65 / originalHeight, 1)
+    const width = originalWidth * ratio, height = originalHeight * ratio
+    return newLayer('image', { name, image, width, height,
+      x: (board.width - width) / 2 + index % 5 * board.width * .025, y: (board.height - height) / 2 + index % 5 * board.height * .025 })
+  }
+  const addImages = async (files: File[], replace?: string) => {
     if (!files.length || busy || gesture.current) return
     setBusy(true)
     try {
@@ -221,12 +287,11 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
         const decoded = await decodeDesignImage(image)
         if (!alive.current) return
         cache.set(image, decoded)
-        const ratio = Math.min(board.width * .65 / decoded.naturalWidth, board.height * .65 / decoded.naturalHeight, 1)
-        const width = decoded.naturalWidth * ratio, height = decoded.naturalHeight * ratio
-        entries.push(newLayer('image', { name: file.name, image, width, height,
-          x: (board.width - width) / 2 + i % 5 * board.width * .025, y: (board.height - height) / 2 + i % 5 * board.height * .025 }))
+        entries.push(imageLayer(file.name, image, decoded.naturalWidth, decoded.naturalHeight, i))
       }
-      setImages(cache); append(entries)
+      setImages(cache)
+      if (replace) layers(board.layers.map(layer => layer.id === replace ? { ...layer, image: entries[0].image } : layer))
+      else append(entries)
     } catch (reason) { setError(message(reason)) }
     finally { setBusy(false) }
   }
@@ -317,6 +382,21 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
     finally { setBusy(false) }
   }
   const input = (target: EventTarget) => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
+  const textField = (key: string, value: string, change: (text: string) => void) => ({
+    value: preedit?.key === key ? preedit.text : value,
+    onCompositionStart: () => { if (embedded) composing.current = true },
+    onCompositionEnd: (event: CompositionEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (!embedded) return
+      composing.current = false
+      setPreedit(undefined)
+      if (event.currentTarget.value !== value) change(event.currentTarget.value)
+    },
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const text = event.currentTarget.value
+      if (composing.current) setPreedit({ key, text })
+      else if (text !== value) change(text)
+    },
+  })
   const haveGroup = chosen.some(layer => !!layer.group)
   const panelVisible = inspectorHost ? !!surface?.inspectorVisible : panel
   const dimensions = `${visible.width} × ${visible.height} px`
@@ -324,7 +404,7 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
   const insertDraft = (selectionOnly: boolean) => {
     try {
       const snapshot = selectionOnly && chosen.length === editable.length ? surface?.studioReference.current?.() : null
-      onInsert(snapshot ?? (selectionOnly ? designContext({ ...board, layers: chosen }, selected) : canvasSnapshot(board, selected)))
+      local?.onInsert(snapshot ?? (selectionOnly ? designContext({ ...board, layers: chosen }, selected) : canvasSnapshot(board, selected)))
     } catch (reason) { setError(message(reason)) }
   }
   const designActions = <>
@@ -369,8 +449,8 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
   </div>
   const formatting = !!studioMenuHost && !!textFormat && !single?.locked
   const historyButtons = <>
-    <button type="button" disabled={!stack.current.before.length} aria-label="撤销设计" title="撤销设计（Ctrl+Z）" onClick={() => undo()}><Undo2 size={16}/></button>
-    <button type="button" disabled={!stack.current.after.length} aria-label="重做设计" title="重做设计（Ctrl+Y）" onClick={() => undo(true)}><Redo2 size={16}/></button>
+    <button type="button" disabled={embedded ? !embedded.canUndo : !stack.current.before.length} aria-label="撤销设计" title="撤销设计（Ctrl+Z）" onClick={() => undo()}><Undo2 size={16}/></button>
+    <button type="button" disabled={embedded ? !embedded.canRedo : !stack.current.after.length} aria-label="重做设计" title="重做设计（Ctrl+Y）" onClick={() => undo(true)}><Redo2 size={16}/></button>
   </>
   const zoomButtons = <>
     <button type="button" title="适应画布并居中（0）" aria-label="适应画布并居中" onClick={view.reset}><Focus size={16}/></button>
@@ -417,8 +497,22 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
       {!!chosen.length && <button type="button" onClick={() => { select([]); setPropertiesOpen(true) }}>画布设置</button>}
     </div>
     <div className="design-properties" hidden={!propertiesOpen}>
+      {embedded && single?.type === 'image' && !single.locked && <label className="design-image-replace">
+        <ImagePlus size={15}/>替换图片
+        <input type="file" accept="image/png,image/jpeg,image/webp,image/avif" aria-label="替换图片" onChange={e => {
+          void addImages(Array.from(e.target.files ?? []), single.id); e.target.value = ''
+        }}/>
+      </label>}
+      {(!chosen.length || single?.type === 'image' && !single.locked) && <WorkspaceImagePicker
+        key={JSON.stringify([board.id, single?.id])} workspaceId={workspaceId} source={single?.image}
+        label={single ? '从图片成果替换此图层' : '从图片成果插入图层'} apply={({ bytes, meta }) => {
+          if (busy || gesture.current) throw new Error('请先结束当前设计操作。')
+          const image = new Blob([Uint8Array.from(bytes)], { type: meta.mimeType })
+          if (single) patch({ image })
+          else append([imageLayer(meta.filename, image, meta.width!, meta.height!)])
+        }} />}
       {!chosen.length && <>
-        <input value={board.name} aria-label="设计名称" onChange={e => update({ name: e.target.value }, 'name')}/>
+        <input aria-label="设计名称" {...textField('board', board.name, name => update({ name }, 'name'))}/>
         <div className="design-grid">
           <Numeric label="画布宽" value={board.width} min={16} max={6144} set={width => update({ width })}/>
           <Numeric label="画布高" value={board.height} min={16} max={6144} set={height => update({ height })}/>
@@ -426,7 +520,7 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
         <div className="design-row design-sizes">{sizes.map(([label, width, height]) => <button type="button" key={label} aria-pressed={board.width === width && board.height === height} title={`${width} × ${height}`} onClick={() => update({ width, height })}>{label}</button>)}</div>
         <div className="design-row"><label>底色<input type="color" value={board.background} onChange={e => update({ background: e.target.value, transparent: false }, 'background')}/></label>
           <label><input type="checkbox" checked={board.transparent} onChange={e => update({ transparent: e.target.checked })}/>透明背景</label></div>
-        {!studioMenuHost && <>
+        {local && !studioMenuHost && <>
           <div className="design-row">{files}</div>
           <div className="design-row">{manageDesign}</div>
           <span className="design-status" role="status">{feedback}</span>
@@ -445,9 +539,9 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
         </div>
         <fieldset disabled={!editable.length}>
           {single && <>
-            <input value={single.name} aria-label="图层名称" onChange={e => patch({ name: e.target.value }, 'name')}/>
+            <input aria-label="图层名称" {...textField('name:' + single.id, single.name, name => patch({ name }, 'name'))}/>
             {single.type === 'text' && <>
-              <textarea ref={textInput} rows={2} maxLength={layerTextLimit} aria-label="图层文字" value={single.text} onChange={e => patch({ text: e.target.value }, 'text')}/>
+              <textarea ref={textInput} rows={2} maxLength={layerTextLimit} aria-label="图层文字" {...textField('text:' + single.id, single.text, text => patch({ text }, 'text'))}/>
               {overflow && <div className="design-overflow">
                 <span role="status">{overflow === 'corner' ? '文字靠近圆角，可能被裁切。可减小圆角或调整对齐。'
                   : '文字超出图层，导出会裁切。'}{overflow === 'manual' && '可增大宽高或减小字号。'}</span>
@@ -488,6 +582,7 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
             </div>}
           </details>
           <label>不透明度<input type="range" min={0} max={100} value={Math.round((editable[0]?.opacity ?? 1) * 100)}
+            onPointerDown={() => { if (embedded) stack.current.field = undefined }}
             onChange={e => patch({ opacity: Number(e.target.value) / 100 }, 'opacity')}/>{Math.round((editable[0]?.opacity ?? 1) * 100)}%</label>
           <div className="design-row">{alignments.map(([key, label, Icon]) =>
             <button key={key} title={label} aria-label={label} type="button" onClick={() => align(key)}><Icon size={15}/></button>)}</div>
@@ -498,7 +593,7 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
       </>}
     </div>
   </aside>
-  return <section className="design-editor" aria-label="多图层设计" inert={busy || undefined}
+  return <section ref={editor} className="design-editor" aria-label="多图层设计" inert={busy || embedded?.disabled || undefined}
     onBlur={() => { stack.current.field = undefined }}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }}
     onDrop={e => { e.preventDefault(); e.stopPropagation(); void addImages(Array.from(e.dataTransfer.files)) }}
@@ -511,7 +606,10 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
       else if (command && key === 'y') undo(true)
       else if (command && key === 'd') duplicate()
       else if (command && key === 'a') select(board.layers.filter(l => !l.hidden).map(l => l.id))
-      else if (key === 'escape') { finish(true); select([]) }
+      else if (key === 'escape') {
+        if (embedded && !selected.length && !gesture.current) return
+        finish(true); select([])
+      }
       else if (key === 'delete' || key === 'backspace') remove()
       else if (key.startsWith('arrow') && editable.length) layers(board.layers.map(l => editable.includes(l) ? { ...l,
         x: l.x + (key === 'arrowright' ? n : key === 'arrowleft' ? -n : 0), y: l.y + (key === 'arrowdown' ? n : key === 'arrowup' ? -n : 0) } : l), 'nudge' + selected.join(','))
@@ -520,10 +618,10 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
     }}>
     <input ref={fileInput} type="file" multiple hidden aria-label="导入设计图片" accept="image/png,image/jpeg,image/webp,image/avif"
       onChange={e => { void addImages(Array.from(e.target.files ?? [])); e.target.value = '' }} />
-    <input ref={project} type="file" aria-label="打开设计文件" hidden accept=".json" onChange={e => {
+    {local && <input ref={project} type="file" aria-label="打开设计文件" hidden accept=".json" onChange={e => {
       const file = e.target.files?.[0]; e.target.value = ''
       if (file) void importProject(file)
-    }} />
+    }} />}
     {studioMenuHost && createPortal(<StudioPopover label="切换设计" className="design-switch" disabled={busy || drawing}
       title={`切换设计 · ${feedback}`} button={<>
         <ChevronDown size={14}/>
@@ -542,7 +640,7 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
       <div className="design-manage">{manageDesign}</div>
     </StudioPopover>, studioMenuHost)}
     {!floatingTools && <StudioToolbar className="design-toolbar" groups={[
-      ...studioMenuHost ? [] : [{ id: 'switch', priority: 2, content: <>
+      ...studioMenuHost || embedded ? [] : [{ id: 'switch', priority: 2, content: <>
         <select aria-label="切换设计" title={board.name} value={board.id} onChange={e => switchTo(e.target.value)}>
           {desk.boards.map(item => <option key={item.id} value={item.id}>{item.name || '未命名设计'}</option>)}
         </select>
@@ -552,7 +650,7 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
       { id: 'tools', priority: 7, content: tools },
       { id: 'insert', priority: 5, content: insertions },
       formatting ? { id: 'format', priority: 8, content: textFormat } : { id: 'shapes', priority: 3, content: shapes },
-      ...studioMenuHost ? [] : [{ id: 'reference', priority: 1, content: reference }],
+      ...studioMenuHost || embedded ? [] : [{ id: 'reference', priority: 1, content: reference }],
       { id: 'zoom', priority: 6, right: true, content: zoomButtons },
       { id: 'layers', right: true, content: layerButton },
     ]} more={studioMenuHost && <>{formatting && shapes}{reference}{files}</>} primary={exportButton}/>}
@@ -586,7 +684,7 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
             <hr/>{zoomButtons}
           </div>
         </>}
-        {!!chosen.length && !drawing && <SelectionActions chosen={chosen} view={view}>
+        {local && !!chosen.length && !drawing && <SelectionActions chosen={chosen} view={view}>
           <StudioObjectAi tool="design" scope={`${workspaceId}:${board.id}`} label="设计图层"
             items={editable.map(designLayerItem)} hint={designLayerHint(board)} disabled={busy || !editable.length}
             resolve={(changes, intent) => resolveDesignLayout(board, editable, changes, intent)}

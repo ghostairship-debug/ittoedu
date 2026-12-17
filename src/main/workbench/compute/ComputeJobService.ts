@@ -86,6 +86,12 @@ export class ComputeJobService {
   }
   private expose(job: StoredJob): ComputeJobSnapshot {
     const { version: _version, containerName: _containerName, executionId: _executionId, backend: _backend, logs: _logs, ...snapshot } = job
+    // Keep environment diagnostics in job.logs. A successful program's actual
+    // output should not fall off the first page behind dependency installation.
+    if (job.status === 'ready') {
+      const first = job.logs.findIndex(entry => entry.stream !== 'system')
+      if (first > 0) snapshot.programOutputAfter = first
+    }
     return structuredClone(snapshot)
   }
   private async update(jobId: string, mutate: (job: StoredJob) => void): Promise<StoredJob> {
@@ -116,10 +122,15 @@ export class ComputeJobService {
     if (new Set(inputs.map(file => file.name)).size !== inputs.length
       || new Set(outputNames).size !== outputNames.length || inputs.some(file => file.name === '__main__.py'))
       throw new ComputeJobError('invalid-input', '计算输入或输出声明重名')
-    const program = input.program ?? 'python3', argv = input.argv ?? (input.code !== undefined ? ['/job/input/__main__.py'] : [])
+    const program = input.program ?? 'python3', argv = [...(input.argv ?? (input.code !== undefined ? ['/job/input/__main__.py'] : []))]
+    if (input.inputArgs) argv.push(...inputs.map(file => '/job/input/' + file.name))
+    if (input.dependencies?.length && this.backend.kind !== 'native-python')
+      throw new ComputeJobError('unsupported-dependencies', '当前计算后端不支持项目依赖，请选择原生 Python。')
+    const environment = input.dependencies ? { dependencies: [...input.dependencies],
+      ...(input.dependencies.length && { scope: input.scope || input.runId }) } : {}
     const requestDigest = digest(JSON.stringify({ runId: input.runId, language: input.language, code: input.code,
-      program, argv, inputs: inputs.map(file => ({ name: file.name, digest: digest(file.bytes) })), outputNames }))
-    return { inputs, outputNames, program, argv, code: input.code, requestDigest }
+      program, argv, inputs: inputs.map(file => ({ name: file.name, digest: digest(file.bytes) })), outputNames, ...environment }))
+    return { inputs, outputNames, program, argv, code: input.code, requestDigest, environment }
   }
   async start(input: ComputeJobInput): Promise<ComputeJobSnapshot> {
     // Capture caller-owned metadata before waiting; request() separately copies input bytes.
@@ -204,7 +215,7 @@ export class ComputeJobService {
       if (active.cancelled) return
       active.starting = true
       const process = await this.backend.start({ directory: root, program: frozen.program, argv: frozen.argv, executionId,
-        code: frozen.code, inputs: frozen.inputs, onLog: line => {
+        code: frozen.code, inputs: frozen.inputs, ...frozen.environment, onLog: line => {
           void this.update(jobId, job => { job.logs = [...job.logs, ...this.logLines('system', line)] }).catch(() => undefined)
         } })
       processStarted = true

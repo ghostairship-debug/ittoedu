@@ -29,6 +29,17 @@
 .html-preview-extra-style { display: grid; gap: 8px; padding: 8px; min-width: 220px; }
 .html-preview-extra-style label { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: center; }
 .html-preview-extra-style input { min-width: 0; width: 140px; }
+.html-preview-jsx-text {
+  box-sizing: border-box; width: min(300px, 80vw); padding: 12px; white-space: normal;
+  line-height: 1.5; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text-primary); background: var(--panel-bg); box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+.html-preview-jsx-text textarea {
+  font: inherit; color: inherit; background: var(--panel-bg); padding: 6px; resize: vertical;
+  border: 1px solid var(--border); border-radius: 5px;
+}
+.html-preview-jsx-text button { font: inherit; padding: 6px; border: 0; border-radius: 5px; color: white; background: var(--accent); cursor: pointer; }
+.html-preview-jsx-text button:disabled { opacity: .55; cursor: default; }
 .html-preview-pane__more { position: relative; }
 .html-preview-pane__more[open] > button {
   position: absolute; right: 0; top: calc(100% + 4px); z-index: 15;

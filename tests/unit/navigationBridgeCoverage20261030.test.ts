@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { installCourseNavigationReady, type WebCourseNavigation } from '../../src/components/web/courseNavigation'
 import { createNavigationControlBinder } from '../../src/player/behaviors/navigation/bindNavigationControl'
-import { navigationCoverage } from '../../src/player/behaviors/navigation/navigationControls'
+import { missingNavigationControls, navigationCoverage } from '../../src/player/behaviors/navigation/navigationControls'
 import { createComponentFragmentProjection } from '../../src/player/componentPlatform/fragments'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { pagePlaybackChecks } from '../../src/core/projectFiles/componentPlatform/pagePlaybackChecks'
@@ -40,6 +40,26 @@ it('recognizes authored page arrows without imposing a page-internal step sequen
     .toMatchObject({ previous: true, next: true, needsDirectory: false })
   expect(navigationCoverage(snapshot(), { actions: [{ type: 'scene.next', containerId: 'unrelated' }] }).next).toBe(false)
   expect(navigationCoverage(snapshot(), { actions: [{ type: 'scene.go', sceneId: 'missing' }] }).next).toBe(false)
+})
+
+it('checks directed links against lesson order and still supplements a missing or dead destination', () => {
+  const state = snapshot()
+  state.scenes = ['a', 'c', 'b'].map(id => ({ id, name: id }))
+  state.locationId = 'c'
+  state.progress = { ...state.progress!, stepIndex: 0, stepCount: 1 }
+  const go = (sceneId: string) => ({ type: 'scene.go' as const, sceneId })
+  const review = { actions: [go('b'), { type: 'course.restart' } as const] }
+  expect(missingNavigationControls(state, review)).toEqual(['previous'])
+  state.lessonOrder = ['a', 'b', 'c']
+  expect(missingNavigationControls(state, review)).toEqual([])
+  expect(missingNavigationControls(state, { actions: [go('a')] })).toContain('previous')
+
+  state.locationId = 'b'
+  state.progress.sceneIndex = 2
+  expect(missingNavigationControls(state, { actions: [go('a'), go('c')] })).toEqual([])
+  expect(missingNavigationControls(state, { actions: [go('a'), { type: 'step.next' }] })).toEqual([])
+  expect(missingNavigationControls(state, { actions: [go('a'), { type: 'scene.next' }] })).toEqual(['next'])
+  expect(missingNavigationControls(state, { actions: [go('a'), go('deleted')], modalActions: [go('deleted')] })).toEqual(['next'])
 })
 
 it('binds only explicitly declared HTML navigation buttons and releases the previous binding when markup changes', async () => {

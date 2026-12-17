@@ -4,7 +4,9 @@ import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditComma
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { projectSiteEntry } from '../htmlImport/siteEntry'
 import { LocalDevelopment, readViteDevScript, type ConfirmDevelopment } from './localDevelopment'
+import type { ProjectSource } from '../viteProjectCopy'
 import { developmentEntry, developmentResource } from './developmentPreview'
+import { locateJsxText, type ViteJsxMaps } from './viteJsxText'
 import { decorateHtmlFrameAuthoring, type HtmlFrameSources } from '../../../shared/html/htmlFrameAuthoring'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -78,6 +80,7 @@ export interface HtmlPreviewEditPort {
 
 export interface HtmlPreviewServiceOptions {
   confirmDevelopment?: ConfirmDevelopment
+  captureProjectSources?(root: string): Promise<ProjectSource[]>
   readDocument(documentId: string): Promise<DocumentSnapshot>
   readOpenedSource?(filename: string): Promise<DocumentSnapshot | undefined>
   readDocumentIdentity?(documentId: string): Promise<Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'revision' | 'binding'> & { kind: DocumentSnapshot['model']['kind'] }>
@@ -97,6 +100,7 @@ export interface HtmlPreviewServiceOptions {
 interface ActiveLease {
   development?: LocalDevelopment
   developmentModels?: Map<string, string>
+  jsxMaps?: ViteJsxMaps
   public: HtmlPreviewLease
   token: string
   tabId: string
@@ -335,6 +339,14 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     const development = previous?.development ?? (rootRealPath && entryName.toLowerCase() === 'index.html' && this.options.confirmDevelopment
       && await readViteDevScript(rootRealPath) ? new LocalDevelopment(rootRealPath, this.options.confirmDevelopment) : undefined)
     if (development?.starting) await development.starting
+    if (development?.draftEntry !== undefined) {
+      // Reload can renew a frame, but cannot attach a newer HTML entry to an
+      // older module graph or give that frame the newer edit identity.
+      if (development.draftEntry !== snapshot.model.source)
+        throw new Error('网页入口已修改。请点击“刷新当前稿”，一起载入新入口和项目代码。')
+      const collect = createHtmlPreviewResourceCollector(), directory = development.previewRoot
+      collectResources = source => collect(source, directory)
+    }
     const resourceSources = await collectResources(snapshot.model.source, snapshot)
     const localModels = development?.status.running ? undefined : await readLocalModels?.()
     const resourceUrls = [...new Set(resourceSources.map(source => source.url))]
@@ -367,6 +379,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     }
     const active: ActiveLease = { public: lease, development, token, tabId: request.tabId, webContentsId: current.frame.webContentsId,
       developmentModels: lease.development?.running ? new Map() : undefined,
+      jsxMaps: lease.development?.running ? new Map() : undefined,
       owner: current.owner, rootRealPath, entryRealPath, binding, entryName,
       resourceSources, collectResources, readDraftResource, openedSources, frameSources: {}, snapshot: snapshotNow, embeddedAssets: new Map(), unregisterFrame }
     for (const old of this.leases.values()) {
@@ -378,6 +391,14 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     this.leases.set(lease.leaseId, active)
     this.byToken.set(token, active)
     return lease
+  }
+
+  async jsxText(request: Extract<HtmlPreviewRequest, { type: 'html-preview.jsx-text' }>) {
+    const lease = this.leases.get(request.leaseId)
+    if (!lease?.jsxMaps || !lease.development?.status.running
+      || lease.public.development?.origin !== lease.development.status.origin
+      || !await this.context(request.leaseId, request.loadId)) return null
+    return locateJsxText(lease.rootRealPath, lease.jsxMaps, request)
   }
 
   async development(request: Extract<HtmlPreviewRequest, { type: 'html-preview.development' }>) {
@@ -394,6 +415,11 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       return { running: false, issue: '网页入口已变化，开发服务已停止。请重新打开项目。' }
     }
     if (request.action === 'start') return session.start(async () => Boolean(await this.snapshotFor(lease)))
+    if (request.action === 'current') {
+      if (!this.options.captureProjectSources) throw new Error('未连接项目当前稿。')
+      const sources = await this.options.captureProjectSources(lease.rootRealPath)
+      return session.start(async () => Boolean(await this.snapshotFor(lease)), sources)
+    }
     const status = session.status
     if (status.running && lease.developmentModels?.size)
       status.localModels = Array.from(lease.developmentModels, ([path, name]) => ({ name, path }))
@@ -526,11 +552,13 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (!target) return notFound(method)
     const lease = this.byToken.get(target.token)
     if (!lease) return notFound(method)
+    if ('development' in lease && lease.public.development?.running
+      && lease.public.development.origin !== lease.development?.status.origin) return notFound(method)
     if (target.kind === 'site') {
       if ('entryHtml' in lease) return notFound(method)
       if (lease.development && lease.public.development?.running) {
         if (!await this.snapshotFor(lease)) return notFound(method)
-        return developmentResource(lease.development, target.path, request, lease.resourceSources, lease.developmentModels)
+        return developmentResource(lease.development, target.path, request, lease.resourceSources, lease.developmentModels, lease.jsxMaps)
       }
       if (!/\.(?:json|csv|txt|glb)$/i.test(target.path.split('?', 1)[0])) return notFound(method)
       target = parseHtmlPreviewProtocolUrl(`${htmlPreviewOrigin(lease.token)}/${lease.token}/file${target.path}`)
@@ -575,14 +603,14 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     const development = lease.public.development?.running ? lease.development : undefined
     if (isEntry && target.hasQuery) return notFound(method)
     if (isEntry) {
-      const source = snapshot.model.kind === 'text' ? snapshot.model.source : ''
-      // The entry always comes from the canonical source. Its media grants must
-      // follow that same revision when an edit adds or removes a remote asset.
+      const currentSource = snapshot.model.kind === 'text' ? snapshot.model.source : ''
+      const source = development?.draftEntry ?? currentSource
+      // Follow the selected project's entry for media and embedded assets too.
       const resourceSources = await lease.collectResources(source, snapshot)
       const resourceUrls = [...new Set(resourceSources.map(source => source.url))]
       const current = await this.snapshotFor(lease)
       if (!current || current.revision !== snapshot.revision || current.model.kind !== 'text'
-        || current.model.source !== source) return notFound(method)
+        || current.model.source !== currentSource) return notFound(method)
       try {
         this.policy.replacePreviewLease({ leaseId: lease.public.leaseId, connectOrigins: [], remoteAssetUrls: resourceUrls }, lease.owner)
       } catch { return notFound(method) }
@@ -606,7 +634,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     }
     if (development) {
       const url = new URL(request.url)
-      return developmentResource(development, url.pathname.slice(`/${lease.token}/file`.length) + url.search, request, lease.resourceSources, lease.developmentModels)
+      return developmentResource(development, url.pathname.slice(`/${lease.token}/file`.length) + url.search, request, lease.resourceSources, lease.developmentModels, lease.jsxMaps)
     }
     const filename = lease.readDraftResource ? target.relativePath : await resolveHtmlPreviewResource(lease.rootRealPath, target.relativePath)
     const contentType = filename && htmlPreviewContentType(filename)

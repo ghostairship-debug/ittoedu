@@ -6,6 +6,7 @@ import { isGlb } from '../mediaFiles/glbFileEditing'
 import { resolveHtmlPreviewResource } from './htmlPreviewResources'
 import { htmlPreviewResponse } from './htmlPreviewResponse'
 import type { LocalDevelopment } from './localDevelopment'
+import { rememberJsxMap, type ViteJsxMaps } from './viteJsxText'
 
 async function requestProject(session: LocalDevelopment, pathname: string, method: string, accept: string) {
   const { origin } = session.status
@@ -34,12 +35,13 @@ async function rememberModel(session: LocalDevelopment, url: string, body: Uint8
 }
 
 export async function developmentResource(session: LocalDevelopment, pathname: string, request: Request,
-  sources: HtmlResourceSource[], models?: Map<string, string>) {
+  sources: HtmlResourceSource[], models?: Map<string, string>, jsxMaps?: ViteJsxMaps) {
   const method = request.method
   try {
     const response = await requestProject(session, pathname, method, request.headers.get('accept') ?? '*/*')
     const contentType = response.headers.get('content-type') ?? 'application/octet-stream'
     const body = method === 'HEAD' || response.status === 204 ? null : new Uint8Array(await response.arrayBuffer())
+    if (jsxMaps && body && response.status === 200) rememberJsxMap(jsxMaps, request.url, response.url, session.basePath, body)
     if (models && method === 'GET' && response.status === 200 && body && isGlb(body)) {
       // Losing the file while the request is in flight must not break playback.
       await rememberModel(session, response.url, body, models).catch(() => {})
@@ -54,7 +56,7 @@ export async function developmentEntry(session: LocalDevelopment, source: string
   try {
     const [response, disk] = await Promise.all([
       requestProject(session, '/index.html', 'GET', 'text/html'),
-      fs.readFile(path.join(session.root, 'index.html'), 'utf8'),
+      fs.readFile(path.join(session.previewRoot, 'index.html'), 'utf8'),
     ])
     if (!response.ok) throw new Error('开发服务无法加载网页入口。')
     const transformed = await response.text()

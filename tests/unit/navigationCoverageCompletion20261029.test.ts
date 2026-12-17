@@ -1,5 +1,6 @@
 import {afterEach,expect,it,vi} from 'vitest'
-import {NavigationControlBindings,navigationCoverage} from '../../src/player/behaviors/navigation/navigationControls'
+import {NavigationControlBindings,missingNavigationControls,navigationCoverage} from '../../src/player/behaviors/navigation/navigationControls'
+import {createNavigationControlBinder} from '../../src/player/behaviors/navigation/bindNavigationControl'
 import {navigationFallbackRect} from '../../src/player/componentPlatform/navigationFallbackPlacement'
 import {mountPlaybackNavigationChrome} from '../../src/player/componentPlatform/playbackNavigationChrome'
 import type {TeacherControllerAction,TeacherControllerPort,TeacherControllerSnapshot} from '../../src/shared/contracts/component-platform/teacherController'
@@ -106,4 +107,55 @@ it('a full-size authored iframe still gets only a folded controller and produces
  h.chrome.sync();h.chrome.sync();expect(h.root.querySelectorAll('[data-playback-chrome="navigation"]')).toHaveLength(1)
  expect(h.bindings.read().actions).toEqual([])
  h.chrome.destroy()
+})
+
+it('hands navigation to a usable lesson modal and resumes checking actual page controls on dismissal', async () => {
+  vi.useFakeTimers()
+  const h = mounted(), state = snapshot()
+  state.lessonOrder = ['a', 'b']
+  state.progress!.stepCount = 1
+  h.set(state)
+  h.content.innerHTML = '<section><button>Continue</button></section>' +
+    '<div role="dialog" aria-modal="true" hidden><button>Finish this task</button></div>'
+  const page = h.content.querySelector('section')!, dialog = h.content.querySelector('div')!
+  const next = page.querySelector('button')!, remedy = dialog.querySelector('button')!
+  for (const button of [next, remedy]) vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(h.root.getBoundingClientRect())
+  const authored = vi.fn(), releases = new Map<number, () => void>(), transitions: string[][] = []
+  h.content.addEventListener('click', authored)
+  const binder = createNavigationControlBinder({
+    root: h.content, live: () => true, read: () => state, canExecute: () => true, execute: h.execute,
+    report(id, action, visible, modal) {
+      releases.get(id)?.()
+      releases.set(id, h.bindings.register({ actions: [action], present: () => visible, modal }))
+      transitions.push(missingNavigationControls(state, h.bindings.read()))
+    },
+    remove(id) { releases.get(id)?.(); releases.delete(id) },
+  })
+  const fallback = () => h.root.querySelector('[data-playback-chrome]')
+  try {
+    const releaseNext = binder.bind(next, { type: 'scene.go', sceneId: 'b' }, 'authored')
+    binder.bind(remedy, { type: 'scene.go', sceneId: 'a' }, 'authored')
+    await vi.advanceTimersByTimeAsync(30)
+    expect(fallback()).toBeNull()
+    transitions.length = 0
+    page.inert = true
+    dialog.hidden = false
+    await vi.advanceTimersByTimeAsync(32)
+    expect(transitions).toEqual([[], []])
+    expect(fallback()).toBeNull()
+    remedy.click()
+    expect(authored).toHaveBeenCalledOnce()
+    expect(h.execute).not.toHaveBeenCalled()
+    remedy.disabled = true
+    await vi.advanceTimersByTimeAsync(32)
+    expect(fallback()).not.toBeNull()
+    remedy.disabled = false
+    await vi.advanceTimersByTimeAsync(32)
+    expect(fallback()).toBeNull()
+    releaseNext()
+    dialog.hidden = true
+    page.inert = false
+    await vi.advanceTimersByTimeAsync(32)
+    expect(fallback()).not.toBeNull()
+  } finally { binder.dispose(); h.chrome.destroy() }
 })

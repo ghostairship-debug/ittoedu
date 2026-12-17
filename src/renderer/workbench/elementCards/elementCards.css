@@ -45,3 +45,4 @@
 .element-card-result-highlight { position: fixed; z-index: 55; pointer-events: none; box-sizing: border-box; border: 2px solid var(--violet); border-radius: 4px; background: rgb(139 92 246 / 6%); }
 .element-card-result-select { position: fixed; z-index: 56; transform: translateY(-100%); padding: 1px 5px; border: 0; border-radius: 4px 4px 0 0; background: #7c3aed; color: var(--panel-bg); font-size: 10px; cursor: pointer; }
 .element-ai-card .execution-timeline { min-height: 0; max-height: 240px; }
+.element-ai-card .execution-question--compare { margin: 0; max-height: none; min-height: 0; overflow: visible; }

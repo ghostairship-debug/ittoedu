@@ -10,6 +10,61 @@ import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { HtmlDevelopmentStatus, HtmlPreviewLease } from '../../src/shared/workbench/htmlPreview'
 import { makeGlb } from './fixtures/makeGlb'
 
+it('keeps the current preview entry and modules together until an explicit draft refresh', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vite-draft-'))
+  const filename = path.join(root, 'index.html'), owner = { processId: 1, frameToken: 'main', documentToken: 'draft' }
+  const policy = new PreviewNetworkPolicy()
+  policy.activateDocument(owner)
+  const state = (n: number): DocumentSnapshot => ({
+    documentId: 'doc', epoch: 'e', revision: n, dirty: true, saving: false, recoverable: true, undoDepth: 1, redoDepth: 0,
+    binding: { kind: 'file', path: filename, version: null, bindingVersion: 1 },
+    model: { kind: 'text', source: `<main>稿件${n}</main><script type="module" src="/step.ts"></script>`,
+      resources: { assets: {}, components: {} } },
+  })
+  let step = 5
+  const snapshot = () => state(step)
+  const preview = new HtmlPreviewService({
+    readDocument: async () => snapshot(), confirmDevelopment: async () => true,
+    captureProjectSources: async () => {
+      const { model } = snapshot()
+      if (model.kind !== 'text') throw new Error('expected text')
+      return [{ name: 'index.html', source: model.source, revision: step, dirty: true },
+        { name: 'step.ts', source: `export const step: number = ${step}`, revision: step, dirty: true }]
+    },
+    networkPolicy: policy, networkOwner: () => owner, currentMainFrame: () => ({ ...owner, webContentsId: 1 }),
+  })
+  const open = () => preview.open({ type: 'html-preview.open', documentId: 'doc', epoch: 'e', expectedBindingVersion: 1, tabId: 'tab' })
+  let lease: HtmlPreviewLease | undefined
+  const refresh = async () => {
+    const status = await preview.development({ type: 'html-preview.development', tabId: 'tab', leaseId: lease!.leaseId, action: 'current' })
+    expect(status.currentDraft, status.issue).toBe(true)
+    lease = await open()
+  }
+  const read = async (target: string) => (await preview.handleProtocolRequest(new Request(new URL(target, lease!.url)))).text()
+  try {
+    await fs.mkdir(path.join(root, 'node_modules'))
+    await Promise.all(['.bin', 'vite'].map(name =>
+      fs.symlink(path.resolve('node_modules', name), path.join(root, 'node_modules', name), 'junction')))
+    await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ private: true, scripts: { dev: 'vite' } }))
+    await fs.writeFile(filename, '<main>稿件3</main>')
+    await fs.writeFile(path.join(root, 'step.ts'), 'export const step: number = 3')
+    lease = await open()
+    await refresh()
+    step = 7
+    expect(await read('index.html')).toContain('稿件5')
+    expect(await read('/step.ts')).toMatch(/step\s*=\s*5/)
+    await expect(open()).rejects.toThrow('刷新当前稿')
+    await refresh()
+    expect(await read('index.html')).toContain('稿件7')
+    expect(await read('/step.ts')).toMatch(/step\s*=\s*7/)
+    expect(await fs.readFile(filename, 'utf8')).toContain('稿件3')
+  } finally {
+    if (lease) await preview.development({ type: 'html-preview.development', tabId: 'tab', leaseId: lease.leaseId, action: 'stop' })
+    preview.dispose()
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 3 })
+  }
+}, 60_000)
+
 const entry = '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>'
 const main = `
 import { createRoot } from 'react-dom/client'
@@ -108,6 +163,22 @@ it('reloads Vite React code and reports only GLB files actually served to the ac
     await button.click()
     expect(await button.textContent()).toBe('票数 1')
 
+    // The running React component keeps the call site of its JSX element.
+    // The first child is literal text; the adjacent live count must not
+    // turn into a source replacement even when the displayed value matches.
+    const site = await button.evaluate(element => {
+      const key = Object.keys(element).find(name => name.startsWith('__reactFiber$'))!
+      const stack = Reflect.get(element, key)._debugStack.stack as string
+      const [, url, line, column] = /(https:\/\/\S+Counter\.tsx(?:\?\S*)?):(\d+):(\d+)/.exec(stack)!
+      return { url: url!.replace(/^https:/, 'courseware-preview:'), line: Number(line), column: Number(column), count: element.childNodes.length }
+    })
+    const lookup = (child: number, value: string) => preview.jsxText({ type: 'html-preview.jsx-text',
+      leaseId: lease!.leaseId, loadId: lease!.loadId, call: { ...site, child }, tag: 'button', value })
+    const text = await lookup(0, '票数 ')
+    expect(text?.path).toBe(await fs.realpath(component))
+    expect(text?.source.slice(text.from, text.to)).toBe('票数 ')
+    expect(await lookup(1, '1')).toBeNull()
+
     await fs.writeFile(component, counter(3))
     await expect.poll(async () => {
       await page.reload()
@@ -126,6 +197,7 @@ it('reloads Vite React code and reports only GLB files actually served to the ac
     origin = new URL(next).origin
     await page.goto(next)
     await button.waitFor()
+    expect(await lookup(0, '票数 ')).toBeNull()
     expect(await currentModels(lease.leaseId)).toEqual([])
     expect(errors).toEqual([])
     await fs.rename(filename, path.join(root, 'moved.html'))

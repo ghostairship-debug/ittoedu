@@ -1,6 +1,44 @@
 import { expect, it } from 'vitest'
-import { xlsxTrialBrief } from '../../src/renderer/documentFiles/html/xlsxTrialBrief'
+import { xlsxTrialAttachmentBrief, xlsxTrialBrief } from '../../src/renderer/documentFiles/html/xlsxTrialBrief'
+import { xlsxTrialDataName, xlsxTrialDataScript } from '../../src/shared/workbench/xlsxTrialData'
 import type { XlsxTrialSeries } from '../../src/shared/workbench/xlsxTrialSeries'
+
+it('offers the original and boundary without shipping the script or entire series to the author', () => {
+  const selection = {
+    label: 'C:\\课程\\报名.xlsx · 统计!H1:I4', coordinates: { rows: [1, 2, 3, 4], columns: [8, 9] },
+    rows: [['班级', '旧标题'], ['甲班', '12.3%'], ['乙班', '12.3%'], ['合计', '12.3%']],
+  }
+  const series: XlsxTrialSeries = {
+    input: 'C3', original: 23, minimum: 23, maximum: 27,
+    decision: { cell: 'I1', reading: 'I4', threshold: { cell: 'F1', label: '成行线', value: .75 },
+      achieved: [false, false, false, false, true], inputLabel: '乙班已报名人数',
+      numerator: [41, 42, 43, 44, 45], denominator: 60, unit: '人' },
+    cells: [
+      { cell: 'I1', values: ['暂缓', '</script>', '暂缓', '暂缓', '成行'] },
+      { cell: 'I4', values: ['68.3%', '70.0%', '71.7%', '73.3%', '75.0%'] },
+    ],
+  }
+  const brief = xlsxTrialBrief(selection, series)
+  expect(brief).toContain('成行线 75%，尚差 4 人')
+  expect(brief).toContain('23\t暂缓\t41/60\t68.3%')
+  expect(brief).toContain('27\t成行\t45/60\t75.0%')
+  expect(brief).not.toMatch(/旧标题|课程|71\.7%/)
+  const name = '试算-C3-2.html'
+  expect(xlsxTrialDataName(name)).toBe('试算-C3-2.js')
+  expect(xlsxTrialAttachmentBrief(name, series, true)).toContain('试算-C3-2.js')
+  expect(xlsxTrialAttachmentBrief(name, series, false)).not.toContain('trialData')
+  const source = '<script type="application/json" data-trial-data>' + JSON.stringify(series).replaceAll('<', '\\u003c') + '</script>'
+  const script = xlsxTrialDataScript('<script>throw Error()</script>' + source)
+  expect(script).not.toContain('</script>')
+  const target: { trialData?: unknown } = {}
+  new Function('window', script!)(target)
+  expect(target.trialData).toMatchObject({ threshold: .75, original: 23, rows: expect.arrayContaining([
+    { value: 24, numerator: 42, denominator: 60, achieved: false, I1: '</script>', I4: '70.0%' },
+    { value: 27, numerator: 45, denominator: 60, achieved: true, I1: '成行', I4: '75.0%' },
+  ]) })
+  expect(xlsxTrialDataScript(source + source)).toBeUndefined()
+  expect(xlsxTrialDataScript('<script type="application/json" data-trial-data>bad</script>')).toBeUndefined()
+})
 
 it('replaces stale displays and shows the actual adjacent workbook results across a decision change', () => {
   const selection = {

@@ -1,7 +1,7 @@
 import type { WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
 import type { ReactNode } from 'react'
 import type { LessonProject, LessonWorkspace } from '../../../shared/lessonWorkspace'
-import type { LessonDesktopRequest, LessonDesktopResult, LessonDirectoryEntry } from '../../../shared/lessonDesktopContract'
+import type { LessonDesktopRequest, LessonDesktopResult, LessonDirectoryEntry, WorkspaceFolderSelection } from '../../../shared/lessonDesktopContract'
 import type { RecoverableDocumentFilePort } from '../../documentFiles/documentFileSession'
 import type { SaveDirectoryContext } from '../../../shared/workbench/desktop'
 import type { DocumentTabsController, ActiveDocumentTarget } from '../controller/useDocumentTabsController'
@@ -34,7 +34,7 @@ export interface LessonWorkspaceViewProps {
   };
   actions: {
     run(action: () => Promise<void>): Promise<void>;
-    openWorkspace(directory?: string, create?: boolean, onOpened?: () => void): Promise<void>;
+    openWorkspace(directory?: string | WorkspaceFolderSelection, create?: boolean, onOpened?: () => void): Promise<void>;
     removeWorkspace(directory: string): Promise<void>;
     activate(
       lesson: LessonWorkspace,

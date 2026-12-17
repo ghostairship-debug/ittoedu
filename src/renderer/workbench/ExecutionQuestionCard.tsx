@@ -30,6 +30,18 @@ export function ExecutionQuestionCard({ pending, onAnswer }: ExecutionQuestionCa
   }
   const locked = busy || submitted || !onAnswer
   const note = other.trim()
+  if (question.compareText) return <section className="execution-question execution-question--compare" aria-label="核对文字修改">
+    <header><strong>等待回复时，这句话改过了</strong></header>
+    <p className="execution-question__text">{readableExecutionData(question.text)}</p>
+    {question.options.map((option, index) => <p key={index} className="execution-question__text">
+      <strong>{index === 0 ? '现句' : '建议'}</strong>{'\n'}{readableExecutionData(option.description ?? '') || '（空）'}
+    </p>)}
+    <div className="execution-question__confirm">
+      {question.options.map((option, index) => <button type="button" key={index} disabled={locked}
+        className="execution-question__option" onClick={() => void send({ choices: [index] })}>{option.label}</button>)}
+    </div>
+    {error && <p className="execution-question__error" role="alert">{error}</p>}
+  </section>
   return <section className="execution-question" aria-label="AI 的提问">
     <header><strong>{pending.delegation ? '子任务需要你的回答' : question.options.length ? 'AI 需要你的回答' : 'AI 需要你的文字回答'}</strong>
       <small>{question.options.length ? question.multiple ? '可多选，也可独立提交文字' : '点选一项或直接填写文字'

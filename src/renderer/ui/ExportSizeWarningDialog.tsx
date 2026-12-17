@@ -55,7 +55,7 @@ export function ExportSizeWarningDialog({
               单 HTML 文件较大
             </h2>
             <p className="modal__message" id="export-size-warning-message">
-              {`预计文件大小为 ${formatFileSize(byteLength)}。大型单 HTML 打开时需要一次性解码全部内容，可能启动缓慢或占用较多内存；建议改用网页包。`}
+              {`文件大小为 ${formatFileSize(byteLength)}。大型单 HTML 打开时可能较慢或占用较多内存，建议改用网页包。两种格式都使用本次导出的版本。`}
             </p>
           </div>
         </div>

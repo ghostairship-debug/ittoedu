@@ -19,6 +19,15 @@ export function CourseNavigationControls({ canvasMode, onCanvasModeChange, navig
   const generating = slots?.generating === true
   const [, refresh] = useState(0), [busy, setBusy] = useState(false)
   useEffect(() => navigation?.subscribe(() => refresh(value => value + 1)), [navigation])
+  const state = canvasMode === 'run' ? navigation?.read() : undefined
+  const order = state?.lessonOrder
+  const index = state?.locationId && order?.some((id, i) => id !== state.scenes[i]?.id) ? order.indexOf(state.locationId) : -1
+  const stepTitle = (delta: -1 | 1) => {
+    const label = delta < 0 ? '上一步' : '下一步'
+    if (!order || index < 0 || state?.progress?.stepCount !== 1) return label
+    const target = state.scenes.find(scene => scene.id === order[index + delta])
+    return target ? `${label} · ${target.name}` : label
+  }
   const perform = async (action: 'step.previous' | 'step.next' | 'scene.replay') => {
     if (busy) return
     setBusy(true)
@@ -26,7 +35,9 @@ export function CourseNavigationControls({ canvasMode, onCanvasModeChange, navig
       if (action === 'scene.replay' && resetPlayback) await resetPlayback(canvasMode === 'run')
       else {
         if (!generating && await beforeNavigate?.() === false) { report('当前编辑未能应用，请完成编辑后重试'); return }
-        if (!await navigation?.execute?.({ type: action })) report('当前不能完成导航')
+        // A lesson veto already explains the missing task in the work itself.
+        // A generic status would outlive that prompt even after a successful retry.
+        if (!await navigation?.execute?.({ type: action }) && !order) report('当前不能完成导航')
       }
     } catch (error) { report(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
@@ -36,8 +47,9 @@ export function CourseNavigationControls({ canvasMode, onCanvasModeChange, navig
       <button type="button" disabled={busy} className={canvasMode === 'edit' ? 'canvas-mode-switch__active' : ''} aria-pressed={canvasMode === 'edit'} onClick={() => onCanvasModeChange('edit')}>编辑</button>
       <button type="button" disabled={busy} className={canvasMode === 'run' ? 'canvas-mode-switch__active' : ''} aria-pressed={canvasMode === 'run'} title={runTitle} onClick={() => onCanvasModeChange('run')}>试运行</button>
     </>}
-    <button type="button" aria-label="上一步" title="上一步" data-testid="course-try-run-previous" disabled={busy || !navigation?.execute || navigation.canExecute?.({ type: 'step.previous' }) === false} onClick={() => { void perform('step.previous') }}><ChevronLeft size={16} /></button>
-    <button type="button" aria-label="下一步" title="下一步" data-testid="course-try-run-next" disabled={busy || !navigation?.execute || navigation.canExecute?.({ type: 'step.next' }) === false} onClick={() => { void perform('step.next') }}><ChevronRight size={16} /></button>
+    <button type="button" aria-label="上一步" title={stepTitle(-1)} data-testid="course-try-run-previous" disabled={busy || !navigation?.execute || navigation.canExecute?.({ type: 'step.previous' }) === false} onClick={() => { void perform('step.previous') }}><ChevronLeft size={16} /></button>
+    {order && index >= 0 && <small title="按演示顺序翻页">演示 {index + 1}/{order.length}</small>}
+    <button type="button" aria-label="下一步" title={stepTitle(1)} data-testid="course-try-run-next" disabled={busy || !navigation?.execute || navigation.canExecute?.({ type: 'step.next' }) === false} onClick={() => { void perform('step.next') }}><ChevronRight size={16} /></button>
     <button type="button" aria-label="回到初始画面" title="回到初始画面" disabled={busy || !(resetPlayback || navigation?.execute) || navigation?.canExecute?.({ type: 'scene.replay' }) === false} onClick={() => { void perform('scene.replay') }}><RotateCcw size={15} /></button>
     {children}
   </div>

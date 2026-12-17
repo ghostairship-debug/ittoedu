@@ -1,6 +1,6 @@
 import type { ComponentLibraryEntry } from '../../../shared/contracts/component-platform/library'
 import type { BehaviorAttachment, ComponentDefinition, ComponentImplementation, ComponentInstance, ComponentSurface, CourseProjectV10 } from '../../../shared/contracts/component-platform/project'
-import { createComponentReferenceCapture, interactionReferenceTargets, sourceModuleBindings, type ComponentReferenceCapture } from './references'
+import { createComponentReferenceCapture, includeAssetDependencies, interactionReferenceTargets, sourceModuleBindings, type ComponentReferenceCapture } from './references'
 import { componentDefinitionBuiltinKey, componentSurface } from '../../../shared/contracts/component-platform/project'
 import { associatedComponentInteractionRules } from '../../../shared/componentInteractionData'
 import type { LibraryDiagnostic, LibraryExtractResult, LibraryReferenceAdapter } from './types'
@@ -191,7 +191,7 @@ export function extractComponentLibraryEntry(project: CourseProjectV10, resource
   }
   const assets: ComponentLibraryEntry['assets'] = Object.create(null)
   const bytes: ComponentLibraryEntry['resources']['assets'] = Object.create(null)
-  for (const id of assetIds) {
+  for (const id of includeAssetDependencies(assetIds, project.assets)) {
     if (project.assets[id]) assets[id] = structuredClone(project.assets[id])
     if (!project.assets[id] || !resources.assets[id]) {
       diagnostics.push({ code: 'missing-asset', message: `保留了待修复的素材引用：${id}` })

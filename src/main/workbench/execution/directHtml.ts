@@ -1,11 +1,41 @@
 import { posix, win32 } from 'node:path'
-import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { readdir } from 'node:fs/promises'
+import { z } from 'zod'
+import { decodeHtmlEntities, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { manuscriptSource, hasOneManuscript } from '../../../core/tools/WorkflowIntent'
+import { xlsxTrialDataName, xlsxTrialDataScript } from '../../../shared/workbench/xlsxTrialData'
 import type { AttachmentSnapshot, InputAttachmentReference, InputContext } from '../../../shared/workbench/attachments'
 import { isDirectHtmlPageReference } from '../../../shared/workbench/execution'
 import type { DocumentResources } from '../../../shared/workbench/document'
 import type { AttachmentService } from '../attachments/AttachmentService'
 import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
 import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
+
+/** The opening tool accepts the manuscript. Only the host needs to understand
+ * the storage extension, workflow steps and save receipt. */
+export const webManuscript = z.object({
+  ...manuscriptSource,
+  offline: z.literal(true).optional().describe('用户也要断网网页时设为 true，软件同时导出同版 HTML。'),
+  title: z.string().optional().describe('可省略，默认采用所交 HTML 的标题或入口文件名。'),
+  continueAfterSave: z.literal(true).optional().describe('除工程和所选离线网页外，仍有其他操作或核验时设为 true。'),
+}).strict().refine(hasOneManuscript, '请提交 html 或 from 之一。')
+
+export async function prepareWebManuscript(input: unknown, workspace: string) {
+  const parsed = webManuscript.safeParse(input)
+  if (!parsed.success) return input // advanced workflow or a previous client
+  const { html, from, title, offline, continueAfterSave } = parsed.data
+  const head = typeof html === 'string' ? html : html?.[0] ?? ''
+  const label = title?.trim() || (from ? win32.parse(from).name : decodeHtmlEntities(/<title\b[^>]*>([^<]+)<\/title\s*>/i.exec(head)?.[1] ?? ''))
+  const stem = assetName((label.replace(/\s+/g, ' ').trim().slice(0, 80) || '互动作品') + '.glx').slice(0, -4)
+  // Name selection is advisory. The existing create operation still owns exclusive creation.
+  const existing = new Set((await readdir(workspace)).map(file => file.toLowerCase()))
+  let create = stem + '.glx'
+  const reader = () => create.slice(0, -4) + '.html'
+  for (let n = 2; existing.has(create.toLowerCase()) || offline && existing.has(reader().toLowerCase()); n++)
+    create = stem + '-' + n + '.glx'
+  return { action: 'start', program: { create, ...(from ? { from } : { html }), ...(offline && { offline: reader() }),
+    ...(!continueAfterSave && { finish: true }) } }
+}
 
 /** Source webpages are host-held files. Only original images are delivered inline. */
 export function directHtmlRepresentation(snapshot: AttachmentSnapshot, reference: InputAttachmentReference) {
@@ -85,12 +115,12 @@ function chatAssets(assets: Awaited<ReturnType<typeof selectedAssets>>) {
   return [...names.values()].filter(asset => asset !== null)
 }
 
-export async function programPageGuide(attachments: InputContext['attachments'], materials?: AttachmentService) {
+export async function linkedWebPages(attachments: InputContext['attachments'], materials?: AttachmentService) {
   if (!attachments.some(isDirectHtmlPageReference)) return
   const pages = chatAssets(await selectedAssets(attachments, materials, true))
     .filter(file => isDirectHtmlPageReference(file.reference) && !/[<>"?#%&\x00-\x1f]/.test(file.name))
-    .map(({ name }) => ({ name, path: name, page: true }))
-  return pages.length ? directHtmlFileGuide(pages, true) : undefined
+  return pages.length ? new Map(pages.map(({ name, reference }) => [reference.attachmentId,
+    '可用的本地成品 <iframe src="' + name + '"></iframe>。直接引用即可离线运行并保留原件关联，无需先读源码。'])) : undefined
 }
 
 function isHtml(source: string) {
@@ -130,11 +160,23 @@ export async function collectPageFiles(source: string, attachments: InputContext
       files.set('assets/' + name, reference)
     }
   } else for (const file of assets) files.set(file.path, file.reference)
+  // Derive a drawing data file lazily from the same frozen selection. Do not
+  // append a second attachment, read an unused card or guess between copies.
+  const dataFiles = new Map<string, InputAttachmentReference | null>()
+  for (const [name, ref] of files) if (isDirectHtmlPageReference(ref)) {
+    const js = xlsxTrialDataName(name)
+    dataFiles.set(js, dataFiles.has(js) ? null : ref)
+  }
   const missing = new Set<string>()
   const readRelative = async (path: string) => {
-    const selected = files.get(path)
+    const selected = files.get(path) ?? dataFiles.get(path)
     if (!selected || !materials) return
-    try { return (await materials.readRepresentation(selected.attachmentId, selected.representationId)).bytes }
+    try {
+      const { bytes } = await materials.readRepresentation(selected.attachmentId, selected.representationId)
+      if (files.has(path)) return bytes
+      const script = xlsxTrialDataScript(new TextDecoder().decode(bytes))
+      return script ? new TextEncoder().encode(script) : undefined
+    }
     catch (error) {
       if (error instanceof Error && error.name === 'AbortError') throw error
       missing.add(path)

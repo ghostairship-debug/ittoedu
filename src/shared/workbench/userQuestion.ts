@@ -23,6 +23,8 @@ export const userQuestionInputSchema = z.object(questionShape).strict()
 export type UserQuestionInput = z.infer<typeof userQuestionInputSchema>
 /** What the timeline and the option card show. */
 export const userQuestionViewSchema = z.object({ text: z.string().min(1), options,
+  /** Only the host can request a choice between two versions of an edited field. */
+  compareText: z.literal(true).optional(),
   multiple: z.boolean(), responseKind: responseKind.optional(), purpose, currentDraft: z.array(z.object({
     documentId: z.string().min(1), epoch: z.string().min(1), revision: z.number().int().nonnegative(),
     target: z.custom<ToolTarget>().optional(), label: z.string().min(1).optional(), candidateId: z.string().min(1).optional(),
@@ -42,6 +44,7 @@ export const userQuestionView = (input: UserQuestionInput): UserQuestionView => 
 })
 /** Null when the answer fits the question; otherwise a user-facing reason. */
 export function answerProblem(question: UserQuestionView, answer: UserAnswer): string | null {
+  if (question.compareText && (answer.choices.length !== 1 || answer.other)) return '请选择保留现句或采用建议。'
   if (new Set(answer.choices).size !== answer.choices.length) return '同一选项不能重复选择'
   if (answer.choices.some(choice => choice >= question.options.length)) return '所选项不属于这个问题'
   if (!question.multiple && answer.choices.length > 1) return '这个问题只能选一项'

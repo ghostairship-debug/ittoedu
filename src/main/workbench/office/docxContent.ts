@@ -356,13 +356,17 @@ function inspectBody(body: Element, paragraphs: Element[], tables: Element[]): D
   })
 }
 
-export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edit'>) {
+export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edit'>, paragraphOrders?: Record<number, number[]>) {
   const { main, body } = wordBody(pkg)
   // Consecutive plain paragraph edits target the original identities even if a
   // replacement adds lines. Explicit structural steps advance the index below.
   let index: Element[] | undefined
   const paragraphs = () => index ??= descendants(body, NS.word, 'p')
-  for (const edit of request.edits) {
+  for (const [step, edit] of request.edits.entries()) {
+    // A merge can move whole paragraphs between cells. Follow the actual XML
+    // nodes while they are in memory, without adding identifiers to the file.
+    const prior = paragraphOrders && (edit.type === 'tableStructure' || edit.type === 'moveImage')
+      ? new Map(descendants(body, NS.word, 'p').map((p, i) => [p, i + 1])) : undefined
     if (edit.type === 'insertBreak') insertDocxBreak(body, edit, splitParagraph)
     else if (edit.type === 'replaceRange') {
       replaceRange(pkg, paragraphs(), edit)
@@ -442,6 +446,7 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
         replaceParagraph(paragraph, original.slice(0, start) + edit.text + original.slice(start + edit.oldText.length))
       } else if (edit.oldText !== edit.text) replace(paragraph, edit.text, start, edit.oldText.length)
     }
+    if (prior && paragraphOrders) paragraphOrders[step] = descendants(body, NS.word, 'p').map(p => prior.get(p) ?? 0)
     if (edit.type !== 'textStyle' && edit.type !== 'paragraphStyle' && edit.type !== 'hyperlink' && edit.type !== 'paragraph'
       && !(edit.type === 'replaceRange' && edit.start.paragraph === edit.end.paragraph && edit.paragraphs.length === 1)) index = undefined
   }
@@ -466,12 +471,13 @@ export function inspectDocx(pkg: OfficePackage): Extract<OfficeContentInspection
   return {
     format: 'docx', outline: readDocxOutline(pkg, paragraphs),
     paragraphs: paragraphs.map((paragraph, index) => {
+      const paraId = paragraph.getAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', 'paraId')
       const notice = editNotice(paragraph)
       const runs = descendants(paragraph, NS.word, 'r').map(run => {
         const hyperlink = readDocxHyperlink(pkg, run)
         return { text: textOf(run, NS.word), style: runStyle(run), ...(hyperlink ? { hyperlink } : {}) }
       })
-      return { index, text: textOf(paragraph, NS.word), ...paragraphStyle(paragraph, runs.map(run => run.style), resolveList, defaultStyle), editable: !notice, structureEditable: structureEditable(paragraph), paginationSafe: pagination.get(paragraph) === true, ...(images.has(paragraph) ? { images: images.get(paragraph) } : {}),
+      return { index, ...(paraId && { paraId }), text: textOf(paragraph, NS.word), ...paragraphStyle(paragraph, runs.map(run => run.style), resolveList, defaultStyle), editable: !notice, structureEditable: structureEditable(paragraph), paginationSafe: pagination.get(paragraph) === true, ...(images.has(paragraph) ? { images: images.get(paragraph) } : {}),
         runs, ...(notice ? { notice } : {}) }
     }),
     tables: tables.map(table => children(table, NS.word, 'tr').map(row => children(row, NS.word, 'tc').map(cellText))),

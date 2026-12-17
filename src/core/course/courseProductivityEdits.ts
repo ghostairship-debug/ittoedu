@@ -129,7 +129,7 @@ function fields(document: CourseProjectV10, target: { surfaceId: string | null }
       const finish = courseWebText(item, slot => result.push({
         id: fieldId([...path, 'html', slot.key]), owner, target: slot.context ? label + ' · ' + slot.context : label, property: '网页正文',
         oldValue: slot.original, newValue: '', write: slot.write,
-      }), base)
+      }), base, message => unsupported.push(`${owner} · ${label} · ${message}`))
       if (finish) pending.push(finish)
     }
     // Keep numeric paths for existing whole-text consumers. Field identity
@@ -278,8 +278,10 @@ function productivityEdits(project: CourseProjectV10, draft: CourseProjectV10) {
   return edits
 }
 
-export function inspectCourseTemplateFields(project: CourseProjectV10) {
-  return fields(project, { surfaceId: null }, 'course', true).fields
+export function inspectCourseTemplateFields(project: CourseProjectV10, issues?: string[]) {
+  const batch = fields(project, { surfaceId: null }, 'course', true)
+  if (issues) issues.push(...batch.unsupported)
+  return batch.fields
     .filter(field => !field.color)
     .map(field => ({ id: field.id, surfaceId: field.surfaceId, owner: field.owner, label: field.target, property: field.property, original: field.oldValue,
       ...(field.segmentAttributes ? { segmentAttributes: field.segmentAttributes } : {}) }))

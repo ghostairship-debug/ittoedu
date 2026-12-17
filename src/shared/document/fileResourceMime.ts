@@ -1,3 +1,11 @@
+export const originalImageExtensions = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'] as const
+
+export function originalImageExtension(name: string, mime?: string) {
+  const suffix = name.split('.').pop()?.toLowerCase()
+  return originalImageExtensions.find(type => type === suffix && (!mime || fileResourceMime(name) === mime))
+    ?? originalImageExtensions.find(type => fileResourceMime('image.' + type) === mime)
+}
+
 /** File metadata shared by disk and canonical attachment readers. */
 export function fileResourceMime(filename: string): string {
   const extension = filename.split('.').pop()?.toLowerCase() ?? ''

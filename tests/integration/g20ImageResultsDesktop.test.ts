@@ -16,6 +16,7 @@ import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseP
 import type { ImageModelSelection, ImageGenerationRequest } from '../../src/shared/workbench/images'
 import type { ImageResultView, WorkspaceImageChoice } from '../../src/shared/workbench/imageResultsDesktop'
 import { documentDigest } from '../../src/core/documents/documentDigest'
+import { acpImageResult, receiveAcpImage } from '../../src/main/workbench/external/acp/AcpImageResult'
 
 const roots: string[] = [], services: ImageResultsDesktopService[] = []
 afterEach(async () => { for (const service of services.splice(0)) { await service.flush(); service.dispose() }; for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
@@ -48,6 +49,29 @@ async function fixture() {
   return { root, options, service, conversations, documents, snapshot, model, images, events, original, edited, requests, references, owner, request, resourceId: generated.resources[0]!.resourceId,
     waitForLate: () => new Promise<void>(resolve => { entered = resolve }), release: () => release!() }
 }
+
+it('takes an Agent picture from reply bytes or an explicit local file and reuses the verified original without another image job', async () => {
+  const h = await fixture()
+  const { pathToFileURL } = await import('node:url')
+  const bytes = await fs.readFile('tests/fixtures/g20M17/local-media.png')
+  const filename = path.join(h.root, '春游.png')
+  await fs.writeFile(filename, bytes)
+  const options = { root: h.root, cwd: h.root, images: h.images, assertActive() {},
+    readFile: (name: string) => h.documents.agentFiles.readAuthorizedFile({ runId: 'agent', workspaceRoot: h.root, permission: 'read-only' }, name) }
+  const link = { type: 'resource_link', uri: pathToFileURL(filename).href }
+  const resourceId = await receiveAcpImage(acpImageResult(link)!, options)
+  await fs.unlink(filename)
+  expect(await receiveAcpImage(acpImageResult({ type: 'image', data: bytes.toString('base64'), mimeType: 'image/png' })!, options)).toBe(resourceId)
+  await expect(receiveAcpImage(acpImageResult({ ...link, uri: 'https://example.com/photo.png' })!, options)).rejects.toThrow('本地图片')
+  await expect(receiveAcpImage(acpImageResult({ type: 'image', data: 'AA==', mimeType: 'image/png' })!, options)).rejects.toThrow()
+  const choices = await h.service.operate({ type: 'choices', workspaceId: 'workspace' }) as WorkspaceImageChoice[]
+  const native = choices.filter(choice => choice.kind === 'agent')
+  expect(native).toHaveLength(1)
+  expect(native[0]).toMatchObject({ source: { title: '春游.png', kind: 'agent-result' }, ref: { resourceId } })
+  const result = await h.service.operate({ type: 'read-choice', ref: native[0]!.ref, thumbnail: false }) as { bytes: Uint8Array }
+  expect(Buffer.from(result.bytes)).toEqual(bytes)
+  expect(h.requests).toHaveLength(1) // Original fixture job only.
+})
 
 it('lists completed generated, edited and downloaded images for the current workspace without requesting new output', async () => {
   const h = await fixture()

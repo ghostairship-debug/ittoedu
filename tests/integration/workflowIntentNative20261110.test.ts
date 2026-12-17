@@ -25,7 +25,7 @@ import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionR
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
-import { resolveSaveDestination } from '../../src/main/workbench/workbenchDeliveryAdapters'
+import { resolveSaveDestination, resolveExportDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { freezeTaskInputs } from '../../src/main/workbench/delegation/freezeTaskInputs'
@@ -93,7 +93,8 @@ function latestResult(request: ModelRequest) {
 /** Real Engine, Gateway, file/source owners, native child, job sealing and durable artifact writer. Only the provider is deterministic. */
 async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: number) => Reply | Promise<Reply>,
   options: { openingCall?: ModelToolCall; inlineProgram?: { create: string; html: string | string[]; finish: true }; office?: boolean; skills?: SkillServicePort; initialCompiler?: PayloadCompiler; parent?: Pick<ExecutionStart, 'instruction' | 'context'>; maxChildTurns?: number;
-    childVision?: ModelSelection['connection']['capabilities']['vision']; imageFixture?: Uint8Array } = {}) {
+    childVision?: ModelSelection['connection']['capabilities']['vision']; imageFixture?: Uint8Array;
+    onExport?: (request: import('../../src/shared/workbench/toolPorts').ExportBuildRequest) => Promise<void> } = {}) {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'workflow-intent-native-'))
   cleanups.push(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   const workspaceRoot = path.join(directory, 'workspace'); await fs.mkdir(workspaceRoot)
@@ -134,9 +135,15 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
       withFileLease: (id, work) => host.registry.get(id).withFileLease(lease => work(() => lease.read())) },
     operations: new DocumentDeliveryOperationStore(path.join(directory, 'deliveries')), authorize: async () => {},
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
-    resolveExportDestination: async () => null,
-    build: { build: async () => { throw new Error('No export expected') } },
-    writer: { writeNew: async () => { throw new Error('No export expected') }, inspect: async () => null },
+    resolveExportDestination: ({ runId, snapshot, requested, suggestedName, format }) =>
+      resolveExportDestination(runId, snapshot, requested, suggestedName, format, id => host.tools.runFileAccess(id)),
+    build: { build: async request => {
+      if (!options.onExport) throw new Error('No export expected')
+      await options.onExport(request)
+      return { requestId: request.requestId, identity: request.identity, status: 'generated', warnings: [],
+        files: [{ relativePath: 'index.html', mimeType: 'text/html', bytes: new TextEncoder().encode('r' + request.identity.revision) }] }
+    } },
+    writer: workbenchExportWriter,
   })
   const fileContext = (runId: string): AgentFileContext => {
     const grant = grants.get(runId)?.fileAccess
@@ -1180,6 +1187,84 @@ it('assembles and saves independent slides from a single ordinary reply with no 
   const { project } = file.model
   expect(project.rootIds.map(id => project.instances[id]?.container?.kind)).toEqual(['slide','slide'])
 }, 25_000)
+
+it('accepts just the manuscript from opening chat and saves next to an existing namesake', async () => {
+  const h = await fixture(() => { throw new Error('Unexpected worker') }, {
+    openingCall: { name: 'workflow', input: { html: '<title>亲子 &amp; 春游</title><main>出发吧</main>' } },
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }),
+  })
+  const old = path.join(h.workspaceRoot, '亲子 _ 春游.glx')
+  await fs.writeFile(old, '已有原件')
+  const result = await h.run({ tasks: [] }, true)
+  expect(result.status, JSON.stringify(result.workflow?.nodes ?? result.failure)).toBe('completed')
+  expect(h.parentRequests).toBe(1)
+  expect(await fs.readFile(old, 'utf8')).toBe('已有原件')
+  expect(await h.exists('亲子 _ 春游-2.glx')).toBe(true)
+  expect(result.tools.map(t => t.call.name)).toEqual(['workflow','file.create','project.apply','file.save'])
+}, 20000)
+
+it('saves the referenced author files from a chat entry and reuses the advertised source directory after reopen', async () => {
+  const h = await fixture(() => { throw new Error('Unexpected worker') }, {
+    openingCall: { name: 'workflow', input: { title: '排期', from: 'web/index.html' } },
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }),
+  })
+  await fs.mkdir(path.join(h.workspaceRoot, 'web'))
+  await h.seed('web/index.html', '<main>夜读</main><script src="../schedule.js"></script>')
+  await h.seed('schedule.js', 'document.title = "原场次"')
+  await h.seed('web/private.txt', '非公开资料')
+  const result = await h.run({ tasks: [] }, true)
+  expect(result.status, JSON.stringify(result.workflow?.nodes ?? result.failure)).toBe('completed')
+  expect(h.parentRequests).toBe(1)
+  const host = new DocumentHostService(path.join(h.directory, 'cold'))
+  const { documentId } = await host.open(path.join(h.workspaceRoot, '排期.glx'))
+  await host.tools.beginRun({ runId: 'new', actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  try {
+    const entry = await host.tools.execute('new', 'read', { name: 'project.read', input: { path: 'entry.html' } })
+    expect(entry).toMatchObject({ kind: 'read', data: { programOriginal: { entry: 'web/index.html', files: ['web/index.html', 'schedule.js'] } } })
+    const member = (entry as { data: { programOriginal: { directory: string } } }).data.programOriginal.directory + 'schedule.js'
+    expect(await host.tools.execute('new', 'source', { name: 'project.read', input: { path: member } }))
+      .toMatchObject({ kind: 'read', data: { content: 'document.title = "原场次"' } })
+    expect(await host.tools.execute('new', 'edit', { name: 'project.apply', input: { path: member, edits: [{ old: '原场次', new: '新场次' }] } }))
+      .toMatchObject({ kind: 'read', data: { commit: 'committed' } })
+    const snapshot = await host.internalAPI.read(documentId)
+    if (snapshot.model.kind !== 'course-v10') throw new Error('Expected GLX')
+    const project = snapshot.model.project
+    expect(JSON.stringify(project.instances[project.entry!.rootInstanceId]!.data)).toContain('新场次')
+    expect(await h.text('schedule.js')).toContain('原场次')
+  } finally { await host.tools.stop('new') }
+}, 20000)
+
+it('delivers the saved pair once and leaves a concurrent writer’s edits during its offline build unsaved', async () => {
+  let id = ''
+  const h = await fixture(() => { throw new Error('Unexpected worker') }, {
+    openingCall: { name: 'workflow', input: { html: '<title>夜读</title><main>开场</main>', offline: true } },
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }),
+    onExport: async ({ snapshot }) => {
+      if (snapshot.model.kind !== 'course-v10') throw new Error('Expected GLX')
+      id = snapshot.documentId
+      // Normal creation holds human editing until settlement. Exercise an
+      // independent commit, as in the post-assembly writer case below.
+      expect(await h.host.internalAPI.dispatch({ documentId: id, epoch: snapshot.epoch, baseRevision: snapshot.revision,
+        operationId: 'concurrent-during-export', actor: 'agent', mutation: { type: 'command',
+          command: captureComponentOperation(snapshot.model.project, [{ type: 'project.title.set', title: '下周再用' }]) } }))
+        .toMatchObject({ status: 'applied', revision: 2 })
+    },
+  })
+  await h.seed('夜读.html', '保留')
+  const result = await h.run({ tasks: [] }, true)
+  expect(result.status, JSON.stringify(result.remainingGoal ?? result.failure)).toBe('completed')
+  expect(h.parentRequests).toBe(1)
+  expect(await h.text('夜读.html')).toBe('保留')
+  expect(await h.text('夜读-2.html')).toBe('r1')
+  expect(result.tools.find(t => t.call.name === 'document.export')?.result).toMatchObject({
+    kind: 'read', data: { status: 'written', exportedRevision: 1, currentRevision: 2 } })
+  expect(await h.host.internalAPI.read(id)).toMatchObject({ dirty: true, model: { project: { title: '下周再用' } } })
+  const cold = await new DocumentHostService(path.join(h.directory, 'recipient')).open(path.join(h.workspaceRoot, '夜读-2.glx'))
+  expect(JSON.stringify(cold.model)).not.toContain('下周再用')
+}, 20_000)
 
 it('hands off a fresh inline GLX on its save receipt without a second model request', async () => {
   const h = await fixture(() => { throw new Error('Unexpected worker') }, {

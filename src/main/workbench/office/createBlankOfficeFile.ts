@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { dialog, type BrowserWindow } from 'electron'
 import type { LessonDesktopRequest, LessonDesktopResult } from '../../../shared/lessonDesktopContract'
-import type { OfficeContentRequest, OfficeFormat } from '../../../shared/workbench/officeFiles'
+import type { OfficeFormat } from '../../../shared/workbench/officeFiles'
+import { blankOfficeContent } from './blankOfficeContent'
 import { UserFacingError } from '../../../shared/errors'
 import { documentHost } from '../documentHost'
 import { WorkspaceFilesError, validateWorkspaceEntryName } from '../WorkspaceFiles'
@@ -11,14 +12,6 @@ import { OfficeFileService } from './OfficeFileService'
 
 const defaults: Record<OfficeFormat, string> = { docx: 'Word 文档', xlsx: 'Excel 工作簿', pptx: 'PowerPoint 演示文稿' }
 const pathKey = (filename: string) => process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
-
-function blank(format: OfficeFormat): Extract<OfficeContentRequest, { operation: 'create' }> {
-  switch (format) {
-    case 'docx': return { format, operation: 'create', blocks: [{ type: 'paragraph', text: '' }] }
-    case 'xlsx': return { format, operation: 'create', sheets: [{ name: 'Sheet1', rows: [] }] }
-    case 'pptx': return { format, operation: 'create', slides: [{ title: '' }] }
-  }
-}
 
 /** Save-dialog choices never grant access to a new tree or permission to replace a file. */
 export async function createBlankOfficeFile(window: BrowserWindow, input: Extract<LessonDesktopRequest, { operation: 'create-office' }>): Promise<LessonDesktopResult> {
@@ -50,7 +43,7 @@ export async function createBlankOfficeFile(window: BrowserWindow, input: Extrac
   try {
     const file = await new OfficeFileService(host).create({
       workspaceId: folder.workspaceId, targetDirectoryId: folder.rootEntryId, name, operationId: randomUUID(), exclusive: true,
-    }, blank(input.format), { actor: 'human' })
+    }, blankOfficeContent(input.format), { actor: 'human' })
     return { createdFile: { kind: 'file', path: file.binding.path, name } }
   } catch (error) {
     if (error instanceof WorkspaceFilesError && ['same-name-conflict', 'EEXIST'].includes(error.code)) throw conflict()

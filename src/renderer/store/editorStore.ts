@@ -27,6 +27,8 @@ export type SpatialGraphSelection = { readonly kind: 'path' | 'relation'; readon
 
 export interface EditorRootOwnedState {
   readonly courseView: CourseV10ViewState
+  /** Consumed once by the selected workbook view after switching to its page. */
+  readonly workbookReveal?: { instanceId: string; sheet: string; cell: string; version: string }
   readonly courseBridge: CourseV10DocumentBridge
   readonly courseKernel: EditorStoreKernel
   readonly courseInputs: ReturnType<typeof createCourseInputLifecycle>
@@ -141,6 +143,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
       observedProjectionError = errorIdentity
     }
     set({ canvasMode, flowDocumentDrafts: drafts, flowDocumentDraft: activeFlowDraft?.surfaceId === view.surfaceId ? activeFlowDraft : null,
+      ...(view.activeDocumentId !== get().courseView.activeDocumentId || view.selectedInstanceId !== get().courseView.selectedInstanceId
+        ? { workbookReveal: undefined } : {}),
       ...(closed.some(value => value.documentId === get().slideContentEdit?.target.documentId) ? { slideContentEdit: null } : {}),
       ...(view.activeDocumentId !== get().courseView.activeDocumentId ? { flowContextSelection: null } : {}), courseView: view, dirty: Boolean(view.snapshot?.dirty || view.pending),
       projectPath: view.snapshot?.binding.kind === 'file' ? view.snapshot.binding.path : null,

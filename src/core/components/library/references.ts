@@ -1,12 +1,13 @@
-import type { ComponentDefinition, ComponentImplementation, ComponentInstance, CourseProjectV10, JsonValue } from '../../../shared/contracts/component-platform/project'
+import type { ComponentAsset, ComponentDefinition, ComponentImplementation, ComponentInstance, CourseProjectV10, JsonValue } from '../../../shared/contracts/component-platform/project'
 import type { DocumentResources } from '../../../shared/workbench/document'
 import { liveSourceOwners, parseSourceSyntax, type SourceSyntaxNode } from '../compilation/liveSourceReferences'
-import { componentDefinitionBuiltinKey } from '../../../shared/contracts/component-platform/project'
+import { componentContainers, componentDefinitionBuiltinKey, componentIsLocked } from '../../../shared/contracts/component-platform/project'
 import { componentInteractionDataSchema, remapComponentInteractionData } from '../../../shared/componentInteractionData'
 import type { LibraryIdentityMap } from './types'
 import { isWebDocumentDeclaration } from '../source/sourceDocumentDeclaration'
 import { componentBackgroundAssetIds } from '../../../shared/componentBackgroundPaint'
 import { feedbackDataSchema, visibilityDataSchema } from '../../../components/input/behaviors'
+import { remapDesignLayerJumps } from '../../course/designLayerJumps'
 
 type SourceResources = { assetIds: string[]; dynamic: boolean }
 type ResourceSyntax = { names: string[]; dynamic: boolean }
@@ -66,6 +67,39 @@ export interface ComponentReferenceCapture {
   componentAssetIds(instance: ComponentInstance, definition: ComponentDefinition, project?: CourseProjectV10): string[]
 }
 
+/** A Word or PPT field consumes the workbook even if no table is on canvas.
+ * The source of truth is the original's explicit bindings, never displayed text. */
+export function includeAssetDependencies(ids: Set<string>, assets: CourseProjectV10['assets']) {
+  for (const id of ids) {
+    const cells = assets[id]?.officeCells
+    if (cells) for (const cell of Object.values(cells)) ids.add(cell.assetId)
+  }
+  return ids
+}
+
+/** IDs inside OOXML identify fields, not assets. Keep the field IDs unchanged. */
+export function rebindCopiedAsset(original: ComponentAsset, ids: ReadonlyMap<string, string>): ComponentAsset {
+  const asset = structuredClone(original)
+  if (asset.officeCells) for (const cell of Object.values(asset.officeCells)) cell.assetId = ids.get(cell.assetId) ?? cell.assetId
+  return asset
+}
+
+/** The editor must check the same locked readers as asset.replace, including
+ * presentation states and indirect source dependencies. New instances in
+ * the current operation have no pre-existing lock to protect. */
+export function lockedAssetReader(project: CourseProjectV10, assetId: string, references: ComponentReferenceCapture,
+  before = project): ComponentInstance | undefined {
+  for (const instance of Object.values(project.instances)) {
+    if (!before.instances[instance.id] || !componentIsLocked(project, instance.id)) continue
+    const versions = [instance, ...componentContainers(project).flatMap(surface => surface.presentation?.states.flatMap(state => {
+      const override = state.overrides[instance.id]
+      return override ? [{ ...instance, ...(override.data !== undefined ? { data: override.data } : {}),
+        ...(override.authoring !== undefined ? { authoring: override.authoring } : {}) }] : []
+    }) ?? [])]
+    if (versions.some(value => references.componentAssetIds(value, project.definitions[instance.definitionId]).includes(assetId))) return instance
+  }
+}
+
 /** Fixed project/resources preparation only. Recreate after edits or resource changes.
  * Presentation snapshots share syntax, while each project and source keeps its own identities. */
 export function createComponentReferenceCapture(project: CourseProjectV10, resources?: DocumentResources): ComponentReferenceCapture {
@@ -110,7 +144,9 @@ export function createComponentReferenceCapture(project: CourseProjectV10, resou
           dynamic ||= analyzed.dynamic
         }
       }
-      if (dynamic) Object.keys(current.assets).forEach(id => ids.add(id))
+      if (dynamic) for (const asset of Object.values(current.assets)) {
+        if (!asset.programFileVersion) ids.add(asset.id)
+      }
       result = { assetIds: [...ids], dynamic }
     }
     values.set(implementation, result)
@@ -125,7 +161,8 @@ export function createComponentReferenceCapture(project: CourseProjectV10, resou
         const target = current.instances[id], targetDefinition = target && current.definitions[target.definitionId]
         return target && targetDefinition ? componentAssetIds({ ...target, ...override, frame: target.frame }, targetDefinition) : []
       }))
-      return [...new Set([...componentAssetIds(instance, definition), ...dependencies, ...resourceReferences(implementation, current).assetIds, ...overrides])]
+      const ids = new Set([...componentAssetIds(instance, definition), ...dependencies, ...resourceReferences(implementation, current).assetIds, ...overrides])
+      return [...includeAssetDependencies(ids, current.assets)]
     },
   }
 }
@@ -145,13 +182,30 @@ function isWebInstance(instance: ComponentInstance, definition: ComponentDefinit
 
 /** Author records keep tokens; only the author's declared binding values are identities. */
 export function authoringAssetIds(authoring: ComponentInstance['authoring']): string[] {
-  return Object.values(authoring?.resourceBindings ?? {})
+  const ids = Object.values(authoring?.resourceBindings ?? {})
+  if (authoring?.workbook) ids.push(authoring.workbook.assetId)
+  if (authoring?.workbookProgram) ids.push(authoring.workbookProgram.assetId)
+  if (authoring?.officeView) ids.push(authoring.officeView.assetId)
+  if (authoring?.designView) ids.push(authoring.designView.assetId)
+  if (authoring?.programOriginal) for (const file of authoring.programOriginal.files) ids.push(file.assetId)
+  return ids
 }
 
 export function rebindAuthoringAssets(authoring: ComponentInstance['authoring'], identities: LibraryIdentityMap): ComponentInstance['authoring'] {
-  if (!authoring?.resourceBindings) return authoring
-  return { ...authoring, resourceBindings: Object.fromEntries(Object.entries(authoring.resourceBindings)
-    .map(([token, id]) => [token, identities.assets.get(id) ?? id])) }
+  if (!authoring) return authoring
+  const result = { ...authoring }
+  if (authoring.resourceBindings) result.resourceBindings = Object.fromEntries(Object.entries(authoring.resourceBindings)
+    .map(([token, id]) => [token, identities.assets.get(id) ?? id]))
+  const rebind = <T extends { assetId: string }>(link: T) => ({ ...link, assetId: identities.assets.get(link.assetId) ?? link.assetId })
+  if (authoring.workbook) result.workbook = rebind(authoring.workbook)
+  if (authoring.workbookProgram) result.workbookProgram = rebind(authoring.workbookProgram)
+  if (authoring.officeView) result.officeView = rebind(authoring.officeView)
+  if (authoring.designView) result.designView = rebind(authoring.designView)
+  if (authoring.programOriginal) result.programOriginal = { ...authoring.programOriginal,
+    files: authoring.programOriginal.files.map(rebind) }
+  if (authoring.programLink?.managedAssetIds) result.programLink = { ...authoring.programLink,
+    managedAssetIds: authoring.programLink.managedAssetIds.flatMap(id => identities.assets.get(id) ?? []) }
+  return result
 }
 
 export function webAssetIds(instance: ComponentInstance, definition: ComponentDefinition): string[] {
@@ -181,6 +235,7 @@ function schemaAssetIds(instance: ComponentInstance, definition: ComponentDefini
 
 /** The reference token stays in HTML/CSS. Only the formal binding value is an asset identity. */
 export function rebindWebAssets(instance: ComponentInstance, definition: ComponentDefinition, identities: LibraryIdentityMap): ComponentInstance {
+  instance = remapDesignLayerJumps(instance, id => identities.surfaces.get(id) ?? id)
   if (instance.authoring) instance = { ...instance, authoring: rebindAuthoringAssets(instance.authoring, identities) }
   if (definition.dataSchema) instance = { ...instance, data: mapSchemaAssets(instance.data, definition.dataSchema, id => identities.assets.get(id) ?? id) }
   if (!isWebInstance(instance, definition)) return instance
@@ -209,6 +264,8 @@ export function componentAssetIds(instance: ComponentInstance, definition: Compo
 
 /** Declared native interaction fields use the professional rule parser, never string substitution. */
 export function interactionReferenceTargets(instance: ComponentInstance, definition: ComponentDefinition): ReturnType<typeof declaredTargets> {
+  const jumps = instance.authoring?.designView?.layerJumps
+  if (jumps) return [...new Set(Object.values(jumps))].map(surfaceId => ({ kind: 'surface', surfaceId }))
   const key = componentDefinitionBuiltinKey(definition)
   if (key === 'guoling.feedback' || key === 'guoling.visibility') {
     const data = (key === 'guoling.feedback' ? feedbackDataSchema : visibilityDataSchema).parse(instance.data)
@@ -233,6 +290,7 @@ export function interactionReferenceTargets(instance: ComponentInstance, definit
 export function rebindInteractionReferences(instance: ComponentInstance, definition: ComponentDefinition,
   instanceTarget: (id: string) => string, surfaceTarget: (id: string) => string,
   ruleIdentities?: { rules?: ReadonlyMap<string, string>; actions?: ReadonlyMap<string, string>; stateKeys?: ReadonlyMap<string, string> }): ComponentInstance {
+  if (instance.authoring?.designView?.layerJumps) return remapDesignLayerJumps(instance, surfaceTarget)
   const key = componentDefinitionBuiltinKey(definition)
   if (key === 'guoling.feedback' || key === 'guoling.visibility') {
     const data = (key === 'guoling.feedback' ? feedbackDataSchema : visibilityDataSchema).parse(instance.data)

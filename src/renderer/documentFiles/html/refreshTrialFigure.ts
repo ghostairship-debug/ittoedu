@@ -14,10 +14,11 @@ function controls(analysis: HtmlSourceAnalysis, readingId: string) {
     const title = caption.children.find(child => child.name === 'strong')
     const group = figure.children.find(child => child.name === 'div' && child.children.some(n => n.name === 'script'))
     const input = group?.children.find(child => child.name === 'label')?.children.find(child => child.name === 'input')
+    const slider = group?.children.find(child => child.name === 'input' && child.attributes.type === 'range')
     const original = group?.children.find(child => child.name === 'span' && !child.attributes.role)
     const script = group?.children.find(child => child.name === 'script')?.contentSpan
     return title && input?.address && original && script
-      ? [{ title, input, original, script, code: analysis.source.slice(script.from, script.to).trimEnd() }] : []
+      ? [{ title, input, slider, original, script, code: analysis.source.slice(script.from, script.to).trimEnd() }] : []
   })
   return matches.length === 1 ? matches[0] : undefined
 }
@@ -73,13 +74,19 @@ export function refreshTrialFigure(analysis: HtmlSourceAnalysis, table: DataTabl
   const conflicts: string[] = []
   const rows = after.rows
   const linked = new Set([...trial.cells, ...series.cells].map(item => item.cell))
+  // Labelled trial attachments put a changing header's value in a hidden
+  // span, alongside the independent, reader-facing column name.
+  const linkedSlot = (cell: HtmlSourceNode) => cell.name === 'th'
+    ? cell.children.find(n => n.name === 'span' && n.attributes.id && Object.hasOwn(n.attributes, 'hidden')) ?? cell
+    : cell
   for (const [r, row] of table.cells.entries()) {
-    for (const [c, node] of row.entries()) {
-      const old = before.cells![r][c], fresh = after.cells![r][c]
+    for (const [c, cell] of row.entries()) {
+      const node = linkedSlot(cell), old = linkedSlot(before.cells![r][c]), fresh = linkedSlot(after.cells![r][c])
       const location = `第 ${r + 1} 行第 ${c + 1} 列`
       const target = linked.has(cellName({ row: coordinates.rows[r], column: coordinates.columns[c] }))
       if (!target && before.rows[r][c] === rows[r][c]) continue
       const id = old.attributes.id ?? fresh.attributes.id
+      if (target && (!id || node.name !== old.name || old.name !== fresh.name)) return keep(location + '的关联')
       if (target && !old.attributes.id && node.attributes.id === undefined && !ids.has(id) && node.address) {
         // A former constant has become a formula. Use the same ordinary id
         // the generator assigned to the new script's target.
@@ -99,13 +106,21 @@ export function refreshTrialFigure(analysis: HtmlSourceAnalysis, table: DataTabl
   if (inside(before.page, before.title) !== inside(after.page, after.title))
     update(current.title, before.title, after.title)
   if (!update(current.original, before.original, after.original)) return keep('试算原值说明')
-  const input = parseHtmlStartTag(analysis.source, current.input.address!.from)
-  for (const name of ['min', 'max', 'value']) {
-    const attr = input?.attributes.find(a => a.name === name)
-    const value = after.input.attributes[name]
-    if (attr?.decodedValue === value) continue
-    if (!attr?.valueSpan || attr.decodedValue !== before.input.attributes[name]) return keep('试算输入或范围')
-    edits.push({ from: attr.valueSpan.start, to: attr.valueSpan.end, text: value })
+  for (const field of ['input', 'slider'] as const) {
+    const control = current[field]
+    if (!control?.address) continue
+    const input = parseHtmlStartTag(analysis.source, control.address.from)
+    for (const name of ['min', 'max', 'value']) {
+      const attr = input?.attributes.find(a => a.name === name)
+      const value = after.input.attributes[name]
+      if (attr?.decodedValue === value) continue
+      if (field === 'input' && name === 'value' && current.slider && attr?.decodedValue !== before.input.attributes.value) {
+        const start = Number(attr?.decodedValue)
+        if (Number.isSafeInteger(start) && start >= series.minimum && start <= series.maximum) continue
+      }
+      if (!attr?.valueSpan || attr.decodedValue !== before.input.attributes[name]) return keep('试算输入或范围')
+      edits.push({ from: attr.valueSpan.start, to: attr.valueSpan.end, text: value })
+    }
   }
   // Only the invocation carries workbook data. Keep the surrounding script
   // and all unrelated markup, including authored styles and layout.

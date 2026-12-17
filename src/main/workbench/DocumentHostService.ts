@@ -24,8 +24,15 @@ import { captureDocumentHtml, captureDocumentSaveModel, prepareDocumentSave, rea
 import type { HtmlResourceSource } from './htmlImport/types'
 import { readHtmlMediaDirectory } from './htmlImport/readHtmlClosure'
 import { DocumentToolGateway, type DocumentToolGatewayOptions } from '../../core/tools/DocumentToolGateway'
+import { currentEmbeddedSource, embeddedWorkbook } from './office/embeddedWorkbook'
+import { embeddedOffice } from './office/embeddedOffice'
+import { rememberOfficeTargets, resolveOfficeEdit, type OfficeTargets } from './office/resolveOfficeEdit'
+import type { OfficeRenderer } from '../../core/course/embeddedOffice'
+import type { DesignRenderer } from '../../core/course/embeddedDesignFields'
 import { readUtf8File } from './readUtf8File'
 import { WorkspaceFiles, type WorkspaceFilesDependencies } from './WorkspaceFiles'
+import { documentRelativePathSchema } from '../../shared/document/resources'
+import { isInsideRoot } from '../../shared/workbench/executionPermission'
 import { DocumentFileCoordinator } from './DocumentFileCoordinator'
 import { FileArtifactService } from './FileArtifactService'
 import { prepareImageResource } from './admittedImageResource'
@@ -91,6 +98,8 @@ export class DocumentHostService {
   private hasTaskReferences?: (documentId: string) => boolean
   private documentInputPreparer?: (documentId: string) => Promise<void>
   private spatialViewportPreparer?: (input: SpatialViewportRequest) => Promise<SpatialViewportCapture>
+  private officeRenderer?: OfficeRenderer
+  private designRenderer?: DesignRenderer
   private mediaCopyPreparer?: (source: string, kind: 'file' | 'directory') => Promise<readonly MediaFileDraftInput[]>
   private bootstrapping?: Promise<DocumentSnapshot>
   private readonly inputs: DocumentInputRecovery
@@ -126,6 +135,22 @@ export class DocumentHostService {
         boundPaths: Object.values(fileAccess.boundPaths ?? {}) }, from)
     }
     this.tools = new DocumentToolGateway(this.registry, this.drivers, randomUUID, { prepareImage: prepareImageResource, prepareMedia: prepareMediaResource,
+      embeddedWorkbook, embeddedOffice,
+      embeddedProgram: async request => (await import('./htmlImport/embeddedProgramFiles.js')).prepareEmbeddedProgramFiles(request),
+      resolveEmbeddedOfficeEdit: (input, snapshot, readImage) => {
+        if (input.format !== snapshot.inspection.format) throw new Error('编辑类型与内嵌原件不一致。')
+        const targets: OfficeTargets = {}
+        rememberOfficeTargets(targets, snapshot.inspection)
+        return resolveOfficeEdit(input, targets.slides, readImage)
+      },
+      renderOffice: async (snapshot, view) => {
+        if (!this.officeRenderer) throw new Error('当前未连接文档渲染界面，内嵌原件和显示内容已保留。')
+        return this.officeRenderer(snapshot, view)
+      },
+      renderDesign: async bytes => {
+        if (!this.designRenderer) throw new Error('当前未连接设计渲染界面，内嵌原件和显示内容已保留。')
+        return this.designRenderer(bytes)
+      },
       resolveFilePath: resolveRunFilePath,
       readRunTextFile: async (from, fileAccess, runId) => {
         const filename = await resolveRunFilePath(from, fileAccess, runId)
@@ -141,7 +166,28 @@ export class DocumentHostService {
       componentContent: {
         verifyDiagnostic: (snapshot, diagnostic) => verifyContentResourceDiagnostic({ project: snapshot.model.project,
           resources: snapshot.model.resources, diagnostic }),
-        source: (from, fileAccess, sourceHtml, sharedCss) => readComponentProjectFileInput({ from, fileAccess, sourceHtml, sharedCss, currentSource }),
+        source: (from, fileAccess, sourceHtml, sharedCss) => readComponentProjectFileInput({ from, fileAccess, sourceHtml, sharedCss, currentSource,
+          currentWorkbook: filename => currentEmbeddedSource(this, filename) }),
+        // Persistent relationships use the saved workspace revision. The ordinary
+        // from path can also supply a draft, task artifact or temporary assembly.
+        savedWorkspaceSource: async (request, access, binding) => {
+          if (!access.workspaceRoot || access.permission === 'read-only') throw new Error('当前任务不能关联工作空间文件。')
+          const name = documentRelativePathSchema.parse(request.path)
+          const root = await this.files.registerRoot(access.workspaceRoot)
+          const exclude = [access.assemblyRoot, ...access.assemblyReadRoots ?? []].filter((dir): dir is string => !!dir)
+          const temporary = (file: string) => exclude.some(dir => isInsideRoot(dir, file))
+          if (temporary(path.join(root.resolvedPath, name))) throw new Error('请先将临时装配文件保存到工作空间。')
+          if (binding.kind === 'file') {
+            const { restoredWorkspaceBoundary } = await import('./workspaceVersions.js')
+            if (request.action === 'read' && request.embedded !== undefined && path.relative(binding.path, path.join(root.resolvedPath, name)) === '')
+              throw new Error('同一工程中请使用已有工作簿的共享视图。')
+            if (!isInsideRoot(root.resolvedPath, binding.path) || temporary(binding.path) || await restoredWorkspaceBoundary(root, binding.path))
+              throw new Error('请将工程所在的目录作为工作空间打开后再关联。')
+          }
+          const { readWorkspaceProgramSource, readWorkspaceSource } = await import('./workspaceLinks.js')
+          return request.action === 'program' ? readWorkspaceProgramSource(this.files, root.workspaceId, request, exclude)
+            : readWorkspaceSource(this.files, root.workspaceId, name, request.workbookFrom, request.embedded)
+        },
         presentationScript: (from, fileAccess) => readPresentationScriptFile(from, fileAccess, currentSource),
         inlinePage: (assetBase, content, fileAccess) => readInlinePageDraftInput({ assetBase, content, fileAccess, currentSource }),
         prepareSource: prepareComponentProjectFileSource,
@@ -171,6 +217,7 @@ export class DocumentHostService {
     this.fileCoordinator = new DocumentFileCoordinator(this.registry, this.journal, path.join(directory, 'binding-intents'))
     this.fileCoordinator.subscribeRelocations(action => this.inputs.relocate(action))
     this.files = new WorkspaceFiles({ ...fileDependencies, aroundMutation: this.fileCoordinator.aroundMutation,
+      workbookChanges: (filename, from, to) => this.artifacts.workbookChanges(filename, from, to),
       creationReceiptDirectory: path.join(directory, 'creation-receipts'),
       aroundOperation: perform => this.fileCoordinator.withFileOperation(perform),
       captureCopyContent: async (source, kind) => {
@@ -403,6 +450,8 @@ export class DocumentHostService {
   }
 
   setSpatialViewportPreparer(prepare?: (input: SpatialViewportRequest) => Promise<SpatialViewportCapture>): void { this.spatialViewportPreparer = prepare }
+  setOfficeRenderer(render?: OfficeRenderer): void { this.officeRenderer = render }
+  setDesignRenderer(render?: DesignRenderer): void { this.designRenderer = render }
 
   async prepareSpatialViewport(documentId: string, surfaceId: string): Promise<SpatialViewportCapture> {
     await this.prepareDocumentInput(documentId)
@@ -452,11 +501,12 @@ export class DocumentHostService {
     return heldVersion === undefined ? undefined : this.fileCoordinator.acknowledgedSource(filename, heldVersion)
   }
 
-  captureHtmlExport(input: import('../../shared/workbench/htmlDocumentExport').HtmlDocumentExportRequest, confirmedBuild?: string) {
+  captureHtmlExport(input: import('../../shared/workbench/htmlDocumentExport').HtmlDocumentExportRequest,
+    confirmedBuild?: string, frozenEntry?: string) {
     return this.fileCoordinator.withFileAccess(async () => {
       const { model, binding, epoch, revision } = await this.registry.get(input.documentId).drain()
       const filename = binding.kind === 'file' ? path.basename(binding.path) : path.basename(binding.suggestedName)
-      if (epoch !== input.epoch || revision !== input.revision
+      if (epoch !== input.epoch || (revision !== input.revision && (!confirmedBuild || frozenEntry === undefined))
         || (binding.kind === 'file' ? binding.bindingVersion : null) !== input.bindingVersion)
         throw new Error('网页内容或文件位置已变化，请重新导出。')
       if (model.kind !== 'text' || !/\.html?$/i.test(filename)) throw new Error('请从 HTML 文档导出离线网页。')
@@ -465,7 +515,7 @@ export class DocumentHostService {
         // wrapper with the current entry's records, without opening or saving dist.
         const built = analyzeHtmlAuthoringRecords((await readUtf8File(confirmedBuild)).text).source
         if (!built.trim()) throw new Error('已有构建的 dist/index.html 为空，请检查构建结果。')
-        const { source: text, notice } = reconcileHtmlRewrite(model.source, built)
+        const { source: text, notice } = reconcileHtmlRewrite(frozenEntry ?? model.source, built)
         // Analyze only the site's code. The editor's replay script is added after
         // resource rewriting so it cannot trigger warnings about dynamic app code.
         const closure = await captureDocumentHtml({ kind: 'text', source: built, resources: { assets: {}, components: {} } },

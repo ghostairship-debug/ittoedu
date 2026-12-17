@@ -1,4 +1,6 @@
 import type { FlowTextContent } from '../../document/content'
+import type { OfficeWordSource } from '../../workbench/officeFields'
+import type { WorkbookStructureEdit } from '../../workbench/workbookStructure'
 import type { ComponentFrame } from './frame'
 import { resolveFrameLinks, type ComponentFrameLink } from './frameLink'
 import type { CourseStateDeclaration, CourseStateCondition } from '../course-state/types'
@@ -62,11 +64,53 @@ export interface BehaviorAttachment {
 /** A place in the owning program, resolved from its current source on each visit. */
 export type ProgramBookmark = { id: string; title: string }
 
+export type WorkbookView = { assetId: string; sheet: string; range: string }
+/** Word uses inclusive, one-based paragraph numbers. A slide follows its
+ * OOXML part across reordering. Only this view is included in the Web copy. */
+export type OfficeViewRange = { format: 'docx'; start?: number; end?: number } | { format: 'pptx'; slidePart: string }
+export type OfficeView = OfficeViewRange & { assetId: string }
+
+export function hasEmbeddedOfficeView(instance: ComponentInstance | undefined): boolean {
+  return Boolean(instance?.authoring?.workbook || instance?.authoring?.officeView)
+}
+
+export function hasEmbeddedDocumentView(instance: ComponentInstance | undefined): boolean {
+  return hasEmbeddedOfficeView(instance) || Boolean(instance?.authoring?.designView)
+}
+
+/** These views share one original. A workbook-driven program consumes the
+ * original too, but its own HTML is authored, never a derived document view. */
+export function embeddedSourceId(authoring: ComponentInstance['authoring']) {
+  return (authoring?.workbook ?? authoring?.workbookProgram ?? authoring?.officeView ?? authoring?.designView)?.assetId
+}
+
+export type WorkbookProgramSelection =
+  | { sheet: string; input: string; range: string }
+  | { sheet: string; input?: undefined; range?: undefined }
+export type WorkbookProgram = WorkbookProgramSelection & {
+  assetId: string; read: string[]
+  /** A cell's original program name survives a worksheet rename or structural edit. */
+  aliases?: Record<string, string>
+  sheetAlias?: string
+  /** Only the explicitly selected visible readings and finite trial results. */
+  values: string
+}
+
 /** Persistent author changes belong to the instance, independently of its business data or renderer. */
 export interface ComponentAuthoring {
   records?: Record<string, ComponentAuthorRecord>
   resourceBindings?: Record<string, string>
   programBookmarks?: ProgramBookmark[]
+  workbook?: WorkbookView
+  workbookProgram?: WorkbookProgram
+  /** An unlinked program keeps its previously visible readings without retaining a source. */
+  workbookSnapshot?: string
+  /** Editable HTML is independent of any workbook the program also reads. */
+  programLink?: WorkspaceSourceLink & { paths: string[]; adopted: string; managedAssetIds?: string[] }
+  /** Original folder at adoption. The adopted content fingerprint lives here only while unlinked. */
+  programOriginal?: { entry: string; version: string; adopted?: string; files: Array<{ path: string; assetId: string }> }
+  officeView?: OfficeView
+  designView?: { assetId: string; layerJumps?: Record<string, string> }
 }
 
 /** Each key in points is a chart point ID. Values always refer to native table cells by ID. */
@@ -198,8 +242,48 @@ export interface ComponentSpatialAuthoring {
   semanticZoom?: { id: string; instanceIds: string[]; minZoom: number; maxZoom: number; visible: boolean }[]
 }
 
+/** The display name may change. Only the project and original identify the book. */
+export type EmbeddedWorkbookOrigin = { projectId: string; assetId: string; name: string }
+/** All placements share the last accepted external revision. Local edits
+ * change only the original's own revision. */
+export type WorkspaceSourceLink = {
+  embedded?: EmbeddedWorkbookOrigin
+  /** Coordinates in the supplying GLX at adoption, and where subsequent
+   * local edits start in this workbook's own move sequence. */
+  workbookBase?: { moves: WorkbookStructureEdit[]; localCount: number }
+  path: string
+  mode: 'live' | 'manual' | 'pinned'
+  version: string
+  commit?: string
+}
+export type WorkspaceWorkbookLink = WorkspaceSourceLink
+
+export function embeddedSourceVersion(asset?: ComponentAsset) {
+  return asset?.workbookVersion ?? asset?.officeVersion ?? asset?.designVersion
+}
+
+/** One mapping per original. The key is an OOXML field or design layer id.
+ * Text layers retain the author's wording around the chosen reading. */
+export type OfficeCellReference = {
+  assetId: string; sheet: string; cell: string
+  text?: { prefix: string; suffix: string; lastValue: string }
+}
+export type OfficeWordReference = { assetId: string; target: OfficeWordSource['target'] }
+export type OfficeInternalReference = OfficeCellReference | OfficeWordReference
+
+export function excelReferences(cells: ComponentAsset['officeCells']): Record<string, OfficeCellReference> {
+  return Object.fromEntries(Object.entries(cells ?? {}).filter((pair): pair is [string, OfficeCellReference] => 'sheet' in pair[1]))
+}
+
 export interface ComponentAsset {
   id: string
+  workbookVersion?: string
+  workbookMoves?: WorkbookStructureEdit[]
+  officeVersion?: string
+  officeCells?: Record<string, OfficeInternalReference>
+  designVersion?: string
+  programFileVersion?: string
+  workspaceLink?: WorkspaceSourceLink
   path: string
   mimeType?: string
   filename?: string
@@ -378,6 +462,22 @@ export function resolveComponentPresentation(project: CourseProjectV10, surfaceI
   for (const [id, override] of Object.entries(state.overrides)) if (instances[id]) {
     const { frame, ...fields } = override
     const instance = { ...instances[id], ...fields }
+    // State-specific typography and positions cannot fork an embedded source.
+    const base = instances[id].authoring
+    if (base && (embeddedSourceId(base) || base.workbookSnapshot || base.programLink || base.programOriginal)) {
+      if (hasEmbeddedDocumentView(instances[id])) instance.data = instances[id].data
+      if (override.authoring) {
+        const { workbookProgram: _link, workbookSnapshot: _snapshot, ...local } = override.authoring
+        instance.authoring = { ...local,
+          ...(base.programLink && { programLink: base.programLink }),
+          ...(base.programOriginal && { programOriginal: base.programOriginal }),
+          ...(base.workbook && { workbook: base.workbook }),
+          ...(base.officeView && { officeView: base.officeView }),
+          ...(base.designView && { designView: base.designView }),
+          ...(base.workbookProgram && { workbookProgram: base.workbookProgram }),
+          ...(base.workbookSnapshot && { workbookSnapshot: base.workbookSnapshot }) }
+      }
+    }
     if (frame !== undefined) {
       frameChanged = true
       // A manually placed state overrides this link only in the projection.

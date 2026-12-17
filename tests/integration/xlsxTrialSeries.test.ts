@@ -36,6 +36,12 @@ it('recalculates the complete 0–40 series in one worker without publishing the
   expect(row(23)).toEqual(['暂缓', '90.0%', '57.5%', '68.3%'])
   expect(row(24)).toEqual(['成行', '90.0%', '60.0%', '70.0%'])
   expect(row(40)).toEqual(['成行', '90.0%', '100.0%', '96.7%'])
+  expect(trial.decision).toMatchObject({
+    cell: 'I1', reading: 'I4', threshold: { cell: 'F1', value: .7 },
+    denominator: 60, inputLabel: '乙班报名人数', unit: '人',
+  })
+  expect(trial.decision?.numerator?.slice(23, 25)).toEqual([41, 42])
+  expect(trial.decision?.achieved.indexOf(true)).toBe(24)
   const bound = bindTableTrial(createTableContentData({ rows: [
     ['班级', '旧标题'], ['甲班', '12.3%'], ['乙班', '12.3%'], ['合计', '12.3%'],
   ] }), { series: trial, coordinates: { rows: [1, 2, 3, 4], columns: [8, 9] } })
@@ -48,6 +54,28 @@ it('recalculates the complete 0–40 series in one worker without publishing the
   expect(original.find(item => item.cell === 'C3')?.value).toBe(23)
   expect(original.find(item => item.cell === 'I1')?.value).toBe('旧标题')
   expect(original.find(item => item.cell === 'I4')?.value).toBe(0.123)
+}, 30000)
+
+it('uses workbook results for shifted references, a changed threshold and row-dependent calculations', async () => {
+  const book = new ExcelJS.Workbook()
+  const sheet = book.addWorksheet('组别')
+  sheet.addRows([['组别', '人数', '已到', null, '底线', .75, null, '组别', { formula: 'IF($F1<=I$3,"到齐 A1","等待")' }],
+    ['东区', 4, 2, null, null, null, null, '东区', { formula: 'C2/B2' }],
+    [null, null, null, null, null, null, null, '总计', { formula: 'SUM(C$2:$C2)/SUM(B2:$B$2)' }]])
+  sheet.getCell('C2').dataValidation = whole(4)
+  sheet.getCell('I3').numFmt = '0%'
+  const run = async () => calculateXlsxTrialSeries(new OfficePackage(new Uint8Array(await book.xlsx.writeBuffer())),
+    { sheet: '组别', input: 'C2', range: 'H1:I3' })
+  const result = await run()
+  expect(result.decision).toMatchObject({
+    achieved: [false, false, false, true, true], numerator: [0, 1, 2, 3, 4], denominator: 4,
+    inputLabel: '东区已到人数', threshold: { cell: 'F1', value: .75, label: '底线' },
+  })
+  expect(result.cells[0].values).toEqual(['等待', '等待', '等待', '到齐 A1', '到齐 A1'])
+  sheet.getCell('I2').value = { formula: 'ROW()+C2' }
+  expect((await run()).cells[1].values).toEqual(['2', '3', '4', '5', '6'])
+  sheet.getColumn(6).hidden = true
+  expect((await run()).decision).toBeUndefined()
 }, 30000)
 
 async function sample(formula: string, maximum = 2) {

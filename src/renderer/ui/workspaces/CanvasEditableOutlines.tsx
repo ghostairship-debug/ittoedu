@@ -61,8 +61,9 @@ export function CanvasEditableOutlines({ project, surfaceId, targets, fields = [
       mark(id, `object:${id}`, freeTargetFrame(target), target.parentToSurface, 'object', id === hoveredId)
     }
     for (const { spot, frame, parentToSurface } of fields) {
-      if (!visible(spot.instanceId) || authorSpotIsWholeNative(project, spot) || selectionMatchesSpot(selection, spot)) continue
-      mark(spot.instanceId, `field:${spot.id}`, frame, parentToSurface ?? IDENTITY_MATRIX, 'field', spot.id === hoveredFieldId)
+      const selectedRun = selectionMatchesSpot(selection, spot)
+      if (!visible(spot.instanceId) || authorSpotIsWholeNative(project, spot) || selectedRun && !spot.geometry?.textBlock) continue
+      mark(spot.instanceId, `field:${spot.id}`, frame, parentToSurface ?? IDENTITY_MATRIX, 'field', selectedRun || spot.id === hoveredFieldId)
     }
 
     for (const [host, { marks }] of outlines) {

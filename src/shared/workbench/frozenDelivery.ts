@@ -33,6 +33,7 @@ export const frozenDeliveryBuildSchema = z.object({
   requestId: z.uuid(), identity, format,
   singleHtmlMode: z.enum(['offline-portable', 'online-lightweight']).optional(),
   options: z.object({ pageIds: z.array(z.string().min(1)).readonly().optional(),
+    programId: z.string().min(1).optional(),
     pageSize: z.enum(['A4', 'letter', 'surface-native']).optional(),
     orientation: z.enum(['auto', 'portrait', 'landscape']).optional() }).strict().optional(),
 }).strict()

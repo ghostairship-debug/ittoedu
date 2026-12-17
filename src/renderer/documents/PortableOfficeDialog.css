@@ -1,0 +1,48 @@
+.modal.portable-office {
+  width: min(540px, 94vw);
+  padding: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.portable-office header,
+.portable-office__source label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.portable-office header { padding: 16px 20px 0; }
+.portable-office header svg, .portable-office__source svg { flex: none; color: var(--accent); }
+.portable-office header h2 { flex: 1; margin: 0; font-size: 17px; }
+.portable-office header button { display: grid; padding: 5px; background: transparent; border: 0; }
+.portable-office header button:hover { background: var(--panel-bg-hover); }
+.portable-office__body {
+  padding: 12px 20px 18px;
+  display: grid;
+  gap: 12px;
+  max-height: 60dvh;
+  overflow: auto;
+  user-select: text;
+}
+.portable-office__body p { margin: 0; color: var(--text-secondary); }
+.portable-office__source { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.portable-office__source label { padding: 10px 12px; background: var(--panel-bg-hover); cursor: pointer; }
+.portable-office__source label:has(:checked) { background: var(--accent-soft); }
+.portable-office__source input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+.portable-office__source strong { flex: 1; }
+.portable-office__source span { font-size: 12px; color: var(--green-deep); }
+.portable-office__source > div { margin: 8px 12px 8px 37px; }
+.portable-office__source small { display: block; font-size: 12px; color: var(--text-secondary); }
+.portable-office__body .portable-office__hint { border-left: 3px solid var(--accent); padding-left: 10px; }
+.portable-office__body details p { margin-top: 6px; }
+.portable-office__body summary { cursor: pointer; }
+.portable-office__body [role=alert] { color: var(--danger-solid); }
+.portable-office__source > .portable-office__file {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  padding: 10px 12px;
+}
+.portable-office__file + .portable-office__file { border-top: 1px solid var(--border); }

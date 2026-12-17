@@ -13,6 +13,7 @@ export const documentExportInputSchema = z.object({
   format: z.enum(['html-offline', 'html-online', 'web-package', 'pptx', 'pdf', 'docx']).optional(),
   destination: z.string().min(1).max(1024).optional(),
   options: z.object({ pageIds: z.array(z.string().min(1)).min(1).optional().describe('静态格式页面选择与顺序：surfaceId 或 Spatial 的 surfaceId:frameId；省略时按作品顺序输出。'),
+    programId: z.string().min(1).optional().describe('网页交付可指定可独立运行的网页程序或工作簿联动程序实例，只导出其读者视图。'),
     pageSize: z.enum(['A4', 'letter', 'surface-native']).optional(),
     orientation: z.enum(['auto', 'portrait', 'landscape']).optional() }).strict().optional(),
 }).strict()
@@ -50,13 +51,14 @@ export function documentDeliveryReceiptResult(receipt: SaveReceipt | ExportRecei
 
 /** Target protocols stay with their callers; this owner performs the same mechanical delivery. */
 export async function executeResolvedDocumentDelivery(service: DocumentDeliveryServicePort,
-  context: Pick<DocumentDeliveryToolContext, 'runId' | 'operationId' | 'requestDigest' | 'signal'>,
+  context: Pick<DocumentDeliveryToolContext, 'runId' | 'operationId' | 'requestDigest' | 'signal' | 'expectedDocument'>,
   target: { documentId: string; epoch: string; revision: number }, input: Omit<TaskFinishDelivery, 'target'>): Promise<ToolResult> {
   context.signal?.throwIfAborted()
   const common = { runId: context.runId, operationId: context.operationId, requestDigest: context.requestDigest,
     documentId: target.documentId, epoch: target.epoch, destination: input.destination }
   const receipt = input.format
-    ? await service.export({ ...common, revision: target.revision, format: input.format, options: input.options })
+    ? await service.export({ ...common, revision: target.revision, format: input.format, options: input.options,
+      ...(context.expectedDocument && { expectedRevision: context.expectedDocument.revision }) })
     : await service.save({ ...common, baseRevision: target.revision })
   return documentDeliveryReceiptResult(receipt)
 }
@@ -89,8 +91,9 @@ export async function executeDocumentDeliveryTool(
   const target = await context.resolveHandle(parsed.data.target, 'write')
   if (!target) return { kind: 'error', code: 'target-not-found', message: '目标文档不存在或没有写入授权' }
   const expected = context.expectedDocument
-  if (expected && (name !== 'file.save' || target.documentId !== expected.documentId || target.epoch !== expected.epoch || target.revision !== expected.revision))
-    return { kind: 'error', code: 'save-version-changed', message: '文档已不是验收时确认的版本，未保存；请重新读取并确认后保存' }
+  if (expected && (target.documentId !== expected.documentId || target.epoch !== expected.epoch || target.revision !== expected.revision))
+    return { kind: 'error', code: 'save-version-changed', message: name === 'document.export'
+      ? '工程在保存后有改动，未导出其他版本。' : '文档已不是验收时确认的版本，未保存；请重新读取并确认后保存' }
   const delivery: TaskFinishDelivery = parsed.data
   return executeResolvedDocumentDelivery(service, context, target, name === 'document.export'
     ? { ...delivery, format: delivery.format ?? 'html-offline' } : delivery)

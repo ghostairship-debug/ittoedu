@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { NativePythonComputeBackend } from '../../src/main/workbench/compute/NativePythonComputeBackend'
 import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { scriptDependencies } from '../../src/core/tools/projectPythonScript'
 const roots: string[] = [], backends: NativePythonComputeBackend[] = []
 // Real process acceptance is opt-in; ordinary unit runs must not install into a developer's Python.
 const realPython = process.env.GUOLING_TEST_PYTHON
@@ -18,6 +19,25 @@ async function fixture() {
   backends.push(backend)
   return { root, backend, service: new ComputeJobService({ directory: path.join(root, 'jobs'), backend }) }
 }
+realTest('runs a plain CLI with frozen paths in order and no environment or chart setup on explicit empty dependencies', async () => {
+  const { root, service } = await fixture()
+  const code = `# /// script
+# dependencies = []
+# ///
+import json, sys
+from pathlib import Path
+assert not {"matplotlib", "numpy", "pandas"}.intersection(sys.modules)
+values = [Path(p).read_text(encoding="utf-8") for p in sys.argv[1:]]
+Path("seats.json").write_text(json.dumps(values), encoding="utf-8")`
+  expect(scriptDependencies('print(42)')).toBeUndefined()
+  const request = { runId: 'run', jobId: 'plain', language: 'python' as const, code, dependencies: scriptDependencies(code),
+    inputArgs: true, inputs: [{ name: "新 排期's.csv", bytes: Buffer.from('32,9') }, { name: '上次/排期.csv', bytes: Buffer.from('26,12') }] }
+  await service.start(request)
+  expect(await service.wait('run', 'plain', 5000)).toMatchObject({ status: 'ready', exitCode: 0 })
+  const artifact = await service.readArtifact('run', 'plain', 'seats.json')
+  expect(JSON.parse(Buffer.from(artifact.bytes).toString('utf8'))).toEqual(['32,9', '26,12'])
+  await expect(fs.access(path.join(root, 'runtime', 'envs'))).rejects.toMatchObject({ code: 'ENOENT' })
+}, 10000)
 realTest('runs actual native analysis with Unicode chart, delivers artifacts, and reopens ready without replay', async () => {
   const { root, backend, service } = await fixture(), start = vi.spyOn(backend, 'start')
   const request = { runId: 'run', jobId: 'analysis', language: 'python' as const,

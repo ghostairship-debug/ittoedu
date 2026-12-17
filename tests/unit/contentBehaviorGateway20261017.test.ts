@@ -17,6 +17,7 @@ import { componentCompilationInput } from '../../src/core/components/compilation
 import { createEsbuildComponentCompiler } from '../../src/main/workbench/contentApply/compilation/esbuildComponentCompiler'
 import { readComponentProjectFileInput, prepareComponentProjectFileSource } from '../../src/main/workbench/projectFiles/componentPlatformFileInput'
 import { frozenImageRoles } from '../../src/main/workbench/images/frozenImageRoles'
+import { openingImageHint } from '../../src/main/workbench/images/openingImageHint'
 import { collectComponentProjectHealth } from '../../src/core/components/componentProjectHealth'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import type { ComponentOperationBatch } from '../../src/shared/contracts/component-platform'
@@ -228,4 +229,11 @@ it('discloses frozen image readiness and reasons through the media family withou
   expect(snapshot).toHaveBeenCalledTimes(2)
   expect(execute).not.toHaveBeenCalled()
   for (const privateFact of ['private-credential-ref', 'private-connection', 'private-account', 'private-model']) expect(JSON.stringify(families)).not.toContain(privateFact)
+  editReady = false
+  await h.gateway.beginRun({ runId: 'blank', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: process.cwd() } })
+  await h.gateway.describeRun('blank')
+  const hint = openingImageHint(h.gateway.runImageRoles('blank'))
+  expect(hint).toContain('image.generate')
+  expect(hint).not.toMatch(/image\.edit|private-/)
+  expect(execute).not.toHaveBeenCalled()
 })

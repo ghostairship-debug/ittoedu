@@ -9,9 +9,13 @@ import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 import type { OfficeCandidateContent } from '../../../shared/workbench/officeCandidate'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import type { XlsxTrialSelection, XlsxTrialSeries } from '../../../shared/workbench/xlsxTrialSeries'
+import type { EmbeddedWorkbookRequest, EmbeddedWorkbookResult } from '../../../shared/workbench/embeddedWorkbook'
+import type { EmbeddedOfficeRequest, EmbeddedOfficeSnapshot } from '../../../shared/workbench/embeddedOffice'
+import type { OfficeFieldEdit, OfficeFieldInspection } from '../../../shared/workbench/officeFields'
 
 import type { FlowImportResult } from '../../../shared/workbench/flowImportDesktop'
 
+type FieldWrite = ReturnType<typeof import('./workspaceFields').applyOfficeFields>
 export type OfficeContentWorkerRequest =
   | { type: 'importFlow'; filename: string; bytes: Uint8Array }
   | { type: 'apply'; bytes?: Uint8Array; request: OfficeContentRequest }
@@ -19,6 +23,10 @@ export type OfficeContentWorkerRequest =
   | { type: 'inspectObject'; bytes: Uint8Array; request: OfficeObjectSourceTarget }
   | { type: 'inspect'; bytes: Uint8Array; format: OfficeFormat }
   | { type: 'xlsxTrialSeries'; bytes: Uint8Array; selection: XlsxTrialSelection }
+  | { type: 'embeddedWorkbook'; request: EmbeddedWorkbookRequest }
+  | { type: 'embeddedOffice'; request: EmbeddedOfficeRequest }
+  | { type: 'inspectFields'; bytes: Uint8Array }
+  | { type: 'applyFields'; bytes: Uint8Array; edit: OfficeFieldEdit }
   | { type: 'merge'; base: Uint8Array; proposed: OfficeContentResult; latest: Uint8Array; objectEdit?: OfficeObjectEdit }
   | { type: 'candidate'; base: Uint8Array; bytes: Uint8Array; plan: OfficeCandidateContent; selection?: OfficeCardTarget['selection'] }
 export interface OfficeContentWorkerError {
@@ -26,17 +34,62 @@ export interface OfficeContentWorkerError {
   mergeConflict?: { location: string; reason: string }
 }
 export type OfficeContentWorkerReply =
-  | { ok: true; result: OfficeContentResult | OfficeContentInspection | OfficeObjectSourceInspection | FlowImportResult | XlsxTrialSeries }
+  | { ok: true; result: OfficeContentResult | OfficeContentInspection | OfficeObjectSourceInspection | FlowImportResult | XlsxTrialSeries | EmbeddedWorkbookResult | EmbeddedOfficeSnapshot | OfficeFieldInspection | FieldWrite }
   | { ok: false; error: OfficeContentWorkerError }
 
-function createWorker(): Worker {
+function createWorker(reuse: boolean): Worker {
   const entry = path.join(__dirname, `officeContentWorkerEntry${path.extname(__filename)}`)
   // Match the existing Main worker convention: tsx only for source execution;
   // packaged Electron uses the ordinary JS emitted by the existing build.
   return entry.endsWith('.ts')
     ? new Worker('const {workerData}=require("node:worker_threads"); require(workerData.loader); require(workerData.entry)', { eval: true, execArgv: [],
-      workerData: { loader: require.resolve('tsx/cjs'), entry } })
-    : new Worker(entry, { execArgv: [] })
+      workerData: { loader: require.resolve('tsx/cjs'), entry, reuse } })
+    : new Worker(entry, { execArgv: [], workerData: { reuse } })
+}
+
+// Retain only loaded modules between nearby edits. A single operation owns the
+// worker until its reply. Concurrent operations still start independently.
+type OfficeWorker = { worker: Worker; current?: { reply(value: OfficeContentWorkerReply): void; fail(error: Error): void } }
+let idle: { slot: OfficeWorker; timer: NodeJS.Timeout } | undefined
+
+function takeIdle() {
+  if (!idle) return
+  clearTimeout(idle.timer)
+  const { slot } = idle
+  idle = undefined
+  return slot
+}
+
+function acquire(reuse: boolean): OfficeWorker {
+  const available = reuse && takeIdle()
+  if (available) {
+    available.worker.ref()
+    return available
+  }
+  const worker = createWorker(reuse)
+  const slot: OfficeWorker = { worker }
+  const failed = (error: Error) => {
+    if (idle?.slot === slot) takeIdle()
+    slot.current?.fail(error)
+  }
+  worker.on('message', (reply: OfficeContentWorkerReply) => slot.current?.reply(reply))
+  worker.on('error', failed)
+  worker.once('exit', code => failed(new Error(`Office 处理进程未返回结果（exit ${code}）`)))
+  return slot
+}
+
+function retire(slot?: OfficeWorker) {
+  if (slot) void slot.worker.terminate().catch(() => undefined)
+}
+
+function park(slot: OfficeWorker) {
+  retire(takeIdle())
+  slot.worker.unref()
+  const timer = setTimeout(() => {
+    if (idle?.slot === slot) retire(takeIdle())
+  }, 10_000)
+  timer.unref()
+  idle = { slot, timer }
 }
 
 function restoreError(value: OfficeContentWorkerError): Error {
@@ -50,32 +103,35 @@ function restoreError(value: OfficeContentWorkerError): Error {
   return error
 }
 
-/** One pure operation owns one worker. File authority and publication never enter it. */
+/** File authority and publication never enter the worker. */
 function run<T>(request: OfficeContentWorkerRequest, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted()
+  // Trial selections can fan out into several calculations. Keep those and
+  // independent import, compiler and publication jobs on one-shot workers.
+  const reuse = request.type === 'embeddedWorkbook' ? !request.request.selection
+    : request.type === 'embeddedOffice' || request.type === 'inspectFields' || request.type === 'applyFields' || request.type === 'inspect'
   return new Promise((resolve, reject) => {
-    let worker: Worker
-    try { worker = createWorker() }
-    catch (error) { reject(error); return }
-    let settled = false
-    const finish = (complete: () => void) => {
-      if (settled) return
-      settled = true
+    const slot = acquire(reuse)
+    const finish = (complete: () => void, keep = false) => {
+      if (!slot.current) return
+      slot.current = undefined
       signal?.removeEventListener('abort', abort)
+      if (keep) park(slot)
+      else retire(slot)
       complete()
-      void worker.terminate().catch(() => undefined)
     }
     const abort = () => finish(() => reject(signal?.reason ?? new Error('Office 处理已取消')))
-    worker.once('message', (reply: OfficeContentWorkerReply) => finish(() => {
-      if (reply.ok) resolve(reply.result as T)
-      else reject(restoreError(reply.error))
-    }))
-    worker.once('error', error => finish(() => reject(error)))
-    worker.once('exit', code => finish(() => reject(new Error(`Office 处理进程未返回结果（exit ${code}）`))))
+    slot.current = {
+      fail: error => finish(() => reject(error)),
+      reply: reply => {
+        if (reply.ok) finish(() => resolve(reply.result as T), reuse)
+        else finish(() => reject(restoreError(reply.error)))
+      },
+    }
     signal?.addEventListener('abort', abort, { once: true })
     if (signal?.aborted) { abort(); return }
     // Structured cloning leaves FileArtifact/History's input buffer attached.
-    try { worker.postMessage(request) }
+    try { slot.worker.postMessage(request) }
     catch (error) { finish(() => reject(error)) }
   })
 }
@@ -99,6 +155,18 @@ export function inspectOfficeContentOffThread(bytes: Uint8Array, format: OfficeF
 }
 export function calculateXlsxTrialSeriesOffThread(bytes: Uint8Array, selection: XlsxTrialSelection): Promise<XlsxTrialSeries> {
   return run<XlsxTrialSeries>({ type: 'xlsxTrialSeries', bytes, selection })
+}
+export function projectEmbeddedWorkbookOffThread(request: EmbeddedWorkbookRequest, signal?: AbortSignal): Promise<EmbeddedWorkbookResult> {
+  return run<EmbeddedWorkbookResult>({ type: 'embeddedWorkbook', request }, signal)
+}
+export function projectEmbeddedOfficeOffThread(request: EmbeddedOfficeRequest, signal?: AbortSignal): Promise<EmbeddedOfficeSnapshot> {
+  return run<EmbeddedOfficeSnapshot>({ type: 'embeddedOffice', request }, signal)
+}
+export function inspectOfficeFieldsOffThread(bytes: Uint8Array, signal?: AbortSignal): Promise<OfficeFieldInspection> {
+  return run<OfficeFieldInspection>({ type: 'inspectFields', bytes }, signal)
+}
+export function applyOfficeFieldsOffThread(bytes: Uint8Array, edit: OfficeFieldEdit, signal?: AbortSignal): Promise<FieldWrite> {
+  return run<FieldWrite>({ type: 'applyFields', bytes, edit }, signal)
 }
 export function mergeOfficeDraftOffThread(base: Uint8Array, proposed: OfficeContentResult, latest: Uint8Array,
   signal?: AbortSignal, objectEdit?: OfficeObjectEdit): Promise<OfficeContentResult> {

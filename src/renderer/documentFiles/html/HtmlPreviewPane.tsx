@@ -71,12 +71,13 @@ export interface HtmlPreviewPaneProps {
   reloadIssue?: string | null
   target?: HtmlEditingTarget | null
   onTargetChange?(target: HtmlEditingTarget | null): void
+  onOpenDocument?(path: string): Promise<void>
   onRevealSource?(address: HtmlSourceAddress): void
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
 export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, viewPosition, textDrafts, onUndo, onRedo, onSave, active = true, toolbarLeading,
-  pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, target, onTargetChange, onRevealSource }: HtmlPreviewPaneProps) {
+  pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, target, onTargetChange, onOpenDocument, onRevealSource }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const frame = useRef<HTMLIFrameElement>(null)
   const container = useRef<HTMLDivElement>(null)
@@ -721,7 +722,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
               cursor: handleCursor(handle), touchAction: 'none' }} />)}
         </div>}
         {selected && quickBar && active && editMode && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
-          key={selected.report.handle} commands={selectionCommands} target={selected} committed={committed} lease={lease} {...quickBar} editing={contentEditing} composing={inlineComposing}
+          key={selected.report.handle} onOpenDocument={onOpenDocument} commands={selectionCommands} target={selected} committed={committed} lease={lease} {...quickBar} editing={contentEditing} composing={inlineComposing}
           style={{ ...selected.report.textStyle, ...selected.report.authoring?.record.overrides.style,
             ...analysis.authoring.authoringRecords[selected.report.authoring?.authorKey ?? '']?.overrides.style }}
           onEdit={() => contentEditing ? finishContentEditing() : controller.current?.beginContentEditing()} prepareTarget={prepareSelectedTarget}

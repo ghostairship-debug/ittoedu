@@ -117,6 +117,8 @@ export interface ComponentAuthorBinding {
   path: ComponentAuthorBindingStep[]
   textIndex?: number
   baseline: string
+  /** Only the fixed prefix belongs to the author. The program still supplies the number and unit. */
+  textSlot?: { separator: string; suffix: string; allStates?: boolean }
   context?: { path: ComponentAuthorBindingStep[]; value: string }[]
 }
 /** Author increments compose with the program's own transform; width/height resize its content box. */
@@ -124,7 +126,7 @@ export interface ComponentAuthorGeometry {
   /** Only new gestures on a unique control label move its owning control.
    * Fractional deltas follow the containing block of a percentage anchor. */
   control?: true
-  /** Shared frame of an absolutely positioned inline text block. */
+  /** Shared frame of a text block made up of individually editable inline runs. */
   textBlock?: true
   fractionX?: number; fractionY?: number
   translateX?: number; translateY?: number; scaleX?: number; scaleY?: number
@@ -142,7 +144,7 @@ export interface ComponentAuthorGeometryObservation {
   resizeMode?: 'scale'
   control?: { width?: number; height?: number }
   /** Geometry binds once per block. The selected run keeps its own content address. */
-  textBlock?: { authorKey: string; binding: ComponentAuthorBinding; scope?: ComponentAuthorScope; width?: number; height?: number }
+  textBlock?: { authorKey: string; binding: ComponentAuthorBinding; scope?: ComponentAuthorScope; runIndex?: number; width?: number; height?: number }
   frame: ComponentFrame
   parentToInstance: AffineTransform
   author: ComponentAuthorGeometry
@@ -157,6 +159,8 @@ export interface ComponentAuthorSpotInput {
   kind: 'text' | 'image'
   /** Painted text or image alt for discovery. The author address and initialValue retain their source semantics. */
   displayText?: string
+  /** Transient context only. Never part of a persistent selector or the author's default state. */
+  readingState?: 'hidden' | 'selected' | 'current'
   /** Current computed CSS for the local text tools; never persisted as author data. */
   textStyle?: Partial<Record<'font-family' | 'font-size' | 'color' | 'fill' | 'font-weight' | 'font-style'
     | 'font-stretch' | 'font-variant' | 'font-kerning' | 'font-feature-settings' | 'font-variation-settings'

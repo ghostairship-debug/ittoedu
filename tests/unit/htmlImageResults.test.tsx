@@ -49,6 +49,20 @@ it('shows a newly available result from this workspace without replacing the cur
   expect(stop).toHaveBeenCalledOnce()
 })
 
+it('refreshes the workspace picker when a native Agent returns an original without a generation job', async () => {
+  const choices = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...choice, kind: 'agent' }])
+  const unsubscribe = vi.fn(), subscribe = vi.fn().mockReturnValue(unsubscribe)
+  const choose = vi.fn()
+  vi.stubGlobal('desktopAPI', { execution: { subscribe }, imageResults: { choices, readChoice: async () => preview } })
+  const view = render(<HtmlImageResults workspaceId="ws" busy={false} choose={choose} />)
+  await screen.findByText(/还没有生成/)
+  act(() => subscribe.mock.calls[0][0]({ type: 'image', source: 'external-mcp', data: { resourceIds: ['workspace-image:result'] } }))
+  await screen.findByRole('button', { name: /使用原生 Agent 图片/ })
+  expect(choose).not.toHaveBeenCalled()
+  view.unmount()
+  expect(unsubscribe).toHaveBeenCalledOnce()
+})
+
 async function openPicker(fullImage: Promise<typeof original>) {
   const execution = { workspace: vi.fn(async () => ({ workspace: { workspaceId: 'ws' } })) }
   const imageResults = { choices: vi.fn(async () => [choice]), readChoice: vi.fn((_ref, small) => small ? Promise.resolve(preview) : fullImage) }

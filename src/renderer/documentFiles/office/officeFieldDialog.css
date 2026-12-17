@@ -1,0 +1,109 @@
+.office-field-dialog {
+  width: min(560px, 92vw);
+  max-height: 88vh;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 18px 20px;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 16px 60px #11221c30;
+}
+.office-field-dialog::backdrop { background: #13292146; }
+.office-field-dialog :is(header, footer, button) { display: flex; align-items: center; gap: 6px; }
+.office-field-dialog header { font-size: 16px; margin-bottom: 14px; }
+.office-field-dialog header > svg { color: var(--accent); }
+.office-field-dialog header button { border-color: transparent; padding: 5px; }
+.office-field-dialog header button:first-of-type { margin-left: auto; }
+.office-field-dialog header .office-field-dialog__action { color: var(--green-deep); font-size: 13px; padding: 5px 8px; white-space: nowrap; }
+.office-field-dialog fieldset, .office-field-dialog label { display: grid; min-width: 0; gap: 5px; }
+.office-field-dialog fieldset { border: none; padding: 0; margin: 0; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.office-field-dialog :is(select, input, textarea, button) {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  color: inherit;
+  font: inherit;
+  background: var(--panel-bg-elevated);
+}
+.office-field-dialog textarea { user-select: text; resize: vertical; }
+.office-field-dialog :is(button, select, input):disabled { opacity: .54; }
+.office-field-dialog button:hover:not(:disabled) { background: var(--panel-bg-hover); }
+.office-field-dialog p { margin: 0; color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.office-field-dialog mark { color: var(--green-deep); background: var(--accent-soft); padding: 2px 4px; border-radius: 4px; }
+.office-field-dialog p[role] { margin-top: 8px; }
+.office-field-dialog [role=alert] { color: var(--danger); }
+.office-field-dialog__formats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.office-field-dialog__formats button { justify-content: center; }
+.office-field-dialog__formats button[aria-pressed="true"] {
+  color: var(--green-deep);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.office-field-dialog__mode, .office-field-dialog__source { display: grid; grid-template-columns: minmax(0, 1fr) 30%; gap: 10px; }
+.office-field-dialog__mode { grid-template-columns: minmax(95px, 30%) minmax(0, 1fr); }
+.office-field-dialog__mode p { align-self: end; padding-bottom: 7px; }
+.office-field-dialog__moves { display: grid; gap: 4px; border-radius: 8px; padding: 10px; background: var(--accent-soft); }
+.office-field-dialog__moves > div { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.office-field-dialog__moves span { overflow-wrap: anywhere; }
+.office-field-dialog__moves button { flex: none; color: var(--green-deep); border-color: var(--accent); }
+.office-field-dialog__links { max-height: 26vh; overflow-y: auto; margin-bottom: 4px; }
+.office-field-dialog__links > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 0;
+  font-size: 12px;
+}
+.office-field-dialog__links > div > div { flex: 1 1 135px; min-width: 0; }
+.office-field-dialog__links strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.office-field-dialog__links small { display: block; overflow-wrap: anywhere; color: var(--text-secondary); font-size: 12px; }
+.office-field-dialog footer { justify-content: flex-end; margin-top: 18px; }
+.office-field-dialog footer button:last-child { background: var(--accent); color: var(--on-accent); padding-inline: 14px; border-color: transparent; }
+.office-field-recovery__source { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.office-field-recovery__list { max-height: min(44vh, 470px); overflow-y: auto; overscroll-behavior: contain; }
+.office-field-recovery__list > div { display: grid; gap: 5px; padding: 10px 4px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.office-field-recovery__list label { grid-template-columns: auto minmax(0, 1fr); gap: 8px; padding: 5px 7px; border-radius: 6px; cursor: pointer; }
+.office-field-recovery__list label:hover { background: var(--panel-bg-hover); }
+.office-field-recovery__list label:has(input:checked) { background: var(--accent-soft); }
+.office-field-recovery__list label:has(input:disabled) { color: var(--text-secondary); cursor: default; }
+.office-field-recovery__list input[type=radio] { align-self: start; accent-color: var(--accent); margin: 3px 0 0; padding: 0; }
+.office-field-recovery__list small { display: block; color: var(--text-secondary); font-size: 12px; }
+.office-field-recovery__list .office-field-recovery__conflict { color: var(--danger); }
+.office-field-dialog--scroll[open] { display: flex; flex-direction: column; overflow: hidden; width: min(635px, 92vw); }
+.office-field-dialog--scroll > :is(header, footer) { flex: none; }
+.office-field-dialog--scroll > .office-field-dialog__body { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.office-field-dialog--scroll > footer { flex-wrap: wrap; margin-top: 12px; }
+.office-field-batch { margin-top: 10px; border-radius: 8px; border: 1px solid var(--border); }
+.office-field-batch label { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; padding: 7px 10px; gap: 9px; cursor: pointer; overflow-wrap: anywhere; }
+.office-field-batch label + label { border-top: 1px solid var(--border); }
+.office-field-batch label:hover { background: var(--panel-bg-hover); }
+.office-field-batch label:has(input:checked) { background: var(--accent-soft); }
+.office-field-batch label.office-field-batch__source { position: sticky; top: 0; z-index: 1; background: var(--surface-muted); }
+.office-field-batch input[type=checkbox] { margin: 0; padding: 0; width: 15px; height: 15px; accent-color: var(--accent); }
+.office-field-batch small { display: block; font-size: 12px; color: var(--text-secondary); }
+@media (max-width: 480px) {
+  .office-field-dialog header { flex-wrap: wrap; }
+  .office-field-batch label > small { grid-column: 2; }
+  .office-field-batch label:not(.office-field-batch__source) { grid-template-columns: auto minmax(0, 1fr); row-gap: 1px; }
+}
+.office-field-range__shortcuts { display: flex; flex-wrap: wrap; gap: 5px; }
+.office-field-range__shortcuts button { overflow-wrap: anywhere; font-size: 12px; }
+.office-field-range__shortcuts svg { flex-shrink: 0; }
+.office-field-range__rows { border: 1px solid var(--border); border-radius: 8px; margin-top: 7px; }
+.office-field-range table { width: 100%; font-size: 12px; border-spacing: 0; table-layout: fixed; text-align: left; }
+.office-field-range :is(th, td) { vertical-align: top; padding: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.office-field-range thead th { position: sticky; top: 0; color: var(--text-secondary); background: var(--surface-muted); }
+.office-field-range thead th:first-child { width: 14%; }
+.office-field-range thead th:nth-child(2) { width: 23%; }
+.office-field-range thead th:last-child { width: 35%; }
+.office-field-range tbody tr + tr > * { border-top: 1px solid var(--border); }
+.office-field-range td span { color: var(--text-secondary); }

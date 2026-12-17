@@ -1,4 +1,4 @@
-import { componentSurfaces, componentContainers, componentIsLocked } from '../../../shared/contracts/component-platform/project'
+import { componentSurfaces, componentContainers, componentIsLocked, excelReferences, hasEmbeddedDocumentView } from '../../../shared/contracts/component-platform/project'
 import { useMemo, useRef } from 'react'
 import { backgroundImportHandler } from '../../ui/properties/SharedBackgroundProperties'
 import type { ComponentEdit } from '../../../shared/contracts/component-platform/operations'
@@ -32,7 +32,16 @@ import { componentDataEdits, componentTableDataEdits } from '../../../core/cours
 import { planTableLinkInsertion } from '../../../core/course/insertTableLink'
 import { setTableTrial } from '../../../core/course/tableTrial'
 import { useCourseTableSources } from '../XlsxCourseTables'
-import { readGlxTrialFigure, editGlxTrialFigure } from '../../documentFiles/html/glxTrialFigure'
+import { bindWorkbookProgram, extractEmbeddedWorkbook, readEmbeddedWorkbook, setWorkbookView } from '../embeddedWorkbook'
+import { editOfficeField, extractEmbeddedOffice, inspectFieldWord, inspectFieldWorkbook, readEmbeddedOffice, setOfficeView } from '../embeddedOffice'
+import { designJumpPages } from '../../../core/course/embeddedDesign'
+import { editDesignField, extractEmbeddedDesign, readEmbeddedDesign, setDesignLayerJump } from '../embeddedDesign'
+import { isContentProgramImplementation } from '../../../shared/contentProgramImplementation'
+import { isLinkableProgram } from '../embeddedProgram'
+import { imageSourceAssetId } from '../embeddedImage'
+import { readGlxTrialFigure, editGlxTrialFigure, refreshGlxTrialFigure } from '../../documentFiles/html/glxTrialFigure'
+import { readTrialDataSource, refreshTrialDataSource } from '../../../core/course/trialDataSource'
+import { rebaseTrialPatch } from '../../../core/course/trialAuthorField'
 import { planXlsxTableRefresh, refreshTableTrial } from '../xlsxTableRefresh'
 import { inspectComponentInputRules, configureComponentInputRules } from '../../../components/input/authoring'
 import { chartDataSchema } from '../../../components/chart/data'
@@ -43,6 +52,8 @@ import { componentEntranceMotionEdits, componentExitMotionEdits, componentMotion
 import { previewComponentMotion } from '../../interactions/componentMotionPreview'
 import { interactionSelectionIdentity } from '../../documents/interactionSelection'
 import { requestAuthorFieldAction } from '../../editing/commands/objectContextMenu'
+import { lessonProjection } from '../../../components/web/lessonPages'
+import { prepareWebReadoutScopeEdits } from '../../../components/web/authoringRecords'
 
 const json = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue
 const STALE = '属性草稿对应的编辑目标已经改变，请按 Esc 放弃草稿后重试。'
@@ -90,9 +101,12 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   const actions = useCourseEditorActions()
   const sources = useCourseTableSources()
   const fieldPath = read.selectedField?.field.scope?.['document:path']
-  const trialOwner = read.selectedField ? fieldPath && read.project?.instances[read.selectedField.instanceId] : read.selectedInstance
+  const fieldId = read.selectedField?.field.binding?.path.at(-1)?.attributes?.id
+  const trialOwner = read.selectedField ? (fieldPath || fieldId?.startsWith('trial-')) && read.project?.instances[read.selectedField.instanceId] : read.selectedInstance
   const html = trialOwner ? programHtml(trialOwner) : undefined
   const figure = useMemo(() => html ? readGlxTrialFigure(html, fieldPath ?? '') : undefined, [html, fieldPath])
+  const dataSource = useMemo(() => html && !figure && !read.selectedField ? readTrialDataSource(html) : undefined,
+    [html, figure, read.selectedField])
   const textSession = useRef<TextPropertySession | null>(null)
   const cellSession = useRef<{ key: string; cellId: string; baseline: string; baselineContent: ReturnType<typeof tableCellContent>;
     group: string; composing: boolean; sharedDraft: boolean; pending?: { text: string; ack: Promise<void> } } | null>(null)
@@ -203,22 +217,102 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     return submit(componentPropertiesEdits(instance, target.project.definitions[instance.definitionId], value), target)
   })
   // The selected child and its whole program share a single editable source and history.
-  const trialFigure: SlideNativePropertiesContext['trialFigure'] = figure && trialOwner && read.project && !read.error
-    && !componentIsLocked(read.project, trialOwner.id) ? {
-      ...figure, workspace: sources?.workspace, onStale: () => report(STALE),
+  const trialContext = (): SlideNativePropertiesContext['trialFigure'] => {
+    const source = figure ?? dataSource
+    if (!source || !trialOwner || !read.project || read.error || componentIsLocked(read.project, trialOwner.id)) return
+    const shared = {
+      id: source.id, input: source.input, source: source.source, onStale: () => report(STALE),
+      workspace: sources?.workspace, sources: sources?.excel.sources,
+      refresh: sources && (figure?.chart || dataSource) ? async (id: string) => {
+        const before = liveTarget()
+        const incoming = sources.excel.read(id)
+        const calculation = sources.excel.trials(id).find(item => item.input === source.input)
+        if (!calculation) throw new Error('工作簿中已找不到可试算的 ' + source.input + '，原试算已保留。')
+        const series = await calculation.calculate()
+        // Read the document again after recalculation. Preserve any intervening
+        // chart styling, opening value, feedback and changes outside the frame.
+        await useEditorStore.getState().drainCourseDocument(before.documentId)
+        const target = liveTarget(), instanceId = trialOwner.id
+        const current = programHtml(editingInstance(target, instanceId))
+        if (!current || componentIsLocked(target.editingProject, instanceId)) throw new Error(STALE)
+        const next = dataSource ? refreshTrialDataSource(current, source.id, incoming, series, dataSource.snapshot)
+          : refreshGlxTrialFigure(current, fieldPath ?? '', source.id, incoming, series)
+        if (current !== next.html)
+          await submit([{ type: 'data.set', instanceId, path: ['html'], value: next.html }], target)
+        return { changed: current !== next.html, review: next.review }
+      } : undefined,
+    }
+    if (!figure) return { ...shared, dataOnly: true }
+    return {
+      ...figure, ...shared, selectedId: fieldId,
       change: fields => commit(() => {
         const target = liveTarget(), instanceId = trialOwner.id
         const current = programHtml(editingInstance(target, instanceId))
         if (!current || componentIsLocked(target.editingProject, instanceId)) throw new Error(STALE)
-        const value = editGlxTrialFigure(current, fieldPath ?? '', figure.id, fields)
+        const path = fieldPath ?? ''
+        const patch = current === html ? fields : rebaseTrialPatch(figure, readGlxTrialFigure(current, path), fields)
+        const value = editGlxTrialFigure(current, path, figure.id, patch)
+        if (value === current) return Promise.resolve()
         return submit([{ type: 'data.set', instanceId, path: ['html'], value }], target)
       }),
-    } : undefined
+    }
+  }
+  const trialFigure = trialContext()
+  const design = read.selectedInstance?.authoring?.designView
+  const designId = design && read.selectedInstance?.id
+  const getDesign = useMemo(() => designId ? () => {
+    requireLiveSelection()
+    return readEmbeddedDesign(kernel, designId)
+  } : undefined, [key, kernel, designId, design && read.project?.assets[design.assetId]?.designVersion])
+  const office = read.selectedInstance?.authoring?.officeView
+  const officeId = office && read.selectedInstance?.id
+  const getOffice = useMemo(() => officeId ? () => {
+    requireLiveSelection()
+    return readEmbeddedOffice(kernel, officeId)
+  } : undefined, [key, kernel, officeId, office && read.project?.assets[office.assetId]?.officeVersion])
+  const book = read.selectedInstance?.authoring?.workbook
+  const bookId = book && read.selectedInstance?.id
+  const getWorkbook = useMemo(() => bookId ? () => {
+    requireLiveSelection()
+    return readEmbeddedWorkbook(kernel, bookId)
+  } : undefined, [key, kernel, bookId, book && read.resources.assets[book.assetId]])
+  const lesson = read.project && lessonProjection(read.project)
+  const page = lesson?.pages.find(p => p.rootId === read.rootInstanceId)
+  const ownerId = read.selectedField?.instanceId ?? read.selectedInstance?.id
+  const lessonHtml = ownerId && programHtml(read.project?.instances[ownerId])
+  const independent = !lesson && !!read.selectedField && !!read.surface && read.surface.id === read.rootInstanceId
+    && !!lessonHtml && /\bdata-guoling-nav\s*=/i.test(lessonHtml)
+  const lessonPath: SlideNativePropertiesContext['lessonPath'] = read.project && ownerId && lessonHtml
+    && !read.error && (independent || page && ownerId === lesson?.id) && !componentIsLocked(read.project, ownerId) ? {
+    html: lessonHtml, independent, current: page?.pageId ?? read.rootInstanceId!, field: read.selectedField?.field, followCards: !!lesson?.followCards,
+    recorded: Boolean(read.selectedField?.field.authorKey && read.project.instances[ownerId].authoring?.records?.[read.selectedField.field.authorKey]),
+    pages: read.project.rootIds.flatMap((root, i) => {
+      const item = independent ? { pageId: root } : lesson?.pages.find(p => p.rootId === root)
+      return item ? [{ id: item.pageId, name: (i + 1) + ' · ' + (read.project!.instances[root]?.name || item.pageId) }] : []
+    }),
+    change: value => commit(() => {
+      const target = liveTarget(), instanceId = ownerId
+      const current = editingInstance(target, instanceId)
+      if (programHtml(current) !== lessonHtml || componentIsLocked(target.editingProject, instanceId)
+        || JSON.stringify(lessonProjection(target.editingProject)) !== JSON.stringify(lesson)) throw new Error(STALE)
+      return submit([{ type: 'data.set', instanceId, path: typeof value === 'string' ? ['html'] : ['lessonPages', 'followCards'], value }], target)
+    }),
+  } : undefined
   if (read.selectedField) {
     const selected = read.selectedField
     const instance = read.project?.instances[selected.instanceId]
     const disabledReason = read.error ?? (instance && read.project && componentIsLocked(read.project, instance.id) ? '所选内容已锁定，请先选择整体解锁。' : null)
-    return { kind: 'author-field', draftBindingKey: key, fieldKind: selected.field.kind, trialFigure,
+    const authorKey = selected.field.authorKey
+    const binding = (authorKey ? instance?.authoring?.records?.[authorKey]?.binding : undefined) ?? selected.field.binding
+    return { kind: 'author-field', draftBindingKey: key, fieldKind: selected.field.kind, trialFigure, lessonPath,
+      readout: binding?.textSlot && selected.field.bindingStatus === 'bound' ? {
+        allStates: Boolean(binding.textSlot.allStates),
+        change: allStates => run(() => {
+          const target = liveTarget(), instanceId = selected.instanceId
+          if (disabledReason || componentIsLocked(target.editingProject, instanceId)) throw new Error(disabledReason ?? STALE)
+          return submit(prepareWebReadoutScopeEdits(target.editingProject, { ...selected.field, binding, instanceId }, allStates), target)
+        }),
+      } : undefined,
       label: selected.field.kind === 'image' ? '所选内部图片' : '所选内部文字',
       ownerName: instance?.name ?? (instance ? read.project?.definitions[instance.definitionId]?.title : undefined) ?? '包含它的组件',
       disabledReason,
@@ -532,8 +626,75 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   const tableLink = selected?.tableLink
   const linkedTable = tableLink && read.project?.instances[tableLink.tableId]
   const statePlacement = read.activeStateId && !read.selectedIsGlobal
+  const imageSource = selected && read.project && node?.type === 'image' ? imageSourceAssetId(read.project, selected) : undefined
+  const sourceId = office?.assetId ?? book?.assetId ?? design?.assetId ?? imageSource
+  const source = sourceId && read.project?.assets[sourceId]
+  const sourcePanel = source && selected && read.documentId && read.epoch
+    ? sources?.workbooks.panel(read.documentId, read.epoch, source, selected.id, liveTarget) : undefined
+  const sourcesForFields = read.project && (office || design) ? {
+    books: Object.values(read.project.assets).flatMap(asset => asset.workbookVersion
+      ? [{ assetId: asset.id, name: asset.filename ?? '工作簿.xlsx' }] : []),
+    links: source && source.officeCells || {},
+    workbook: (assetId: string) => inspectFieldWorkbook(liveTarget(), assetId),
+  } : undefined
   const selectedContext: SlideNativePropertiesContext | null = node && selected ? {
-    kind: 'slide-native', draftBindingKey: key, view: node, target: { layerItemId: selected.id }, trialFigure,
+    kind: 'slide-native', draftBindingKey: key, view: node, target: { layerItemId: selected.id }, trialFigure, lessonPath,
+    fileSource: read.project && read.documentId && read.epoch && !node.locked && !read.activeStateId
+      ? imageSource ? sourcePanel : isLinkableProgram(read.project, selected)
+        ? sources?.workbooks.panel(read.documentId, read.epoch, selected, selected.id, liveTarget) : undefined
+      : undefined,
+    design: design && read.project && getDesign ? {
+      source: sourcePanel,
+      jumps: {
+        inspect: getDesign, pages: designJumpPages(read.project), layerJumps: design.layerJumps ?? {},
+        apply: (layerId, pageId, version) => setDesignLayerJump(kernel, liveTarget(), selected.id, layerId, pageId, version),
+      },
+      fields: sourcesForFields && {
+        ...sourcesForFields, links: excelReferences(sourcesForFields.links), inspect: getDesign,
+        apply: (input, version, bookVersion) => editDesignField(kernel, liveTarget(), selected.id, input, version, bookVersion),
+      },
+      name: read.project.assets[design.assetId]?.filename || node.name,
+      count: Object.values(read.project.instances).filter(item => item.authoring?.designView?.assetId === design.assetId).length,
+      extract: () => { requireLiveSelection(); return extractEmbeddedDesign(kernel, selected.id) },
+      readOnly: node.locked || !!read.activeStateId,
+    } : undefined,
+    office: office && getOffice && read.project ? {
+      name: read.project.assets[office.assetId]?.filename || node.name,
+      view: office, inspect: getOffice, source: sourcePanel,
+      fields: sourcesForFields && {
+        ...sourcesForFields, inspect: getOffice,
+        slidePart: office.format === 'pptx' ? office.slidePart : undefined,
+        word: office.format === 'pptx' ? {
+          documents: Object.values(read.project.assets).flatMap(asset => asset.officeVersion && /\.docx$/i.test(asset.path)
+            ? [{ assetId: asset.id, name: asset.filename ?? '文档.docx' }] : []),
+          inspect: assetId => inspectFieldWord(liveTarget(), assetId),
+        } : undefined,
+        apply: (input, version, sourceVersion) => editOfficeField(kernel, liveTarget(), selected.id, input, version, sourceVersion),
+      },
+      count: Object.values(read.project.instances).filter(item => item.authoring?.officeView?.assetId === office.assetId).length,
+      extract: () => { requireLiveSelection(); return extractEmbeddedOffice(kernel, selected.id) },
+      readOnly: node.locked || !!read.activeStateId,
+      display: range => { requireLiveSelection(); return setOfficeView(kernel, selected.id, range) },
+    } : undefined,
+    workbook: book && getWorkbook && read.project ? {
+      name: read.project.assets[book.assetId]?.filename || node.name,
+      view: book, inspect: getWorkbook, source: sourcePanel,
+      extract: () => { requireLiveSelection(); return extractEmbeddedWorkbook(kernel, selected.id) },
+      readOnly: node.locked || !!read.activeStateId,
+      programs: Object.values(read.project.instances).flatMap(item => {
+        const project = read.project!, definition = project.definitions[item.definitionId]
+        if (hasEmbeddedDocumentView(item) || programHtml(item) === undefined ||
+          !isContentProgramImplementation(item.implementationOverride ?? definition?.implementation)) return []
+        return [{ id: item.id, name: item.name || definition?.title || item.id,
+          binding: item.authoring?.workbookProgram, snapshot: !!item.authoring?.workbookSnapshot,
+          locked: componentIsLocked(project, item.id) }]
+      }),
+      display: view => { requireLiveSelection(); return setWorkbookView(kernel, selected.id, view) },
+      bind: (program, selection, cells) => {
+        requireLiveSelection()
+        return bindWorkbookProgram(kernel, selected.id, program, selection, cells)
+      },
+    } : undefined,
     tableLink: tableLink ? {
       source: linkedTable ? linkedTableSource(linkedTable, tableLink) : '已移除的表格',
       detach: statePlacement ? undefined : () => run(() => {

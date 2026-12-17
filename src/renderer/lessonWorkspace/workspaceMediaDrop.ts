@@ -1,8 +1,7 @@
-import type { WorkspaceMediaFile } from '../../shared/workbench/workspaceFiles'
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import type { ComponentContainer } from '../../shared/contracts/component-platform'
-import type { WorkspaceMediaSource } from './workspaceMediaSourceContext'
-import { readWorkspaceMediaDrag } from './workspaceMediaDrag'
+import { readWorkbookBytes, type WorkspaceMediaSource } from './workspaceMediaSourceContext'
+import { readWorkspaceMediaDrag, type WorkspaceDropFile } from './workspaceMediaDrag'
 
 export type WorkspaceMediaPlacement =
   | { surface: 'slide'; x: number; y: number; container?: ComponentContainer }
@@ -21,7 +20,7 @@ export interface WorkspaceMediaDropTarget {
 }
 
 export interface WorkspaceMediaDropRequest {
-  items: readonly WorkspaceMediaFile[]
+  items: readonly WorkspaceDropFile[]
   placement: WorkspaceMediaPlacement
   target: WorkspaceMediaDropTarget
 }
@@ -38,9 +37,15 @@ export async function deliverWorkspaceMediaDrop(
 ): Promise<{ ok: boolean; reason?: string }> {
   if (!source.directory || !source.files) return { ok: false, reason: '请先打开已授权的工作空间' }
   try {
-    const items = await readWorkspaceMediaDrag(raw, source.directory, source.files)
-    if (!items?.length) return { ok: false, reason: '请从资源管理器拖入媒体文件' }
+    const items = await readWorkspaceMediaDrag(raw, source.directory, source.files, path => readWorkbookBytes(path, source.workbookTabs))
     if (isCurrentSource && !isCurrentSource()) return { ok: false, reason: '工作空间已切换，请重新拖入媒体' }
+    if (items && !Array.isArray(items)) {
+      if (!source.placeOriginal || placement.surface === 'flow') return { ok: false, reason: '请在演示页或空间画布中放入原件。' }
+      source.placeOriginal(items.workspaceId, items.entryId, { target: target.captured,
+        placement: { center: { x: placement.x, y: placement.y }, ...(placement.surface === 'slide' && { container: placement.container }) } })
+      return { ok: true }
+    }
+    if (!items?.length) return { ok: false, reason: '请从资源管理器拖入媒体文件' }
     return await commit({ items, placement, target })
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : '媒体拖入失败' }

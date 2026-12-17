@@ -1,7 +1,11 @@
 import { z } from 'zod'
 import { documentRelativePathSchema } from '../document/resources'
+import { normalizeWorkspacePath } from '../workspaceIdentity'
 import { slideCanvasSchema } from '../slideCanvas'
 import { htmlPreviewRequestSchema, type HtmlPreviewRequest, type HtmlPreviewResponse } from './htmlPreview'
+import { workspaceVersionsRequestSchema, type WorkspaceVersionsRequest, type WorkspaceVersionsResponse } from './workspaceVersions'
+import { workspaceLinksRequestSchema, type WorkspaceLinksRequest, type WorkspaceLinksResponse } from './workspaceLinks'
+import { workspaceOfficeLinksRequestSchema, type WorkspaceOfficeLinksRequest, type WorkspaceOfficeLinksResponse } from './workspaceOfficeLinks'
 
 export type WorkspaceEntryKind = 'file' | 'directory'
 export type WorkspaceOperationStatus = 'success' | 'cancelled' | 'partial' | 'failed'
@@ -82,6 +86,9 @@ const name = z.string().min(1).max(200)
 const scope = { workspaceId: id }
 const mutation = { ...scope, operationId: id }
 export const workspaceFilesRequestSchema = z.discriminatedUnion('type', [
+  workspaceVersionsRequestSchema,
+  workspaceLinksRequestSchema,
+  workspaceOfficeLinksRequestSchema,
   z.object({ type: z.literal('root'), directory: z.string().min(1).max(32767) }).strict(),
   z.object({ type: z.literal('watch'), ...scope, watchId: id }).strict(),
   z.object({ type: z.literal('unwatch'), ...scope, watchId: id }).strict(),
@@ -109,14 +116,30 @@ export const workspaceFilesRequestSchema = z.discriminatedUnion('type', [
 ])
 export type WorkspaceFilesRequest = z.infer<typeof workspaceFilesRequestSchema>
 export type WorkspaceFilesResponse<T extends WorkspaceFilesRequest> = T extends { type: 'root' } ? RegisteredWorkspaceRoot
+  : T extends WorkspaceVersionsRequest ? WorkspaceVersionsResponse<T>
+  : T extends WorkspaceLinksRequest ? WorkspaceLinksResponse<T>
+  : T extends WorkspaceOfficeLinksRequest ? WorkspaceOfficeLinksResponse
   : T extends { type: 'watch' | 'unwatch' } ? { workspaceId: string; watching: boolean }
   : T extends { type: 'list' } ? WorkspaceListPage : T extends { type: 'resolve' } ? ResolvedWorkspaceEntry
   : T extends { type: 'read-media' } ? WorkspaceMediaFile : T extends { type: 'read-pptx' } ? WorkspacePptxFile
   : T extends HtmlPreviewRequest ? HtmlPreviewResponse<T> : WorkspaceOperationResult
+/** Only confirmed moves inside the same workspace, in operation order. */
+export type WorkspaceSourceMove = { from: string; to: string }
+
+export function movedWorkspaceSourcePath(path: string, moves: readonly WorkspaceSourceMove[]): string | undefined {
+  let next = path
+  for (const { from, to } of moves) {
+    const source = normalizeWorkspacePath(from), current = normalizeWorkspacePath(next)
+    if (current === source || current.startsWith(source + '/')) next = to + next.slice(from.length)
+  }
+  return next === path ? undefined : next
+}
+
 export interface WorkspaceFilesChange {
   workspaceId: string
   /** Root-relative changed entries; absent means the watcher could not identify the affected path. */
   changedPaths?: readonly string[]
+  relocations?: readonly WorkspaceSourceMove[]
 }
 export interface WorkspaceFilesAPI {
   subscribe?(listener: (event: WorkspaceFilesChange) => void): () => void

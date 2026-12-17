@@ -4,7 +4,7 @@ import type { ComponentContainer, ComponentImplementation, ComponentInstance, Co
 import { componentDefinitionBuiltinKey, componentSurface, componentContainers, isComponentVisibleAtSurface, owningContainer } from '../../../shared/contracts/component-platform/project'
 import { captureComponentOperation } from '../../drivers/courseV10Operations'
 import { equalComponentValue } from '../../../shared/componentValue'
-import { authoringAssetIds, componentAssetIds, rebindAuthoringAssets, rebindCopiedFrameLink, rebindInteractionReferences, rebindProfessionalAssets, rebindWebAssets, sourceAssetIds, sourceModuleBindings } from './references'
+import { authoringAssetIds, componentAssetIds, includeAssetDependencies, rebindAuthoringAssets, rebindCopiedAsset, rebindCopiedFrameLink, rebindInteractionReferences, rebindProfessionalAssets, rebindWebAssets, sourceAssetIds, sourceModuleBindings } from './references'
 import type { LibraryDiagnostic, LibraryIdentityMap, LibraryInputValues, LibraryReferenceAdapter } from './types'
 import { rebindComponentLibraryImplementation } from './rebindSource'
 import { createProfessionalDocumentIdentityCopy } from './professionalCopy'
@@ -57,7 +57,7 @@ export function prepareComponentLibraryInsertion(project: CourseProjectV10, inpu
   const entryProject = componentLibraryProject(entry)
   const containers = componentContainers(entryProject)
   // Missing bytes remain unresolved in the new namespace instead of resolving to an unrelated destination asset.
-  const assetIds = new Set(Object.keys(entry.assets))
+  const assetIds = includeAssetDependencies(new Set(Object.keys(entry.assets)), entry.assets)
   const implementations = [...Object.values(entry.definitions).map(value => value.implementation),
     ...Object.values(entry.example.instances).map(value => value.implementationOverride)]
   for (const implementation of implementations) if (implementation?.kind === 'source') {
@@ -199,7 +199,7 @@ export function prepareComponentLibraryInsertion(project: CourseProjectV10, inpu
     if (!bytes) continue
     const id = identities.assets.get(original.id)!
     const extension = /\.[a-zA-Z0-9]+$/.exec(original.path)?.[0] ?? ''
-    edits.push({ type: 'asset.add', asset: { ...structuredClone(original), id, path: `assets/${encodeURIComponent(id)}${extension}` }, bytes: Uint8Array.from(bytes) })
+    edits.push({ type: 'asset.add', asset: { ...rebindCopiedAsset(original, identities.assets), id, path: `assets/${encodeURIComponent(id)}${extension}` }, bytes: Uint8Array.from(bytes) })
   }
   const instanceTarget = (id: string) => {
     const mapped = identities.instances.get(id) ?? options.targetBindings?.[id] ?? (supplied.bindings.instances.has(id) ? id : undefined)

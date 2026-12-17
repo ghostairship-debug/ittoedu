@@ -8,6 +8,8 @@ import { createImageAssetImport, createMediaAssetImport, readImageDimensions, re
 import { captureCourseInsertionTarget, importCourseMediaLibrary, insertCourseMedia, replaceCourseImageAtTarget,
   importCourseSounds, replaceCourseMediaAtTarget, type ImportedAssetBatchItem, type CourseInsertionOptions } from '../media/commitCourseMediaAuthoring'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
+import { readWorkbookBytes, type WorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
+import { insertEmbeddedWorkbook } from '../composition/embeddedWorkbook'
 
 export interface MediaImportItem extends ImportedAssetBatchItem {}
 export interface MediaImportIssue { readonly name: string; readonly message: string }
@@ -42,7 +44,7 @@ export interface MediaImportApi {
   selectAndImportAudio(): Promise<void>
   replaceSelectedVideo(): Promise<void>
   selectAndInsertFlowAudio(): Promise<void>
-  importWorkspaceMedia(request: WorkspaceMediaDropRequest): Promise<{ ok: boolean; reason?: string; assetId?: string; soundId?: string }>
+  importWorkspaceMedia(request: WorkspaceMediaDropRequest): Promise<{ ok: boolean; reason?: string; instanceIds?: string[] }>
   selectImageAsset(): Promise<ImportedImageAsset | null>
   selectVideoAsset(): Promise<MediaImportItem | null>
   selectAudioAsset(): Promise<MediaImportItem | null>
@@ -69,21 +71,48 @@ function mediaFileKind(mimeType: string): 'image' | 'audio' | 'video' | null {
 
 export function hasNativeMediaDrop(data: DataTransfer): boolean {
   return data.types.includes('Files') && (!data.items.length || Array.from(data.items).some(item =>
-    item.kind === 'file' && (!item.type || item.type === 'application/octet-stream' || mediaFileKind(item.type))))
+    item.kind === 'file' && (!item.type || item.type === 'application/octet-stream' || mediaFileKind(item.type)
+      || item.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' || item.type === 'application/vnd.ms-excel')))
 }
 
-export async function insertNativeMediaDrop(kernel: EditorStoreKernel, target: CapturedCourseTarget, files: readonly File[], options: CourseInsertionOptions) {
+type DroppedWorkbook = { name: string; bytes: Uint8Array }
+
+async function insertDroppedWorkbooks(kernel: EditorStoreKernel, target: CapturedCourseTarget, books: DroppedWorkbook[],
+  options: CourseInsertionOptions, ids: string[], issues: string[]) {
+  for (const book of books) {
+    try {
+      // Earlier files can advance the revision. Preserve the original document,
+      // surface and drop position, even if focus moved while reading a file.
+      const current = ids.length ? kernel.captureOwnedTarget?.(target.documentId) ?? kernel.captureTarget(target.documentId) : target
+      if (current.epoch !== target.epoch) throw new Error('原工程已关闭，请重新拖入。')
+      const offset = ids.length * 20
+      ids.push(await insertEmbeddedWorkbook(kernel, { ...target, project: current.project, editingProject: current.editingProject,
+        resources: current.resources }, { ...options, name: book.name, bytes: book.bytes,
+        x: options.x === undefined ? undefined : options.x + offset, y: options.y === undefined ? undefined : options.y + offset }))
+    } catch (error) { issues.push(`${book.name}：${error instanceof Error ? error.message : String(error)}`) }
+  }
+}
+
+export async function insertNativeMediaDrop(kernel: EditorStoreKernel, target: CapturedCourseTarget, files: readonly File[],
+  options: CourseInsertionOptions, workbookTabs?: WorkspaceMediaSource['workbookTabs']) {
   const items: MediaImportItem[] = [], issues: string[] = []
+  const books: DroppedWorkbook[] = []
   for (const file of files) {
     try {
+      if (/\.xlsx$/i.test(file.name)) {
+        books.push({ name: file.name, bytes: await readWorkbookBytes(file, workbookTabs) })
+        continue
+      }
       const mimeType = mediaFileKind(file.type) ? file.type : fileResourceMime(file.name)
       const kind = mediaFileKind(mimeType)
       if (!kind) throw new Error('此文件不是可插入的媒体')
       items.push(namedAsset(await prepare({ name: file.name, mimeType, bytes: new Uint8Array(await file.arrayBuffer()) }, kind)))
     } catch (error) { issues.push(`${file.name}：${error instanceof Error ? error.message : String(error)}`) }
   }
-  if (!items.length) throw new Error(issues.join('\n') || '没有可插入的媒体文件')
-  return { ...await insertCourseMedia(kernel, target, items, options), issues }
+  const ids = items.length ? (await insertCourseMedia(kernel, target, items, options)).instanceIds : []
+  await insertDroppedWorkbooks(kernel, target, books, options, ids, issues)
+  if (!ids.length) throw new Error(issues.join('\n') || '没有可插入的媒体文件')
+  return { instanceIds: ids, documentId: target.documentId, surfaceId: target.surfaceId, issues }
 }
 
 export function useMediaImport(ports: MediaImportPorts): MediaImportApi {
@@ -156,18 +185,24 @@ export function useMediaImport(ports: MediaImportPorts): MediaImportApi {
       const target = request.target.captured
       if (target.project.id !== request.target.projectId || target.project.revision !== request.target.revision
         || target.surfaceId !== request.target.surfaceId || target.documentId !== request.target.documentId) throw new Error('原拖入目标不一致，请重新拖入')
-      const items: MediaImportItem[] = []
-      for (const file of request.items) items.push(namedAsset(await prepare(file, file.mediaKind)))
-      if (!items.length) return { ok: false, reason: '没有可导入的媒体' }
+      const items: MediaImportItem[] = [], books: DroppedWorkbook[] = []
+      for (const file of request.items) {
+        if (file.mediaKind === 'workbook') books.push(file)
+        else items.push(namedAsset(await prepare(file, file.mediaKind)))
+      }
+      if (!items.length && !books.length) return { ok: false, reason: '没有可导入的媒体' }
       const options = request.placement.surface === 'flow' && request.placement.destination !== 'paper'
         ? { afterInstanceId: request.placement.afterBlockId, container: request.placement.container, index: request.placement.index, destination: 'document' as const }
         : request.placement
-      try { await insertCourseMedia(owner.kernel, target, items, options) }
+      const ids: string[] = [], issues: string[] = []
+      try { if (items.length) ids.push(...(await insertCourseMedia(owner.kernel, target, items, options)).instanceIds) }
       catch (error) {
         if (items.every(item => item.meta.kind !== 'image')) await importCourseMediaLibrary(owner.kernel, target, items)
         throw error
       }
-      return { ok: true, assetId: items[0].meta.id }
+      await insertDroppedWorkbooks(owner.kernel, target, books, options, ids, issues)
+      if (issues.length) return { ok: false, reason: issues.join('\n') }
+      return { ok: true, instanceIds: ids }
     } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) } }
   }, [])
   const replaceSelectedVideo = useCallback(async () => {

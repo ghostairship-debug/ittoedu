@@ -1,14 +1,15 @@
-import { z } from 'zod'
-import { boardSchema, cloneLayers, type DesignBoard } from './designBoard'
+import { readDesignArchive, designArchiveLimit as limit, designImageMime as mime, invalidDesignArchive as invalid,
+  designArchiveTooLarge as tooLarge } from '../../../shared/workbench/designArchive'
+import { cloneLayers, type DesignBoard } from './designBoard'
 
-const limit = 96 * 1024 * 1024
-const tooLarge = '可编辑设计文件最大为 96 MB，请减少图片数量或压缩素材。'
-const invalid = '请导入完整的果铃设计文件。'
-const mime = /^data:(image\/(?:png|jpeg|webp|avif));base64,/
-const archive = z.object({
-  format: z.literal('guoling.design'), version: z.literal(1), assets: z.array(z.string().regex(mime)).max(1000),
-  board: z.object({ layers: z.array(z.object({ image: z.number().int().nonnegative().optional() }).passthrough()).max(2000) }).passthrough(),
-}).strict()
+export function designImageUrl(image: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('无法读取设计图片。'))
+    reader.readAsDataURL(image)
+  })
+}
 
 // Duplicated layers share a Blob. Importing or pasting the same file again creates a new one.
 export async function packDesign(board: DesignBoard) {
@@ -17,12 +18,7 @@ export async function packDesign(board: DesignBoard) {
   let assetBytes = 0
   for (const { image } of board.layers) {
     if (!image || images.has(image)) continue
-    const url = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result))
-      reader.onerror = () => reject(new Error('无法读取设计图片。'))
-      reader.readAsDataURL(image)
-    })
+    const url = await designImageUrl(image)
     if (!mime.test(url)) throw new Error('设计中存在不支持的图片类型。')
     let index = urls.get(url)
     if (index === undefined) {
@@ -40,10 +36,12 @@ export async function packDesign(board: DesignBoard) {
   return bytes
 }
 
-export async function unpackDesign(file: Blob): Promise<DesignBoard> {
+/** Reopening an existing GLX source must keep the targets of layer edits.
+ * Ordinary imports and independent copies still receive fresh identities. */
+export async function unpackDesign(file: Blob, options?: { preserveIds?: boolean }): Promise<DesignBoard> {
   if (!file.size || file.size > limit) throw new Error(file.size > limit ? tooLarge : invalid)
   try {
-    const { assets, board } = archive.parse(JSON.parse(await file.text()))
+    const { assets, board } = readDesignArchive(await file.text())
     const source = assets.map(url => {
       const [, type] = mime.exec(url)!
       const raw = atob(url.slice(url.indexOf(',') + 1))
@@ -54,12 +52,9 @@ export async function unpackDesign(file: Blob): Promise<DesignBoard> {
     })
     const layers = board.layers.map(({ image, ...layer }) => {
       if (image === undefined) return layer
-      if (!source[image]) throw new Error(invalid)
       return { ...layer, image: source[image] }
     })
-    const loaded = boardSchema.parse({ ...board, layers })
-    if (loaded.layers.some(l => l.width > 64000 || l.height > 64000 || Math.abs(l.x) > 1e6 || Math.abs(l.y) > 1e6
-      || l.fontSize > 2000 || l.fontSize < 1 || l.text.length > 100000 || l.radius > 64000 || Math.abs(l.rotation) > 360)) throw new Error(invalid)
-    return { ...loaded, id: crypto.randomUUID(), layers: cloneLayers(loaded.layers, 0, true) }
+    const loaded = { ...board, layers }
+    return options?.preserveIds ? loaded : { ...loaded, id: crypto.randomUUID(), layers: cloneLayers(loaded.layers, 0, true) }
   } catch { throw new Error(invalid) }
 }

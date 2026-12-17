@@ -1,5 +1,8 @@
 import type { PublishedCourseV3 } from '../../../shared/contracts/component-platform/published'
 import type { CourseDeliverySnapshot } from '../../app/courseDeliverySnapshot'
+import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import { exportSuggestedName } from '../../../shared/workbench/documentDelivery'
+import { isLinkableProgram } from '../../../core/course/embeddedProgram'
 import { buildComponentHtml, buildComponentPublished, buildComponentWebPackage, type ComponentCompilePort } from './buildHtml'
 import { buildComponentPptx } from './pptx'
 import { buildComponentDocx } from './document'
@@ -11,7 +14,8 @@ import { base64ToBytes } from '../../../shared/base64'
 import { bytesToDataUrl } from '../base64'
 import { resolveCourseProjectDeliveryFindingRoute } from '../../diagnostics/projectHealthNavigation'
 import { componentDeliveryPages } from './deliveryPages'
-import { componentSurface, componentSurfaces } from '../../../shared/contracts/component-platform/project'
+import { componentDefinitionBuiltinKey, componentSurface, componentSurfaces, hasEmbeddedDocumentView,
+  type ComponentInstance, type CourseProjectV10 } from '../../../shared/contracts/component-platform/project'
 import { componentStaticRootOmissions } from './presentation'
 
 import type { ComponentDeliveryFormat, ComponentDeliveryFinding, ComponentDeliveryReport, ComponentDeliveryArtifact, BuiltComponentDelivery } from '../../../shared/workbench/frozenDelivery'
@@ -27,6 +31,57 @@ function captureBytes(image: PdfPrintImage) {
   const [header, data] = image.dataUrl.split(',')
   if (!header?.includes(';base64') || !data) throw new Error('实际捕获没有返回图片字节')
   return { bytes: base64ToBytes(data), mimeType: header.slice(5).split(';')[0]!, width: image.width, height: image.height }
+}
+
+/** Web is also the carrier for ordinary text cards and Office projections.
+ * Only an authored program or an explicit program binding is a web export. */
+function isProgram(project: CourseProjectV10, item: ComponentInstance) {
+  if (item.authoring?.workbookProgram || item.authoring?.workbookSnapshot) return !hasEmbeddedDocumentView(item)
+  if (!isLinkableProgram(project, item)) return false
+  const key = item.implementationOverride?.kind === 'builtin' ? item.implementationOverride.key
+    : componentDefinitionBuiltinKey(project.definitions[item.definitionId])
+  return key === 'guoling.html-program' || !!(item.authoring?.programLink || item.authoring?.programOriginal)
+}
+
+function requiresCourse(item: ComponentInstance) {
+  return !!(item.container || item.childIds?.length || item.attachments?.length || item.stateBindings && Object.keys(item.stateBindings).length)
+}
+
+function programName(item: ComponentInstance) {
+  const path = item.authoring?.programLink?.path ?? item.authoring?.programOriginal?.entry
+  return item.name?.trim() || path?.split('/').at(-1) || '互动网页'
+}
+
+export function componentDeliveryPrograms(project: CourseProjectV10) {
+  const programs: { id: string; name: string }[] = []
+  const visit = (id: string, location: string) => {
+    const item = project.instances[id]
+    if (!item) return
+    if (isProgram(project, item) && !requiresCourse(item)) programs.push({ id, name: location + ' · ' + programName(item) })
+    for (const child of item.childIds ?? []) visit(child, location)
+  }
+  project.rootIds.forEach((id, index) => visit(id, '第 ' + (index + 1) + ' 页'))
+  for (const id of [...project.global.underlay, ...project.global.overlay]) visit(id, '全局图层')
+  return programs
+}
+
+/** Publish the current program, its author edits and its referenced resources.
+ * The placement and the rest of the project stay in the author's snapshot. */
+function standaloneProgram(snapshot: DocumentSnapshot, id: string): DocumentSnapshot {
+  const model = snapshot.model
+  if (model.kind !== 'course-v10') throw new Error('请选择当前作品中的互动程序。')
+  const project = model.project, program = project.instances[id]
+  if (!program || !isProgram(project, program)) throw new Error('选定的网页程序已移除或改变，请重新选择。')
+  if (requiresCourse(program))
+    throw new Error('这个程序还使用画布中的子对象、行为或共享状态，请从整件作品导出网页。')
+  const { frame, frameLink, flowPlacement, flowLayout, visibility, ...root } = program
+  const title = project.title + ' · ' + programName(program).replace(/\.html?$/i, '')
+  return { ...snapshot, model: { ...model, project: {
+    schemaVersion: project.schemaVersion, id: project.id, revision: project.revision, title,
+    definitions: project.definitions, assets: project.assets, theme: project.theme, designTokens: project.designTokens,
+    instances: { [id]: { ...root, visible: true, playbackInitialVisibility: 'inherit' } },
+    entry: { rootInstanceId: id }, rootIds: [id], global: { underlay: [], overlay: [] },
+  } } }
 }
 
 /** Every format consumes this one drained snapshot. No live store reads or reimport. */
@@ -48,16 +103,18 @@ export async function buildComponentDelivery(snapshot: CourseDeliverySnapshot, f
   }
   check()
   const choices = snapshot.deliveryOptions ?? {}
+  if (choices.programId && format !== 'single-html' && format !== 'web-package') throw new Error('单独交付互动程序请选择网页格式。')
+  const webSnapshot = choices.programId ? standaloneProgram(snapshot.snapshot, choices.programId) : snapshot.snapshot
   const surfaces = componentSurfaces(project)
   const selectedPages = componentDeliveryPages(surfaces, format === 'single-html' || format === 'web-package' ? undefined : choices.pageIds)
   if (format === 'single-html') {
-    const result = await buildComponentHtml(snapshot.snapshot, options.compile, options.singleHtmlMode, options.signal, options.onProgress)
+    const result = await buildComponentHtml(webSnapshot, options.compile, options.singleHtmlMode, options.signal, options.onProgress)
     note(result.diagnostics)
-    artifacts.push({ suggestedName: `${project.title}.html`, extension: 'html', html: result.html })
+    artifacts.push({ suggestedName: choices.programId ? exportSuggestedName(webSnapshot, 'html-offline') : `${project.title}.html`, extension: 'html', html: result.html })
   } else if (format === 'web-package') {
-    const result = await buildComponentWebPackage(snapshot.snapshot, options.compile, options.signal, options.onProgress)
+    const result = await buildComponentWebPackage(webSnapshot, options.compile, options.signal, options.onProgress)
     note(result.diagnostics)
-    artifacts.push({ suggestedName: `${project.title}-网页包.zip`, extension: 'zip', bytes: result.bytes })
+    artifacts.push({ suggestedName: choices.programId ? exportSuggestedName(webSnapshot, format) : `${project.title}-网页包.zip`, extension: 'zip', bytes: result.bytes })
   } else {
     if (!surfaces.length && project.entry) throw new Error(`当前作品为自主管理程序入口，没有可映射的 ${format.toUpperCase()} 页面；请使用可运行 HTML/Web 包，工程内容与资源已保留。`)
     // PPTX reports these same omissions in its direct builder, then feeds them

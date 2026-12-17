@@ -92,27 +92,48 @@ export function mount(context: TeacherControllerRuntimeContext): MountedComponen
     const list = popup.querySelector<HTMLElement>('.scene-list')
     if (list) list.style.maxHeight = `${Math.max(60, Math.min(300, (useBelow ? below : above) / Math.max(.01, scale) - 64))}px`
   }
+  const dragDistance = 6
   let drag: { pointerId: number; x: number; y: number; startX: number; startY: number; moved: boolean } | null = null, suppressClick = false
+  let press: { button: HTMLButtonElement; pointerId: number; x: number; y: number; moved: boolean } | undefined
+  const cancelPress = () => { press = undefined }
   const endDrag = () => { if (drag) pointerHost?.movePointer?.('end', drag.x, drag.y); drag = null }
   const down = (event: PointerEvent) => {
-    if ((current.data.presentation??'console')!=='console'||!interactive() || event.button !== 0 || (event.target as Element | null)?.closest('.popover')) return
+    if (!interactive() || event.button !== 0) return
+    const target = event.target as Element, button = target.closest('button')
+    if (event.pointerType === 'touch' && event.isPrimary && button && !panel.classList.contains('content-navigation'))
+      press = { button, pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false }
+    if ((current.data.presentation ?? 'console') !== 'console' || target.closest('.popover')) return
     suppressClick = false
-    ;((event.target as Element | null)?.closest('button') ?? panel).setPointerCapture?.(event.pointerId)
+    ;(button ?? panel).setPointerCapture?.(event.pointerId)
     drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY, moved: false }
     pointerHost?.movePointer?.('start', event.clientX, event.clientY)
   }
   const move = (event: PointerEvent) => {
+    if (press?.pointerId === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= dragDistance) press.moved = true
     if (!drag || event.pointerId !== drag.pointerId) return
     if (!interactive()) { endDrag(); return }
-    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return
+    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < dragDistance) return
     drag.moved = true; suppressClick = true; panel.setPointerCapture?.(event.pointerId)
     const dx = event.clientX - drag.x, dy = event.clientY - drag.y
     drag.x = event.clientX; drag.y = event.clientY
     if (pointerHost?.movePointer) pointerHost.movePointer('move', event.clientX, event.clientY)
     else host!.moveBy(dx, dy)
   }
+  // After a pinch, Chromium can send a tap's compatibility click to the iframe behind
+  // the console. Finish a single-finger press on its original button before that click.
+  const finishPress = (event: TouchEvent) => {
+    const start = press, end = event.changedTouches[0]
+    cancelPress()
+    if (!start || !end || event.touches.length || event.changedTouches.length !== 1 || !event.cancelable || event.defaultPrevented) return
+    event.preventDefault()
+    suppressClick = false
+    if (start.moved || Math.hypot(end.clientX - start.x, end.clientY - start.y) >= dragDistance) return
+    if (interactive() && panel.contains(start.button) && start.button === (event.target as Element).closest('button')) start.button.click()
+  }
   const suppressDragClick = (event: MouseEvent) => { if (suppressClick) { event.preventDefault(); event.stopImmediatePropagation(); suppressClick = false } }
   panel.addEventListener('pointerdown', down); panel.addEventListener('pointermove', move); panel.addEventListener('click', suppressDragClick, true)
+  panel.addEventListener('touchend', finishPress, { passive: false })
+  panel.addEventListener('pointercancel', cancelPress); panel.addEventListener('contextmenu', cancelPress)
   doc.addEventListener('pointerup', endDrag); doc.addEventListener('pointercancel', endDrag)
   function render() {
     if (!live()) return
@@ -127,6 +148,9 @@ export function mount(context: TeacherControllerRuntimeContext): MountedComponen
     const variant = props.sceneStyles?.[state?.locationId ?? ''] ?? {}, data = { ...props, ...variant }, style = { ...props.style, ...variant.style }
     const presentation=data.presentation??'console'
     const collapsed = presentation==='console'&&Boolean(data.collapsible && (state?.collapsed ?? data.defaultCollapsed))
+    const lessonIndex = state?.locationId && state.lessonOrder?.some((id, i) => state.scenes[i]?.id !== id)
+      ? state.lessonOrder.indexOf(state.locationId) : -1
+    const progressIndex = lessonIndex >= 0 ? lessonIndex : state?.progress?.sceneIndex ?? 0
     const layout = teacherControllerLayout(data)
     if (collapsed) open = null
     panel.className = `guoling-controller${collapsed ? ' collapsed' : ''}${data.compact ? ' compact' : ''}${layout.width <= (root.clientWidth || current.frame?.width || layout.width) + .5 ? ' fits' : ''}`
@@ -156,7 +180,7 @@ export function mount(context: TeacherControllerRuntimeContext): MountedComponen
         const description=doc.createElement('div');description.className='progress-description'
         const text=doc.createElement('div');text.className='navigation-heading';text.textContent=location?.name??data.title
         const bar=doc.createElement('div'),fill=doc.createElement('i');bar.className='progress-bar';bar.setAttribute('role','progressbar')
-        const value=state?.reading?.progress??((state?.progress?.sceneIndex??0)+((state?.progress?.stepIndex??0)+1)/Math.max(1,state?.progress?.stepCount??1))/Math.max(1,state?.progress?.sceneCount??1)
+        const value=state?.reading?.progress??(progressIndex+((state?.progress?.stepIndex??0)+1)/Math.max(1,state?.progress?.stepCount??1))/Math.max(1,state?.progress?.sceneCount??1)
         fill.style.width=Math.max(0,Math.min(1,value))*100+'%';bar.setAttribute('aria-valuenow',String(Math.round(value*100)));bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');bar.append(fill)
         description.append(text,bar);panel.append(previous,description,next);bind(previous,previousAction);bind(next,nextAction)
       }else{
@@ -184,8 +208,9 @@ export function mount(context: TeacherControllerRuntimeContext): MountedComponen
     const title = doc.createElement('strong'); title.textContent = data.title || '全局控制台'; identity.append(title)
     if (data.showSceneProgress && state?.progress) {
       const value = state.progress, progress = doc.createElement('span'); progress.className = 'progress'
-      progress.textContent = `${value.sceneIndex + 1} / ${value.sceneCount} 页 · ${value.stepIndex + 1} / ${value.stepCount} 步`
-      const track = doc.createElement('div'), fill = doc.createElement('i'); track.className = 'track'; fill.style.width = `${(value.sceneIndex + 1) / Math.max(1, value.sceneCount) * 100}%`; track.append(fill); identity.append(progress, track)
+      progress.textContent = lessonIndex >= 0 ? `演示 ${lessonIndex + 1}/${value.sceneCount} · 卡片 ${value.sceneIndex + 1}`
+        : `${value.sceneIndex + 1} / ${value.sceneCount} 页 · ${value.stepIndex + 1} / ${value.stepCount} 步`
+      const track = doc.createElement('div'), fill = doc.createElement('i'); track.className = 'track'; fill.style.width = `${(progressIndex + 1) / Math.max(1, value.sceneCount) * 100}%`; track.append(fill); identity.append(progress, track)
     }
     panel.append(identity)
     const steps = doc.createElement('div'), tools = doc.createElement('div'); steps.className = 'group steps'; tools.className = 'group tools'; panel.append(steps, tools)
@@ -212,7 +237,7 @@ export function mount(context: TeacherControllerRuntimeContext): MountedComponen
       popup.setAttribute('aria-label', open === 'directory' ? '场景目录' : '缩放设置')
       const header = doc.createElement('header'), caption = doc.createElement('span'); caption.textContent = open === 'directory' ? '场景目录' : '视图缩放'; header.append(caption, button('关闭面板', 'close', closePopup, undefined, 'close-popup')); popup.append(header)
       if (open === 'directory') {
-        const count = doc.createElement('small'); count.textContent = `${state.scenes.length} 页`; caption.append(count)
+        const count = doc.createElement('small'); count.textContent = lessonIndex >= 0 ? `按卡片顺序 · ${state.scenes.length} 页` : `${state.scenes.length} 页`; caption.append(count)
         const list = doc.createElement('div'); list.className = 'scene-list'
         for (const [index, scene] of state.scenes.entries()) {
           const group = doc.createElement('div'), children = doc.createElement('div'); group.className = 'scene-group'; children.className = 'scene-children'; children.hidden = true
@@ -247,7 +272,11 @@ export function mount(context: TeacherControllerRuntimeContext): MountedComponen
     }
     if (focus) for (const node of panel.querySelectorAll<HTMLButtonElement>('button')) if (node.dataset.control === focus) node.focus({ preventScroll: true })
   }
-  const outside = (event: PointerEvent) => { if (open && !event.composedPath().includes(root)) closePopup() }
+  const outside = (event: PointerEvent) => {
+    // A second contact, including one outside the controller, ends single-tap recognition.
+    cancelPress()
+    if (open && !event.composedPath().includes(root)) closePopup()
+  }
   const escape = (event: KeyboardEvent) => { if (open && event.key === 'Escape') { event.preventDefault(); closePopup() } }
   doc.addEventListener('pointerdown', outside, true); root.addEventListener('keydown', escape); doc.defaultView?.addEventListener('resize', fitPopup)
   const Observer = doc.defaultView?.ResizeObserver, observer = Observer ? new Observer(fitPopup) : undefined
@@ -257,6 +286,8 @@ export function mount(context: TeacherControllerRuntimeContext): MountedComponen
     if (disposed) return
     disposed = true; registration?.();for(const release of boundControls)release();boundControls=[];endDrag(); unsubscribe?.(); unsubscribeLayout?.(); observer?.disconnect()
     panel.removeEventListener('pointerdown', down); panel.removeEventListener('pointermove', move); panel.removeEventListener('click', suppressDragClick, true)
+    panel.removeEventListener('touchend', finishPress)
+    panel.removeEventListener('pointercancel', cancelPress); panel.removeEventListener('contextmenu', cancelPress)
     doc.removeEventListener('pointerup', endDrag); doc.removeEventListener('pointercancel', endDrag); doc.removeEventListener('pointerdown', outside, true)
     root.removeEventListener('keydown', escape); doc.defaultView?.removeEventListener('resize', fitPopup); panel.remove(); css.remove()
   }

@@ -3,8 +3,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { strFromU8, unzipSync } from 'fflate'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { createTextComponentData } from '../../src/components/text/data'
+import { HTML_PROGRAM_DEFINITION, WEB_DEFINITION } from '../../src/components/web/data'
+import type { CompiledCoursePlayback } from '../../src/core/publish/componentPlatform/compiledContract'
+import { restoreSerializedResourcePool } from '../../src/shared/serializedResourcePool'
 import { courseDeliverySnapshot } from '../../src/renderer/app/courseDeliverySnapshot'
-import { buildComponentDelivery } from '../../src/renderer/export/componentPlatform/delivery'
+import { buildComponentDelivery, componentDeliveryPrograms } from '../../src/renderer/export/componentPlatform/delivery'
 import { buildDocumentExport } from '../../src/renderer/workbench/delivery/buildDocumentExport'
 import { registerBundledFontEmbedPreparer, registerBundledFontEmbedSource, collectBundledFontFamiliesInUse } from '../../src/renderer/export/bundledFontEmbedding'
 import { resolveEmbeddableBundledFonts } from '../../src/renderer/export/bundledFontEmbedSourceNode'
@@ -36,6 +39,100 @@ function sample() {
     binding: { kind: 'untitled', suggestedName: '格式输出.h5lesson' }, dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
   return { project, snapshot }
 }
+
+function webDelivery() {
+  const { snapshot, project } = sample()
+  if (snapshot.model.kind !== 'course-v10') throw new Error('course')
+  project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
+  project.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
+  project.assets = {
+    map: { id: 'map', path: 'assets/map.svg', mimeType: 'image/svg+xml' },
+    original: { id: 'original', path: 'originals/vote.html', programFileVersion: 'one' },
+    book: { id: 'book', path: 'workbooks/report.xlsx', workbookVersion: 'v1' },
+    notice: { id: 'notice', path: 'office/notice.docx', officeVersion: 'v1' },
+    poster: { id: 'poster', path: 'designs/poster.json', designVersion: 'v1' },
+  }
+  const bytes = (text: string) => new TextEncoder().encode(text)
+  snapshot.model.resources.assets = { map: bytes('<svg xmlns="http://www.w3.org/2000/svg"><title>路线图</title></svg>'),
+    original: bytes('采用前的文件夹内容'), book: bytes('完整工作簿'), notice: bytes('通知原件'), poster: bytes('海报原件') }
+  const card = { definitionId: WEB_DEFINITION.id, data: { html: '<p>页面旁注</p>' } }
+  const sheet = { assetId: 'book', sheet: '报名', range: 'A1:B2' }
+  project.instances.word = { ...card, id: 'word', authoring: { officeView: { assetId: 'notice', format: 'docx' } } }
+  project.instances.table = { ...card, id: 'table', authoring: { workbook: sheet } }
+  project.instances.poster = { ...card, id: 'poster', authoring: { designView: { assetId: 'poster' } } }
+  project.instances.note = { ...card, id: 'note' }
+  project.instances.trial = { ...card, id: 'trial', name: '人数试算', data: { html: '<button>试算是否成行</button>' },
+    authoring: { workbookProgram: { ...sheet, input: 'A1', read: ['B1'], values: JSON.stringify({
+      name: '报名', input: 'A1', original: 1, minimum: 1, maximum: 2, cells: { B1: 45 }, columns: { B2: ['暂缓', '成行'] },
+    }) } } }
+  project.instances.a.childIds!.push('word')
+  project.instances.b.childIds!.push('trial', 'table', 'note')
+  project.instances.c.childIds!.push('poster')
+  project.instances.vote = { id: 'vote', name: '路线.html', definitionId: HTML_PROGRAM_DEFINITION.id,
+    frame: { width: 600, height: 350, transform: [1, 0, 0, 1, 50, 40] },
+    data: { html: '<main><button>投票</button><img src="cw-resource:map"></main>', resourceBindings: { 'cw-resource:map': 'map' } },
+    authoring: { programLink: { path: '目录/路线.html', mode: 'manual', version: 'one', adopted: 'one', paths: ['目录/地图.svg'] },
+      programOriginal: { entry: '路线.html', version: 'one', files: [{ path: '路线.html', assetId: 'original' }] },
+      records: { title: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'button', index: 0 }], baseline: '投票' },
+        overrides: { text: '选出你的路线' } } } } }
+  appendRootContainers(project, { id: 'd', kind: 'slide', title: '路线投票', childIds: ['vote'] })
+  return { project, snapshot }
+}
+
+function playback(html: string) {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const pool = doc.getElementById('course-resource-pool')?.textContent
+  return restoreSerializedResourcePool(JSON.parse(doc.getElementById('course-data')!.textContent!), pool ? JSON.parse(pool) : undefined) as CompiledCoursePlayback
+}
+
+it('selects a single web program in export settings, keeping its author edits and image for HTML and ZIP', async () => {
+  const { project, snapshot } = webDelivery(), programs = componentDeliveryPrograms(project)
+  expect(programs).toEqual([{ id: 'trial', name: '第 2 页 · 人数试算' }, { id: 'vote', name: '第 4 页 · 路线.html' }])
+  const confirm = vi.fn()
+  const dialog = render(createElement(CourseExportSettingsDialog, { programs, pages: [], onConfirm: confirm, onCancel: vi.fn() }))
+  for (const format of ['single-html', 'web-package'] as const) {
+    fireEvent.change(dialog.getByLabelText('导出格式'), { target: { value: format } })
+    fireEvent.change(dialog.getByLabelText('网页程序'), { target: { value: 'vote' } })
+    fireEvent.click(dialog.getByRole('button', { name: '导出' }))
+    expect(confirm).toHaveBeenLastCalledWith(format, { programId: 'vote' })
+    const output = await buildComponentDelivery(courseDeliverySnapshot(snapshot, confirm.mock.calls.at(-1)![1])!, format, { compile })
+    const artifact = output.artifacts[0], files = artifact.bytes && unzipSync(artifact.bytes)
+    const html = files ? strFromU8(files['index.html']) : artifact.html!
+    const { course, webPrograms } = playback(html)
+    expect(artifact.suggestedName).toBe(files ? '格式输出 · 路线-网页包.zip' : '格式输出 · 路线.html')
+    expect(course.rootIds).toEqual(['vote'])
+    expect(Object.keys(course.instances)).toEqual(['vote'])
+    expect(Object.keys(webPrograms)).toEqual(['vote'])
+    expect(course.instances.vote.frame).toBeUndefined()
+    expect(course.instances.vote.authoring?.records?.title.overrides.text).toBe('选出你的路线')
+    expect(Object.keys(course.assets)).toEqual(['map'])
+    if (files) expect(strFromU8(files[course.assets.map.url!])).toContain('路线图')
+    else expect(course.assets.map.url).toMatch(/^data:image\/svg\+xml;base64,/)
+    expect(html).not.toMatch(/目录\/路线|report.xlsx|programOriginal|programLink|页面旁注|试算是否成行/)
+    delete project.instances.vote.authoring!.programLink
+    delete project.instances.vote.authoring!.programOriginal
+  }
+  dialog.unmount()
+  expect(project.instances.vote.frame?.width).toBe(600)
+  const output = await buildComponentDelivery(courseDeliverySnapshot(snapshot, { programId: 'trial' })!, 'single-html', { compile })
+  const trial = playback(output.artifacts[0].html!)
+  expect(trial.course.rootIds).toEqual(['trial'])
+  expect(trial.course.assets).toEqual({})
+  expect(JSON.stringify(trial.webPrograms.trial)).toContain('暂缓')
+  expect(JSON.stringify(trial)).not.toMatch(/投票|完整工作簿|workbookProgram|report.xlsx/)
+})
+
+it('rechecks the chosen program when exporting after the author changed its dependencies', async () => {
+  const { project, snapshot } = webDelivery()
+  const deliver = (programId: string) => buildComponentDelivery(courseDeliverySnapshot(snapshot, { programId })!, 'web-package', { compile })
+  await expect(deliver('word')).rejects.toThrow('网页程序')
+  project.instances.vote.stateBindings = { choice: 'tally' }
+  expect(componentDeliveryPrograms(project).map(item => item.id)).toEqual(['trial'])
+  await expect(deliver('vote')).rejects.toThrow('共享状态')
+  delete project.instances.vote.stateBindings
+  project.instances.vote.childIds = ['note']
+  await expect(deliver('vote')).rejects.toThrow('子对象')
+})
 
 it('embeds actual bundled V10 font files and notices in single HTML and ZIP outputs', async () => {
   registerBundledFontEmbedSource(resolveEmbeddableBundledFonts)
@@ -130,6 +227,36 @@ it('prints only selected Spatial cameras in captured order with requested paper'
   expect(calls).toEqual(['space/second', 'b/', 'space/first'])
   expect(output.artifacts[0]!.html).toContain('letter landscape')
   expect(new DOMParser().parseFromString(output.artifacts[0]!.html!, 'text/html').querySelectorAll('.page')).toHaveLength(3)
+})
+
+it('shows unmapped programs before static export and preserves choices across format-specific page lists', () => {
+  const confirm = vi.fn()
+  const pages = ['a', 'flow', 'c'].map(id => ({ id, surfaceId: id, title: id }))
+  const dialog = render(createElement(CourseExportSettingsDialog, {
+    pages, flowIds: ['flow'], nonPages: ['路线投票'], programs: [{ id: 'vote', name: '路线投票' }],
+    onCancel: vi.fn(), onConfirm: confirm,
+  }))
+  const format = (value: string) => fireEvent.change(dialog.getByLabelText('导出格式'), { target: { value } })
+  const output = () => fireEvent.click(dialog.getByRole('button', { name: '导出' }))
+  expect(dialog.getByRole('status').textContent).toContain('路线投票')
+  format('pptx')
+  expect(dialog.getByRole('status').textContent).toContain('flow')
+  expect(dialog.queryByLabelText('导出 flow')).toBeNull()
+  fireEvent.click(dialog.getByLabelText('上移 c'))
+  output()
+  expect(confirm).toHaveBeenLastCalledWith('pptx', expect.objectContaining({ pageIds: ['c', 'a'] }))
+  format('docx')
+  expect(dialog.queryByLabelText('导出 a')).toBeNull()
+  output()
+  expect(confirm).toHaveBeenLastCalledWith('docx', expect.objectContaining({ pageIds: ['flow'] }))
+  format('single-html')
+  expect(dialog.queryByRole('status')).toBeNull()
+  output()
+  expect(confirm).toHaveBeenLastCalledWith('single-html', { programId: 'vote' })
+  format('pdf')
+  output()
+  expect(confirm).toHaveBeenLastCalledWith('pdf', expect.objectContaining({ pageIds: ['c', 'flow', 'a'] }))
+  dialog.unmount()
 })
 
 it('confirms optional GUI settings into the drained snapshot and retains them through the existing output notice', async () => {

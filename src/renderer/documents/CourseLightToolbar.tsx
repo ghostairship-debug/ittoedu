@@ -1,6 +1,11 @@
 import { MoreHorizontal, Save, SaveAll, Undo2, Redo2, Plus, MonitorPlay, PanelsTopLeft } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { usePropertiesContext } from '../ui/properties/PropertiesContextAdapter'
+import { useEditorStore } from '../store/editorStore'
+import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
+import type { PortableOfficePreview, IndependentCopyReceipt } from '../../shared/workbench/portableOffice'
+import { PortableOfficeDialog } from './PortableOfficeDialog'
+import { CourseOriginalsDialog } from './CourseOriginalsDialog'
 import { ExportMenu, type ExportFormat } from '../ui/ExportMenu'
 import { CourseImportMenu } from '../ui/CourseImportMenu'
 import type { SingleHtmlExportMode } from '../export/course/coursePackagePreflight'
@@ -80,6 +85,7 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
   const { activePanel } = useProEditorRailState()
   const context = usePropertiesContext({ onReplaceImage: props.onReplaceImage })
   const [insertOpen, setInsertOpen] = useState(false), [moreOpen, setMoreOpen] = useState(false)
+  const [copying, setCopying] = useState(false)
   const insertRef = useRef<HTMLDivElement>(null), moreRef = useRef<HTMLDivElement>(null)
   useDismiss(insertOpen, insertRef, () => setInsertOpen(false))
   useDismiss(moreOpen, moreRef, () => setMoreOpen(false))
@@ -88,6 +94,43 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
       props.reportError('文档已切换，请在当前文件重新选择操作。'); return
     }
     action()
+  }
+  const saveCopy = window.desktopAPI?.documents?.saveIndependentCopy
+  const previewCopy = window.desktopAPI?.documents?.previewOfficeCopy
+  const inspect = window.desktopAPI?.documents?.inspectCourseSources
+  const [originals, setOriginals] = useState<{ documentId: string; epoch: string }>()
+  const { directory } = useWorkspaceMediaSource()
+  const originalsKind = useEditorStore(state => {
+    const assets = Object.values(state.courseView.project?.assets ?? {})
+    if (assets.some(asset => asset.officeVersion)) return 'office'
+    if (assets.some(asset => asset.workbookVersion || asset.designVersion || asset.programFileVersion ||
+        asset.kind === 'image' || asset.mimeType?.startsWith('image/'))) return 'other'
+  })
+  const [offer, setOffer] = useState<{ documentId: string; epoch: string; directory?: string; preview: PortableOfficePreview }>()
+  useEffect(() => { setOffer(undefined); setOriginals(undefined) }, [props.documentId, directory])
+  function receipt(saved: IndependentCopyReceipt) {
+    const transferred = saved.converted ? '已转入 ' + saved.converted + ' 处工程内联动。' : ''
+    const remaining = saved.remaining ? '取出的 Office 文件仍有 ' + saved.remaining + ' 处外部引用。' : ''
+    useEditorStore.getState().setStatus('已另存到 ' + saved.path + '。' + transferred + remaining +
+      '副本已断开 ' + saved.detached + ' 个工程来源，原稿保持打开。')
+  }
+  async function independentCopy(office = false) {
+    const current = useEditorStore.getState().courseView.snapshot
+    if (!saveCopy || copying || !current || current.documentId !== props.documentId) return
+    setCopying(true)
+    try {
+      await useEditorStore.getState().flushAllCourseDocuments([current.documentId])
+      if (office && previewCopy) {
+        const preview = await previewCopy(current.documentId, current.epoch, directory ?? undefined)
+        if (props.isCurrentDocument(current.documentId))
+          setOffer({ documentId: current.documentId, epoch: current.epoch, directory: directory ?? undefined, preview })
+      } else {
+        const saved = await saveCopy(current.documentId, current.epoch)
+        if (saved) receipt(saved)
+      }
+    } catch (error) {
+      props.reportError(error instanceof Error ? error.message : '独立副本保存失败，原稿已保留。')
+    } finally { setCopying(false) }
   }
   const editing = props.mode === 'edit'
   const unavailable = props.insertSurface === null
@@ -100,11 +143,16 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
     : null
   const insert = (action: () => void) => { setInsertOpen(false); invoke(action) }
   const more = (action: () => void) => { setMoreOpen(false); invoke(action) }
+  const openOriginals = () => {
+    const snapshot = useEditorStore.getState().courseView.snapshot
+    if (snapshot && snapshot.documentId === props.documentId) setOriginals({ documentId: snapshot.documentId, epoch: snapshot.epoch })
+  }
   const audioToDocument = props.insertSurface === 'flow'
   const flowInsertMenu = props.insertSurface === 'flow' && props.editingScope === 'scene' ? props.flowInsertMenu : undefined
   const undoLatestAgent = props.undoLatestAgent
   const fitWorld = context.kind === 'spatial-page' || context.kind === 'spatial-graph' ? context.commands.fitWorldContent : null
   const overflow: ReactNode[] = [
+    editing && inspect && <button key="originals" type="button" role="menuitem" disabled={props.busy} onClick={() => more(openOriginals)}>工程原件与关联</button>,
     editing && props.onOpenPageProperties && <button key="page" type="button" role="menuitem" onClick={() => more(props.onOpenPageProperties!)}>页面属性</button>,
     <button key="agent" type="button" role="menuitem" disabled={props.busy || !props.canUndoLatestAgent || !undoLatestAgent || !editing} onClick={() => { if (undoLatestAgent) more(undoLatestAgent) }}>撤销最近 AI 修改</button>,
     ...(fitWorld ? [
@@ -113,6 +161,18 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
     ] : []),
   ]
   return <FitRow className="course-light-tools" data-testid="top-toolbar" aria-label="常用工具">
+    {originals && inspect && originals.documentId === props.documentId && <CourseOriginalsDialog
+      {...originals} inspect={inspect} close={() => setOriginals(undefined)}
+      place={!unavailable && (props.insertSurface === 'slide' || props.insertSurface === 'spatial')} />}
+    {offer && saveCopy && offer.documentId === props.documentId && offer.directory === (directory ?? undefined)
+      && <PortableOfficeDialog preview={offer.preview} close={() => setOffer(undefined)} save={async selected => {
+        if (!props.isCurrentDocument(offer.documentId)) throw new Error('当前工程已切换，请重新打开。')
+        const saved = await saveCopy(offer.documentId, offer.epoch, {
+          revision: offer.preview.revision, selected, directory: offer.directory,
+        })
+        if (saved) receipt(saved)
+        return !!saved
+      }} />}
     <div className="course-light-tools__row">
       <Fragment key={props.documentId}>{props.projectMenu}</Fragment>
       <button type="button" className="course-light-tools__pages" aria-label="页面" title="页面列表"
@@ -164,7 +224,10 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
         {props.onPreview && <button type="button" aria-label="整课预览" title="整课预览" disabled={props.busy} onClick={() => { if (props.onPreview) invoke(props.onPreview) }}><MonitorPlay size={18} /></button>}
         <div className="course-transfer-actions" role="group" aria-label="导入与导出">
         <CourseImportMenu busy={props.busy} onFlow={props.onImportFlow} onPptx={props.onImportPptx} onHtml={props.onImportHtml} />
-        {props.onExport && <ExportMenu busy={props.busy ?? false} hasFlowSurface={props.hasFlowSurface ?? false}
+        {props.onExport && <ExportMenu busy={Boolean(props.busy || copying)} hasFlowSurface={props.hasFlowSurface ?? false}
+          onIndependentCopy={saveCopy ? () => invoke(independentCopy) : undefined}
+          onOfficeCopy={saveCopy && previewCopy && originalsKind === 'office' ? () => invoke(() => independentCopy(true)) : undefined}
+          onOriginals={editing && inspect && originalsKind ? () => invoke(openOriginals) : undefined}
           onExportSettings={props.onExportSettings ? () => invoke(props.onExportSettings!) : undefined}
           onExport={(format, mode) => invoke(() => { if (mode) props.onExport?.(format, mode); else props.onExport?.(format) })} />}
         </div>

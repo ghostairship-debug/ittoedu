@@ -5,7 +5,8 @@ import type { OfficeCalculation, OfficeCellValue, OfficeContentInspection, Offic
 import type { XlsxPrimitiveEdit } from '../../../shared/workbench/xlsxProductivity'
 import { calculateXlsxHeadless, mapXlsxFunctionNames, xlsxFutureFunctionName, type XlsxCalculationSheet } from './xlsxHeadlessCalculation'
 import { editXlsxObject } from './xlsxObjectCompiler'
-import { shiftA1Range, shiftAxisInterval, shiftFormulaReferences, type XlsxAxisChange } from './xlsxFormulaReferences'
+import { shiftFormulaReferences } from './xlsxFormulaReferences'
+import { shiftA1Range, shiftAxisInterval, xlsxAxisChange, type XlsxAxisChange } from '../../../shared/workbench/xlsxReferenceSyntax'
 import { editXlsxRules, inspectXlsxRules } from './xlsxRuleEngine'
 import { xlsxConditionalStyle, xlsxRuleContains, xlsxValidationFeedback } from '../../../shared/workbench/xlsxRules'
 import { transferXlsxRange } from './xlsxRangeTransfer'
@@ -668,7 +669,7 @@ export function editXlsx(pkg: OfficePackage, request: Omit<OfficeRequest<'xlsx',
       if (edit.type === 'insertRows' || edit.type === 'deleteRows' || edit.type === 'insertColumns' || edit.type === 'deleteColumns') {
         const sheet = allSheets.find(value => value.name === edit.sheet)
         if (!sheet) throw new Error(`Excel 工作表不存在：${edit.sheet}`)
-        changeSheetAxis(pkg, sheet, { sheet: sheet.name, axis: edit.type.endsWith('Rows') ? 'row' : 'column', index: edit.index, count: edit.count, deleting: edit.type.startsWith('delete') }); continue
+        changeSheetAxis(pkg, sheet, xlsxAxisChange(edit)); continue
       }
       if (edit.type === 'columnWidth' || edit.type === 'columnHidden' || edit.type === 'rowHeight' || edit.type === 'rowHidden' || edit.type === 'mergeCells' || edit.type === 'unmergeCells' || edit.type === 'rangeStyle' || edit.type === 'sortRange' || edit.type === 'autoFilter') {
         const sheet = allSheets.find(value => value.name === edit.sheet)

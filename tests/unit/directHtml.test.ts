@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
-import { collectPageFiles, directHtmlFileGuide, directHtmlFiles, directHtmlRepresentation, prepareDirectHtml, programPageGuide } from '../../src/main/workbench/execution/directHtml'
+import { collectPageFiles, directHtmlFileGuide, directHtmlFiles, directHtmlRepresentation, prepareDirectHtml, linkedWebPages } from '../../src/main/workbench/execution/directHtml'
 import { directOutputIssue } from '../../src/shared/workbench/execution'
 import type { InputAttachmentReference } from '../../src/shared/workbench/attachments'
 import type { ExecutionSendInput } from '../../src/shared/workbench/executionDesktop'
@@ -48,11 +48,11 @@ it('offers original webpages by iframe path and retains only referenced cards an
   expect(guide).toContain('<iframe src="assets/试算-3.html"></iframe>')
   expect(guide).toContain('assets/题_目.HTM')
   expect(guide).toContain('图片 1')
-  const programGuide = await programPageGuide(files, materials)
+  const programGuide = [...(await linkedWebPages(files, materials))!.values()].join('\n')
   expect(programGuide).toContain('<iframe src="试算-2.html"></iframe>')
-  expect(programGuide).toContain('GLX')
+  expect(programGuide).toContain('离线运行')
   expect(programGuide).not.toMatch(/路演|试算\.html|题#目|keepLocal|小狗|attachmentId/)
-  expect(await programPageGuide(pages.slice(0, 2), materials)).toBeUndefined()
+  expect(await linkedWebPages(pages.slice(0, 2), materials)).toBeUndefined()
   expect(guide).not.toMatch(/路演|keepLocal|本地试算程序|附件正文|attachmentId/)
   expect(read).not.toHaveBeenCalled()
   const source = '<h1>报名</h1><iframe src="assets/试算-3.html"></iframe>'
@@ -63,6 +63,20 @@ it('offers original webpages by iframe path and retains only referenced cards an
   expect(result.missing).toEqual([])
   expect(result.resources.assets).toEqual({ 'assets/试算-3.html': Uint8Array.from(card), 'assets/小狗.png': Uint8Array.from(red) })
   expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('provides data for a custom drawing only when the submitted script refers to the trial', async () => {
+  const { materials, attach, read } = await imageFixture()
+  const data = { input: 'C3', original: 23, minimum: 23, maximum: 24,
+    cells: [{ cell: 'I1', values: ['暂缓', '成行'] }], decision: { threshold: { value: .7 }, numerator: [41, 42], denominator: 60 } }
+  const page = '<script type="application/json" data-trial-data>' + JSON.stringify(data) + '</script>'
+  const card = { ...await attach('原表.html', Buffer.from(page)), role: 'reference' as const, delivery: 'source' as const }
+  expect((await collectPageFiles('<p>自写</p>', [card], materials, true)).resources.assets).toEqual({})
+  expect(read).not.toHaveBeenCalled()
+  const result = await collectPageFiles('<script src="./原表.js"></script>', [card], materials, true)
+  expect(Object.keys(result.resources.assets)).toEqual(['原表.js'])
+  expect(new TextDecoder().decode(result.resources.assets['原表.js'])).toContain('"I1":"成行","numerator":42,"denominator":60')
+  expect(result.missing).toEqual([])
 })
 
 it('accepts HTML only as a whole original reference and never broadens regular source delivery', async () => {

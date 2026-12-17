@@ -53,6 +53,8 @@ export interface TeacherControllerSnapshot {
   locationId: string | null
   /** Live host interaction mode; the author's component data and frame are unchanged. */
   interactive?: boolean
+  /** Original presentation order for step commands. The directory retains the current card order. */
+  lessonOrder?: readonly string[]
   scenes: readonly { id: string; name: string; targets?: readonly {
     id: string; name: string; kind: 'state' | 'camera' | 'heading'; depth?: number
     /** Authored heading level (1..6), independent of the directory nesting depth. */
@@ -72,14 +74,28 @@ export interface TeacherControllerSnapshot {
   muted: boolean
   fullscreen: boolean
 }
+export interface NavigationControlBinding {
+  actions: readonly TeacherControllerAction[]
+  /** Evaluated against the live mount. Ordinary disabled controls still convey a legitimate condition. */
+  present(): boolean
+  /** The lesson currently offers this action inside an interactive modal. */
+  modal?: boolean
+}
+export interface NavigationControlFacts {
+  actions: readonly TeacherControllerAction[]
+  modalActions?: readonly TeacherControllerAction[]
+  dialogActive?: boolean
+}
 /** One navigation/view owner is shared by the builtin and source proxy. */
 export interface TeacherControllerPort {
+  /** Internal global program mount only. No registration API is exposed to authored HTML. */
+  attachLesson?(program: { beforeSelect(id: string): Promise<boolean>; restore(id: string): void }): () => void
   /** Host-only live binding facts. Source realms receive bindControl, not arbitrary registration access. */
-  registerControl?(binding: { actions: readonly TeacherControllerAction[]; present(): boolean }): () => void
-  readControls?(): { actions: readonly TeacherControllerAction[] }
+  registerControl?(binding: NavigationControlBinding): () => void
+  readControls?(): NavigationControlFacts
   subscribeControls?(listener: () => void): () => void
-  /** Binds the actual click handler and returns its teardown; the target must belong to this component. */
-  bindControl?(element: HTMLElement, action: TeacherControllerAction): () => void
+  /** The lesson bridge reports authored controls without attaching a second click handler. */
+  bindControl?(element: HTMLElement, action: TeacherControllerAction, mode?: 'authored'): () => void
 
   /** Host binds view state to the mounted instance; course navigation stays shared. */
   forInstance?(instanceId: string): TeacherControllerPort

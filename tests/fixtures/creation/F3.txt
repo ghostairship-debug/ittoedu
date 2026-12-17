@@ -1,0 +1,1 @@
+自由创作完整、独立可运行的 HTML。演示页根加唯一 id 和 data-page。公开 window.lesson={show,go,shared}。show(id) 按裸 id 无条件定位，只显示页面，不作答、不重置、不改 shared。学生翻页统一调用 lesson.go，受阻返回 false，成功后调用 show。仅纯翻页用 next/prev，前往或回看具体内容用 #页ID。前置条件按目标和 shared 判断，不依赖页序；受阻说明原因并可直达缺失环节。重来用 reset。可见翻页控件以 data-go 标实际参数，跨页数据读写 shared。

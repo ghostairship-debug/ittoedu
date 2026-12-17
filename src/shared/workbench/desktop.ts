@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import type { PortableOfficePreview, PortableOfficeSelection, IndependentCopyReceipt } from './portableOffice'
+import type { WorkspaceEmbeddedSource } from './workspaceLinks'
 import { ownRecordSchema } from '../ownRecordSchema'
 import { flowDocumentRecoverySchema } from '../flowDocumentRecovery'
 import { componentOperationBatchSchema, courseProjectV10Schema, jsonValueSchema } from '../contracts/component-platform/schema'
@@ -104,6 +106,12 @@ export const documentHostRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('lookup'), documentId: id, operationId: id }).strict(),
   z.object({ type: z.literal('save'), documentId: id, path: z.string().min(1).max(32767).optional() }).strict(),
   z.object({ type: z.literal('save-dialog'), documentId: id, saveAs: z.boolean().optional(), suggestedDirectory: saveDirectoryContextSchema.optional() }).strict(),
+  z.strictObject({ type: z.literal('inspect-course-sources'), documentId: id, epoch: id }),
+  z.strictObject({ type: z.literal('preview-office-copy'), documentId: id, epoch: id,
+    directory: z.string().min(1).max(32767).optional() }),
+  z.strictObject({ type: z.literal('independent-course-copy'), documentId: id, epoch: id,
+    office: z.strictObject({ revision: z.number().int().nonnegative(), selected: z.array(z.string().min(1)).min(1),
+      directory: z.string().min(1).max(32767).optional() }).optional() }),
   z.object({ type: z.literal('observe-file'), documentId: id, knownVersion: z.string().nullable().optional() }).strict(),
   z.object({ type: z.literal('reconcile-file'), documentId: id, epoch: id, baseRevision: z.number().int().nonnegative(), bindingVersion: z.number().int().positive(), version: z.string().nullable(), choice: z.enum(['disk', 'local']), source: z.string().optional() }).strict(),
   z.object({ type: z.literal('close'), documentId: id, discardDirty: z.boolean().optional(), expected: z.object({ epoch: id, revision: z.number().int().nonnegative() }).strict().optional() }).strict(),
@@ -133,6 +141,9 @@ export interface DocumentHostAPI {
   lookup(documentId: string, operationId: string): Promise<DocumentOperationResult | null>
   save(documentId: string, path?: string): Promise<DocumentSnapshot>
   saveWithDialog(documentId: string, saveAs?: boolean, suggestedDirectory?: SaveDirectoryContext): Promise<DocumentSnapshot | null>
+  inspectCourseSources?(documentId: string, epoch: string): Promise<{ projectId: string; revision: number; internal: WorkspaceEmbeddedSource[] }>
+  previewOfficeCopy?(documentId: string, epoch: string, directory?: string): Promise<PortableOfficePreview>
+  saveIndependentCopy?(documentId: string, epoch: string, office?: PortableOfficeSelection): Promise<IndependentCopyReceipt | null>
   observeFile(documentId: string, knownVersion?: string | null): Promise<DocumentFileObservation>
   reconcileFile(input: ReconcileDocumentFile): Promise<DocumentSnapshot>
   close(documentId: string, discardDirty?: boolean): Promise<void>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AttachmentSnapshot, InputAttachmentReference } from '../../../shared/workbench/attachments'
+import { isOfficeReference, officeAttachmentPreview } from '../../../shared/workbench/officeAttachmentPreview'
 import { candidateSummary, regionSummary, type VisualRegion } from '../../../shared/workbench/visualRegion'
 import { AttachmentThumbnail } from './AttachmentThumbnail'
 import { readAttachmentFile, type IntakeJob } from './attachmentIntake'
@@ -287,6 +288,16 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
   }
   const showPreview = (snapshot: AttachmentSnapshot) => work(async () => {
     const selected = current.current.filter(ref => ref.attachmentId === snapshot.id)
+    if (isOfficeReference(snapshot)) {
+      const requestId = crypto.randomUUID(); request.current = requestId
+      setExtracting({ name: snapshot.name, loaded: 0, total: 0 })
+      const derived = await api!.extract({ attachmentId: snapshot.id, requestId, images: 'auto', preview: true })
+      if (!live.current || request.current !== requestId) return
+      const excerpt = await officeAttachmentPreview(derived, api!)
+      if (live.current && request.current === requestId && current.current.some(ref => ref.attachmentId === snapshot.id))
+        setPreview({ name: snapshot.name, text: excerpt })
+      return
+    }
     const image = snapshot.representations.find(rep => rep.kind === 'image' && selected.some(ref => ref.representationId === rep.id))
     const text = snapshot.representations.find(rep => rep.kind === 'text' && selected.some(ref => ref.representationId === rep.id))
     const representation = snapshot.representations.find(rep => rep.id === previewSelection[snapshot.id] && selected.some(ref => ref.representationId === rep.id)) ?? image ?? text
@@ -329,15 +340,17 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       const options = !pending && selected.length > 1 ? new Map(snapshot.representations.map(rep => [rep.id, rep])) : null
       const sourceOnly = selected.every(ref => ref.delivery === 'source')
       const region = selected[0]?.region
+      const preview = !region && selected[0]?.role !== 'target' && isOfficeReference(snapshot)
+      const deliveryLabel = preview ? '普通助手开场可附文字预览，其余按需读取' : sourceOnly ? '供助手按需读取' : pending ? '原件目录' : `本轮直接发送 · ${selected.length} 个表示`
       return <details key={sourceId} className="attachment-composer__reference">
-        <summary title={`${snapshot.source.pathHint ?? snapshot.name} · ${snapshot.source.kind === 'workspace' ? '工作空间文件' : '附件'} · ${sourceOnly ? '按需读取' : '直接发送'}`}>
+        <summary title={`${snapshot.source.pathHint ?? snapshot.name} · ${snapshot.source.kind === 'workspace' ? '工作空间文件' : '附件'} · ${deliveryLabel}`}>
           <AttachmentThumbnail api={api} snapshot={snapshot} /><strong>{snapshot.name}</strong>
           <span className="attachment-composer__source">{snapshot.source.kind === 'workspace' ? '工作空间快照' : '附件快照'}</span>
           <button type="button" aria-label={`移除附件 ${snapshot.name}`} title="移除引用" disabled={busy || disabled} onClick={event => { event.preventDefault(); apply(current.current.filter(ref => ref.attachmentId !== id)) }}>×</button>
         </summary>
         <div className="attachment-composer__reference-details">
         {snapshot.source.pathHint && <div>{snapshot.source.pathHint}</div>}
-        <span style={{ fontSize: 12 }}>{Math.ceil(snapshot.byteLength / 1024)} KB · {sourceOnly ? '供助手按需读取' : pending ? '原件目录' : `本轮直接发送 · ${selected.length} 个表示`} · 尚未发送</span>
+        <span style={{ fontSize: 12 }}>{Math.ceil(snapshot.byteLength / 1024)} KB · {deliveryLabel} · 尚未发送</span>
         {region && <div style={{ fontSize: 12, overflowWrap: 'anywhere', marginTop: 4 }}>
           {regionSummary(region)}
           {region.candidates.length > 0 && <details><summary>查看定位线索</summary>
@@ -355,7 +368,8 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
             <option value="reference">参考资料</option><option value="target">待处理附件</option>
           </select>
           <button type="button" disabled={busy || disabled} onClick={() => apply(current.current.filter(ref => ref.attachmentId !== id))}>移除</button>
-          {extractable && <><input aria-label={`${snapshot.name}页范围`} placeholder={/\.docx$/i.test(snapshot.name) ? 'Word 仅支持全文' : '页范围，如 1-3；留空为全部'} disabled={busy || disabled || /\.docx$/i.test(snapshot.name)} value={ranges[sourceId] ?? (snapshot.coverage?.selectedPages ? `${snapshot.coverage.selectedPages.from}-${snapshot.coverage.selectedPages.to}` : '')} onChange={event => setRanges(previous => ({ ...previous, [sourceId]: event.target.value }))} />
+          {extractable && <>{/\.xlsx$/i.test(snapshot.name) ? <span>提取可见单元格、公式与重算结果</span>
+            : <input aria-label={`${snapshot.name}页范围`} placeholder={/\.docx$/i.test(snapshot.name) ? 'Word 仅支持全文' : '页范围，如 1-3；留空为全部'} disabled={busy || disabled || /\.docx$/i.test(snapshot.name)} value={ranges[sourceId] ?? (snapshot.coverage?.selectedPages ? `${snapshot.coverage.selectedPages.from}-${snapshot.coverage.selectedPages.to}` : '')} onChange={event => setRanges(previous => ({ ...previous, [sourceId]: event.target.value }))} />}
             {/\.pdf$/i.test(snapshot.name) && <select aria-label={`${snapshot.name}图片提取方式`} disabled={busy || disabled} value={imageModes[sourceId] ?? snapshot.coverage?.imageMode ?? (snapshot.coverage ? 'all' : 'auto')} onChange={event => setImageModes(previous => ({ ...previous, [sourceId]: event.target.value as 'auto' | 'all' }))}>
               <option value="auto">优先文本，必要时保留页图</option><option value="all">保留全部所选页图</option>
             </select>}

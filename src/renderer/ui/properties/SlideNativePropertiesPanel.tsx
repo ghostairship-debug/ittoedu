@@ -1,3 +1,4 @@
+import { LessonPathProperties, type LessonPathContext } from './LessonPathProperties'
 import {
   AlignCenter,
   AlignLeft,
@@ -44,6 +45,10 @@ import type {
 } from '../../../shared/contracts/native-v1'
 import { SharedShapeProperties } from './SharedShapeProperties'
 import { TrialFigureProperties, type TrialFigureContext } from './TrialFigureProperties'
+import { EmbeddedWorkbookProperties, type EmbeddedWorkbookContext } from './EmbeddedWorkbookProperties'
+import { EmbeddedOfficeSource } from './EmbeddedWorkbookPropertiesSource'
+import type { WorkspaceSourcePanel } from '../../composition/embeddedWorkbookLinks'
+import { EmbeddedDesignProperties, EmbeddedOfficeProperties, type EmbeddedOfficeContext, type EmbeddedDesignContext } from './EmbeddedOfficeProperties'
 import { NativeColorPreviewContext } from './NativeColorPreview'
 import { SlideInputProperties, type SlideInputPropertiesCommands, type SlideInputPropertiesView } from './SlideInputProperties'
 import { FORMULA_SLOT, formulaAstToAccessibleText } from '../../../shared/formulaLinear'
@@ -188,6 +193,11 @@ export interface SlideNativePropertiesContext {
   readonly editingScopeGlobal: boolean
   readonly frameEditingEnabled?: boolean
   readonly trialFigure?: TrialFigureContext
+  readonly workbook?: EmbeddedWorkbookContext
+  readonly office?: EmbeddedOfficeContext
+  readonly design?: EmbeddedDesignContext
+  readonly fileSource?: WorkspaceSourcePanel
+  readonly lessonPath?: LessonPathContext
   readonly tableLink?: {
     readonly source: string
     readonly detach?: () => void
@@ -1115,7 +1125,12 @@ export function SlideNativePropertiesPanel({
         notices={notices}
         onClearPresentationOverride={commands.clearPresentationOverride}
       />
+      {context.workbook && <EmbeddedWorkbookProperties context={context.workbook} />}
+      {context.fileSource && <EmbeddedOfficeSource key={context.fileSource.key} source={context.fileSource} name={node.name} />}
+      {context.office && <EmbeddedOfficeProperties key={'office-' + context.draftBindingKey} context={context.office} />}
+      {context.design && <EmbeddedDesignProperties key={'design-' + context.draftBindingKey} context={context.design} />}
       {context.trialFigure && <TrialFigureProperties trial={context.trialFigure} />}
+      {context.lessonPath && <LessonPathProperties key={context.draftBindingKey} context={context.lessonPath} />}
       {context.tableLink && <TableLinkNotice link={context.tableLink} locked={node.locked} />}
       <CommonNodeProperties node={node} frameLink={context.frameLink} update={update} showGeometryFields={context.frameEditingEnabled !== false}
         showDimensions={(context.frameDimensionsEditingEnabled ?? context.frameEditingEnabled) !== false} />
@@ -1153,7 +1168,7 @@ export function SlideNativePropertiesPanel({
       {globalInteraction && (
         <InteractionEditor {...globalInteraction} />
       )}
-      {node.type === 'external-component' && (
+      {node.type === 'external-component' && !context.workbook && !context.office && !context.design && (
         <>
           <section className="property-section">
             <h3 className="property-title"><Box size={14} />外部组件</h3>

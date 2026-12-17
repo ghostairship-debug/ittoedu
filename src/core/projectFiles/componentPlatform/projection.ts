@@ -7,11 +7,12 @@ import { prepareComponentAuthorSource, componentAuthorSourceModules, componentAu
 import { componentSourceFileText } from '../../components/compilation/componentCompilationInput'
 import { htmlDocumentKind } from '../../../shared/html/documentKind'
 import { createCourseSurface } from '../../course/courseSurfaceStructure'
+import { usedOriginalIds } from '../../course/embeddedSourceLink'
 import { projectFlowDocument, type FlowProjectionDiagnostic } from '../../components/document/flowDocumentProjection'
 import { serializeDocumentMarkdown, type MarkdownDocument } from '../../../shared/document/markdown'
 import { inlineHtml, serializeFlowHtml } from '../../../shared/document/html'
 import { componentAssetIds, sourceAssetIds, sourceModuleBindings } from '../../components/library/references'
-import { componentDefinitionBuiltinKey, isComponentVisibleAtSurface, resolveComponentPresentation } from '../../../shared/contracts/component-platform/project'
+import { componentDefinitionBuiltinKey, hasEmbeddedDocumentView, isComponentVisibleAtSurface, resolveComponentPresentation } from '../../../shared/contracts/component-platform/project'
 import { observeSpatialSource, type SpatialObservedRefs, type SpatialGraphScope, spatialGraphItem } from '../../course/courseSpatialEdits'
 import { formulaComponentDataSchema, textComponentDataSchema } from '../../../components/text/data'
 import { formulaComponentHtml, textComponentHtml } from '../../../components/text/render'
@@ -20,6 +21,9 @@ import { clampCrop, cropGeometry } from '../../../shared/imageCrop'
 import { componentBackgroundAssetIds } from '../../../shared/componentBackgroundPaint'
 import { projectCssSourceResources, projectHtmlSourceResources } from './sourceResources'
 import { builtinComponentSourceKeys, hasBuiltinComponentSource, loadBuiltinComponentSource } from '../../components/source/builtinSources'
+import { isProjectPythonScript } from '../../tools/projectPythonScript'
+import { isLinkableProgram } from '../../course/embeddedProgram'
+import { currentProgramMemberText, programMemberPath } from '../../course/embeddedProgramFiles'
 
 export type ComponentProjectFileState = { surfaceId: string; stateId: string }
 export type ComponentProjectFileScope = ({ kind: 'document' } | { kind: 'surface'; surfaceId: string }
@@ -67,6 +71,8 @@ export interface ComponentProjectFile {
   content?: string
   bytes?: Uint8Array
   mimeType?: string
+  /** A visible placement may refer to a separate original solely through its fields. */
+  original?: { kind: 'workbook' | 'office' | 'design'; instanceId?: string; viaField?: boolean }
   note?: string
   /** A mixed projection can be observed while only its concrete child paths are writable. */
   contentEditUnavailable?: string
@@ -89,6 +95,8 @@ export interface ComponentProjectFile {
   sourceFile?: { path: string; files: Record<string, Uint8Array>; privateOwner: boolean }
   /** A Web author's module is data owned by this target, not the component implementation. */
   webModule?: { path: string; modules: Readonly<Record<string, string>> }
+  /** Relative to the independent Web original owned by this particular instance. */
+  programMember?: { path: string }
   authorSource?: { prepared: ComponentAuthorSource; dependencyId?: string }
   /** An unloaded builtin's directory alias; actual author bindings are resolved after its entry is prepared. */
   builtinSource?: { key: string; part: 'entry' | 'implementation' }
@@ -188,6 +196,9 @@ type PreparedInstanceHtml = { read: () => string; knownRoot: boolean; program?: 
 type PreparedProjectionNode = { instance: ComponentInstance; root: () => Element; children: PreparedProjectionNode[] }
 const projectionRootReader = (html: () => string, parsed?: Element) => parsed ? () => parsed : once(() => bodyOf(html()).childNodes.find(element)!)
 function prepareInstanceHtml(project: CourseProjectV10, instance: ComponentInstance): PreparedInstanceHtml | undefined {
+  // An embedded Office view is a projection. Editing a reconstructed page
+  // as plain HTML would lose its relationship to the professional source.
+  if (hasEmbeddedDocumentView(instance)) return undefined
   const implementation = instance.implementationOverride ?? project.definitions[instance.definitionId]?.implementation
   if (implementation?.kind !== 'builtin') return undefined
   if (implementation.key === 'guoling.text') {
@@ -442,6 +453,9 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
     sources(base, effective, { kind: 'definition-source', definitionId: definition.id })
   })
   const objectEntries = new Map<string, ComponentProjectFile>()
+  const workbookViews = new Map<string, string>()
+  const officeViews = new Map<string, string>()
+  const designViews = new Map<string, string>()
   const containerBases = new Map<string, string>()
   const objects = (ids: readonly string[], folder: string, containerViewport: { width: number; height: number }) => ids.forEach((id, index) => {
     const firstFile = files.length
@@ -476,9 +490,51 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
             note: '此文件只修改当前对象 data.modules 中的一个作者模块；content/from/edits 保留其他模块和组件实现，运行图由软件重新准备。' })
         }
       }
+      const original = instance.authoring?.programOriginal
+      if (original && !instance.authoring?.programLink && isLinkableProgram(project, instance)) {
+        for (const { path, assetId } of original.files) {
+          const bytes = resources.assets[assetId]
+          if (!bytes || !project.assets[assetId]?.programFileVersion || !programMemberPath(path)) continue
+          files.push(deferredFile({ path: `${base}.program/${path}`, kind: 'source', target, programMember: { path },
+            summary: `网页原稿，${bytes.byteLength} 字节` },
+          { content: () => currentProgramMemberText(instance, resources.assets, path, bytes) }))
+        }
+      }
     } else files.push(deferredFile({ path: `${base}.data.json`, kind: 'data', target },
       { content: () => json(instance.data), summary: () => dataSummary(instance.data) }))
-    const entry = files[firstFile]!
+    let entry = files[firstFile]!
+    const view = instance.authoring?.workbook, program = instance.authoring?.workbookProgram
+    const office = instance.authoring?.officeView
+    if (instance.authoring?.designView) {
+      const assetId = instance.authoring.designView.assetId
+      designViews.set(assetId, id)
+      const source = project.assets[assetId]?.path
+      const note = '分层设计视图。读写 ' + source + ' 修改图层。'
+      entry = files[firstFile] = copyComponentProjectFile(entry, { note, contentEditUnavailable: note,
+        content: json({ source }), summary: '分层设计视图' })
+    } else if (office) {
+      officeViews.set(office.assetId, id)
+      const position = office.format === 'docx' ? office.start || office.end ? `Word 第 ${office.start ?? 1} 至 ${office.end ?? '末'} 段` : 'Word 全文' : 'PPT 单页 · ' + office.slidePart
+      const source = project.assets[office.assetId]?.path
+      const note = `${position}。读写 ${source} 编辑原件并更新共享视图。`
+      entry = files[firstFile] = copyComponentProjectFile(entry, { note, contentEditUnavailable: note,
+        content: json({ source, position }), summary: position })
+    } else if (view) {
+      workbookViews.set(view.assetId, id)
+      const note = `Excel 显示范围 ${view.sheet}!${view.range}。原位改表请读写 ${project.assets[view.assetId]?.path}，表格和已关联网页一起更新。`
+      entry = files[firstFile] = copyComponentProjectFile(entry, { note, contentEditUnavailable: note })
+    } else if (program) {
+      if (!workbookViews.has(program.assetId)) workbookViews.set(program.assetId, id)
+      const ref = (cell: string) => program.aliases?.[cell] ?? cell
+      const read = [...new Set((program.input ? [...program.read, program.input] : program.read).map(ref))]
+      const note = `引用 ${project.assets[program.assetId]?.path} 的 ${program.sheet}${program.range ? '!' + program.range : ''}。运行时提供 workbook.sheet(${JSON.stringify(program.sheetAlias ?? program.sheet)})，用 .cell(地址) 取读数（${read.join('、')}）。` +
+        (program.input ? `用 .trial({${ref(program.input)}:整数}) 取各公式格的显示值。` : '') + '修改程序保留联动。'
+      entry = files[firstFile] = copyComponentProjectFile(entry, { note })
+    } else if (instance.authoring?.workbookSnapshot) {
+      entry = files[firstFile] = copyComponentProjectFile(entry, {
+        note: '此网页已解除工作簿联动，workbook.sheet 使用断开时保留的读数快照。通过工作簿原件重新连接会替换快照。',
+      })
+    }
     if (instance.name) entry.name = instance.name
     objectEntries.set(id, entry)
     if (instance.container) containerBases.set(instance.id, base)
@@ -500,7 +556,7 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
       if (file.target?.kind !== 'instance' || file.target.instanceId !== id) continue
       file.programViewport = programViewport
       if (instance.frame) file.frame = instance.frame
-      if (effectiveImplementation.kind === 'source' && !file.authorSource && !file.webModule) file.implementation = effectiveImplementation
+      if (effectiveImplementation.kind === 'source' && !file.authorSource && !file.webModule && !file.programMember) file.implementation = effectiveImplementation
     }
     if (instance.childIds?.length) objects(instance.childIds, base, programViewport)
   })
@@ -581,14 +637,30 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
     }
   }
   const usedPaths = new Set(files.map(file => file.path))
+  const usedOriginals = once(() => usedOriginalIds(project))
   for (const asset of Object.values(project.assets)) {
+    // Original bytes can be shared across programs. A write must target one
+    // program's member rather than its backing asset.
+    if (asset.programFileVersion) continue
     const bytes = resources.assets[asset.id]
     const content = once(() => bytes && (asset.mimeType?.startsWith('text/') || asset.mimeType === 'image/svg+xml') ? componentSourceFileText(bytes) : null)
     let path = asset.path
     const name = asset.path.split('/').at(-1) ?? 'asset'
     for (let suffix = 0; usedPaths.has(path); suffix++) path = `assets/${encodeURIComponent(asset.id)}/${suffix ? `${suffix}-` : ''}${name}`
     usedPaths.add(path)
-    files.push(deferredFile({ path, kind: 'asset', bytes, mimeType: asset.mimeType, binding: { kind: 'asset', assetId: asset.id } },
+    const workbook = workbookViews.get(asset.id)
+    const viaField = !workbook && !officeViews.has(asset.id) && !!(asset.workbookVersion ||
+      asset.officeVersion && /\.docx$/i.test(asset.path)) && usedOriginals().has(asset.id)
+    files.push(deferredFile({ path, kind: 'asset', bytes, mimeType: asset.mimeType, binding: { kind: 'asset', assetId: asset.id },
+      ...(asset.workbookVersion || workbook ? { original: { kind: 'workbook' as const, instanceId: workbook, viaField }, name: asset.filename,
+        note: workbook || viaField ? '内嵌 Excel。project.read 读取工程当前单元格、公式、输入范围和关联程序，可编辑原表或连接网页。'
+          : '内嵌 Excel 原件。可直接读取单元格和引用。请先在页面 insert 时用此路径作为 from 复用原表，再编辑。' }
+        : asset.officeVersion ? { original: { kind: 'office' as const, instanceId: officeViews.get(asset.id), viaField }, name: asset.filename,
+          note: officeViews.has(asset.id) || viaField ? '内嵌 Office 原件。project.read 读取正文、对象及字段。project.apply 修改原件并更新所有视图。'
+            : '内嵌 Office 原件尚未使用。请先在页面 insert 时用此路径作为 from 复用原件，再编辑。' }
+        : asset.designVersion ? { original: { kind: 'design' as const, instanceId: designViews.get(asset.id) }, name: asset.filename,
+          note: '内嵌分层设计。project.read 读取图层。project.apply 修改原件并更新所有共享画板。' }
+        : isProjectPythonScript(path) ? { note: '随工程携带的脚本。project.read 查看并可用 project.apply 修改，compute.run 可复用。' } : {}) },
       { content: () => content() ?? undefined }))
   }
   for (const file of files) if (!Object.hasOwn(file, 'summary')) deferredFile(file, { summary: () => componentProjectFileSummary(file) })
@@ -597,6 +669,7 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
 
 /** Resolve logical scope against the same canonical capture that produced natural file paths. */
 export function componentProjectScopeFiles(project: CourseProjectV10, files: ComponentProjectFile[], scope: ComponentProjectFileScope): ComponentProjectFile[] {
+  if (scope.state) files = files.filter(file => !file.programMember)
   if (scope.kind === 'document') return files
   if (scope.kind === 'surfaces') {
     const paths = new Set(scope.surfaces.flatMap(surface => componentProjectScopeFiles(project, files, { kind: 'surface', ...surface }).map(file => file.path)))

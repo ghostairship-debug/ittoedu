@@ -107,6 +107,10 @@ export async function createPptx(request: OfficeRequest<'pptx', 'create'>, diagn
 }
 
 export function slideParts(pkg: OfficePackage): string[] {
+  return orderedSlides(pkg).map(slide => slide.part)
+}
+
+function orderedSlides(pkg: OfficePackage) {
   const main = pkg.main()
   const relationships = pkg.relationships(main)
   const presentation = pkg.xml(main)
@@ -114,7 +118,8 @@ export function slideParts(pkg: OfficePackage): string[] {
   return descendants(presentation, NS.slide, 'sldId').map(slide => {
     const part = relationships.get(slide.getAttributeNS(NS.officeRelationship, 'id') ?? '')
     if (!part) throw new Error('PPTX 幻灯片关系不存在')
-    return part
+    const slideId = slide.getAttribute('id')
+    return { part, ...(slideId && { slideId }) }
   })
 }
 
@@ -492,7 +497,7 @@ export async function editPptx(pkg: OfficePackage, request: OfficeRequest<'pptx'
 export function inspectPptx(pkg: OfficePackage): Extract<OfficeContentInspection, { format: 'pptx' }> {
   const size = descendants(pkg.xml(pkg.main()), NS.slide, 'sldSz')[0]
   return { format: 'pptx', width: numericAttribute(size, 'cx') / EMU_PER_POINT, height: numericAttribute(size, 'cy') / EMU_PER_POINT,
-    slides: slideParts(pkg).map((part, index) => ({ index, part, partVersion: pkg.partVersion(part), ...inspectSpeakerNotes(pkg, relationshipOfType(pkg, part, 'notesSlide')),
+    slides: orderedSlides(pkg).map(({ part, slideId }, index) => ({ index, part, ...(slideId && { slideId }), partVersion: pkg.partVersion(part), ...inspectSpeakerNotes(pkg, relationshipOfType(pkg, part, 'notesSlide')),
       animations: inspectAnimations(pkg, part), shapes: objects(pkg, part).map(object => {
       const frame = frameOf(object, effectiveTransform(pkg, part, object)), properties = propertyContainer(object)
       const autoFields = object.paragraphs.flatMap((paragraph, paragraphIndex) => children(paragraph, NS.drawing, 'fld').map((field, fieldIndex) => ({

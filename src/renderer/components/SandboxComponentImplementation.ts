@@ -2,6 +2,7 @@ import type { CompiledComponentModule } from '../../core/components/compilation/
 import { preparePublishedNativeComponent, type SandboxRuntimeSnapshots } from '../../player/components/runtime/SandboxComponentRuntime'
 import { flowContentClientMatrix } from '../ui/flow/flowParagraphLayout'
 import { createHtmlSourceLocator } from '../../shared/html/htmlSourceLocator'
+import { createWebReadoutLocator } from '../../core/components/authoring/webReadout'
 import { COMPONENT_AUTHOR_HIT } from './componentAuthorHit'
 
 export type { RuntimeTargetSnapshot, ComponentBootstrapTransport } from '../../player/components/runtime/SandboxComponentRuntime'
@@ -21,5 +22,6 @@ export function prepareSandboxComponent(artifact: CompiledComponentModule, signa
       releaseComponentBootstrap: (input: Parameters<NonNullable<typeof desktop.releaseComponentBootstrap>>[0]) => desktop.releaseComponentBootstrap!(input),
     } : undefined)
   return preparePublishedNativeComponent(artifact, signal, { ...snapshots, bootstrap,
-    hostAdapter: { clientMatrix: flowContentClientMatrix, locateTarget, authorHitEvent: COMPONENT_AUTHOR_HIT, ...snapshots.hostAdapter } })
+    hostAdapter: { clientMatrix: flowContentClientMatrix, locateTarget, locateReadout: createWebReadoutLocator(),
+      authorHitEvent: COMPONENT_AUTHOR_HIT, ...snapshots.hostAdapter } })
 }

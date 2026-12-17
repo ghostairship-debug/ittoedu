@@ -50,7 +50,7 @@ export const executionSelectionTargetSchema = z.discriminatedUnion('kind', [
 ])
 export type ExecutionSelectionTarget = z.infer<typeof executionSelectionTargetSchema>
 export const executionContentOutputSchema = z.object({ kind: z.literal('content'), documentId: id,
-  target: executionEditTargetSchema, htmlElement: z.literal(true).optional() }).strict()
+  target: executionEditTargetSchema, htmlElement: z.literal(true).optional(), visibleContext: z.string().max(1200).optional() }).strict()
 export const executionMaterialsSchema = z.object({ target: z.object({ lessonId: id, rootPath: id }).strict(),
   selections: z.array(lessonAuthoringMaterialSelectionSchema) }).strict()
 export type ExecutionMaterials = z.infer<typeof executionMaterialsSchema>

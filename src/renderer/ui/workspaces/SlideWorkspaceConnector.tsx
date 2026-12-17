@@ -7,6 +7,7 @@ import { selectActiveSlideContentEdit, useEditorStore } from '../../store/editor
 import { useCourseV10Runtime } from '../../components/CourseV10RuntimeView'
 import { SlideLocationWorkspace, type SlideWorkspaceSnapshot, type SlideWorkspacePorts } from './SlideLocationWorkspace'
 import { insertNativeMediaDrop } from '../../app/useMediaImport'
+import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSourceContext'
 import { componentContainers } from '../../../shared/contracts/component-platform/project'
 import { componentBackgroundAssetIds } from '../../../shared/componentBackgroundPaint'
 
@@ -18,6 +19,7 @@ interface SlideWorkspaceConnectorProps {
 }
 /** Original Slide entry point, consuming the document Bridge and persistent R0 world. */
 export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
+  const { workbookTabs } = useWorkspaceMediaSource()
   const runtime = useCourseV10Runtime()
   const runtimeRef = useRef(runtime); runtimeRef.current = runtime
   const backgroundAssets = useMemo(() => {
@@ -125,7 +127,7 @@ export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
   return <SlideLocationWorkspace snapshot={snapshot} ports={ports} documentId={snapshot.documentId} {...props}
     onDropNativeMedia={(files, at, target) => {
       const owner = useEditorStore.getState()
-      void insertNativeMediaDrop(owner.courseKernel, target, files, at)
+      void insertNativeMediaDrop(owner.courseKernel, target, files, at, workbookTabs)
         .then(result => { if (result.issues.length) ports.report(result.issues.join('\n')) })
         .catch(error => ports.report(String(error)))
     }} />

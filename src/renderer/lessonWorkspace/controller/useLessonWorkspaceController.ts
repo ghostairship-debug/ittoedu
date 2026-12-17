@@ -3,7 +3,7 @@ import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
 import type { OfficeFormat } from '../../../shared/workbench/officeFiles'
 import { useEffect, useRef, useState } from 'react'
 import { type LessonProject, type LessonWorkspace } from '../../../shared/lessonWorkspace'
-import type { LessonDesktopRequest, LessonDesktopResult, LessonDirectoryEntry } from '../../../shared/lessonDesktopContract'
+import type { LessonDesktopRequest, LessonDesktopResult, LessonDirectoryEntry, WorkspaceFolderSelection } from '../../../shared/lessonDesktopContract'
 import { normalizeWorkspacePath, sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { lessonProjectPath } from '../lessonConversationSelection'
 import type { DocumentTabsController } from './useDocumentTabsController'
@@ -107,13 +107,15 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     latestRecentWrite.current = list
     setRecent(list)
   }
-  async function openWorkspace(directory?: string, create = false, onOpened?: () => void) {
+  async function openWorkspace(directory?: string | WorkspaceFolderSelection, create = false, onOpened?: () => void) {
     props.tabs.cancelNavigation()
     cancelNewCourseFromPptx()
     const generation = ++workspaceGeneration.current
     await stopAndFlush()
     if (generation !== workspaceGeneration.current) return
-    const result = await props.lessonOperation(directory ? { operation: 'open-workspace', directory } : { operation: 'choose-workspace', create })
+    const result = await props.lessonOperation(typeof directory === 'object'
+      ? { operation: 'open-workspace-folder', workspaceId: directory.workspaceId, entryId: directory.entryId }
+      : directory ? { operation: 'open-workspace', directory } : { operation: 'choose-workspace', create })
     updateRecent(result.recent)
     if (generation !== workspaceGeneration.current || result.cancelled || !result.directory) return
     const listing = await props.lessonOperation({ operation: 'list-lessons', directory: result.directory })

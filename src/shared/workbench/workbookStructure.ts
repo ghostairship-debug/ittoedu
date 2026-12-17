@@ -1,0 +1,52 @@
+import type { OfficeEditContent } from './officeFiles'
+import type { SheetEdit } from './xlsxProductivity'
+
+export type WorkbookStructureEdit = Extract<SheetEdit, {
+  type: 'sheetAdd' | 'sheetDelete' | 'sheetRename' | 'insertRows' | 'deleteRows' | 'insertColumns' | 'deleteColumns'
+}>
+
+/** Keyed by the actual version adopted by each reader. A null entry signals
+ * a known discontinuity, never an instruction to read a recycled address. */
+export type WorkbookChanges = Record<string, WorkbookStructureEdit[] | null>
+
+/** The history carries only structural intent. Cell values, style changes
+ * and formulas already belong to the saved workbook. */
+export function structuralWorkbookEdits(content: OfficeEditContent): WorkbookStructureEdit[] | undefined {
+  if (content.format !== 'xlsx') return
+  return content.edits.filter((edit): edit is WorkbookStructureEdit => 'type' in edit && (
+    edit.type === 'sheetAdd' || edit.type === 'sheetDelete' || edit.type === 'sheetRename' && edit.name !== edit.sheet ||
+    edit.type === 'insertRows' || edit.type === 'deleteRows' || edit.type === 'insertColumns' || edit.type === 'deleteColumns'
+  ))
+}
+
+/** Inverse movement for a saved undo. This maps coordinates only. The file
+ * owner has already restored the original workbook from its history. */
+export function reverseWorkbookEdits(edits: readonly WorkbookStructureEdit[]): WorkbookStructureEdit[] {
+  return [...edits].reverse().map((edit): WorkbookStructureEdit => {
+    switch (edit.type) {
+      case 'sheetAdd': return { type: 'sheetDelete', sheet: edit.name }
+      case 'sheetDelete': return { type: 'sheetAdd', name: edit.sheet }
+      case 'sheetRename': return { type: 'sheetRename', sheet: edit.name, name: edit.sheet }
+      case 'insertRows': case 'deleteRows': return { ...edit, type: edit.type === 'insertRows' ? 'deleteRows' : 'insertRows' }
+      case 'insertColumns': case 'deleteColumns': return { ...edit, type: edit.type === 'insertColumns' ? 'deleteColumns' : 'insertColumns' }
+    }
+  })
+}
+
+function sameEdit(a: WorkbookStructureEdit, b: WorkbookStructureEdit) {
+  return a.type === b.type && (!('sheet' in a) || 'sheet' in b && a.sheet === b.sheet)
+    && (!('name' in a) || 'name' in b && a.name === b.name)
+    && (!('index' in a) || 'index' in b && a.index === b.index && a.count === b.count)
+}
+
+export function sameWorkbookMoves(a: readonly WorkbookStructureEdit[] = [], b: readonly WorkbookStructureEdit[] = []) {
+  return a.length === b.length && a.every((edit, i) => sameEdit(edit, b[i]))
+}
+
+/** An adopted GLX workbook can be on a sibling branch after an undo and save.
+ * Return only the moves from our current coordinates to the saved ones. */
+export function workbookMovesBetween(before: readonly WorkbookStructureEdit[] = [], after: readonly WorkbookStructureEdit[] = []) {
+  let common = 0
+  while (common < before.length && common < after.length && sameEdit(before[common], after[common])) common++
+  return [...reverseWorkbookEdits(before.slice(common)), ...after.slice(common)]
+}

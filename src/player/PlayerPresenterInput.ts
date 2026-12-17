@@ -200,7 +200,8 @@ export function createPresenterKeys(policy: PresenterKeyPolicy) {
    * Hears keydown on a window after every listener its content registered, even
    * ones added later: content decides first whether a key is its own.
    */
-  function listen(view: Window, enabled: (event: KeyboardEvent) => boolean, dispatch: (input: ResolvedInput, event: KeyboardEvent) => void) {
+  function listen(view: Window, enabled: (event: KeyboardEvent) => boolean, dispatch: (input: ResolvedInput, event: KeyboardEvent) => void,
+    observe?: (event: KeyboardEvent, command: PlaybackKeyCommand) => void) {
     const handler = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || isKeyboardOwnedEvent(event) || !enabled(event)) return
       const input = resolve(event)
@@ -209,7 +210,11 @@ export function createPresenterKeys(policy: PresenterKeyPolicy) {
       event.preventDefault()
       if (!event.repeat) dispatch(input, event)
     }
-    const queue = () => {
+    const queue = (event: KeyboardEvent) => {
+      if (observe && !event.isComposing && !isKeyboardOwnedEvent(event) && enabled(event)) {
+        const input = resolve(event)
+        if (input) observe(event, input.command)
+      }
       view.removeEventListener('keydown', handler)
       view.addEventListener('keydown', handler)
     }

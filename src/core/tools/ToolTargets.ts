@@ -10,9 +10,9 @@ import type { ComponentEdit } from '../../shared/contracts/component-platform/op
 import { componentFieldIdentityPaths, componentValueAt } from '../drivers/courseV10Operations'
 import { equalComponentValue } from '../../shared/componentValue'
 import { HTML_AUTHORING_CONSUMER_ID, HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
-import { decodeHtmlEntities } from '../../shared/html/htmlSourceScanner'
+import { decodeHtmlEntities, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { escapeHtmlAttribute, escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
-import { locateHtmlAuthorRecordSource } from '../../shared/html/htmlSourceLocator'
+import { createHtmlSourceLocator, locateHtmlAuthorRecordSource } from '../../shared/html/htmlSourceLocator'
 import { componentAuthorRecordSchema } from '../../shared/contracts/component-platform/schema'
 import { documentTextLength, documentTextContentSchema, documentVisibleTextSlots, walkDocument, normalizeDocumentText, sliceDocumentText, plainDocumentText, type FlowTextContent } from '../../shared/document/content'
 import { replaceDocumentText } from '../../shared/document/textInteraction'
@@ -25,10 +25,11 @@ import { parse, parseFragment, type DefaultTreeAdapterTypes } from 'parse5'
 import { spatialGraphItem, spatialGraphDependencyPaths } from '../course/courseSpatialEdits'
 import { formatTextContent, type TextStyle } from './textFormatting'
 import { authorSpotEdits } from '../components/authoring/componentAuthorEdits'
-import { normalizeOwnedDocumentPath } from '../../components/web/ownedDocumentIdentity'
+import { anchorOwnedDocumentAuthoring, normalizeOwnedDocumentPath } from '../../components/web/ownedDocumentIdentity'
 import { readAuthorSourceText } from '../components/authoring/sourceAuthorText'
 import type { ComponentAuthorField } from '../../shared/contracts/component-platform/runtime'
 import { allocateTextSelectionReplacement } from '../../shared/document/textSelectionReplacement'
+import { readTrialAuthorField } from '../course/trialAuthorField'
 
 export type CourseInstanceTarget = Extract<ToolTarget, { kind: 'course-instance' }>
 
@@ -71,6 +72,9 @@ export function readCourseAuthorField(model: DocumentModel, target: CourseInstan
   const field = target.authorField
   if (!field) throw new Error('目标没有作者字段')
   const context = courseInstanceContext(model, { ...target, authorField: undefined, dataPath: undefined })
+  const html = (context.instance.data as { html?: unknown } | null)?.html
+  const professional = typeof html === 'string' && readTrialAuthorField(html, field)
+  if (professional) return { ...context, value: professional.value }
   const recorded = field.authorKey ? context.instance.authoring?.records?.[field.authorKey] : undefined
   if (recorded && field.binding && !equalComponentValue({ kind: recorded.kind, scope: recorded.scope, binding: recorded.binding },
     { kind: field.kind, scope: field.scope, binding: field.binding })) throw new Error('作者字段绑定已变化，请重新选择')
@@ -116,8 +120,11 @@ export function courseAuthorImageBinding({ project, instance, value }: ReturnTyp
 export function courseAuthorFieldReadPaths(model: DocumentModel, target: CourseInstanceTarget): string[][] {
   const context = readCourseAuthorField(model, target), { instance } = context, field = target.authorField!
   const base = ['instances', instance.id], paths = [[...base, 'definitionId'], ['@owner', instance.id]]
+  const html = (instance.data as { html?: unknown } | null)?.html
+  const trial = typeof html === 'string' && readTrialAuthorField(html, field)
   if (field.kind === 'image') paths.push(...courseAuthorImageBinding(context)?.paths ?? [])
-  if (field.sourceRegion?.kind === 'implementation') {
+  if (trial) paths.push([...base, 'data', 'html'])
+  else if (field.sourceRegion?.kind === 'implementation') {
     paths.push([...base, 'implementationOverride'])
     if (!instance.implementationOverride) paths.push(['definitions', instance.definitionId, 'implementation'])
   } else if (field.sourceRegion) paths.push([...base, 'data', ...field.sourceRegion.path ?? []])
@@ -147,8 +154,54 @@ export function replaceCourseAuthorField(model: DocumentModel, target: CourseIns
   if (target.authorField!.kind !== 'text') throw new Error('图片字段不能作为正文替换')
   return authorSpotEdits(project, { ...target.authorField!, instanceId: instance.id, initialValue: value as JsonValue }, content, model.resources)
 }
+
+/** A canvas selection often names an entire HTML text node. A character
+ * range alone would silently exclude a new prefix/suffix, or keep the old
+ * position when two equal captions change order. Partial ranges stay partial. */
+function mapAuthorSourceRange(before: string, after: string, field: ComponentAuthorField, followInside: boolean) {
+  const region = field.sourceRegion!, range = { from: region.start, to: region.end }
+  if (before === after || field.kind !== 'text' || region.kind !== 'data' || region.encoding !== 'html-text')
+    return mapSequenceRange(before, after, range, followInside)
+  const whole = (source: string, span: typeof range) => scanHtmlSource(source).tokens.some(token =>
+    token.kind === 'text' && token.span.start === span.from && token.span.end === span.to)
+  if (!whole(before, range)) return mapSequenceRange(before, after, range, followInside)
+  const attributes = field.binding?.path.at(-1)?.attributes
+  const key = attributes?.['data-cw-author-key'] || field.authorKey
+  if (field.binding && (attributes?.id || attributes?.['data-cw-author-key'])) {
+    const record = { kind: 'text' as const, binding: field.binding, scope: field.scope, overrides: {} }
+    const locate = (source: string) => createHtmlSourceLocator(source).locateRewritten(record, key ?? '', attributes.id)
+    const prior = locate(before), next = locate(after)
+    if (prior?.valueSpan?.start !== range.from || prior.valueSpan.end !== range.to ||
+      !next?.valueSpan || !equalComponentValue(prior.scope, next.scope)) {
+      // An acknowledged deletion leaves no text node to locate.
+      if (followInside && before.slice(0, range.from) + before.slice(range.to) === after) return { ...range, to: range.from }
+      throw new Error('原文字节点已变化，请重新选择。')
+    }
+    if (!followInside && prior.value !== next.value) throw new Error('正文目标已发生重叠修改，请重新读取目标')
+    return { from: next.valueSpan.start, to: next.valueSpan.end }
+  }
+  const mapped = mapSequenceRange(before, after, range, followInside)
+  if (mapped.from !== mapped.to && !whole(after, mapped)) throw new Error('正文目标已发生重叠修改，请重新读取目标')
+  return mapped
+}
+
 function mapCourseAuthorField(before: DocumentModel, after: DocumentModel, target: CourseInstanceTarget, followInside: boolean): CourseInstanceTarget {
   const field = target.authorField!
+  if (field.binding?.path.at(-1)?.attributes?.id?.startsWith('trial-')) {
+    const trialIn = (model: DocumentModel) => {
+      const data = courseInstanceContext(model, { ...target, authorField: undefined }).instance.data
+      const html = (data as { html?: unknown } | null)?.html
+      return typeof html === 'string' ? readTrialAuthorField(html, field) : undefined
+    }
+    const original = trialIn(before)
+    if (original) {
+      const current = trialIn(after)
+      if (!current || current.trial.id !== original.trial.id || current.feedback?.result !== original.feedback?.result)
+        throw new Error('试算中这处说明的对应条件已变化，请重新选择。')
+      if (!followInside && current.value !== original.value) throw new Error('试算文字已变化，请重新选择。')
+      return { ...target, authorField: { ...field, initialValue: current.value } }
+    }
+  }
   if (!field.sourceRegion) {
     let mapped = target
     const path = field.scope?.['document:path'], stable = path && normalizeOwnedDocumentPath(path)
@@ -172,7 +225,7 @@ function mapCourseAuthorField(before: DocumentModel, after: DocumentModel, targe
     return mapped
   }
   const region = field.sourceRegion, fromSource = authorFieldSource(before, target), toSource = authorFieldSource(after, target)
-  const range = mapSequenceRange(fromSource, toSource, { from: region.start, to: region.end }, followInside)
+  const range = mapAuthorSourceRange(fromSource, toSource, field, followInside)
   const next = { ...target, authorField: { ...field, sourceRegion: { ...region, start: range.from, end: range.to } } }
   const record = after.kind === 'course-v10' && field.authorKey ? courseInstanceContext(after, { ...target, authorField: undefined }).instance.authoring?.records?.[field.authorKey] : undefined
   if (followInside && record) next.authorField.binding = structuredClone(record.binding)
@@ -260,6 +313,15 @@ export function prepareHtmlAuthorFieldEdit(model: DocumentModel, target: HtmlAut
 
 /** Source-side binding facts, without unrelated text/image fields or software records. */
 function htmlAuthorFieldSourceIdentity(source: string, target: HtmlAuthorFieldTarget): unknown {
+  const childPath = target.record.scope?.['document:path']
+  if (childPath) {
+    // Comparing the wrapper alone loses the program that owns a nested
+    // caption. Use the same parser boundary as the authoring writer.
+    let child: string | undefined
+    anchorOwnedDocumentAuthoring(source, childPath, html => { child = html; return html })
+    if (child === undefined) throw new Error('原子文档已不存在，请重新选择文字。')
+    source = child
+  }
   const document = parse(source), scripts: unknown[] = []
   type Element = DefaultTreeAdapterTypes.Element
   const children = (node: DefaultTreeAdapterTypes.ParentNode) => node.childNodes.filter((child): child is Element => 'tagName' in child)
@@ -875,8 +937,22 @@ export function targetFootprint(model: DocumentModel, target: ToolTarget): strin
     const context = courseInstanceContext(model, target)
     if (target.authorField) {
       const field = target.authorField
-      const sourceIdentity = !field.sourceRegion && field.binding && typeof (context.instance.data as any)?.html === 'string'
-        ? htmlAuthorFieldSourceIdentity((context.instance.data as any).html, { kind: 'html-author-field', authorKey: field.authorKey!, field: field.kind === 'text' ? 'text' : 'src', record: { kind: field.kind, scope: field.scope, binding: field.binding, overrides: {} } }) : undefined
+      const html = (context.instance.data as { html?: unknown } | null)?.html
+      let sourceIdentity: unknown
+      if (!field.sourceRegion && field.binding && typeof html === 'string') {
+        const professional = readTrialAuthorField(html, field)
+        if (professional) {
+          const { trial, feedback } = professional
+          // Recoloring a chart cannot invalidate an explanation. Updating
+          // the workbook or changing the condition it explains can.
+          sourceIdentity = { trial: trial.id, field: professional.id, ...(feedback && {
+            input: trial.input, label: trial.label, original: trial.original, opening: trial.value,
+            threshold: trial.threshold, result: feedback.result, values: feedback.values,
+            points: trial.chart?.series.flatMap(s => s.points.map(p => [p.id, p.value])),
+          }) }
+        } else sourceIdentity = htmlAuthorFieldSourceIdentity(html, { kind: 'html-author-field', authorKey: field.authorKey!,
+          field: field.kind === 'text' ? 'text' : 'src', record: { kind: field.kind, scope: field.scope, binding: field.binding, overrides: {} } })
+      }
       return documentDigest({ definitionId: context.instance.definitionId, owner: context.owner, stateId: target.stateId ?? null,
         identity: authorFieldIdentity(field), sourceIdentity, value: context.value,
         ...(field.kind === 'image' ? { assetId: courseAuthorImageBinding(context)?.assetId } : {}) })

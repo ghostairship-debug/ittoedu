@@ -16,7 +16,7 @@ import type { ExecutionEvent } from '../../src/shared/workbench/executionEvents'
 import type { ExecutionSettingsView } from '../../src/shared/workbench/executionSettings'
 import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
 import { executionInputMessages } from '../../src/shared/workbench/executionInputMessages'
-import { USER_QUESTION_TOOL } from '../../src/shared/workbench/userQuestion'
+import { USER_QUESTION_TOOL, type UserQuestionView } from '../../src/shared/workbench/userQuestion'
 import { OfficeSelectionHost, OfficeSelectionTools, type OfficeSelection } from '../../src/renderer/documentFiles/office/OfficeSelectionTools'
 import { officeFocus } from '../../src/renderer/workbench/officeFocus'
 
@@ -107,9 +107,8 @@ function executionFixture() {
     subscribe: vi.fn((listener: (event: ExecutionEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }),
   }
   /** The run of the first request asks the teacher a question. */
-  const ask = (conversationId: string) => {
+  const ask = (conversationId: string, question: UserQuestionView = { text: '改成哪种红？', multiple: false, options: [{ label: '正红' }, { label: '暗红' }] }) => {
     const base = { conversationId, taskId: 'task', runId: 'run-1', time: 1, source: 'builtin' as const }
-    const question = { text: '改成哪种红？', multiple: false, options: [{ label: '正红' }, { label: '暗红' }] }
     timeline.push(
       { ...base, eventId: 'e1', itemId: 'run-state', sequence: 1, type: 'run.state', update: 'snapshot', data: { status: 'waiting', label: '等待你的选择' } },
       { ...base, eventId: 'e2', itemId: 'request:0', sequence: 2, type: 'tool', update: 'snapshot', data: { toolName: USER_QUESTION_TOOL, label: '向你提问', status: 'waiting', question, text: question.text } },
@@ -582,6 +581,35 @@ it('offers explicit direct text only for the selected standalone program field w
   expect(normal).not.toHaveProperty('directOutput')
   expect(normal).not.toHaveProperty('contentOutput')
   expect(normal.documents[0]!.writable).toEqual([{ kind: 'document' }])
+})
+
+it('presents the three versions after the author has moved to another field, without a second request', async () => {
+  const previous = window.desktopAPI, f = executionFixture()
+  window.desktopAPI = { execution: f.execution, executionSettings: settings() } as unknown as typeof window.desktopAPI
+  elementCards.setWorkspace('workspace')
+  elementCards.setPermission('workspace')
+  const field: ExecutionSelectionTarget = { kind: 'course-instance', instanceId: 'p', surfaceId: 'p',
+    authorField: { kind: 'text', initialValue: '观察哪里？', authorKey: 'tip', bindingStatus: 'bound',
+      binding: { kind: 'dom', path: [{ tag: 'p', index: 0 }], textIndex: 0, baseline: '观察哪里？' } } }
+  const key = elementCards.ensure({ documentId: 'doc', target: field, label: '提示' })
+  try {
+    elementCards.reveal(key)
+    await elementCards.send(key, '让学生看边界', textCapture(field, 1), 'text')
+    render(<ElementTextCardLayer />) // No anchor for the old selection.
+    act(() => f.ask('c1', { text: '原句\n观察哪里？', multiple: false, compareText: true, options: [
+      { label: '保留现句', description: '再试试。' }, { label: '采用建议', description: '耳尖在虚线哪一侧？' },
+    ] }))
+    const panel = await screen.findByRole('region', { name: '核对文字修改' })
+    expect(panel).toHaveTextContent('观察哪里？')
+    expect(panel).toHaveTextContent('再试试。')
+    expect(panel).toHaveTextContent('耳尖在虚线哪一侧？')
+    fireEvent.click(within(panel).getByRole('button', { name: '保留现句' }))
+    await waitFor(() => expect(f.api.answer).toHaveBeenCalledWith({ runId: 'run-1', callId: 'request:0', answer: { choices: [0] } }))
+    expect(f.api.send).toHaveBeenCalledTimes(1)
+  } finally {
+    act(() => { elementCards.forgetDocument('doc'); elementCards.setWorkspace(null); elementCards.setPermission('full') })
+    window.desktopAPI = previous
+  }
 })
 
 it('does not offer direct text output for an HTML image or a field without a content target', () => {

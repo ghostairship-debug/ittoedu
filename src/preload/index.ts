@@ -1,5 +1,5 @@
-import { contextBridge, ipcRenderer } from 'electron'
-import type { DesktopAPI } from '../shared/ipcTypes'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { DesktopAPI, OfficeProjectionRequest } from '../shared/ipcTypes'
 import type { LessonMaterialImportProgress } from '../shared/lessonMaterialDesktop'
 import type { AttachmentReadProgress } from '../shared/workbench/attachmentsDesktop'
 import type { SpatialViewportRequest } from '../shared/workbench/spatialViewport'
@@ -27,6 +27,11 @@ const IPC_CHANNELS = {
   skillCatalog: 'skills:catalog',
   officeDocument: 'office-document:operate',
   xlsxTrialSeries: 'office-document:xlsx-trial-series',
+  embeddedWorkbook: 'office-document:embedded-workbook',
+  embeddedProgram: 'component:embedded-program-files',
+  extractWorkbook: 'office-document:extract-workbook',
+  embeddedOffice: 'office-document:embedded-office',
+  extractOffice: 'office-document:extract-office',
   pptxPreview: 'pptx-preview:read',
   docxPreview: 'docx-preview:read',
   docxPreviewCancel: 'docx-preview:cancel',
@@ -41,6 +46,10 @@ const IPC_CHANNELS = {
   prepareDocumentInputResult: 'document-input:prepare-result',
   requestCaptureSpatialViewport: 'spatial-viewport:capture-request',
   captureSpatialViewportResult: 'spatial-viewport:capture-result',
+  requestRenderOffice: 'embedded-office:render-request',
+  renderOfficeResult: 'embedded-office:render-result',
+  requestRenderDesign: 'embedded-design:render-request',
+  renderDesignResult: 'embedded-design:render-result',
   requestCaptureMediaCopy: 'media-copy:capture-request',
   captureMediaCopyResult: 'media-copy:capture-result',
   mediaArtifactBindingChanged: 'media-file:binding-changed',
@@ -133,6 +142,25 @@ interface IpcFailure {
 type IpcEnvelope<T> = IpcSuccess<T> | IpcFailure
 
 let previewNetworkDocumentToken: string | null = null
+
+// A tool can request a view before React has mounted (or after it unmounts).
+// Keep the receiver alive for the preload lifetime so that Main gets an answer.
+function projectionReceiver<T>(request: string, result: string) {
+  let render: ((input: T) => Promise<string>) | undefined
+  ipcRenderer.on(request, async (_event, requestId: string, input: T) => {
+    try {
+      if (!render) throw new Error('文档渲染界面尚未就绪，请稍后重试。')
+      const html = await render(input)
+      ipcRenderer.send(result, requestId, true, html)
+    } catch (error) {
+      ipcRenderer.send(result, requestId, false, error instanceof Error ? error.message : String(error))
+    }
+  })
+  return (handler: (input: T) => Promise<string>) => {
+    render = handler
+    return () => { if (render === handler) render = undefined }
+  }
+}
 ipcRenderer.on(IPC_CHANNELS.previewNetworkDocumentToken, (_event, value: unknown) => {
   previewNetworkDocumentToken = typeof value === 'string' && value.length > 0
     ? value
@@ -334,6 +362,9 @@ const desktopAPI = Object.freeze<DesktopAPI>({
       ...(options?.sourceChangeHints ? { sourceChangeHints: options.sourceChangeHints } : {}) }),
     lookup: (documentId, operationId) => invoke(IPC_CHANNELS.documents, { type: 'lookup', documentId, operationId }),
     save: (documentId, path) => invoke(IPC_CHANNELS.documents, { type: 'save', documentId, ...(path ? { path } : {}) }),
+    inspectCourseSources: (documentId, epoch) => invoke(IPC_CHANNELS.documents, { type: 'inspect-course-sources', documentId, epoch }),
+    previewOfficeCopy: (documentId, epoch, directory) => invoke(IPC_CHANNELS.documents, { type: 'preview-office-copy', documentId, epoch, directory }),
+    saveIndependentCopy: (documentId, epoch, office) => invoke(IPC_CHANNELS.documents, { type: 'independent-course-copy', documentId, epoch, office }),
     saveWithDialog: (documentId, saveAs, suggestedDirectory) => invoke(IPC_CHANNELS.documents, { type: 'save-dialog', documentId,
       ...(saveAs === undefined ? {} : { saveAs }), ...(suggestedDirectory ? { suggestedDirectory } : {}) }),
     observeFile: (documentId, knownVersion) => invoke(IPC_CHANNELS.documents, { type: 'observe-file', documentId, ...(knownVersion === undefined ? {} : { knownVersion }) }),
@@ -377,6 +408,12 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   skillCatalog: input => invoke(IPC_CHANNELS.skillCatalog, input),
   officeDocument: input => invoke(IPC_CHANNELS.officeDocument, input),
   xlsxTrialSeries: input => invoke(IPC_CHANNELS.xlsxTrialSeries, input),
+  getPathForFile: file => webUtils.getPathForFile(file),
+  embeddedWorkbook: input => invoke(IPC_CHANNELS.embeddedWorkbook, input),
+  embeddedProgram: input => invoke(IPC_CHANNELS.embeddedProgram, input),
+  extractWorkbook: input => invoke(IPC_CHANNELS.extractWorkbook, input),
+  embeddedOffice: input => invoke(IPC_CHANNELS.embeddedOffice, input),
+  extractOffice: input => invoke(IPC_CHANNELS.extractOffice, input),
   pptxPreview: input => invoke(IPC_CHANNELS.pptxPreview, input),
   docxPreview: input => invoke(IPC_CHANNELS.docxPreview, input),
   cancelDocxPreview: input => invoke(IPC_CHANNELS.docxPreviewCancel, input),
@@ -555,6 +592,8 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     ipcRenderer.on(IPC_CHANNELS.requestCaptureMediaCopy, listener)
     return () => { ipcRenderer.removeListener(IPC_CHANNELS.requestCaptureMediaCopy, listener) }
   },
+  onRequestRenderOffice: projectionReceiver<OfficeProjectionRequest>(IPC_CHANNELS.requestRenderOffice, IPC_CHANNELS.renderOfficeResult),
+  onRequestRenderDesign: projectionReceiver<Uint8Array>(IPC_CHANNELS.requestRenderDesign, IPC_CHANNELS.renderDesignResult),
   onMediaArtifactBindingChanged: handler => {
     const listener = (_event: Electron.IpcRendererEvent, change: import('../shared/workbench/mediaFiles').MediaArtifactBindingChanged) => handler(change)
     ipcRenderer.on(IPC_CHANNELS.mediaArtifactBindingChanged, listener)

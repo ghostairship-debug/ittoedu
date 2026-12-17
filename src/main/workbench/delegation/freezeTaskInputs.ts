@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { componentProjectFiles } from '../../../core/projectFiles/componentPlatform'
+import { webAuthorChanges } from '../../../core/course/webAuthorContent'
 import { prepareComponentProjectFileSource, type ComponentProjectFile } from '../../../core/projectFiles/componentPlatform/projection'
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { PreparedTaskSource } from '../../../shared/workbench/toolPorts'
@@ -11,11 +12,19 @@ import { coursewarePlanningStage, type TaskCapabilitySelection } from '../../../
  * Long documents keep the normal file reader and its complete paging contract. */
 export function creationManuscripts(selection: TaskCapabilitySelection, sources: readonly PreparedTaskSource[]): Map<string, string> {
   const texts = new Map<string, string>()
-  if (!coursewarePlanningStage(selection) && !selection.skills?.includes('orchestrate-courseware#references/production.md')) return texts
+  const includeManuscripts = coursewarePlanningStage(selection) || selection.skills?.includes('orchestrate-courseware#references/production.md')
   let remaining = MODEL_DELIVERY_BYTES
   const decoder = new TextDecoder('utf-8', { fatal: true })
   for (const source of sources) {
-    if (!/\.(?:md|markdown|txt)$/i.test(source.name) || source.source.includes('#project:') || source.source.includes('#resource:')
+    // A user-selected, already open GLX can contain unsaved edits absent
+    // from the HTML. Include the compact author view in ordinary jobs too.
+    const view = source.modelRepresentation
+    if (source.source.includes('#project:') && source.name.endsWith('.authoring.json') && view?.mimeType === 'application/json') {
+      const size = modelJsonBytes(view.text)
+      if (size <= remaining) { texts.set(source.name, view.text); remaining -= size }
+      continue
+    }
+    if (!includeManuscripts || !/\.(?:md|markdown|txt)$/i.test(source.name) || source.source.includes('#project:') || source.source.includes('#resource:')
       || source.modelRole === 'standard-runtime' || source.bytes.byteLength > remaining) continue
     let manuscript: string
     try { manuscript = decoder.decode(source.bytes) } catch { continue }
@@ -147,9 +156,13 @@ export async function freezeTaskInputs(sources: readonly string[], ports: TaskIn
         const bytes = file.bytes ?? (file.content === undefined ? undefined : encoder.encode(file.content))
         if (!bytes) continue
         const reference = `${source}#project:${file.path}`
+        const changes = options.modelRepresentation !== false && file.binding?.kind === 'instance-authoring'
+          ? webAuthorChanges(current.model.project.instances[file.binding.instanceId]!) : undefined
         inputs.push({ source: reference, name: `${path.basename(filename)}.current/${materializedPaths.get(file)!}`, mimeType: file.mimeType ?? 'text/plain',
           bytes: new Uint8Array(bytes), version,
-          ...(options.modelRepresentation !== false && file.content !== undefined ? { modelRepresentation: modelView(reference, version, file.content) } : {}) })
+          ...(changes ? { modelRepresentation: { mimeType: 'application/json', text: JSON.stringify({ currentEdits: changes,
+            note: '对应位置原文匹配时以 current 为准，unverified 尚未定位。' }), read: { source: reference, version } } }
+            : options.modelRepresentation !== false && file.content !== undefined ? { modelRepresentation: modelView(reference, version, file.content) } : {}) })
       }
     } else {
       const file = await ports.disk(source)

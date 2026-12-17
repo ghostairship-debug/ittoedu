@@ -1,9 +1,23 @@
-import { parentPort } from 'node:worker_threads'
+import { parentPort, workerData } from 'node:worker_threads'
 import { ZodError } from 'zod'
 import { UserFacingError } from '../../../shared/errors'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 import { OfficePackage } from './officePackage'
+import { hasOfficeFields } from './workspaceFieldsMarker'
 import type { OfficeContentWorkerError, OfficeContentWorkerReply, OfficeContentWorkerRequest } from './officeContentWorker'
+import type { OfficeFormat } from '../../../shared/workbench/officeFiles'
+
+const fieldTools = () => require('./workspaceFields') as typeof import('./workspaceFields')
+
+function inspect(bytes: Uint8Array, format: OfficeFormat) {
+  const pkg = new OfficePackage(bytes)
+  if (format === 'xlsx') return (require('./xlsxContent') as typeof import('./xlsxContent')).inspectXlsx(pkg)
+  const content = format === 'docx' ? (require('./docxContent') as typeof import('./docxContent')).inspectDocx(pkg)
+    : (require('./pptxContent') as typeof import('./pptxContent')).inspectPptx(pkg)
+  // Keep the subscriptions pinned to this same editor snapshot, including after undo.
+  if (hasOfficeFields(pkg)) content.workspaceFields = fieldTools().inspectOfficeFields(pkg).fields
+  return content
+}
 
 function errorReply(error: unknown): OfficeContentWorkerError {
   if (!(error instanceof Error)) return { name: 'Error', message: String(error) }
@@ -15,7 +29,7 @@ function errorReply(error: unknown): OfficeContentWorkerError {
 
 const port = parentPort
 if (!port) throw new Error('Office 处理入口只能由 Office worker 运行')
-port.once('message', (request: OfficeContentWorkerRequest) => {
+const receive = (request: OfficeContentWorkerRequest) => {
   void (async () => {
     try {
       // Each operation remains isolated, but it need not load every editor and
@@ -27,12 +41,18 @@ port.once('message', (request: OfficeContentWorkerRequest) => {
         : request.type === 'merge' ? await (require('./officeDraftMerge') as typeof import('./officeDraftMerge')).mergeOfficeContent(request.base, request.proposed, request.latest, request.objectEdit)
         : request.type === 'candidate' ? await (require('./officeFileCandidate') as typeof import('./officeFileCandidate')).prepareOfficeFileCandidate(request.base, request.bytes, request.plan, request.selection)
         : request.type === 'xlsxTrialSeries' ? await (require('./xlsxTrialSeries') as typeof import('./xlsxTrialSeries')).calculateXlsxTrialSeries(new OfficePackage(request.bytes), request.selection)
-        : request.format === 'docx' ? (require('./docxContent') as typeof import('./docxContent')).inspectDocx(new OfficePackage(request.bytes))
-        : request.format === 'xlsx' ? (require('./xlsxContent') as typeof import('./xlsxContent')).inspectXlsx(new OfficePackage(request.bytes))
-        : (require('./pptxContent') as typeof import('./pptxContent')).inspectPptx(new OfficePackage(request.bytes))
+        : request.type === 'embeddedWorkbook' ? await (require('./embeddedWorkbookProjection') as typeof import('./embeddedWorkbookProjection')).projectEmbeddedWorkbook(request.request)
+        : request.type === 'embeddedOffice' ? await (require('./embeddedOfficeProjection') as typeof import('./embeddedOfficeProjection')).projectEmbeddedOffice(request.request)
+        : request.type === 'inspectFields' ? fieldTools().inspectOfficeFields(request.bytes)
+        : request.type === 'applyFields' ? fieldTools().applyOfficeFields(request.bytes, request.edit)
+        : inspect(request.bytes, request.format)
       port.postMessage({ ok: true, result } satisfies OfficeContentWorkerReply)
     } catch (error) {
       port.postMessage({ ok: false, error: errorReply(error) } satisfies OfficeContentWorkerReply)
-    } finally { port.close() }
+    } finally {
+      if (workerData?.reuse) port.once('message', receive)
+      else port.close()
+    }
   })()
-})
+}
+port.once('message', receive)

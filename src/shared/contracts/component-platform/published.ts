@@ -10,7 +10,7 @@ export type PublishedImplementation =
   | (Extract<ComponentImplementation, { kind: 'source' }> & { compiled?: { code: string; css?: string } })
 export type PublishedDefinition = Omit<ComponentDefinition, 'dataSchema' | 'implementation'> & { implementation: PublishedImplementation }
 export type PublishedInstance = Omit<ComponentInstance, 'implementationOverride'> & { implementationOverride?: PublishedImplementation }
-export interface PublishedAsset extends Omit<ComponentAsset, 'path'> { url?: string }
+export interface PublishedAsset extends Omit<ComponentAsset, 'path' | 'workspaceLink' | 'officeVersion' | 'officeCells' | 'designVersion'> { url?: string }
 /** Runtime data only. Compiled source is derived from the author's implementation. */
 export interface PublishedCourseV4 extends Pick<CourseProjectV10, 'background' | 'designTokens' | 'theme' | 'playback' | 'media' | 'logic'> {
   schemaVersion: 4
@@ -36,7 +36,7 @@ export const publishedCourseV4Schema: z.ZodType<PublishedCourseV4> = z.object({
   definitions: z.record(z.string(), componentDefinitionSchema.omit({ dataSchema: true, implementation: true }).extend({ implementation: publishedImplementationSchema })),
   instances: z.record(z.string(), componentInstanceSchema.omit({ implementationOverride: true }).extend({ implementationOverride: publishedImplementationSchema.optional() })),
   rootIds: z.array(z.string().min(1)), entry: workEntrySchema.optional(), global: z.object({ underlay: z.array(z.string()), overlay: z.array(z.string()) }).strict(),
-  assets: z.record(z.string(), componentAssetSchema.omit({ path: true }).extend({ url: z.string().optional().refine(value => !value || !/^(blob:|file:|[a-z]:[\\/])/i.test(value), '发布资源不能依赖预览或本机路径') }).strict()),
+  assets: z.record(z.string(), componentAssetSchema.omit({ path: true, workspaceLink: true, officeVersion: true, officeCells: true, designVersion: true }).extend({ url: z.string().optional().refine(value => !value || !/^(blob:|file:|[a-z]:[\\/])/i.test(value), '发布资源不能依赖预览或本机路径') }).strict()),
 }).strict().superRefine((published, context) => {
   const plainImplementation = (implementation: PublishedImplementation): ComponentImplementation => {
     if (implementation.kind === 'builtin') return implementation

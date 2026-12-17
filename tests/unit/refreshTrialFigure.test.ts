@@ -6,6 +6,7 @@ import type { XlsxTrialSeries } from '../../src/shared/workbench/xlsxTrialSeries
 import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
 import { insertTableFigure, sourceTables, type ExcelTableSource } from '../../src/renderer/documentFiles/html/htmlTableFigureSource'
 import { refreshTrialFigure } from '../../src/renderer/documentFiles/html/refreshTrialFigure'
+import { editGlxTrialFigure } from '../../src/renderer/documentFiles/html/glxTrialFigure'
 
 const selection = {
   label: '报名.xlsx · 原表!H1:I4', headers: 1,
@@ -113,5 +114,23 @@ it('links a formerly constant cell when the workbook starts calculating it', () 
     input.dispatchEvent(new page.window.Event('input'))
     expect(doc.querySelector('#chosen-I2')?.textContent).toBe('80.0%')
     expect(doc.querySelector('#chosen-I1')?.textContent).toBe('暂缓')
+  } finally { page.window.close() }
+})
+
+it('refreshes the labelled attachment header without overwriting the author example or the reader range', () => {
+  const origin = { ...base, options: { ...base.options, readerInputLabel: '试算人数' } }
+  const source = editGlxTrialFigure(insert(origin), '', 'chosen', { value: 24 })
+  const updated = refresh(source, origin, selection, { ...next, original: 23 })
+  expect(updated.conflicts).toEqual([])
+  const page = new JSDOM(updated.source, { runScripts: 'dangerously' })
+  try {
+    const doc = page.window.document
+    const slider = doc.querySelector<HTMLInputElement>('input[type=range]')!
+    expect([slider.min, slider.max, slider.value]).toEqual(['23', '25', '24'])
+    expect(doc.getElementById('chosen-I1')?.textContent).toBe('成行')
+    expect(doc.querySelector('th span[hidden]')?.parentElement?.textContent).toContain('百分比')
+    doc.querySelector('button')!.click()
+    expect(slider.value).toBe('23')
+    expect(doc.getElementById('chosen-I1')?.textContent).toBe('暂缓')
   } finally { page.window.close() }
 })

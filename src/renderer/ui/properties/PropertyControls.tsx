@@ -48,15 +48,18 @@ export interface PropertyDraftResume {
   readDraft(): PropertyDraftRecovery | null
 }
 interface PropertyDraftPort {
+  // Native editors can participate in save/close without a serializable raw
+  // field. A failed flush must then leave their live editor in place.
+  documentId?: string
   hasDirty(): boolean
-  readDraft(): PropertyDraftRecovery
+  readDraft(): PropertyDraftRecovery | null
   /** A live browser composition, distinct from an unfinished recovered input. */
   isComposing?(): boolean
   inFlight?(): Promise<boolean> | undefined
   commitFailure?(): PropertyCommitFailure | undefined
   restoreDraft?(draft: PropertyDraftRecovery, resume?: PropertyDraftResume): void | boolean
 }
-type PropertyDraftEntry = { flush: PropertyDraftFlush; read: () => PropertyDraftRecovery | null; dirty: () => boolean;
+type PropertyDraftEntry = { documentId?: string; flush: PropertyDraftFlush; read: () => PropertyDraftRecovery | null; dirty: () => boolean;
   composing?: () => boolean; pending?: () => Promise<boolean> | undefined; commitFailure?: () => PropertyCommitFailure | undefined; restore?: (draft: PropertyDraftRecovery) => void | boolean; mounted?: boolean }
 const pendingPropertyDrafts = new Set<PropertyDraftEntry>()
 const propertyDraftListeners = new Set<() => void>()
@@ -74,7 +77,7 @@ function bindingParts(key: string): unknown[] | null {
   try { const parts: unknown = JSON.parse(key); return Array.isArray(parts) ? parts : null } catch { return null }
 }
 function belongsToDocument(entry: PropertyDraftEntry, documentId?: string): boolean {
-  return documentId === undefined || bindingParts(entry.read()?.bindingKey ?? '')?.[0] === documentId
+  return documentId === undefined || (entry.documentId ?? bindingParts(entry.read()?.bindingKey ?? '')?.[0]) === documentId
 }
 function sameDraftTarget(left: PropertyDraftRecovery, right: PropertyDraftRecovery): boolean {
   const a = bindingParts(left.bindingKey), b = bindingParts(right.bindingKey)
@@ -165,10 +168,10 @@ export function usePropertyDraftFlush(flush: PropertyDraftFlush, port?: Property
   const lastPending = useRef<Promise<boolean> | undefined>(undefined)
   const mountedEntry = useRef<PropertyDraftEntry | null>(null)
   useLayoutEffect(() => {
-    const entry: PropertyDraftEntry = { flush: () => current.current.flush(),
-      read: () => current.current.port?.readDraft() ?? { bindingKey: current.current.binding, label: '', kind: 'text', raw: '', composing: false },
+    const entry: PropertyDraftEntry = { documentId: port?.documentId, flush: () => current.current.flush(),
+      read: () => current.current.port ? current.current.port.readDraft() : { bindingKey: current.current.binding, label: '', kind: 'text', raw: '', composing: false },
       dirty: () => current.current.port?.hasDirty() ?? false,
-      composing: () => current.current.isComposing?.() ?? current.current.port?.isComposing?.() ?? current.current.port?.readDraft().composing ?? false,
+      composing: () => current.current.isComposing?.() ?? current.current.port?.isComposing?.() ?? current.current.port?.readDraft()?.composing ?? false,
       pending: () => current.current.port?.inFlight?.(),
       commitFailure: () => current.current.port?.commitFailure?.(),
       restore: record => current.current.port?.restoreDraft?.(record), mounted: true }

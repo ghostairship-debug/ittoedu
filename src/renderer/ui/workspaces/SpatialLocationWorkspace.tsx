@@ -6,7 +6,7 @@ import type { TextRangeProjection } from '../../../shared/document/textInteracti
 import { CanvasViewControls, useCanvasHand, useCanvasViewBar } from './CanvasViewControls'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react'
 import type { ComponentEdit, ComponentFrame, ComponentSurface, CourseProjectV10 } from '../../../shared/contracts/component-platform'
-import { componentDefinitionBuiltinKey, componentIsLocked } from '../../../shared/contracts/component-platform/project'
+import { hasEmbeddedDocumentView, componentDefinitionBuiltinKey, componentIsLocked } from '../../../shared/contracts/component-platform/project'
 import { resolveGroupSelectionIntent } from '../../documents/containerEditingContext'
 import { isComponentVisibleAtSurface } from '../../../shared/contracts/component-platform'
 import type { CapturedCourseTarget } from '../../documents/CourseV10DocumentBridge'
@@ -26,6 +26,7 @@ import { deliverWorkspaceMediaDrop, type WorkspaceMediaDropHandler } from '../..
 import { WORKSPACE_MEDIA_DRAG_TYPE } from '../../lessonWorkspace/workspaceMediaDrag'
 import { hasNativeMediaDrop } from '../../app/useMediaImport'
 import { useSlideNativeTextEditor } from './useSlideNativeTextEditor'
+import { useEmbeddedOfficeEditor } from './EmbeddedOfficeEditor'
 import { componentDefinitionPresentation, componentInstanceDisplayName } from '../properties/componentDefinitionPresentation'
 import type { SlideContentEdit, SlideContentLayoutReady } from '../../store/slices/slideAuthoringSlice'
 import { resolveComponentBackground, resolveComponentSurfaceBackground } from '../../../shared/contracts/component-platform'
@@ -145,6 +146,7 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
   const hoverPending=useRef<GeometryPoint|null>(null)
   const hoverRunner=useRef<()=>void>(()=>{})
   const baseContext=JSON.stringify([props.documentId,props.surface.id,props.activeStateId,props.view.scope,props.canvasMode])
+  const office = useEmbeddedOfficeEditor(outlineHost, baseContext)
   const previousBaseContext=useRef(baseContext)
   const spacePan = useRef(false)
   const panTool = useCanvasHand(props.surface.id, props.canvasMode === 'edit')
@@ -265,7 +267,7 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
     onObjectDoubleClick: (id, clientPoint) => objectDoubleClick.current(id, clientPoint) })
   const resolveVisibleAt = async (point: GeometryPoint): Promise<VisibleComponentAuthorHit | null> => {
     const group = hitFreeGroupEdge(viewportTargets, point, controllerPointerMatrix())
-    const hit = await visibleComponentAuthorHit(viewport.current, point, id =>
+    const hit = await visibleComponentAuthorHit(viewport.current, point, id => hasEmbeddedDocumentView(latest.current.project.instances[id]) ? null :
       [...(viewport.current?.querySelectorAll<HTMLElement>('[data-component-render]') ?? [])].find(element => element.dataset.componentRender === id),
     { blocks: element => element.closest('[data-spatial-graph-layer],[data-spatial-editor-chrome]') ? false : undefined })
     return hit ?? (group ? { instanceId: group.instanceId, authorKey: null } : null)
@@ -327,7 +329,8 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
       latest.current.onSelect([id])
       if (componentIsLocked(latest.current.project, id)) return
       const instance = latest.current.project.instances[id]
-      if (instance.container) latest.current.onEnterContainer?.(id)
+      if (hasEmbeddedDocumentView(instance)) office.open(instance, clientPoint)
+      else if (instance.container) latest.current.onEnterContainer?.(id)
       else if (componentDefinitionBuiltinKey(latest.current.project.definitions[instance.definitionId]) !== 'guoling.group') latest.current.onEditContent?.(id)
     })().catch(failure => setError(failure instanceof Error ? failure.message : String(failure)))
   }
@@ -400,9 +403,21 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
   }, [])
   useEffect(() => {
     const element = root.current!
-    const edit = (event: Event) => { const id = (event as CustomEvent<{ itemId: string }>).detail?.itemId; if (id && latest.current.canvasMode === 'edit') { const instance = latest.current.project.instances[id]; const kind = instance && componentDefinitionPresentation(latest.current.project.definitions[instance.definitionId]).builtinKey; if (kind === 'guoling.text' || kind === 'guoling.formula') latest.current.contentEditor?.begin(id); latest.current.onEditContent?.(id); event.preventDefault() } }
+    const edit = (event: Event) => {
+      const id = (event as CustomEvent<{ itemId: string }>).detail?.itemId
+      if (!id || latest.current.canvasMode !== 'edit') return
+      const instance = latest.current.project.instances[id]
+      event.preventDefault()
+      if (hasEmbeddedDocumentView(instance)) {
+        if (!componentIsLocked(latest.current.project, id)) office.open(instance)
+        return
+      }
+      const kind = instance && componentDefinitionPresentation(latest.current.project.definitions[instance.definitionId]).builtinKey
+      if (kind === 'guoling.text' || kind === 'guoling.formula') latest.current.contentEditor?.begin(id)
+      latest.current.onEditContent?.(id)
+    }
     element.addEventListener(OBJECT_EDIT_EVENT, edit); return () => element.removeEventListener(OBJECT_EDIT_EVENT, edit)
-  }, [])
+  }, [office.open])
   const hidden = scopeTargets.filter(target => props.project.instances[target.instanceId]?.visible === false
     && isComponentVisibleAtSurface({ ...props.project.instances[target.instanceId], visible: true }, props.surface.id)
     && target.ancestors.every(id => isComponentVisibleAtSurface(props.project.instances[id], props.surface.id)))
@@ -614,10 +629,11 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
   const zoom = (delta: number) => props.onCamera({ ...props.view.camera, zoom: Math.max(0.01, props.view.camera.zoom + delta) })
   const caption = props.view.scope === 'global' ? `全局层 · ${globalIds.size} 个元素` : `${props.surface.title} · ${currentFrame?.title ?? '自由视图'}`
   return <main ref={root} className={`workspace workspace--${props.canvasMode} workspace--spatial`} data-testid="spatial-workspace" data-pan-tool={panTool.hand || undefined}>
-    <NativeSelectionContext documentId={props.documentId} revision={props.project.revision} locationId={props.surface.id} itemIds={props.selectionIds} stateId={props.activeStateId} enabled={props.canvasMode === 'edit'} textEditing={Boolean(props.contentEdit)} authorSpot={authorInteraction.selectedSpot} authorBounds={authorInteraction.authorBounds}
+    <NativeSelectionContext documentId={props.documentId} revision={props.project.revision} locationId={props.surface.id} itemIds={props.selectionIds} stateId={props.activeStateId} enabled={props.canvasMode === 'edit'} textEditing={Boolean(props.contentEdit || office.editor)} authorSpot={authorInteraction.selectedSpot} authorBounds={authorInteraction.authorBounds}
       bounds={instanceBounds} />
     {menu.element}
     {authorInteraction.editor}
+    {office.editor}
     <CourseNavigationControls canvasMode={props.canvasMode} onCanvasModeChange={props.onCanvasModeChange}
       runTitle="从起始镜头试运行"
       navigation={props.teacherController} beforeNavigate={props.contentEditor?.commit} resetPlayback={props.onResetPlayback} report={setError} />

@@ -6,7 +6,7 @@ import type { DocumentResources } from '../../shared/workbench/document'
 import { translateFrame, reparentFrame, composeMatrices, frameCorners, IDENTITY_MATRIX, type AffineMatrix } from '../components/geometry'
 import { extractComponentLibraryEntry, selectedRangePopoverAttachments } from '../components/library'
 import { rebindComponentLibraryImplementation } from '../components/library/rebindSource'
-import { createComponentReferenceCapture, rebindAuthoringAssets, rebindCopiedFrameLink, rebindProfessionalAssets, rebindWebAssets, sourceAssetIds, sourceModuleBindings } from '../components/library/references'
+import { createComponentReferenceCapture, rebindAuthoringAssets, rebindCopiedAsset, rebindCopiedFrameLink, rebindProfessionalAssets, rebindWebAssets, sourceAssetIds, sourceModuleBindings } from '../components/library/references'
 import type { LibraryDiagnostic, LibraryExtractResult } from '../components/library/types'
 import { associatedComponentInteractionRules, componentInteractionDataSchema, componentRuleEdits, createComponentInteractionCopyIdentities, interactionBehavior, interactionRules, remapComponentInteractionData } from '../../shared/componentInteractionData'
 import { remapComponentInputData } from '../../components/input/authoring'
@@ -582,7 +582,7 @@ function prepareCourseObjectPasteWithExtraction(source: CourseObjectClipboardSou
       const bytes = entry.resources.assets[asset.id] ?? source.resources.assets[asset.id]
       if (!bytes) continue
       const extension = /\.[a-zA-Z0-9]+$/.exec(asset.path)?.[0] ?? ''
-      edits.push({ type: 'asset.add', asset: { ...structuredClone(asset), id,
+      edits.push({ type: 'asset.add', asset: { ...rebindCopiedAsset(asset, assetIds), id,
         path: sameDocument ? asset.path : `assets/${encodeURIComponent(id)}${extension}` }, bytes: Uint8Array.from(bytes) })
     }
   }

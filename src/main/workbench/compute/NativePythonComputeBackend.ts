@@ -19,23 +19,36 @@ export class NativePythonComputeBackend implements ComputeBackend {
     if (this.active.has(request.executionId)) throw new Error('计算作业已在运行')
     const controller = new AbortController(), preparation: string[] = []
     let stopConfirmed = true
+    const onStop = (confirmed: boolean) => { stopConfirmed &&= confirmed }
     const done = (async (): Promise<ComputeProcessResult> => {
       try {
-        const executable = await this.runtime.ensure(controller.signal, line => request.onLog ? request.onLog(line) : preparation.push(line))
+        const executable = await this.runtime.ensure(controller.signal, line => request.onLog ? request.onLog(line) : preparation.push(line),
+          request.dependencies ? { scope: request.scope || request.executionId, dependencies: request.dependencies } : undefined, onStop)
         controller.signal.throwIfAborted()
         const input = path.join(request.directory, 'input'), output = path.join(request.directory, 'output')
         const script = path.join(input, '__main__.py')
         const driver = path.join(request.directory, 'native-runner.py')
-        const setup = `import os,sys,asyncio,ast\nsys.argv=[${JSON.stringify(script)}]\nsys.path.insert(0,${JSON.stringify(input)})\n`
+        // The compute owner uses portable paths for the job identity. Resolve
+        // them against this job's frozen copy, never the original workspace.
+        const args = request.argv.slice(1).map(arg => arg.startsWith('/job/input/') ? path.join(input, arg.slice('/job/input/'.length)) : arg)
+        const setup = `import os,sys,asyncio,ast\nsys.argv=${JSON.stringify([script, ...args])}\nsys.path.insert(0,${JSON.stringify(input)})\n`
         const font = this.options.fontFile && await fs.stat(this.options.fontFile).then(s => s.isFile(), () => false)
           ? `from matplotlib import font_manager\nfont_manager.fontManager.addfont(${JSON.stringify(this.options.fontFile)})\nmatplotlib.rcParams['font.family']=['Noto Sans SC']\n` : ''
-        await fs.writeFile(driver, `${setup}import matplotlib\nmatplotlib.use('Agg')\nfrom matplotlib import font_manager\navailable={f.name for f in font_manager.fontManager.ttflist}\nchinese=[n for n in ['Microsoft YaHei','SimHei','Noto Sans CJK SC','Noto Sans SC','PingFang SC'] if n in available]\nif chinese:\n    matplotlib.rcParams['font.family']=chinese+['DejaVu Sans']\n${font}matplotlib.rcParams['axes.unicode_minus']=False\nwith open(${JSON.stringify(script)},encoding='utf-8') as f:\n    source=f.read()\ncode=compile(source,${JSON.stringify(script)},'exec',flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)\nresult=eval(code,{'__name__':'__main__','__file__':${JSON.stringify(script)}})\nif result is not None:\n    asyncio.run(result)\n`)
+        const usesChart = !request.dependencies || request.dependencies.some(name => /^matplotlib\b/i.test(name))
+        const chart = usesChart ? `import matplotlib\nmatplotlib.use('Agg')\nfrom matplotlib import font_manager\navailable={f.name for f in font_manager.fontManager.ttflist}\nchinese=[n for n in ['Microsoft YaHei','SimHei','Noto Sans CJK SC','Noto Sans SC','PingFang SC'] if n in available]\nif chinese:\n    matplotlib.rcParams['font.family']=chinese+['DejaVu Sans']\n${font}matplotlib.rcParams['axes.unicode_minus']=False\n` : ''
+        await fs.writeFile(driver, `${setup}${chart}with open(${JSON.stringify(script)},encoding='utf-8') as f:\n    source=f.read()\ncode=compile(source,${JSON.stringify(script)},'exec',flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)\nresult=eval(code,{'__name__':'__main__','__file__':${JSON.stringify(script)}})\nif result is not None:\n    asyncio.run(result)\n`)
+        const env = pythonEnvironment({ GUOLING_INPUT_DIR: input, GUOLING_OUTPUT_DIR: output,
+          MPLBACKEND: 'Agg', MPLCONFIGDIR: path.join(request.directory, 'matplotlib') })
+        if (request.dependencies?.length) {
+          // Resolve console scripts and subprocesses against this job's venv.
+          const bin = path.dirname(executable)
+          env.VIRTUAL_ENV = path.dirname(bin)
+          env.PATH = [bin, env.PATH ?? env.Path].filter(Boolean).join(path.delimiter)
+          if (process.platform === 'win32') delete env.Path
+        }
         controller.signal.throwIfAborted()
         const result = await runPythonProcess(executable, ['-E', '-X', 'utf8', '-u', driver], {
-          cwd: output, signal: controller.signal,
-          onStop: confirmed => { stopConfirmed = confirmed },
-          env: pythonEnvironment({ GUOLING_INPUT_DIR: input, GUOLING_OUTPUT_DIR: output,
-            MPLBACKEND: 'Agg', MPLCONFIGDIR: path.join(request.directory, 'matplotlib') }),
+          cwd: output, signal: controller.signal, env, onStop,
         })
         return { exitCode: result.code, stdout: result.stdout, stderr: [...preparation, result.stderr].filter(Boolean).join('\n'),
           truncated: false, cancelled: false }
@@ -44,9 +57,9 @@ export class NativePythonComputeBackend implements ComputeBackend {
           stderr: [...preparation, error instanceof Error ? error.message : String(error)].join('\n'), truncated: false, cancelled: controller.signal.aborted && stopConfirmed }
       } finally { this.active.delete(request.executionId) }
     })()
-    const process: ComputeProcess = { done, cancel: async () => { controller.abort(); await done; return stopConfirmed } }
-    this.active.set(request.executionId, process)
-    return process
+    const job: ComputeProcess = { done, cancel: async () => { controller.abort(); await done; return stopConfirmed } }
+    this.active.set(request.executionId, job)
+    return job
   }
   async inspectExecution(id: string): Promise<'running' | 'unknown'> { return this.active.has(id) ? 'running' : 'unknown' }
   async stopExecution(id: string): Promise<boolean> { return await this.active.get(id)?.cancel() ?? false }

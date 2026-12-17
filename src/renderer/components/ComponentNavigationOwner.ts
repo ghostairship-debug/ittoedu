@@ -1,4 +1,5 @@
 import { NavigationControlBindings } from '../../player/behaviors/navigation/navigationControls'
+import { lessonOrder, lessonProjection } from '../../components/web/lessonPages'
 import type { CourseProjectV10, TeacherControllerAction, TeacherControllerPort, TeacherControllerSnapshot, ComponentFlowReading, ComponentFlowNavigationMotion } from '../../shared/contracts/component-platform'
 import type { FlowNavigationOptions } from '../../shared/flowReading'
 import { navigationGuardHasSource } from '../../shared/courseNavigationGuards'
@@ -61,6 +62,7 @@ interface NavigationPorts {
 
 /** Surface and camera view state are supplied by their owner; no author data is changed here. */
 export class ComponentNavigationOwner implements TeacherControllerPort {
+  private lesson?: Parameters<NonNullable<TeacherControllerPort['attachLesson']>>[0]
   private readonly controlBindings = new NavigationControlBindings()
   registerControl = (binding: Parameters<NavigationControlBindings['register']>[0]) => this.controlBindings.register(binding)
   readControls = () => this.controlBindings.read(this.ports.surfaceId() ?? undefined)
@@ -469,7 +471,8 @@ export class ComponentNavigationOwner implements TeacherControllerPort {
     const directSteps = selected?.kind === 'spatial' || selected?.kind === 'flow'
     const stepIndex = Math.max(0, cursor)
     const interactive = this.ports.interactive?.() ?? true
-    return { locationId: sceneIndex >= 0 ? id : null, interactive, scenes: surfaces.map(surface => ({ id: surface.id, name: surface.title, targets: this.directoryTargets(surface.id) })),
+    const order = interactive && (!containerId || !this.nestedContainer(containerId)) ? lessonOrder(project) : undefined
+    return { locationId: sceneIndex >= 0 ? id : null, interactive, ...(order && { lessonOrder: order }), scenes: surfaces.map(surface => ({ id: surface.id, name: surface.title, targets: this.directoryTargets(surface.id) })),
       progress: sceneIndex < 0 ? null : { sceneIndex, sceneCount: surfaces.length, sceneName: surfaces[sceneIndex].title,
         stepIndex, stepCount: directSteps ? Math.max(1, steps.length) : steps.length + 1, stepName: steps[directSteps ? cursor : stepIndex - 1]?.title ?? '' },
       ...(reading && id ? { reading: { containerId: id, ...reading } } : {}),
@@ -479,6 +482,30 @@ export class ComponentNavigationOwner implements TeacherControllerPort {
       muted: this.ports.audio?.()?.muted() ?? false, fullscreen: typeof document !== 'undefined' && Boolean(document.fullscreenElement) }
   }
   canExecute = (action: TeacherControllerAction): boolean => this.canExecuteAction(action)
+  private neighbor(state: TeacherControllerSnapshot, type: TeacherControllerAction['type']) {
+    const delta = type === 'step.previous' || type === 'scene.previous' ? -1 : 1
+    const order = type === 'step.previous' || type === 'step.next' ? state.lessonOrder : undefined
+    if (order) {
+      const index = state.locationId ? order.indexOf(state.locationId) : -1
+      return index < 0 ? undefined : order[index + delta]
+    }
+    const index = state.progress?.sceneIndex ?? -1
+    return index < 0 ? undefined : state.scenes[index + delta]?.id
+  }
+  private async askLesson(lesson: NonNullable<ComponentNavigationOwner['lesson']>, destination: string, signal?: AbortSignal) {
+    const answer = lesson.beforeSelect(destination)
+    if (!signal) return answer
+    let cancel!: () => void
+    const cancelled = new Promise<false>(resolve => { cancel = () => resolve(false) })
+    signal.addEventListener('abort', cancel, { once: true })
+    if (signal.aborted) cancel()
+    try {
+      return await Promise.race([answer.then(allowed => {
+        if (allowed && signal.aborted && this.lesson === lesson && this.ports.surfaceId() !== destination) lesson.restore(destination)
+        return allowed
+      }), cancelled])
+    } finally { signal.removeEventListener('abort', cancel) }
+  }
   private canExecuteAction(action: TeacherControllerAction, teacher = false, pausedNavigation = false, originContainerId?: string | null): boolean {
     if (this.retired || this.ports.interactive?.() === false && !pausedNavigation) return false
     const containerId = action.containerId ?? (action.type === 'scene.go' ? action.sceneId : originContainerId)
@@ -503,8 +530,10 @@ export class ComponentNavigationOwner implements TeacherControllerPort {
     const lastStep = this.steps(state.locationId).length - (this.activeSurface(containerId ?? undefined)?.kind !== 'slide' ? 1 : 0)
     if (action.type === 'step.next' && this.currentStepPending(containerId ?? undefined)) return true
     if (action.type === 'step.previous' && this.stepIndex(containerId ?? undefined) > 0 || action.type === 'step.next' && this.stepIndex(containerId ?? undefined) < lastStep) return true
-    if (action.type === 'scene.previous' || action.type === 'step.previous') return index > 0 && !this.blocked(state.scenes[index - 1].id)
-    if (action.type === 'scene.next' || action.type === 'step.next') return index >= 0 && index < state.scenes.length - 1 && !this.blocked(state.scenes[index + 1].id)
+    if (action.type === 'scene.previous' || action.type === 'step.previous' || action.type === 'scene.next' || action.type === 'step.next') {
+      const target = this.neighbor(state, action.type)
+      return !!target && !this.blocked(target)
+    }
     return action.type === 'scene.replay' && index >= 0 || action.type === 'course.restart' && state.scenes.length > 0
   }
   /** Only the teacher directory receives forced scene.go; authored/student navigation keeps guards. */
@@ -605,7 +634,7 @@ export class ComponentNavigationOwner implements TeacherControllerPort {
   }
   dispose = () => {
     if (this.retired) return
-    this.retired = true; this.cancel(); this.controlBindings.dispose()
+    this.retired = true; this.cancel(); this.controlBindings.dispose(); this.lesson = undefined
     for (const release of this.observationReleases.values()) release()
     for (const entry of this.cameras.values()) entry.off()
     this.views.clear(); this.instancePorts.clear(); this.containerPorts.clear(); this.placementListeners.clear(); this.cameras.clear(); this.observations.clear(); this.listeners.clear(); this.replayListeners.clear(); this.states.clear(); this.fragmentCache.clear(); this.surfaceFragments.clear(); this.fragmentProject = undefined; this.cursorSteps.clear(); this.runtime = undefined
@@ -618,18 +647,17 @@ export class ComponentNavigationOwner implements TeacherControllerPort {
       if (current?.kind === 'spatial' && step && !await this.prepareStepTarget(current.id, step, signal)) return false
       if (signal?.aborted) return false
     }
-    const state = this.read(containerId), index = state.progress?.sceneIndex ?? -1
+    const state = this.read(containerId)
     const motion = 'camera' in action ? action.camera : undefined
     const directSteps = this.activeSurface(containerId)?.kind !== 'slide', cursor = this.stepIndex(containerId), lastStep = this.steps(containerId).length - (directSteps ? 1 : 0)
     if (action.type === 'step.previous' && cursor > 0) return directSteps ? this.presentStep(cursor - 1, signal, state.locationId, false, motion, onCommit)
       : cursor === 1 ? this.presentState(state.locationId!, null, signal, motion, onCommit) : this.presentStep(cursor - 2, signal, state.locationId, false, motion, onCommit)
     if (action.type === 'step.next' && cursor < lastStep) return this.presentStep(cursor + (directSteps ? 1 : 0), signal, state.locationId, false, motion, onCommit)
     let destination: string | undefined, stateId: string | null | undefined
-    if (action.type === 'scene.previous' || action.type === 'step.previous') destination = state.scenes[index - 1]?.id
-    else if (action.type === 'scene.next' || action.type === 'step.next') destination = state.scenes[index + 1]?.id
+    if (action.type === 'scene.previous' || action.type === 'step.previous' || action.type === 'scene.next' || action.type === 'step.next') destination = this.neighbor(state, action.type)
     else if (action.type === 'scene.go') { destination = action.sceneId; stateId = action.targetStateId }
     else if (action.type === 'scene.replay') { destination = state.locationId!; stateId = this.activeSurface(containerId)?.presentation?.initialStateId ?? null }
-    else if (action.type === 'course.restart') destination = state.scenes[0]?.id
+    else if (action.type === 'course.restart') destination = this.lesson ? lessonProjection(this.ports.project())?.entry ?? state.scenes[0]?.id : state.scenes[0]?.id
     else if (action.type === 'scene.open-picker') return false // The builtin opens its own directory from read().scenes.
     else if (action.type === 'audio.toggle-mute') this.ports.audio?.()?.toggleMuted()
     else if (action.type === 'player.fullscreen.toggle') {
@@ -641,7 +669,17 @@ export class ComponentNavigationOwner implements TeacherControllerPort {
       const destinationRoot = containerRootId(this.ports.project(), destination) ?? destination
       if (destinationRoot !== this.ports.surfaceId() && action.type !== 'course.restart' && action.type !== 'scene.replay' && !(teacher && action.type === 'scene.go') && this.blocked(destinationRoot, true)) return false
       // Replay keeps the current surface and its mounted program; only its transient view is reset.
-      if (destinationRoot !== this.ports.surfaceId() && await this.ports.select(destinationRoot, signal, onCommit) === false) return false
+      const from = this.ports.surfaceId()
+      if (destinationRoot !== from) {
+        const lesson = state.interactive !== false && action.type !== 'course.restart' ? this.lesson : undefined
+        if (lesson && !await this.askLesson(lesson, destinationRoot, signal)) return false
+        try {
+          if (signal?.aborted || from !== this.ports.surfaceId() || lesson && lesson !== this.lesson) return false
+          if (await this.ports.select(destinationRoot, signal, onCommit) === false) return false
+        } finally {
+          if (lesson && this.ports.surfaceId() !== destinationRoot) lesson.restore(destinationRoot)
+        }
+      }
       if (signal?.aborted) return false
       // Restart generations only after the location owner has selected the first surface.
       if (action.type === 'course.restart') { onCommit?.(); if (containerId && this.nestedContainer(containerId)) { for (const listener of this.replayListeners) listener(containerId) } else await this.ports.restart?.(); if (signal?.aborted) return false }
@@ -714,6 +752,11 @@ export class ComponentNavigationOwner implements TeacherControllerPort {
     const state = view
     const privileged = () => teacher && isGlobalTeacherController(this.ports.project(), id)
     const port: TeacherControllerPort = {
+      attachLesson: program => {
+        if (this.retired || lessonProjection(this.ports.project())?.id !== id) return () => {}
+        this.lesson = program
+        return () => { if (this.lesson === program) this.lesson = undefined }
+      },
       registerControl:binding=>this.controlBindings.register(binding,()=>this.instanceRange(id)),
       readControls:()=>this.controlBindings.read(this.instanceRange(id) ?? this.ports.surfaceId() ?? undefined),subscribeControls:this.subscribeControls,
       forContainer: this.forContainer, isContainerActive: this.isContainerActive,

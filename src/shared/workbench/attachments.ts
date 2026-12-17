@@ -30,7 +30,7 @@ export const attachmentSnapshotSchema = z.object({
   derivedFrom: z.uuid().optional(),
   state: z.literal('added'), source: attachmentSourceSchema, mediaType: z.string().min(1), byteLength: nonnegative,
   digest, blobRef: attachmentBlobRefSchema, representations: z.array(attachmentRepresentationSchema),
-  coverage: z.object({ format: z.enum(['pdf', 'docx', 'pptx']), imageMode: z.enum(['auto', 'all']).optional(), complete: z.boolean(), totalPages: z.number().int().positive().optional(), selectedPages: z.object({ from: z.number().int().positive(), to: z.number().int().positive() }).strict().optional() }).strict().optional(),
+  coverage: z.object({ format: z.enum(['pdf', 'docx', 'pptx', 'xlsx']), imageMode: z.enum(['auto', 'all']).optional(), complete: z.boolean(), totalPages: z.number().int().positive().optional(), selectedPages: z.object({ from: z.number().int().positive(), to: z.number().int().positive() }).strict().optional() }).strict().optional(),
   gaps: z.array(z.object({ code: z.enum(['extraction-unavailable', 'extraction-gap', 'scanned-page', 'unsupported-image']), message: z.string().min(1), locator: z.object({ part: z.string(), page: z.number().int().positive().optional(), paragraph: z.number().int().positive().optional() }).strict().optional(), resolutionRepresentationId: z.string().optional() }).strict()),
 }).strict()
 export type AttachmentSnapshot = z.infer<typeof attachmentSnapshotSchema>
@@ -39,6 +39,7 @@ export const inputAttachmentReferenceSchema = z.object({ attachmentId: z.uuid(),
 export type InputAttachmentReference = z.infer<typeof inputAttachmentReferenceSchema>
 export interface AttachmentReader {
   readSnapshot?(attachmentId: string): Promise<AttachmentSnapshot>
+  officePreview?(source: AttachmentSnapshot, signal?: AbortSignal): Promise<string>
   readRepresentation(attachmentId: string, representationId: string, preparedSnapshot?: AttachmentSnapshot): Promise<{ snapshot: AttachmentSnapshot; representation: AttachmentRepresentation; bytes: Uint8Array }>
 }
 export interface InputContextProvenance {
@@ -71,7 +72,7 @@ export interface PayloadManifest {
   userMessageIndex?: number
   userText: { messageIndex: number; characters: number; digest: string } | null
   automaticContext: { messageIndex: number; provenance: InputContextProvenance; digest: string; serializedBytes: number }[]
-  explicitAttachments: { messageIndex: number; contentIndex: number; contentDigest?: string; attachmentId: string; representationId: string; name: string; role?: 'reference' | 'target'; delivery?: 'source' | 'inline'; originalDigest: string; representationDigest: string; mediaType: string; provenance: AttachmentProvenance }[]
+  explicitAttachments: { messageIndex: number; contentIndex: number; contentDigest?: string; attachmentId: string; representationId: string; name: string; role?: 'reference' | 'target'; delivery?: 'source' | 'inline'; previewCharacters?: number; originalDigest: string; representationDigest: string; mediaType: string; provenance: AttachmentProvenance }[]
   tools: { name: string; digest: string }[]
   delivery: { status: 'prepared' } | { status: 'sent'; requestId: string; acceptedAt: number }
   readStatus: 'unknown'

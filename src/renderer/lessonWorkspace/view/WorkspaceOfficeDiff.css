@@ -1,0 +1,20 @@
+.workspace-office-diff table {
+  width: 100%;
+  margin: 6px 0;
+  font: inherit;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.workspace-office-diff :is(th, td) {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.workspace-office-diff th { background: var(--panel-bg-hover); font-weight: 550; }
+.workspace-office-diff small { display: block; margin-bottom: 2px; }
+.workspace-office-diff td div + div { margin-top: 7px; }
+.workspace-office-diff mark { background: var(--apricot-soft); color: var(--apricot); }
+.workspace-office-diff td:last-child mark { background: var(--accent-soft); color: var(--green-deep); }

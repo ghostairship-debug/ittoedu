@@ -1,5 +1,6 @@
 import { componentSurface, componentSurfaces } from '../../../shared/contracts/component-platform/project'
 import { componentDataEdits } from '../../../core/course/componentDataEdits'
+import { adoptOriginal, preparedProgramVersion } from '../../../core/course/embeddedProgram'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { applyComponentOperation, captureComponentOperation, componentValueAt } from '../../../core/drivers/courseV10Operations'
@@ -18,6 +19,7 @@ import { contentTargetIds, NoContentTargetError, planContentApply } from './appl
 import type { CanonicalContentApplyRequest, ContentApplyDiagnostic, ContentApplyPlan, ContentApplyPlanOptions, ContentApplyRequest, ContentApplyResult, ContentApplySessionPort, ContentChangeRequest, ContentObjectDraft, SurfaceApplyRequest } from './application/types'
 import type { DocumentResources } from '../../../shared/workbench/document'
 import { extractHtmlAuthoringRecords, type HtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
+import { createHtmlSourceLocator } from '../../../shared/html/htmlSourceLocator'
 import { decodeHtmlEntities } from '../../../shared/html/htmlSourceScanner'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import { textComponentDataSchema } from '../../../components/text/data'
@@ -44,16 +46,16 @@ function dataObject(data: JsonValue): JsonObject {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('当前对象没有可编辑的 HTML 数据')
   return data
 }
-function dataBindings(data: JsonObject): Record<string, string> {
+export function dataBindings(data: JsonObject): Record<string, string> {
   const value = data.resourceBindings
   return value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {}
 }
 /** Adopt source-owned records once; image overrides use the existing resource preparation. */
-async function prepareHtmlAuthoring(html: string, siblingFiles: ReadonlyMap<string, Uint8Array> | undefined, createId: () => string,
-  resourceReferences?: ReadonlyMap<string, { bytes: Uint8Array; mediaType: string }>) {
+export async function prepareHtmlAuthoring(html: string, siblingFiles: ReadonlyMap<string, Uint8Array> | undefined, createId: () => string,
+  resourceReferences?: ReadonlyMap<string, { bytes: Uint8Array; mediaType: string }>, portableData = false) {
   const extracted = extractHtmlAuthoringRecords(html)
-  const prepared = await prepareContentResources({ html: extracted.source, siblingFiles, resourceReferences }, createId)
+  const prepared = await prepareContentResources({ html: extracted.source, siblingFiles, resourceReferences, portableData }, createId)
   const records: HtmlAuthoringRecords = structuredClone(extracted.authoringRecords)
   const reference = async (src: string) => {
     if (!src) return src
@@ -71,17 +73,41 @@ async function prepareHtmlAuthoring(html: string, siblingFiles: ReadonlyMap<stri
   prepared.unresolvedResources = [...new Map(prepared.unresolvedResources.map(resource => [resource.key, resource])).values()]
   return { prepared, records }
 }
+/** More specific overrides take precedence, without discarding unrelated local styling. */
+export function mergeHtmlAuthoringRecords(base: HtmlAuthoringRecords, updates: HtmlAuthoringRecords) {
+  const merged = { ...base }
+  for (const [key, incoming] of Object.entries(updates)) {
+    const previous = merged[key]
+    const sameObject = previous && previous.kind === incoming.kind && equalComponentValue(previous.scope ?? {}, incoming.scope ?? {})
+      && equalComponentValue(previous.binding, incoming.binding)
+    merged[key] = sameObject ? { ...incoming, overrides: { ...previous.overrides, ...incoming.overrides,
+      ...(previous.overrides.geometry || incoming.overrides.geometry ? { geometry: { ...previous.overrides.geometry, ...incoming.overrides.geometry } } : {}),
+      ...(previous.overrides.style || incoming.overrides.style ? { style: { ...previous.overrides.style, ...incoming.overrides.style } } : {}) } } : incoming
+  }
+  return merged
+}
+export function includeLocalCssSources(prepared: PreparedContentResources, css: JsonValue | undefined) {
+  const cssSources = typeof css === 'string' ? htmlResourceSources(extractHtmlResources({
+    html: `<style>${css.replace(/<\/style/gi, '<\\/style')}</style>`,
+  }).remoteReferences) : []
+  prepared.resourceSources = [...new Map([...prepared.resourceSources, ...cssSources]
+    .map(source => [`${source.usage}\0${source.url}`, source])).values()]
+}
 /** Fold only a source change whose existing local binding still names one object. */
-function reconcileSourceAuthoring(before: string, after: string, records: HtmlAuthoringRecords,
-  imageIdentity: (reference: string) => string = reference => reference): { records: HtmlAuthoringRecords; unresolved: string[] } {
+export function reconcileSourceAuthoring(before: string, after: string, records: HtmlAuthoringRecords,
+  imageIdentity: (reference: string) => string = reference => reference,
+  workspace?: { overwrite?: boolean; conflicts: Set<string> }): { records: HtmlAuthoringRecords; unresolved: string[] } {
   type Element = DefaultTreeAdapterTypes.Element
   const root = (html: string) => parse(html).childNodes.find((node): node is Element => 'tagName' in node && node.tagName === 'html')!
   const roots = [root(before), root(after)]
+  const from = workspace && createHtmlSourceLocator(before), to = workspace && createHtmlSourceLocator(after)
   const value = (htmlRoot: Element, record: HtmlAuthoringRecords[string]): string | undefined => {
     // React's keyed runtime scope has no source DOM counterpart. Its owner must
     // provide an explicit data/region mapping; do not invent one from HTML order.
     if (Object.keys(record.scope ?? {}).some(key => !key.startsWith('dom:'))) return undefined
-    let elements = [htmlRoot]
+    // The fragment runtime starts its paths inside the body. Full documents include the body step.
+    let elements = !workspace || record.binding.path[0]?.tag === 'body' || record.binding.path[0]?.tag === 'head' ? [htmlRoot]
+      : htmlRoot.childNodes.filter((node): node is Element => 'tagName' in node && node.tagName === 'body')
     for (const step of record.binding.path) elements = elements.flatMap(parent => parent.childNodes.filter((node): node is Element => 'tagName' in node)
       .filter(element => element.tagName === step.tag && Object.entries(step.attributes ?? {}).every(([name, text]) => {
         const actual = element.attrs.find(attribute => attribute.name === name)?.value
@@ -101,13 +127,26 @@ function reconcileSourceAuthoring(before: string, after: string, records: HtmlAu
   }
   const next = structuredClone(records), unresolved: string[] = []
   for (const [key, record] of Object.entries(next)) {
-    const old = value(roots[0]!, record), current = value(roots[1]!, record)
+    const old = value(roots[0]!, record)
+    let current = value(roots[1]!, record)
+    // A wrapper added by the external editor need not retire a unique, still-scoped HTML id.
+    const id = record.binding.path.at(-1)?.attributes?.id
+    if (from && to && id && old !== undefined && current === undefined && !record.binding.context && !record.binding.textSlot) {
+      const prior = from.locateRewritten(record, key, id), nextField = to.locateRewritten(record, key, id)
+      if (prior?.value === old && nextField && equalComponentValue(prior.scope, nextField.scope)) {
+        const fragment = record.binding.path[0]?.tag !== 'body'
+        record.binding.path = fragment && nextField.path[0]?.tag === 'body' ? nextField.path.slice(1) : nextField.path
+        current = nextField.value
+      }
+    }
     if (old === undefined || current === undefined) { unresolved.push(key); continue }
     const same = (left: string, right: string) => record.kind === 'image' ? imageIdentity(left) === imageIdentity(right) : left === right
     if (!same(old, current) && same(old, record.binding.baseline)) {
       record.binding.baseline = current
-      if (record.kind === 'text') delete record.overrides.text
-      else delete record.overrides.src
+      const field = record.kind === 'text' ? 'text' : 'src'
+      const local = record.overrides[field]
+      if (workspace && !workspace.overwrite && local !== undefined && !same(local, current)) workspace.conflicts.add(key)
+      else delete record.overrides[field]
     }
   }
   return { records: next, unresolved }
@@ -124,18 +163,20 @@ function authoringImageIdentity(project: CourseProjectV10, prepared: PreparedCon
   }
   return reference => identities.has(reference) ? `asset:${identities.get(reference)}` : reference
 }
-function resourceEdits(prepared: PreparedContentResources, createId: () => string,
-  reuse?: (reference: string) => string | undefined): { edits: ComponentEdit[]; bindings: Record<string, string>; urls: Record<string, string> } {
+export function resourceEdits(prepared: PreparedContentResources, createId: () => string,
+  reuse?: (reference: string) => string | undefined, byContent?: ReadonlyMap<string, string>): { edits: ComponentEdit[]; bindings: Record<string, string>; urls: Record<string, string> } {
   const edits: ComponentEdit[] = [], bindings: Record<string, string> = {}, urls: Record<string, string> = {}
   const admitted = new Set(prepared.resources)
   const retained: PreparedContentResources['resources'] = [...prepared.resources, ...prepared.unresolvedResources]
   for (const resource of retained) {
-    const existing = resource.origins.map(origin => reuse?.(origin.reference)).find(Boolean)
+    const existing = byContent?.get(resource.key) ?? resource.origins.map(origin => reuse?.(origin.reference)).find(Boolean)
     const id = existing ?? resource.image?.id ?? createId()
     const reference = `cw-resource:${resource.key}`
     bindings[reference] = id
     const extension = resource.mediaType.split('/').at(-1)?.replace(/[^a-z0-9]/gi, '') || 'bin'
     if (!existing) edits.push({ type: 'asset.add', asset: { ...resource.image, id, path: `assets/${id}.${extension}`, mimeType: resource.mediaType }, bytes: resource.bytes })
+    // A complete workspace revision needs neither old path aliases nor measurement data URLs.
+    if (byContent) continue
     const url = admitted.has(resource) ? `data:${resource.mediaType};base64,${Buffer.from(resource.bytes).toString('base64')}` : undefined
     if (url) urls[reference] = url
     for (const origin of resource.origins) {
@@ -271,7 +312,8 @@ export class ContentApplyService {
             ? Object.entries(previous.modules).filter((entry): entry is [string, string] => typeof entry[1] === 'string') : []
           const siblingFiles = new Map(retainedModules.map(([name, source]) => [name, new TextEncoder().encode(source)]))
           request.source.siblingFiles?.forEach((bytes, name) => siblingFiles.set(name, Uint8Array.from(bytes)))
-          const { prepared, records } = await prepareHtmlAuthoring(html, siblingFiles, this.createId, projectResources(dataBindings(previous)))
+          const { prepared, records } = await prepareHtmlAuthoring(html, siblingFiles, this.createId, projectResources(dataBindings(previous)),
+            !!request.source.programOriginal)
           let authoringRecords = instance.authoring?.records
           if (authoringRecords && previous.html !== prepared.html) {
             const reconciled = reconcileSourceAuthoring(previous.html as string, prepared.html, authoringRecords,
@@ -280,25 +322,10 @@ export class ContentApplyService {
             if (reconciled.unresolved.length) diagnostics.push({ level: 'warning', code: 'author-record-source-unmapped', instanceId: input.instanceId,
               message: '源码已保留；部分已有作者对象在源码中没有唯一对应，原作者值和几何保留，需通过该对象的正式目标续改。', repairable: true })
           }
-          if (Object.keys(records).length) {
-            const merged = { ...authoringRecords }
-            for (const [key, incoming] of Object.entries(records)) {
-              const previous = merged[key]
-              const sameObject = previous && previous.kind === incoming.kind && equalComponentValue(previous.scope ?? {}, incoming.scope ?? {})
-                && equalComponentValue(previous.binding, incoming.binding)
-              merged[key] = sameObject ? { ...incoming, overrides: { ...previous.overrides, ...incoming.overrides,
-                ...(previous.overrides.geometry || incoming.overrides.geometry ? { geometry: { ...previous.overrides.geometry, ...incoming.overrides.geometry } } : {}),
-                ...(previous.overrides.style || incoming.overrides.style ? { style: { ...previous.overrides.style, ...incoming.overrides.style } } : {}) } } : incoming
-            }
-            authoringRecords = merged
-          }
+          if (Object.keys(records).length) authoringRecords = mergeHtmlAuthoringRecords(authoringRecords ?? {}, records)
           // A content edit keeps this instance's existing CSS. Its real font/
           // image consumers must keep their declaration when only HTML changed.
-          const cssSources = typeof previous.css === 'string' ? htmlResourceSources(extractHtmlResources({
-            html: `<style>${previous.css.replace(/<\/style/gi, '<\\/style')}</style>`,
-          }).remoteReferences) : []
-          prepared.resourceSources = [...new Map([...prepared.resourceSources, ...cssSources]
-            .map(source => [`${source.usage}\0${source.url}`, source])).values()]
+          includeLocalCssSources(prepared, previous.css)
           const resources = resourceEdits(prepared, this.createId, reference => {
             const canonicalId = reference.startsWith('cw-resource:') ? reference.slice('cw-resource:'.length) : undefined
             const id = projectNamespace && canonicalId && project.assets[canonicalId] ? canonicalId : dataBindings(previous)[reference] ?? canonicalId
@@ -315,6 +342,13 @@ export class ContentApplyService {
           if (prepared.modules || previous.modules) add(['modules'], { ...Object.fromEntries(retainedModules), ...prepared.modules })
           const bindings = { ...dataBindings(previous), ...resources.bindings }
           if (Object.keys(bindings).length) add(['resourceBindings'], bindings)
+          if (request.source.programOriginal) {
+            const adopted = preparedProgramVersion({ data: { html: prepared.html, resourceBindings: bindings,
+              ...(prepared.modules && { modules: prepared.modules }) }, edits: resources.edits }, {})
+            const original = adoptOriginal({ project, resources: this.options.session.resources?.() ?? { assets: {}, components: {} } },
+              undefined, request.source.programOriginal, edits, adopted)
+            if (original) edits.push({ type: 'authoring.set', instanceId: input.instanceId, path: ['programOriginal'], value: original })
+          }
           if (prepared.resourceSources.length || previous.resourceSources) add(['resourceSources'], prepared.resourceSources.map(({ url, usage }) => ({ url, usage })))
           if (program) {
             unverified = true

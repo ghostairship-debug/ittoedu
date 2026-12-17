@@ -102,9 +102,12 @@ export function ProgramLayers({ itemId, nested }: {
     </div>
     {regions.map(region => <section key={region.key} className="program-layer-region" aria-label={region.title}>
       <h3 className="nodes-layer-group__title" title={region.title}>{region.title}</h3>
-      {region.blocks.map(block => block.control && block.fields.length > 1
-        ? <div key={block.key} role="group" aria-label={block.control} className="program-layer-control">
-            <div title={block.control}><MousePointer2 size={14} aria-hidden="true" /><span>{block.control}</span></div>
+      {region.blocks.map(block => (block.control || block.text) && block.fields.length > 1
+        ? <div key={block.key} role="group" aria-label={block.control || block.text} className="program-layer-control">
+            <div title={block.control || `${block.text}（在画布上拖动整块，双击改一处）`}>
+              {block.control ? <MousePointer2 size={14} aria-hidden="true" /> : <Type size={14} aria-hidden="true" />}
+              <span>{block.control || block.text}</span>
+            </div>
             {block.fields.map(field => renderField(field))}
           </div>
         : renderField(block.fields[0], block.control))}

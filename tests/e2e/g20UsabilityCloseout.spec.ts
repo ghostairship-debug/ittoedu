@@ -74,7 +74,7 @@ test('UF04 actual window offers a cancellable recovery exit when the renderer ne
     current = await launchM23(f); const { app, page } = current
     await chooseM23Workspace(app, page, f.workspace)
     const region = await openM23Html(page, 'light-edit.html')
-    await region.getByRole('toolbar', { name: 'HTML 视图', exact: true }).getByRole('button', { name: '源码', exact: true }).click()
+    await region.getByRole('group', { name: 'HTML 视图', exact: true }).getByRole('button', { name: '源码', exact: true }).click()
     const changed = original.replace('可编辑 HTML 课例', 'Confirmed recoverable draft')
     await region.getByLabel('纯文本编辑', { exact: true }).fill(changed)
     await expect.poll(() => page.evaluate(async () => (await window.desktopAPI.documents!.list())

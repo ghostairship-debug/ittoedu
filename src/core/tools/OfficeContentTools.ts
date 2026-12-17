@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { officeCreateContentSchema, officeAgentEditContentSchema } from '../../shared/workbench/officeFiles'
 import { officeAgentObjectEditSchema, officeObjectSourceTargetSchema } from '../../shared/workbench/officeObjectEdit'
 import { officeCandidateContentSchema } from '../../shared/workbench/officeCandidate'
+import { officeTableTargetSchema } from '../../shared/workbench/officeFields'
 import { xlsxFindSchema } from '../../shared/workbench/xlsxProductivity'
 import type { ModelJsonObject } from '../../shared/workbench/modelProvider'
 
@@ -14,13 +15,25 @@ const xlsxTrial = z.object({
   sheet: z.string().min(1), inputs: z.record(trialCell, z.union([z.number().finite(), z.string(), z.boolean()])),
   read: z.array(trialCell).min(1),
 }).describe('Excel 只读试算。如 {sheet:"用量",inputs:{C3:10},read:["D3","E3"]}。返回变更前后的结果和公式，不写入原件。')
+const source = z.strictObject({ path, workbook: path.optional(), sheet: path.optional() })
+const links = z.union([z.literal(true), source, source.extend({
+  sheet: path, range: path, target: officeTableTargetSchema, mode: z.enum(['manual', 'live']),
+})]).describe('查 Word/PPT 关联和位置用 true，查已保存来源用 {path,sheet?}。GLX 多本表用 workbook 指定名称或 assetId。加 range、target、mode 预览区域。')
+export type OfficeLinkRead = z.infer<typeof links>
+// The workspace owner parses each action. Keep its full IPC contract out of
+// ordinary model requests and return examples only on a focused read.
+const fieldEdit = z.strictObject({ format: z.enum(['docx', 'pptx']),
+  field: z.looseObject({ action: z.enum(['bind', 'bindRange', 'relink', 'refresh', 'unlink']) }).describe('参数见 office.inspect 的 links。') })
+const editContent = z.unknown().refine(input => !input || typeof input !== 'object' || !('field' in input && 'edits' in input),
+  '请分开提交 edits 与 field。').pipe(z.union([officeAgentEditContentSchema, fieldEdit]))
 export const officeContentSchemas = {
-  'office.inspect': z.object({ path, preview: readPreview, trial: xlsxTrial.optional(), find: xlsxFindSchema.optional(), object: officeObjectSourceTargetSchema
+  'office.inspect': z.object({ path, preview: readPreview, links: links.optional(), trial: xlsxTrial.optional(), find: xlsxFindSchema.optional(), object: officeObjectSourceTargetSchema
     .optional().describe('底层修改前读取指定对象的原生内容。页、段落和表格索引从 0 开始。') }).strict()
+    .refine(input => !input.links || !(input.object || input.trial || input.find), '请单独读取关联。')
     .refine(input => !input.find || !input.object, '请分别使用 find 查找文本和 object 读取原生内容。'),
   'office.create': z.object({ path: path.optional(), name: z.string().min(1).max(200), content: officeCreateContentSchema, preview: writePreview }).strict(),
   'office.edit': z.object({ path, expectedVersion: z.string().min(1).max(256).optional(), preview: writePreview,
-    onlySelection: z.boolean().optional().describe('Office 临时编辑卡中，用户明确要求只改选区时设为 true。'), content: officeAgentEditContentSchema }).strict(),
+    onlySelection: z.boolean().optional().describe('Office 临时编辑卡中，用户明确要求只改选区时设为 true。'), content: editContent }).strict(),
   'office.deepEdit': z.object({ path, expectedVersion: z.string().min(1).max(256).optional(),
     onlySelection: z.boolean().optional().describe('用户明确要求只改选区时设为 true。'), content: officeAgentObjectEditSchema }).strict(),
   'office.acceptCandidate': z.object({ path, expectedVersion: z.string().min(1).max(256),
@@ -39,8 +52,9 @@ export function officeCardMutationSchema(name: string, format?: string): ModelJs
   const key = `${name}:${format}`
   let schema = cardMutationSchemas.get(key)
   if (!schema) {
+    const ordinary = officeAgentEditContentSchema.options.find(branch => branch.shape.format.safeParse(format).success)!
     const content = name === 'office.edit'
-      ? officeAgentEditContentSchema.options.find(branch => branch.shape.format.safeParse(format).success)!
+      ? format === 'xlsx' ? ordinary : z.union([ordinary, fieldEdit.extend({ format: z.literal(format!) })])
       : z.union(officeAgentObjectEditSchema.options.filter(branch => branch.shape.format.safeParse(format).success)
         .map(branch => branch.extend({ format: z.literal(format!) })))
     schema = { ...(z.toJSONSchema(officeContentSchemas[name].extend({ content })) as ModelJsonObject), type: 'object' }

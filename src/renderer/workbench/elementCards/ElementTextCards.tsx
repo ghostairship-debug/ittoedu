@@ -7,7 +7,7 @@ import type { ExecutionSendInput } from '../../../shared/workbench/executionDesk
 import { captureSelection, workbenchSelection, type SelectionCapture } from '../SelectionContextController'
 import { useEditorStore } from '../../store/editorStore'
 import { ElementAiCard } from './ElementAiCard'
-import { elementCards, useVisibleCards, type ElementCardView } from './elementCardController'
+import { elementCards, keptCurrentText, useVisibleCards, type ElementCardView } from './elementCardController'
 import './elementCards.css'
 import { authorFieldIdentity } from '../../documents/interactionSelection'
 import { selectElementCardField } from './elementCardSelection'
@@ -170,7 +170,7 @@ function TextCardPanel({ card }: { card: ElementCardView }) {
     update()
     return () => { observer.disconnect(); resize?.disconnect(); document.removeEventListener('scroll', update, true); window.removeEventListener('resize', update); window.removeEventListener(anchorChanged, update) }
   }, [card.key, JSON.stringify(card.target), card.textLost, pendingRebind])
-  const completed = card.entries.some(entry => ['completed', 'partial'].includes(entry.state))
+  const completed = card.entries.some(entry => ['completed', 'partial'].includes(entry.state) && !keptCurrentText(card, entry))
   const selectResult = () => {
     const field = card.target.kind === 'course-instance' && (card.target.authorField
       || card.target.dataPath && card.target.from === undefined && card.target.to === undefined && card.target.fieldScope !== 'flowLayout')
@@ -195,7 +195,9 @@ function TextCardPanel({ card }: { card: ElementCardView }) {
       <span className="element-card-result-highlight" aria-hidden="true" style={position.target} />
       <button type="button" className="element-card-result-select" aria-label={`选中 AI 修改结果：${card.label}`} style={{ left: position.target.left, top: position.target.top }} onClick={selectResult}>AI</button>
     </>}
-    <div ref={holder} className="element-text-card" style={{ display: position ? undefined : 'none', left: position?.left ?? 0, top: position?.top ?? 0 }} role="dialog" aria-label={`AI 修改：${card.label}`}>{selectionError && <p role="alert">{selectionError}</p>}
+    <div ref={holder} className="element-text-card" style={position ? { left: position.left, top: position.top }
+      : card.question?.question.compareText ? { right: 12, bottom: 12 } : { display: 'none' }}
+      role="dialog" aria-label={`AI 修改：${card.label}`}>{selectionError && <p role="alert">{selectionError}</p>}
       {card.textLost && <div className="element-text-card__binding" role="status">原文字已改变，请重新选择要修改的文字。</div>}
       <ElementAiCard cardKey={card.key} capture={card.kind === 'element' ? () => elementCards.captureCurrent(card.key) : undefined}
         onRebind={card.kind === 'text' ? () => setRebind(card.key) : undefined}

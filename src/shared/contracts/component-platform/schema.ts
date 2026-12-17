@@ -1,6 +1,9 @@
 import { z } from 'zod'
+import { wordTargetSchema } from '../../workbench/officeFields'
+import { embeddedWorkbookOriginSchema, workbookStructureSchema } from '../../workbench/workbookStructureSchema'
 import { ownJsonValueSchema, ownRecordSchema } from '../../ownRecordSchema'
 import { documentTextContentSchema } from '../../document/content'
+import { documentRelativePathSchema } from '../../document/resources'
 import { courseStateDeclarationSchema, courseStateConditionSchema } from '../course-state/schema'
 import { courseProjectDesignTokensSchema, courseThemeSchema } from '../design-v1/schema'
 import { projectPlaybackSettingsSchema } from '../playback-v1/schema'
@@ -17,6 +20,7 @@ const authorBindingStepSchema = z.object({ tag: z.string().min(1), index: z.numb
 export const componentAuthorRecordSchema = z.object({ kind: z.enum(['text', 'image']),
   scope: ownRecordSchema(z.string(), z.string()).optional(),
   binding: z.object({ kind: z.literal('dom'), path: z.array(authorBindingStepSchema), textIndex: z.number().int().nonnegative().optional(),
+    textSlot: z.object({ separator: z.string(), suffix: z.string(), allStates: z.boolean().optional() }).strict().optional(),
     baseline: z.string(), context: z.array(z.object({ path: z.array(authorBindingStepSchema), value: z.string() }).strict()).optional() }).strict(),
   overrides: z.object({ text: z.string().optional(), src: z.string().optional(), style: ownRecordSchema(z.string(), z.string()).optional(),
     geometry: z.object({ translateX: z.number().finite().optional(), translateY: z.number().finite().optional(),
@@ -26,7 +30,24 @@ export const componentAuthorRecordSchema = z.object({ kind: z.enum(['text', 'ima
       rotation: z.number().finite().optional() }).strict().optional() }).strict(),
 }).strict() satisfies z.ZodType<ComponentAuthorRecord>
 export const componentAuthorRecordsSchema = ownRecordSchema(z.string().min(1), componentAuthorRecordSchema)
+const workbookView = z.object({ assetId: id, sheet: id, range: id }).strict()
+const workbookProgram = z.strictObject({ assetId: id, sheet: id, read: z.array(id).min(1), values: z.string(),
+  aliases: ownRecordSchema(z.string(), id).optional(), sheetAlias: id.optional() })
+const workspaceSourceLink = z.strictObject({ path: documentRelativePathSchema, mode: z.enum(['live', 'manual', 'pinned']),
+  version: id, commit: id.optional() })
 export const componentAuthoringSchema = z.object({ records: componentAuthorRecordsSchema.optional(),
+  programLink: workspaceSourceLink.extend({ paths: z.array(documentRelativePathSchema), adopted: id,
+    managedAssetIds: z.array(id).optional() }).optional(),
+  programOriginal: z.strictObject({ entry: documentRelativePathSchema, version: id, adopted: id.optional(),
+    files: z.array(z.strictObject({ path: documentRelativePathSchema, assetId: id })) }).optional(),
+  workbook: workbookView.optional(),
+  designView: z.strictObject({ assetId: id, layerJumps: ownRecordSchema(id, id).optional() }).optional(),
+  officeView: z.discriminatedUnion('format', [
+    z.strictObject({ assetId: id, format: z.literal('docx'), start: z.number().int().positive().optional(), end: z.number().int().positive().optional() }),
+    z.strictObject({ assetId: id, format: z.literal('pptx'), slidePart: id }),
+  ]).optional(),
+  workbookProgram: z.union([workbookProgram.extend({ input: id, range: id, read: z.array(id) }), workbookProgram]).optional(),
+  workbookSnapshot: z.string().optional(),
   programBookmarks: z.array(z.object({ id, title: z.string() }).strict()).optional(),
   resourceBindings: ownRecordSchema(z.string(), id).optional() }).strict()
 
@@ -47,7 +68,7 @@ export const componentAuthorGeometryObservationSchema = z.object({ frame: compon
   resizeMode: z.literal('scale').optional(),
   control: z.object({ width: finite.positive().optional(), height: finite.positive().optional() }).strict().optional(),
   textBlock: z.object({ authorKey: id, binding: componentAuthorRecordSchema.shape.binding, scope: componentAuthorRecordSchema.shape.scope,
-    width: finite.positive().optional(), height: finite.positive().optional() }).strict().optional(),
+    runIndex: finite.int().nonnegative().optional(), width: finite.positive().optional(), height: finite.positive().optional() }).strict().optional(),
   parentToInstance: componentFrameSchema.shape.transform,
   author: componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap(),
   boxInsets: z.object({ width: finite.nonnegative(), height: finite.nonnegative() }).strict(),
@@ -131,6 +152,19 @@ export const componentDefinitionSchema = z.object({
   professionalBuiltinKey: id.optional(),
 }).strict()
 export const componentAssetSchema = z.object({ id, path: id, mimeType: z.string().optional(), filename: z.string().optional(),
+  workbookVersion: id.optional(),
+  workbookMoves: z.array(workbookStructureSchema).optional(),
+  officeVersion: id.optional(),
+  officeCells: ownRecordSchema(id, z.union([
+    z.strictObject({ assetId: id, sheet: id, cell: id,
+      text: z.strictObject({ prefix: z.string(), suffix: z.string(), lastValue: z.string() }).optional() }),
+    z.strictObject({ assetId: id, target: wordTargetSchema }),
+  ])).optional(),
+  designVersion: id.optional(),
+  programFileVersion: id.optional(),
+  workspaceLink: workspaceSourceLink.extend({ embedded: embeddedWorkbookOriginSchema.optional(),
+    workbookBase: z.strictObject({ moves: z.array(workbookStructureSchema), localCount: z.number().int().nonnegative() }).optional(),
+  }).optional(),
   kind: z.enum(['image', 'audio', 'video', 'font']).optional(), byteLength: finite.nonnegative().optional(),
   width: finite.positive().optional(), height: finite.positive().optional(), duration: finite.nonnegative().optional(),
   remote: z.object({ url: assetRemoteDeliveryUrlSchema }).strict().optional(), source: assetSourceSchema.optional(),

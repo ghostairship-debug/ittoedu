@@ -249,7 +249,8 @@ export class ImageResultsDesktopService {
       }
     }
     for (const { resourceId, source, width, height, time } of downloaded) {
-      entries.push({ time, item: { ref: { kind: 'workspace', workspaceId, resourceId }, kind: 'search', source, width, height } })
+      entries.push({ time, item: { ref: { kind: 'workspace', workspaceId, resourceId },
+        kind: source.kind === 'agent-result' ? 'agent' : 'search', source, width, height } })
     }
     return entries.sort((a, b) => b.time - a.time).map(entry => entry.item)
   }

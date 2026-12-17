@@ -1,7 +1,8 @@
 import type { DelegationTarget, PreparedTaskSource } from '../../../shared/workbench/toolPorts'
 import { parseContentObjectSource } from '../../contentApply/planning/objectSource'
 import { componentFlowStylePolicy } from '../../../shared/flowNativeLayout'
-import { componentContainers, componentSurfaces } from '../../../shared/contracts/component-platform/project'
+import { componentContainers, componentSurfaces, embeddedSourceVersion } from '../../../shared/contracts/component-platform/project'
+import { SourceLinkConflict, WorkspaceViewConflict } from '../../course/embeddedSourceLink'
 import { z } from 'zod'
 import { literalTextMatches } from '../../tools/literalTextSearch'
 import { taskTargetRegion, type TaskTargetMetadata } from '../../../shared/workbench/taskTargetContext'
@@ -45,6 +46,18 @@ import { liveSourceOwners } from '../../components/compilation/liveSourceReferen
 import { sourceModuleBindings } from '../../components/library/references'
 import { TaskSourceBindingError } from '../../../shared/workbench/taskSourceBindings'
 import { pagePlaybackChecks } from './pagePlaybackChecks'
+import { webAuthorChanges } from '../../course/webAuthorContent'
+import { planEmbeddedWorkbookEdit, planWorkbookBinding, planWorkbookInsertion, planWorkbookUnbinding, type WorkbookRunner } from '../../course/embeddedWorkbook'
+import { planProgramMemberEdit } from '../../course/embeddedProgramFiles'
+import type { EmbeddedProgramRunner } from '../../../shared/workbench/embeddedProgramFiles'
+import type { OfficeRunner, OfficeRenderer } from '../../course/embeddedOffice'
+import type { EmbeddedOfficeSnapshot } from '../../../shared/workbench/embeddedOffice'
+import { inspectProjectOffice, prepareOfficeInsertion, prepareProjectOfficeEdit } from './officeOriginal'
+import { inspectProjectDesign, prepareDesignInsertion, prepareProjectDesignEdit } from './designOriginal'
+import { originalTarget, prepareWorkspaceLink, projectWorkspaceLink, workspaceLinkInfo, type SavedWorkspaceReader } from './workspaceOriginal'
+import { xlsxTrialInputs, xlsxTrialSeriesRequest } from '../../../shared/workbench/xlsxTrialSeries'
+import { officeEditContentSchema, type OfficeAgentEditContent, type OfficeEditContent } from '../../../shared/workbench/officeFiles'
+import { isProjectPythonScript } from '../../tools/projectPythonScript'
 
 export type ComponentProjectSnapshot = DocumentSnapshot & { model: Extract<DocumentSnapshot['model'], { kind: 'course-v10' }> }
 export interface ComponentProjectFileInput {
@@ -56,6 +69,8 @@ export interface ComponentProjectFileInput {
   siblingFiles?: ReadonlyMap<string, Uint8Array>
   /** Source admission's logical entry within the same captured owner file set. */
   sourceEntry?: string
+  /** Fresh program owners keep the captured local directory as editable author files. */
+  programEntry?: string
   /** Captured project bytes used only by Main's existing resource preparation. */
   assetContext?: { assets: CourseProjectV10['assets']; bytes: ComponentProjectSnapshot['model']['resources']['assets']; references?: Record<string, string> }
   /** Set by the virtual HTML source owner, never inferred from incoming resource strings. */
@@ -67,6 +82,13 @@ export interface ComponentProjectFileInput {
   diagnostics?: ContentApplyDiagnostic[]
 }
 export interface ComponentProjectFileHost {
+  embeddedWorkbook?: WorkbookRunner
+  embeddedProgram?: EmbeddedProgramRunner
+  embeddedOffice?: OfficeRunner
+  renderOffice?: OfficeRenderer
+  renderDesign?: (bytes: Uint8Array) => Promise<string>
+  savedWorkspaceReader?(runId: string, current: ComponentProjectSnapshot): SavedWorkspaceReader
+  resolveEmbeddedOfficeEdit?(runId: string, input: OfficeAgentEditContent, snapshot: EmbeddedOfficeSnapshot): Promise<OfficeEditContent>
   document(runId: string, selector: string | undefined, access: 'read' | 'write'): Promise<ComponentProjectSnapshot>
   committedRevision?(snapshot: ComponentProjectSnapshot, revision: number): ComponentProjectSnapshot | undefined
   currentTarget?(runId: string): string | undefined
@@ -106,6 +128,48 @@ export interface ComponentProjectFileBatchItem {
   acknowledge?(command: ComponentOperationBatch): void
 }
 const selector = z.string().min(1).optional(), path = z.string().min(1)
+const workbookCells = z.array(z.string().trim().min(1))
+const workbookLink = z.union([
+  z.strictObject({ program: path, sheet: path, read: workbookCells.min(1, '请指定至少一个可见单元格。') }),
+  xlsxTrialSeriesRequest.omit({ binding: true }).extend({ program: path, read: workbookCells.default([]) }),
+  z.strictObject({ program: path, unlink: z.literal(true) }),
+])
+const workbookView = z.strictObject({ sheet: path.optional(), range: path.optional() })
+function workbookProgramError(values: string) {
+  const result = JSON.parse(values)
+  return typeof result.error === 'string' ? result.error as string : undefined
+}
+
+/** Only the requested XLSX is inspected. Its compact text follows ordinary
+ * search and pagination; binary source bytes never enter the model result. */
+async function inspectWorkbook(snapshot: ComponentProjectSnapshot, file: ComponentProjectFile, run: WorkbookRunner, scope: ComponentProjectFileScope = { kind: 'document' }) {
+  if (file.binding?.kind !== 'asset' || !file.bytes) throw new Error('内嵌工作簿的原件不可用。')
+  const id = file.binding.assetId
+  const { snapshot: current } = await run({ id, name: file.name, bytes: file.bytes })
+  const sheets = current.inspection.sheets.map(sheet => ({
+    name: sheet.name, state: sheet.state, inputs: xlsxTrialInputs(sheet),
+    ...(sheet.hiddenRows?.length && { hiddenRows: sheet.hiddenRows }),
+    ...(sheet.hiddenColumns?.length && { hiddenColumns: sheet.hiddenColumns }),
+    cells: sheet.cells.map(({ cell, value, formula, display }) => ({ cell, value, formula, display })),
+  }))
+  const programs = componentProjectScopeFiles(snapshot.model.project, authoringFiles(snapshot), scope).flatMap(candidate => {
+    if (candidate.kind !== 'html' || candidate.target?.kind !== 'instance') return []
+    const link = snapshot.model.project.instances[candidate.target.instanceId]?.authoring?.workbookProgram
+    if (!link || link.assetId !== id) return []
+    return [{ program: candidate.path, sheet: link.sheet, input: link.input, range: link.range, read: link.read, error: workbookProgramError(link.values),
+      ...(link.aliases && Object.keys(link.aliases).length && { aliases: link.aliases }) }]
+  })
+  const usage = 'project.apply 同一路径，content 传 JSON 字符串。改表用 {"edits":[{"sheet":"表名","cell":"A1","value":12}]}，公式值为 {"formula":"SUM(B2:B5)"}。' +
+    '网页取可见读数用 {"program":"网页的 .content.html 路径","sheet":"表名","read":["B2"]}，网页用 workbook.sheet("表名").cell("B2")。' +
+    (sheets.some(sheet => sheet.inputs.length) ? '要试算时同时加 input（从 inputs 选整数输入格）和 range（公式区域），用 .trial({输入格:整数}) 取公式格的显示值，以及 .minimum、.maximum、.original。' : '') +
+    '解除用 {"program":"网页的 .content.html 路径","unlink":true}，保留读数快照。重新连接会替换快照。向页面 insert 时，from 用此路径可复用同一工作簿，content 给 {"sheet":"表名","range":"A1:C3"}。'
+  const office = scope.kind === 'document' && !scope.state ? Object.values(snapshot.model.project.assets).flatMap(asset =>
+    Object.entries(asset.officeCells ?? {}).flatMap(([field, ref]) => ref.assetId === id && 'cell' in ref
+      ? [{ document: asset.path, field, sheet: ref.sheet, cell: ref.cell }] : [])) : []
+  return { ...file, content: JSON.stringify({ programs, ...(office.length && { office }), sheets, diagnostics: current.diagnostics }),
+    note: originalTarget(snapshot.model, file) ? usage : '此表暂无使用位置。用 project.apply 向页面结构路径提交 intent:"insert"，from 取此表路径，content 可传 {"sheet":"表名","range":"A1:C3"}。复用后再编辑同一原表。' }
+}
+
 const textEdits = z.array(z.object({
   old: z.string().min(1).describe('已读内容中唯一命中的最短充分原文；无需复制整个JSON字段或文件。'),
   new: z.string().describe('该段原文的替换内容；未改字段和内部身份由软件保留。'),
@@ -124,6 +188,7 @@ export const componentProjectFileSchemas = {
   'project.list': z.object({ project: selector, offset: z.number().int().nonnegative().optional().describe('续页传入上一页 nextOffset，并沿用 project。'), limit: z.number().int().positive().optional().describe('最多返回的目录项数；交付容量可能提前分页，以返回的 nextOffset 为准。') }).strict(),
   'project.read': z.object({ project: selector, path, query: z.string().min(1).optional(), refresh: z.boolean().optional(), full: z.boolean().optional(), offset: z.number().int().nonnegative().optional(), limit: z.number().int().positive().optional() }).strict(),
   'project.apply': z.union([
+    z.strictObject({ project: selector, path, workspaceLink: projectWorkspaceLink }),
     z.object({ project: selector, path: z.literal('entry.html'), intent: z.literal('program.set'), content: z.string() }).strict(),
     z.object({ project: selector, path: z.literal('entry.html'), intent: z.literal('program.set'), from: z.string().min(1), content: z.string().optional() }).strict(),
     z.object({ project: selector, operations: z.array(contentApplyFileSchema).min(1) }).strict(),
@@ -181,6 +246,21 @@ function projectAssetContext(snapshot: ComponentProjectSnapshot, file: Component
 const listedFiles = (files: ComponentProjectFile[]) => files.map(file => ({ path: file.path, type: file.kind,
   ...(file.name ? { name: file.name } : {}),
   ...layoutContext(file), ...(file.summary ? { summary: file.summary } : {}), ...(file.references ? { references: file.references } : {}), ...(file.note ? { note: file.note } : {}) }))
+
+const memberHelp = '请先读取对应网页的 .content.html。展示状态请切回基础原件，仍在关联的网页请修改工作空间来源或先解除关联。'
+
+function programOriginalInfo(instance: CourseProjectV10['instances'][string], files: ComponentProjectFile[]) {
+  const original = instance.authoring?.programOriginal
+  if (!original) return
+  if (instance.authoring?.programLink) return { note: '请修改工作空间来源，或先解除关联再编辑工程内网页原稿。' }
+  const members = files.filter(file => file.programMember && file.target?.kind === 'instance' && file.target.instanceId === instance.id)
+  if (!members.length) return { note: memberHelp }
+  const paths = members.map(file => file.programMember!.path)
+  const directory = members[0]!.path.slice(0, -paths[0]!.length)
+  return { entry: original.entry, directory,
+    ...(modelJsonBytes(paths) <= MODEL_DELIVERY_BYTES / 4 ? { files: paths } : { fileCount: paths.length }),
+    note: '在 directory 后接原稿相对路径，用 project.read 和 project.apply 的 content 或 edits 修改原件并更新此网页。完整路径见 project.list。' }
+}
 
 const fileCaptures = new WeakMap<ComponentProjectSnapshot, Map<string, ComponentProjectFile[]>>()
 function authoringFiles(snapshot: ComponentProjectSnapshot, state?: ComponentProjectFileState, requested?: string | ComponentProjectFile): ComponentProjectFile[] {
@@ -273,7 +353,17 @@ export function canonicalComponentFileEdits(snapshot: ComponentProjectSnapshot, 
   }
   if (binding.kind === 'instance-authoring') {
     if (content === undefined) throw new Error('局部作者记录需要 JSON 源文')
-    const edits: ComponentEdit[] = [{ type: 'authoring.set', instanceId: binding.instanceId, path: [], value: jsonValueSchema.parse(JSON.parse(content)) }]
+    const value = jsonValueSchema.parse(JSON.parse(content))
+    const previous = originalProject.instances[binding.instanceId]?.authoring
+    for (const key of ['workbook', 'workbookProgram', 'workbookSnapshot', 'officeView', 'designView', 'programLink', 'programOriginal'] as const) {
+      if (equalComponentValue(previous?.[key], value && typeof value === 'object' && !Array.isArray(value) ? value[key] : undefined)) continue
+      if (key === 'designView') throw new Error('请从分层设计原件修改图层，保留已有的画板引用。')
+      if (key === 'programLink') throw new Error('工作空间关联由原件属性管理。请从网页的源码文件或模块路径修改程序。')
+      if (key === 'programOriginal') throw new Error('保留采用时的网页原稿。请从网页的源码文件或模块路径修改程序。')
+      if (key === 'workbookSnapshot') throw new Error('请保留解除联动时的读数快照。通过工作簿原件重新连接此网页可替换快照。')
+      throw new Error(key === 'officeView' ? '请从内嵌文档修改显示范围，保留已有的原件引用。' : '请通过工作簿原件路径修改联动，保留作者记录中已有的原件引用。')
+    }
+    const edits: ComponentEdit[] = [{ type: 'authoring.set', instanceId: binding.instanceId, path: [], value }]
     const context = file.editingContext
     return context ? presentationComponentEdits(originalProject, context.surfaceId, context.stateId, edits) : edits
   }
@@ -311,6 +401,8 @@ export function canonicalComponentFileEdits(snapshot: ComponentProjectSnapshot, 
   if (binding.kind === 'asset') {
     const previous = project.assets[binding.assetId]
     if (!previous) throw new Error('工程素材已不存在')
+    if (file.original || embeddedSourceVersion(previous))
+      throw new Error('请读取原件路径并按其说明编辑，不能用普通文本或文件覆盖原件。')
     const bytes = input?.bytes ?? (content !== undefined ? new TextEncoder().encode(content) : undefined)
     if (!bytes) throw new Error('工程素材需要原始字节或文本')
     const expectedBytes = snapshot.model.resources.assets[previous.id]
@@ -692,7 +784,9 @@ export class ComponentProjectFileCoordinator {
         if (found.length < 4 && 'childNodes' in node) node.childNodes.forEach(visit)
       }
       visit(parseFragment(data.html))
-      return { ...(title ? { title } : {}), ...(found.length ? { text: found.join(' · ').slice(0, 240) } : {}) }
+      const changes = id === instanceId ? webAuthorChanges(instance) : undefined
+      return { ...(title ? { title } : {}), ...(found.length ? { text: found.join(' · ').slice(0, 240) } : {}),
+        ...(changes ? { currentEdits: changes } : {}) }
     }
     // Sibling and global frames describe the existing composition, including
     // custom HTML navigation. No neighbor Source or extra write target is exposed.
@@ -897,9 +991,9 @@ export class ComponentProjectFileCoordinator {
         if (!known) { unread.push(file.path); continue }
         // Metadata relocates only an existing ACK baseline. It never adopts an
         // unread value from the current document just because its path is listed.
-        if (!occupied) this.remember(runId, known.snapshot, [{ ...known.file, path: file.path }], false, scope)
+        if (!occupied) this.remember(runId, known.snapshot, [copyComponentProjectFile(known.file, { path: file.path })], false, scope)
         available.add(file.path)
-        if (file.kind !== 'source' || file.authorSource?.dependencyId && !writtenEnhancement || known.file.content === undefined) continue
+        if (file.kind !== 'source' || file.programMember || file.authorSource?.dependencyId && !writtenEnhancement || known.file.content === undefined) continue
         const instanceId = file.target?.kind === 'instance' ? file.target.instanceId : undefined
         const instance = instanceId ? known.snapshot.model.project.instances[instanceId] : undefined
         const implementation = instance && (instance.implementationOverride ?? known.snapshot.model.project.definitions[instance.definitionId]?.implementation)
@@ -990,7 +1084,7 @@ export class ComponentProjectFileCoordinator {
     planning.reads.set(runId, new Map(this.reads.get(runId)))
     const items: ComponentProjectFileBatchItem[] = prepared.map((item, index) => ({ ...item,
       acknowledge: command => planning.acknowledge(runId, item.baseline.documentId, item.baseline.epoch, item.baseline.revision, command),
-      ...(item.file.authorSource || item.file.sourceFile ? { reprepare: async (candidate: ComponentProjectSnapshot) => {
+      ...(item.file.authorSource || item.file.sourceFile || item.file.programMember ? { reprepare: async (candidate: ComponentProjectSnapshot) => {
         let refreshed: { baseline: ComponentProjectSnapshot; request: ContentApplyRequest } | undefined
         const operation = input.operations[positions[index]!]!
         const result = await planning.execute(runId, operationId, requestDigest, 'project.apply', { ...operation, project: input.project },
@@ -1129,6 +1223,9 @@ export class ComponentProjectFileCoordinator {
       const file: ComponentProjectFile = { path: 'entry.html', kind: 'html', target: { kind: 'instance', instanceId } }
       const actual = input.from !== undefined ? await this.host.source(runId, input.from, candidate, input.content)
         : { filename: 'entry.html', bytes: new TextEncoder().encode(input.content ?? ''), text: input.content ?? '', siblingFiles: siblings }
+      if (!isProgram && input.from && input.content === undefined && /\.html?$/i.test(input.from)) {
+        actual.programEntry = input.from.replace(/\\/g, '/')
+      }
       actual.assetContext = projectAssetContext(candidate, file)
       let source = this.host.prepareSource ? await this.host.prepareSource(actual, file, 'content', runId)
         : actual.text !== undefined ? componentFileContentSource(file, actual.text, actual)
@@ -1195,8 +1292,20 @@ export class ComponentProjectFileCoordinator {
         const currentFile = seen && !input.refresh && seen.snapshot.epoch === current.epoch
           ? projected.find(file => sameFile(seen.file, file)) : projected.find(file => file.path === input.path)
         await prepareComponentProjectFileSource(currentFile)
-        const file = captured?.file ?? (currentFile ? { ...currentFile, path: input.path } : undefined)
-        if (!file) return failure('not-found', `没有这个工程文件：${input.path}`, { repair: projectDirectoryRepair(input.project) })
+        let file = captured?.file ?? (currentFile ? { ...currentFile, path: input.path } : undefined)
+        if (!file) return failure('not-found', input.path.includes('.program/') ? memberHelp : `没有这个工程文件：${input.path}`,
+          { repair: projectDirectoryRepair(input.project) })
+        if (file.programMember && file.content === undefined)
+          return failure('file-text-required', '此网页原件无法按 UTF-8 文本读取，请取出原稿后处理。')
+        if (!captured && file.original?.kind === 'workbook') {
+          if (!this.host.embeddedWorkbook) return failure('service-unavailable', '当前宿主无法读取工程内工作簿。')
+          file = await inspectWorkbook(snapshot, file, this.host.embeddedWorkbook, scope)
+        } else if (!captured && file.original?.kind === 'office') {
+          if (!this.host.embeddedOffice) return failure('service-unavailable', '当前宿主无法读取工程内文稿。')
+          file = await inspectProjectOffice(snapshot.model, file, this.host.embeddedOffice, !scope || scope.kind === 'document' && !scope.state)
+        } else if (!captured && file.original?.kind === 'design') {
+          file = inspectProjectDesign(snapshot.model, file)
+        }
         this.remember(runId, snapshot, [file], true, scope)
         if (file.target) this.focusedTargets.set(runId, { path: input.path, ...(input.project ? { project: input.project } : {}) })
         const saved = this.reads.get(runId)!.get(fileKey(current.documentId, input.path, scope))!
@@ -1211,7 +1320,23 @@ export class ComponentProjectFileCoordinator {
           target?.publish()
           return result
         }
+        // Preserve literal source and all paging offsets. A visible title may
+        // instead belong to the same instance's state-scoped author record.
+        const instanceId = file.kind === 'html' && file.target?.kind === 'instance' ? file.target.instanceId : undefined
+        const instance = instanceId && !offset ? (scope?.state
+          ? resolveComponentPresentation(snapshot.model.project, scope.state.surfaceId, scope.state.stateId)
+          : snapshot.model.project).instances[instanceId] : undefined
+        const changes = instance && webAuthorChanges(instance, input.query)
+        const authorPath = changes && projected.find(candidate => candidate.binding?.kind === 'instance-authoring'
+          && candidate.binding.instanceId === instanceId)?.path
         const metadata = { path: file.path, type: file.kind, ...(target ? { target: target.target } : {}), ...layoutContext(file), ...version,
+          ...await workspaceLinkInfo(snapshot.model, file, !scope || scope.kind === 'document' && !scope.state),
+          ...(instance?.authoring?.programOriginal ? { programOriginal: currentFile?.path !== file.path
+            ? { note: '网页在工程中的位置已变化，请用 project.list 更新原稿目录后再按新路径读取。' }
+            : programOriginalInfo(instance, projected) } : {}),
+          ...(file.programMember ? { programMember: file.programMember } : {}),
+          ...(changes ? { currentEdits: changes, authorPath,
+            editNote: 'current 是对应位置原文匹配时的作者值。unverified 尚未定位。源码只给原程序，局部改字沿当前选区或整课模板字段。' } : {}),
           ...(file.name ? { name: file.name } : {}),
           ...(file.imports ? { imports: file.imports } : {}),
           ...(file.summary ? { summary: file.summary } : {}), ...(file.references ? { references: file.references } : {}) }
@@ -1223,8 +1348,17 @@ export class ComponentProjectFileCoordinator {
             ...(input.project ? { project: input.project } : {}), path: input.path, offset: match.excerptOffset,
             limit: Math.max(1200, match.excerpt.length), refresh: true,
           } } }))
+          if (!matches.length && changes && authorPath) {
+            const hits = changes.flatMap(change => 'current' in change && change.current.includes(input.query!)
+              ? [{ path: authorPath, excerpt: change.current, place: change.place, read: { tool: 'project.read', input: {
+                  ...(input.project ? { project: input.project } : {}), path: authorPath, query: input.query, refresh: true } } }] : [])
+            if (hits.length) return readResult({ ...metadata, query: input.query, matches: hits,
+              offset, total: file.content.length, hasMore: false, next: '命中同一对象的作者修改。源码中没有这段文字，改写应按选区或模板字段。' })
+          }
           return readResult({ ...metadata, query: input.query, matches, offset, total: file.content.length, hasMore: found.truncated,
-            next: 'matches中的excerpt属于上述版本，可直接用于唯一命中的局部edits；read入口读取调用时的当前正文，以其返回版本为准。nextOffset仅继续同一查询，不是正文续页。',
+            next: file.original ? file.note
+              : changes ? 'matches 是源码命中。对应位置另有作者修改，修改共用源会影响原文匹配，请先核对 currentEdits。'
+              : 'matches中的excerpt属于上述版本，可直接用于唯一命中的局部edits；read入口读取调用时的当前正文，以其返回版本为准。nextOffset仅继续同一查询，不是正文续页。',
             ...(found.truncated ? { nextOffset: found.offset } : {}) })
         }
         const requestedEnd = Math.min(file.content.length, offset + (input.limit ?? file.content.length))
@@ -1258,13 +1392,34 @@ export class ComponentProjectFileCoordinator {
       }
       const parsedInput = componentProjectFileSchemas['project.apply'].parse(raw)
       if ('operations' in parsedInput) return this.applyFiles(runId, operationId, requestDigest, parsedInput)
-      let input = parsedInput
-      const projectionEdit = 'edits' in input
-      const current = preparedDocument ?? await this.host.document(runId, input.project, 'write')
-      const scope = this.host.scope?.(runId, input.project, current)
-      const seen = this.reads.get(runId)?.get(fileKey(current.documentId, input.path, scope))
+      const current = preparedDocument ?? await this.host.document(runId, parsedInput.project, 'write')
+      const scope = this.host.scope?.(runId, parsedInput.project, current)
+      const seen = this.reads.get(runId)?.get(fileKey(current.documentId, parsedInput.path, scope))
       if (seen && seen.snapshot.epoch !== current.epoch) return failure('project-changed', '工程身份已变化，请读取当前工程文件。')
       if (seen?.unavailable) return failure('target-not-found', '原工程文件目标已不存在或类型已变化；请用 project.list 或 project.read 读取当前文件。')
+      if ('workspaceLink' in parsedInput) {
+        const { project, path, workspaceLink } = parsedInput
+        if (scope && (scope.kind !== 'document' || scope.state))
+          return failure('document-required', '工作空间关联影响共享原件，请在整件工程范围内操作。')
+        if (!seen?.pagination || !seen.captured)
+          return failure('source-file-not-read', '请用 project.read 读取要关联的工程原件或网页，再提交 workspaceLink。')
+        if (!this.host.savedWorkspaceReader) return failure('service-unavailable', '当前宿主不支持工作空间关联。')
+        const read = this.host.savedWorkspaceReader(runId, current)
+        const { snapshot, file } = seen
+        let plan: Awaited<ReturnType<typeof prepareWorkspaceLink>>
+        try { plan = await prepareWorkspaceLink(snapshot.model, file, workspaceLink, read, this.host) }
+        catch (error) {
+          if (error instanceof ToolError) throw error
+          const conflict = error instanceof SourceLinkConflict || error instanceof WorkspaceViewConflict
+          return failure(conflict ? 'workspace-link-conflict' : 'workspace-link-unavailable',
+            (error instanceof Error ? error.message : String(error)) + (conflict ? '请在原件属性中核对。' : ''),
+            { commit: 'not_committed', path, inputField: 'workspaceLink' })
+        }
+        const result = await apply(runId, operationId, requestDigest, snapshot, { intent: 'canonical', ...plan })
+        return this.contentReceipt(runId, project, path, snapshot, file, result, scope)
+      }
+      let input = parsedInput
+      const projectionEdit = 'edits' in input
       let baseline = seen?.snapshot ?? current
       let file = seen?.file ?? componentProjectScopeFiles(current.model.project, authoringFiles(current, scope?.state, input.path), scope ?? { kind: 'document' }).find(file => file.path === input.path)
       await prepareComponentProjectFileSource(file)
@@ -1393,6 +1548,8 @@ export class ComponentProjectFileCoordinator {
         recordPageIssues(issues)
       }
       if ('edits' in input) {
+        if (file?.original)
+          return failure('office-edit-required', '原件请用 project.apply 的 content 传 JSON 编辑指令。' + (file.note ?? ''))
         if (!seen) return failure('file-not-observed', '局部替换需要已观察的工程文件；请先用 project.list 或 project.read 读取该路径。')
         if (seen.file.content === undefined) return failure('file-text-required', '该工程文件不是文本；请沿用 content 或授权工作区 from 修改原格式内容。')
         let content = seen.file.content
@@ -1571,6 +1728,100 @@ export class ComponentProjectFileCoordinator {
         return captureApply ? { kind: 'read', data: publicContentApplyReceipt(result) }
           : this.contentReceipt(runId, input.project, input.path, baseline, file, result, scope, enhancementId)
       }
+      if (file?.programMember) {
+        if (scope?.state || file.target?.kind !== 'instance') return failure('program-original-required', memberHelp)
+        if ('from' in input || input.intent && input.intent !== 'content' || input.region || typeof input.content !== 'string')
+          return failure('program-content-required', '网页原稿请用 content 提交全文或 edits 局部替换。')
+        if (!this.host.embeddedProgram) return failure('service-unavailable', '当前宿主无法更新工程内的网页原稿。')
+        const { edits, readPaths, notices } = await planProgramMemberEdit(baseline.model, file.target.instanceId,
+          { [file.programMember.path]: input.content }, this.host.embeddedProgram)
+        const result = await apply(runId, operationId, requestDigest, baseline, { intent: 'canonical', target: file.target, edits, readPaths,
+          diagnostics: notices.map(message => ({ level: 'warning', code: 'program-original', message })) })
+        return captureApply ? { kind: 'read', data: publicContentApplyReceipt(result) }
+          : this.contentReceipt(runId, input.project, input.path, baseline, file, result, scope)
+      }
+      if (!file && isProjectPythonScript(input.path)) {
+        if (scope && (scope.kind !== 'document' || scope.state) || input.intent && input.intent !== 'content')
+          return failure('document-required', '工程脚本请用整件工程的 content 或 from 创建。')
+        const bytes = 'from' in input ? (await this.host.source(runId, input.from, baseline)).bytes
+          : new TextEncoder().encode(input.content)
+        const asset = { id: crypto.randomUUID(), path: input.path, filename: input.path.split('/').at(-1)!,
+          mimeType: 'text/x-python', byteLength: bytes.byteLength }
+        const result = await apply(runId, operationId, requestDigest, baseline, {
+          intent: 'canonical', edits: [{ type: 'asset.add', asset, bytes }],
+        })
+        return { kind: 'read', data: { path: input.path, ...publicContentApplyReceipt(result) } }
+      }
+      if (file?.original && file.original.kind !== 'workbook' && file.binding?.kind === 'asset') {
+        if (scope && (scope.kind !== 'document' || scope.state))
+          return failure('document-required', '原件可能在多处使用，请在整件工程范围内修改。')
+        if ('from' in input || input.intent && input.intent !== 'content' || !input.content)
+          return failure('office-edit-required', '请读取工程内原件，再用 content 提交文档修改或字段关联。')
+        const change = JSON.parse(input.content)
+        const plan = file.original.kind === 'design'
+          ? await prepareProjectDesignEdit(baseline.model, file, change, this.host)
+          : await prepareProjectOfficeEdit(baseline.model, file, runId, change, this.host,
+            path => this.captureFile(runId, current, path, false, input.project))
+        const result = await apply(runId, operationId, requestDigest, baseline, { intent: 'canonical', ...plan })
+        return captureApply ? { kind: 'read', data: publicContentApplyReceipt(result) }
+          : this.contentReceipt(runId, input.project, input.path, baseline, file, result, scope)
+      }
+      if (file?.original?.kind === 'workbook' && file.binding?.kind === 'asset') {
+        if (!this.host.embeddedWorkbook) return failure('service-unavailable', '当前宿主无法编辑工程内工作簿。')
+        if (scope && (scope.kind !== 'document' || scope.state))
+          return failure('document-required', '工作簿可能在多处使用，请在整件工程范围内更新原件。')
+        const original = originalTarget(baseline.model, file)
+        if (!original) return failure('workbook-view-required', '请在页面结构路径用 intent:"insert"，from 取此工作簿路径，复用原表后再编辑。')
+        if ('from' in input || input.intent && input.intent !== 'content' || projectionEdit || !input.content)
+          return failure('workbook-edit-required', '请用 project.read 查看原表，再用 content 提交 Excel edits 或程序关联，原件保持不变。')
+        const change = JSON.parse(input.content)
+        const { address, readPaths } = original
+        let edits: ComponentEdit[]
+        const diagnostics: ContentApplyDiagnostic[] = []
+        if (change?.program !== undefined) {
+          if ((change.input === undefined) !== (change.range === undefined))
+            return failure('workbook-program-required', '试算需要同时提供 input 和 range。只读可见单元格时省略两者，用 read 指定地址。')
+          const link = workbookLink.parse(change)
+          const target = this.captureFile(runId, current, link.program, false, input.project).file
+          if (target.kind !== 'html' || target.target?.kind !== 'instance')
+            return failure('workbook-program-required', '请选择网页程序的 .content.html 路径。')
+          const programId = target.target.instanceId
+          if ('unlink' in link) {
+            edits = planWorkbookUnbinding(baseline.model, address, programId)
+          } else {
+            const { program: _path, read, ...selection } = link
+            edits = await planWorkbookBinding(baseline.model, address, programId, selection, read, this.host.embeddedWorkbook)
+            if (baseline.model.project.instances[programId]?.authoring?.workbookSnapshot)
+              diagnostics.push({ level: 'info', code: 'workbook-snapshot-replaced', instanceId: programId,
+                message: '重新连接工作簿会替换此网页断开时保留的读数快照。' })
+          }
+        } else {
+          const content = officeEditContentSchema.parse({ format: 'xlsx', ...change })
+          if (content.format !== 'xlsx') return failure('workbook-edit-required', '内嵌工作簿使用 Excel 编辑操作。')
+          const plan = await planEmbeddedWorkbookEdit(baseline.model, address, content, this.host.embeddedWorkbook, undefined, this.host)
+          edits = plan.edits
+          for (const item of plan.snapshot.diagnostics ?? []) diagnostics.push({ level: 'warning', code: item.code, message: item.message })
+          for (const edit of edits) {
+            if (edit.type !== 'authoring.set' || edit.path[0] !== 'workbookProgram' || !edit.value
+              || typeof edit.value !== 'object' || Array.isArray(edit.value) || typeof edit.value.values !== 'string') continue
+            const message = workbookProgramError(edit.value.values)
+            if (message) diagnostics.push({ level: 'warning', code: 'workbook-program-unavailable',
+              instanceId: edit.instanceId, message, repairable: true })
+          }
+        }
+        const result = await apply(runId, operationId, requestDigest, baseline, { intent: 'canonical', edits, readPaths, diagnostics })
+        return captureApply ? { kind: 'read', data: publicContentApplyReceipt(result) }
+          : this.contentReceipt(runId, input.project, input.path, baseline, file, result, scope)
+      }
+      if (file?.target?.kind === 'instance' && baseline.model.project.instances[file.target.instanceId]?.authoring?.workbook
+        && (file.kind === 'html' || file.kind === 'data' && !file.binding))
+        return failure('workbook-edit-required', '当前表格是 Excel 原件的局部显示。请使用其 XLSX 路径修改单元格和公式。')
+      if (file?.target?.kind === 'instance' && baseline.model.project.instances[file.target.instanceId]?.authoring?.officeView
+        && (file.kind === 'html' || file.kind === 'data' && !file.binding))
+        return failure('office-edit-required', '当前内容是 Office 原件的显示区域。请用 project.read 和 project.apply 编辑对应的 DOCX 或 PPTX。')
+      if (file?.target?.kind === 'instance' && baseline.model.project.instances[file.target.instanceId]?.authoring?.designView
+        && (file.kind === 'html' || file.kind === 'data' && !file.binding))
+        return failure('design-edit-required', '请双击画布上的分层设计修改图层。')
       if (file?.binding) {
         const intent = input.intent ?? 'content'
         if (intent === 'insert' || intent === 'redo') return failure('file-content-required', '此路径修改已存在的正式字段；向页面插入或重做请使用页面结构路径。')
@@ -1608,7 +1859,7 @@ export class ComponentProjectFileCoordinator {
         return captureApply ? { kind: 'read', data: publicContentApplyReceipt(result) }
           : this.contentReceipt(runId, input.project, input.path, baseline, file, result, scope)
       }
-      if (!file?.target) return failure('target-not-found', `没有可应用的工程目标：${input.path}`)
+      if (!file?.target) return failure('target-not-found', input.path.includes('.program/') ? memberHelp : `没有可应用的工程目标：${input.path}`)
       // Literal CSS/JS inside .content.html belongs to the observed HTML owner,
       // not to the canonical theme/style planner. Normalize before source preparation.
       const intent = input.intent === 'style' && file.kind === 'html' && file.path.endsWith('.content.html')
@@ -1618,7 +1869,53 @@ export class ComponentProjectFileCoordinator {
         { commit: 'not_committed', ...this.repairDetails(runId, current, file, input.path, input.project) })
       if (file.kind === 'html' && file.contentEditUnavailable && !file.projection && intent === 'content') return failure('professional-target-required', file.contentEditUnavailable,
         { commit: 'not_committed', ...this.repairDetails(runId, current, file, input.path, input.project) })
-      const actual = 'from' in input ? await this.host.source(runId, input.from, baseline, input.content) : undefined
+      const seenSource = intent === 'insert' && 'from' in input
+        ? this.reads.get(runId)?.get(fileKey(current.documentId, input.from, scope)) : undefined
+      const existing = seenSource?.file.original?.kind === 'workbook' && seenSource.file.binding?.kind === 'asset'
+        ? seenSource.file.binding.assetId : undefined
+      if (existing && seenSource && (seenSource.unavailable || seenSource.snapshot.epoch !== current.epoch))
+        return failure('project-changed', '复用的工作簿已变化，请重新读取。')
+      const documentAsset = seenSource?.file.original && !existing && seenSource.file.binding?.kind === 'asset'
+        ? seenSource.file.binding.assetId : undefined
+      const actual = !existing && !documentAsset && 'from' in input ? await this.host.source(runId, input.from, baseline, input.content) : undefined
+      if (intent === 'insert' && (documentAsset || actual && /\.(docx|pptx|design\.json)$/i.test(actual.filename))) {
+        const surfaceId = surfaceIdOf(file)
+        if (!surfaceId || scope?.state) return failure('surface-required', '请把文稿插入目标页的基础画布。')
+        const asset = documentAsset ? baseline.model.project.assets[documentAsset] : undefined
+        if (documentAsset && (!(asset?.officeVersion || asset?.designVersion) || seenSource?.unavailable || seenSource?.snapshot.epoch !== current.epoch))
+          return failure('project-changed', '复用的文稿已变化，请重新读取。')
+        const original = asset ? { filename: asset.filename || asset.path, bytes: baseline.model.resources.assets[asset.id] } : actual
+        if (!original?.bytes) return failure('not-found', '找不到文稿原件。')
+        const design = asset ? !!asset.designVersion : /\.design\.json$/i.test(original.filename)
+        const { edits } = design
+          ? await prepareDesignInsertion(baseline.model, surfaceId, original, documentAsset, input.region, this.host)
+          : await prepareOfficeInsertion(baseline.model, surfaceId, original, documentAsset, input.region, input.content, this.host)
+        const result = await apply(runId, operationId, requestDigest, baseline, { intent: 'canonical', edits, ...fileWriteContext(file),
+          ...(documentAsset && { readPaths: [['assets', documentAsset]] }) })
+        const receipt = captureApply ? { kind: 'read' as const, data: publicContentApplyReceipt(result) }
+          : await this.contentReceipt(runId, input.project, input.path, baseline, file, result, scope)
+        const office = asset?.path ?? edits.find(edit => edit.type === 'asset.add')?.asset.path
+        return receipt.kind === 'read' && result.commit === 'committed' && office
+          ? { kind: 'read', data: { ...receipt.data as object, [design ? 'design' : 'office']: office } } : receipt
+      }
+      if (intent === 'insert' && (existing || actual && /\.xlsx$/i.test(actual.filename))) {
+        if (!this.host.embeddedWorkbook) return failure('service-unavailable', '当前宿主无法内嵌工作簿。')
+        const surfaceId = surfaceIdOf(file)
+        if (!surfaceId || scope?.state) return failure('surface-required', '请把工作簿插入目标页的基础画布。')
+        const view = input.content ? workbookView.parse(JSON.parse(input.content)) : {}
+        const { edits } = await planWorkbookInsertion(baseline.model, surfaceId, {
+          assetId: existing, name: actual?.filename.split(/[\\/]/).at(-1), bytes: actual?.bytes, ...view,
+          ...(input.region && { width: input.region.width, height: input.region.height,
+            x: input.region.transform[4], y: input.region.transform[5] }),
+        }, this.host.embeddedWorkbook)
+        const result = await apply(runId, operationId, requestDigest, baseline, { intent: 'canonical', edits, ...fileWriteContext(file),
+          ...(existing && { readPaths: [['assets', existing]] }) })
+        const receipt = captureApply ? { kind: 'read' as const, data: publicContentApplyReceipt(result) }
+          : await this.contentReceipt(runId, input.project, input.path, baseline, file, result, scope)
+        const workbook = existing ? baseline.model.project.assets[existing]?.path : edits.find(edit => edit.type === 'asset.add')?.asset.path
+        return receipt.kind === 'read' && result.commit === 'committed' && workbook
+          ? { kind: 'read', data: { ...receipt.data as object, workbook } } : receipt
+      }
       const effectiveRegion = input.region ?? taskTargetRegion(actual?.metadata?.targetContext, {
         documentId: baseline.documentId, epoch: baseline.epoch, target: file.target, editingContext: file.editingContext })
       const placement = contentPlacementRegion({ intent, target: file.target, region: effectiveRegion })

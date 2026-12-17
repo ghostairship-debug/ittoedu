@@ -1,0 +1,54 @@
+import { z } from 'zod'
+import type { OfficeDocumentSnapshot } from './officeDocument'
+import { officeEditContentSchema, type OfficeContentInspection, type OfficeEditContent } from './officeFiles'
+import { shiftA1Range, xlsxAxisChange } from './xlsxReferenceSyntax'
+import { xlsxTrialSeriesRequest, type XlsxTrialSelection, type XlsxTrialSeries } from './xlsxTrialSeries'
+
+/** Source bytes belong to GLX. An omitted source creates an empty workbook. A
+ * trial selection always addresses the resulting workbook, after any edits. */
+export const embeddedWorkbookRequestSchema = z.strictObject({
+  id: z.string().min(1),
+  name: z.string().optional(),
+  bytes: z.custom<Uint8Array>(value => value instanceof Uint8Array).optional(),
+  expectedVersion: z.string().min(1).optional(),
+  content: officeEditContentSchema.optional(),
+  selection: xlsxTrialSeriesRequest.omit({ binding: true }).optional(),
+})
+export type EmbeddedWorkbookRequest = z.infer<typeof embeddedWorkbookRequestSchema>
+export interface EmbeddedWorkbookResult {
+  snapshot: OfficeDocumentSnapshot & { inspection: Extract<OfficeContentInspection, { format: 'xlsx' }> }
+  series?: XlsxTrialSeries
+  trialError?: string
+}
+
+export function embeddedWorkbookCell(snapshot: OfficeDocumentSnapshot, sheet: string, cell: string) {
+  if (snapshot.inspection.format !== 'xlsx') return
+  const address = cell.trim().replaceAll('$', '').toUpperCase()
+  return snapshot.inspection.sheets.find(tab => tab.name === sheet)?.cells.find(entry => entry.cell === address)
+}
+
+type Source = { sheet: string; range: string }
+
+/** Follow explicit structural operations in order, using the same interval
+ * shifts as Excel formulas. Deletion breaks a reference even if a later edit
+ * reuses the same name or address. */
+export function shiftEmbeddedWorkbookRef(source: Source, content: OfficeEditContent): Source | undefined {
+  if (content.format !== 'xlsx') return source
+  let { sheet, range } = source
+  for (const edit of content.edits) {
+    if (!('type' in edit) || !('sheet' in edit) || edit.sheet !== sheet) continue
+    if (edit.type === 'sheetRename') sheet = edit.name
+    if (edit.type === 'sheetDelete') return
+    if (edit.type === 'insertRows' || edit.type === 'deleteRows' || edit.type === 'insertColumns' || edit.type === 'deleteColumns') {
+      range = shiftA1Range(range, xlsxAxisChange(edit))
+      if (range === '#REF!') return
+    }
+  }
+  return { sheet, range }
+}
+
+export function shiftEmbeddedWorkbookSelection(selection: XlsxTrialSelection, content: OfficeEditContent): XlsxTrialSelection | undefined {
+  const output = shiftEmbeddedWorkbookRef(selection, content)
+  const input = shiftEmbeddedWorkbookRef({ sheet: selection.sheet, range: selection.input }, content)
+  if (output && input) return { ...output, input: input.range }
+}

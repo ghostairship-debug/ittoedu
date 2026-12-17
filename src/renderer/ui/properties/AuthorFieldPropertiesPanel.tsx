@@ -1,6 +1,7 @@
 import { ImageIcon, Layers3, Type } from 'lucide-react'
 import { TrialFigureProperties, type TrialFigureContext } from './TrialFigureProperties'
 import { PropertyDraftBoundary } from './PropertyControls'
+import { LessonPathProperties, type LessonPathContext } from './LessonPathProperties'
 
 export interface AuthorFieldPropertiesContext {
   readonly kind: 'author-field'
@@ -10,6 +11,8 @@ export interface AuthorFieldPropertiesContext {
   readonly ownerName: string
   readonly disabledReason: string | null
   readonly trialFigure?: TrialFigureContext
+  readonly lessonPath?: LessonPathContext
+  readonly readout?: { allStates: boolean; change(allStates: boolean): void }
   readonly commands: { edit(): void; selectOwner(): void }
 }
 
@@ -17,15 +20,26 @@ export interface AuthorFieldPropertiesContext {
 export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPropertiesContext }) {
   const Icon = context.fieldKind === 'text' ? Type : ImageIcon
   return <div className="properties-scroll" data-testid="properties-tab">
+    {context.lessonPath && <LessonPathProperties key={context.draftBindingKey} context={context.lessonPath} />}
     {context.trialFigure && <PropertyDraftBoundary bindingKey={context.draftBindingKey} onStale={context.trialFigure.onStale}>
       <TrialFigureProperties trial={context.trialFigure} />
     </PropertyDraftBoundary>}
     <section className="property-section" data-testid="author-field-properties-context">
       <h3 className="property-title"><Icon size={14} />{context.label}</h3>
+      {context.readout && <>
+        <label className="form-field">位置范围
+          <select className="form-input" disabled={Boolean(context.disabledReason)} value={context.readout.allStates ? 'all' : 'current'}
+            onChange={event => context.readout!.change(event.currentTarget.value === 'all')}>
+            <option value="current">仅当前读数</option>
+            <option value="all">此标签的全部状态</option>
+          </select>
+        </label>
+        <p className="property-hint">{context.readout.allStates ? '共用此标签的画面会一起移动。' : '读数变化时保留位置，其余画面不跟随。'}双击只改开头的文字，数值和单位随原程序更新。</p>
+      </>}
       <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)} onClick={context.commands.edit}>
         {context.fieldKind === 'image' ? '替换这张图片' : '在作品中编辑文字'}
       </button>
-      <p className="property-hint">当前操作只影响这处内容。调整整体布局或删除整个组件，请先选择整体。</p>
+      {!context.readout && <p className="property-hint">当前操作只影响这处内容。调整整体布局或删除整个组件，请先选择整体。</p>}
       <button type="button" className="secondary-button" onClick={context.commands.selectOwner}><Layers3 size={14} />选择整体：{context.ownerName}</button>
       {context.disabledReason && <p className="property-hint" role="status">{context.disabledReason}</p>}
     </section>

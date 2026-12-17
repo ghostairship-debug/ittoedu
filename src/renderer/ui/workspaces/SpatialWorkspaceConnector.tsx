@@ -10,10 +10,12 @@ import type { WorkspaceMediaDropHandler } from '../../lessonWorkspace/workspaceM
 import { projectWithBackgroundPreview } from '../../authoring/backgroundPreview'
 import { proEditorRailController } from '../proEditorRailController'
 import { insertNativeMediaDrop } from '../../app/useMediaImport'
+import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSourceContext'
 import type { ImportedImageAsset } from '../../project/assetManager'
 
 /** The original workspace consumes the active document's one World and canonical writer. */
 export function SpatialWorkspaceConnector({ onDropWorkspaceMedia, onSelectImageAsset }: { onDropWorkspaceMedia?: WorkspaceMediaDropHandler; onSelectImageAsset?(): Promise<ImportedImageAsset | null> }) {
+  const { workbookTabs } = useWorkspaceMediaSource()
   const runtime = useCourseV10Runtime()
   const source = useEditorStore(useShallow(state => ({
     views: state.spatialViewStates, canvasMode: state.canvasMode, activation: state.courseView.activation,
@@ -120,6 +122,6 @@ export function SpatialWorkspaceConnector({ onDropWorkspaceMedia, onSelectImageA
     onPaste={() => { safe(state().pasteNodes()) }} onSelectAll={() => state().selectAllNodes()}
     onShowInstances={ids => { safe(state().updateNodes(ids.map(nodeId => ({ nodeId, patch: { visible: true } })))); runtime.selectInstances(ids, surface.id) }}
     onSelectImageAsset={onSelectImageAsset} onDropWorkspaceMedia={onDropWorkspaceMedia} activation={source.activation}
-    onDropNativeMedia={(files, at, target) => safe(insertNativeMediaDrop(state().courseKernel, target, files, at)
+    onDropNativeMedia={(files, at, target) => safe(insertNativeMediaDrop(state().courseKernel, target, files, at, workbookTabs)
       .then(result => { if (result.issues.length) state().setError(result.issues.join('\n')) }))} />
 }

@@ -61,7 +61,8 @@ it('builds only after confirming the exact command and exports its resources wit
   expect((await publish())?.path).toBe(output)
   expect(build).toHaveBeenCalledOnce()
   const [project, outDir] = build.mock.calls[0]
-  expect(project).toBe(root)
+  expect(project).not.toBe(root)
+  await expect(fs.stat(project)).rejects.toMatchObject({ code: 'ENOENT' })
   const prompt = dialog.showMessageBox.mock.calls[0][1] as MessageBoxOptions
   expect(prompt.buttons).toEqual(['构建并导出', '取消'])
   expect(prompt.cancelId).toBe(1)
@@ -86,6 +87,36 @@ it('distinguishes cancel from deliberately choosing the prior build, without exe
   expect((await publish())?.path).toBe(output)
   expect(await fs.readFile(output, 'utf8')).toContain(oldPage)
   expect(build).not.toHaveBeenCalled()
+})
+
+it('builds a chosen draft or disk version without saving modules or consuming later edits', async () => {
+  const { host, choose, root, publish, output } = await fixture(true)
+  const file = path.join(root, 'src/main.ts')
+  const original = await fs.readFile(file, 'utf8')
+  const { documentId, epoch } = await host.open(file)
+  const change = async (value: string, baseRevision: number) => {
+    const result = await host.internalAPI.dispatch({ documentId, epoch, baseRevision, actor: 'human', operationId: value,
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: value } } })
+    expect(result.status).toBe('applied')
+  }
+  await change('当前稿', 0)
+  const runs: string[] = []
+  build.mockImplementation(async (input, outDir) => {
+    runs.push(input)
+    if (runs.length === 1) await change('更晚的修改', 1)
+    const chosen = await fs.readFile(path.join(input, 'src/main.ts'), 'utf8')
+    await fs.writeFile(path.join(outDir, 'index.html'), '<h1>' + chosen + '</h1>')
+  })
+  for (const [label, expected] of [['构建当前稿', '当前稿'], ['构建已存版', original]]) {
+    choose(label)
+    await publish()
+    expect(await fs.readFile(output, 'utf8')).toContain('<h1>' + expected + '</h1>')
+    expect(await fs.readFile(file, 'utf8')).toBe(original)
+    expect(await host.internalAPI.read(documentId)).toMatchObject({ revision: 2, dirty: true, undoDepth: 2,
+      model: { source: '更晚的修改' } })
+    expect(runs.at(-1)).not.toBe(root)
+    await expect(fs.stat(runs.at(-1)!)).rejects.toMatchObject({ code: 'ENOENT' })
+  }
 })
 
 it('does not run a different build script substituted while the prompt was open', async () => {
@@ -123,17 +154,26 @@ it('never overwrites a page inside the existing dist when saving a new build', a
   await expect(fs.stat(build.mock.calls[0][1])).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
-it('keeps a newer human draft when the entry changes during compilation', async () => {
-  const { host, documentId, epoch, revision, publish, entry } = await fixture()
+it('holds a clean project while a sibling is saved and the next entry draft is edited during compilation', async () => {
+  const { host, documentId, epoch, revision, publish, entry, output, root, dist } = await fixture(true)
+  const file = path.join(root, 'src/main.ts')
+  const module = await host.open(file), original = await fs.readFile(file, 'utf8')
   const compile = build.getMockImplementation()!
   build.mockImplementationOnce(async (...args) => {
+    const changed = await host.internalAPI.dispatch({ documentId: module.documentId, epoch: module.epoch, baseRevision: module.revision,
+      actor: 'human', operationId: 'module-in-build', mutation: { type: 'command', command: { type: 'markdown.replace', source: '下一次投票' } } })
+    expect(changed.status).toBe('applied')
+    await host.internalAPI.save(module.documentId, file)
+    expect(await fs.readFile(path.join(args[0], 'src/main.ts'), 'utf8')).toBe(original)
     await compile(...args)
     const edit = await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human',
       operationId: 'edit-in-build', mutation: { type: 'command', command: { type: 'markdown.replace', source: '<main>新稿</main>' } } })
     expect(edit.status).toBe('applied')
   })
-  await expect(publish()).rejects.toThrow(/变化|重新导出/)
-  expect(dialog.showSaveDialog).not.toHaveBeenCalled()
+  expect((await publish())?.path).toBe(output)
+  expect(await fs.readFile(output, 'utf8')).toContain('本周版本')
+  expect(await fs.readFile(file, 'utf8')).toBe('下一次投票')
+  expect(await fs.readFile(dist, 'utf8')).toBe(oldPage)
   expect(await host.internalAPI.read(documentId)).toMatchObject({ dirty: true, model: { source: '<main>新稿</main>' } })
   expect(await fs.readFile(entry, 'utf8')).toBe(source)
   await expect(fs.stat(build.mock.calls[0][1])).rejects.toMatchObject({ code: 'ENOENT' })

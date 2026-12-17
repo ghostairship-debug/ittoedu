@@ -3,9 +3,12 @@ import { isNativeProjectFilename, nativeProjectStem } from '../../shared/nativeP
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
-import { workspaceFilesRequestSchema, type RegisteredWorkspaceRoot, type WorkspaceFilesAPI, type WorkspaceFilesChange, type WorkspaceItemResult, type WorkspaceOperationResult } from '../../shared/workbench/workspaceFiles'
+import { workspaceFilesRequestSchema, type RegisteredWorkspaceRoot, type WorkspaceFilesAPI, type WorkspaceFilesChange, type WorkspaceItemResult, type WorkspaceOperationResult, type WorkspaceSourceMove } from '../../shared/workbench/workspaceFiles'
 import { UserFacingError } from '../../shared/errors'
 import type { WorkspaceFiles } from './WorkspaceFiles'
+import { operateWorkspaceVersions } from './workspaceVersions'
+import { operateWorkspaceLinks } from './workspaceLinks'
+import { operateWorkspaceOfficeLinks } from './office/workspaceOfficeLinks'
 import { createBlankCourseProjectV10 } from '../../core/course/createCourseProjectV10'
 import { isHtmlPreviewRequest, type HtmlPreviewHost } from '../../shared/workbench/htmlPreview'
 import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../core/drivers/codecs/courseProjectV10Archive'
@@ -19,6 +22,8 @@ type RelocateConversationHomes = (input: { workspaceId: string; sourceRoot: stri
 export class WorkspaceFilesDesktopService {
   private readonly authorized = new Map<string, RegisteredWorkspaceRoot>()
   private readonly pendingHomes = new Map<string, { input: Extract<Parameters<WorkspaceFilesAPI>[0], { type: 'rename' | 'move' | 'trash' }>; result: WorkspaceOperationResult }>()
+  // WorkspaceFiles.runOnce and conversation-home retries reuse the original receipt.
+  private readonly reportedMoves = new WeakSet<WorkspaceOperationResult>()
   private readonly listeners = new Set<(event: WorkspaceFilesChange) => void>()
   private readonly watchers = new Map<string, { leases: Set<string>; close(): void }>()
   private readonly preparedCourses = new Map<string, { input: string; bytes?: Uint8Array; result?: WorkspaceOperationResult }>()
@@ -70,13 +75,13 @@ export class WorkspaceFilesDesktopService {
     return root
   }
   private async relocate(input: Extract<Parameters<WorkspaceFilesAPI>[0], { type: 'rename' | 'move' | 'trash' }>, result: WorkspaceOperationResult): Promise<WorkspaceOperationResult> {
-    if (!this.relocateConversationHomes) return result
     const sourceRoot = [...this.authorized.values()].find(root => root.workspaceId === input.workspaceId)
     const targetWorkspaceId = input.type === 'move' ? input.targetWorkspaceId ?? input.workspaceId : input.workspaceId
     const targetRoot = [...this.authorized.values()].find(root => root.workspaceId === targetWorkspaceId)
     if (!sourceRoot || !targetRoot) return result
     const relative = (root: RegisteredWorkspaceRoot, filename: string) => path.relative(root.resolvedPath, filename).split(path.sep).join('/')
     const changes: HomeRelocation[] = []
+    const moves: WorkspaceSourceMove[] = []
     for (const item of result.items) {
       if (item.status !== 'success' && item.status !== 'partial' || !item.sourcePath) continue
       const from = relative(sourceRoot, item.sourcePath)
@@ -96,25 +101,34 @@ export class WorkspaceFilesDesktopService {
           }
         }
         changes.push({ from, to, ...(targetWorkspaceId !== input.workspaceId ? { targetWorkspaceId } : {}) })
+        if (item.status === 'success' && targetWorkspaceId === input.workspaceId && from !== to) moves.push({ from, to })
       }
     }
-    if (!changes.length) return result
+    if (!changes.length || (!this.relocateConversationHomes && !moves.length)) return result
+    let outcome = result
     try {
-      await this.relocateConversationHomes({ workspaceId: input.workspaceId, sourceRoot: sourceRoot.resolvedPath,
+      await this.relocateConversationHomes?.({ workspaceId: input.workspaceId, sourceRoot: sourceRoot.resolvedPath,
         ...(targetWorkspaceId !== input.workspaceId ? { targetRoot: targetRoot.resolvedPath } : {}), changes })
       this.pendingHomes.delete(input.operationId)
-      // Watcher events can arrive before the conversation index is durable. Emit a
-      // second notification after relocation so the session rail reads the new home.
-      for (const workspaceId of new Set([input.workspaceId, targetWorkspaceId])) {
-        for (const listener of this.listeners) listener({ workspaceId })
-      }
-      return result
     } catch {
       this.pendingHomes.set(input.operationId, { input, result })
-      return { ...result, status: 'partial', items: result.items.map(item => item.status === 'success'
+      outcome = { ...result, status: 'partial', items: result.items.map(item => item.status === 'success'
         ? { ...item, status: 'partial', error: { code: 'conversation-home-update-failed', message: '文件操作已发生，但会话所属位置暂未同步；请重试该操作以恢复关联。' } }
         : item) }
     }
+    // The physical move stands even if the conversation index needs repair.
+    // A later repair should refresh the rail without replaying source moves.
+    const announce = moves.length > 0 && !this.reportedMoves.has(result)
+    if (announce) this.reportedMoves.add(result)
+    if (!announce && (outcome !== result || !this.relocateConversationHomes)) return outcome
+    for (const workspaceId of new Set([input.workspaceId, targetWorkspaceId])) {
+      const changedPaths = changes.flatMap(({ from, to }) => [
+        ...(workspaceId === input.workspaceId ? [from] : []),
+        ...(workspaceId === targetWorkspaceId && to ? [to] : []),
+      ])
+      for (const listener of this.listeners) listener({ workspaceId, changedPaths, ...(announce && { relocations: moves }) })
+    }
+    return outcome
   }
   readonly operate: WorkspaceFilesAPI = (async (request: unknown) => {
     const input = workspaceFilesRequestSchema.parse(request)
@@ -142,6 +156,7 @@ export class WorkspaceFilesDesktopService {
       if (!host) throw new UserFacingError('HTML 预览未就绪', '预览服务尚未连接。', '请稍后重试；若持续失败请反馈。')
       switch (input.type) {
         case 'html-preview.open': return await host.open(input)
+        case 'html-preview.jsx-text': return await host.jsxText(input)
         case 'html-preview.development': return await host.development(input)
         case 'html-preview.release': return await host.release(input)
         case 'html-preview.resolve-target': return await host.resolveTarget(input)
@@ -155,6 +170,9 @@ export class WorkspaceFilesDesktopService {
       throw new Error('目标工作空间尚未授权')
     }
     switch (input.type) {
+      case 'workspace-versions': return operateWorkspaceVersions(this.files, input)
+      case 'workspace-links': return operateWorkspaceLinks(this.files, input)
+      case 'workspace-office-links': return operateWorkspaceOfficeLinks(this.files, input)
       case 'watch': return this.watch(input.workspaceId, input.watchId)
       case 'unwatch': return this.unwatch(input.workspaceId, input.watchId)
       case 'list': return this.files.listChildren(input)

@@ -1,0 +1,131 @@
+// @vitest-environment node
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { expect, it, vi } from 'vitest'
+import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import type { ComputeBackend } from '../../src/main/workbench/compute/ComputeBackend'
+import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
+import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
+import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
+import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
+import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
+import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
+import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
+import type { ModelProvider, ModelSelection } from '../../src/shared/workbench/modelProvider'
+
+const script = 'tools/boundary.py'
+const code = `# /// script
+# dependencies = [
+#     "openpyxl>=3.1,<4",  # workbook
+# ]
+# ///
+"""Count seats in a workbook.
+Long instructions belong in the source.
+"""
+print("boundary")`
+
+it('discovers a newly written workspace tool in a fresh conversation, then runs its embedded copy against the authorized revision', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'project-compute-'))
+  const host = new DocumentHostService(path.join(root, 'documents'))
+  // The provider and native process are controlled. The engine, PTC child
+  // dispatcher, file grants, GLX session, Gateway and job store are real.
+  const start = vi.fn<ComputeBackend['start']>(async input => {
+    input.onLog?.('environment log\n'.repeat(45))
+    return { done: Promise.resolve({ exitCode: 0, stdout: 'boundary', stderr: '', truncated: false, cancelled: false }),
+      cancel: async () => true }
+  })
+  const compute = new ComputeJobService({ directory: path.join(root, 'jobs'),
+    backend: { kind: 'native-python', availability: async () => ({ available: true }), start } })
+  const images = new ImageGenerationService({ directory: path.join(root, 'images'),
+    provider: { generate: async () => { throw new Error('no images') } } })
+  host.tools.configureHostServices({ jobs: new HostJobService({ images, compute }), compute,
+    computeInputs: { freeze: (runId, sources) => Promise.all(sources.map(source => host.agentFiles.readAuthorizedFile({
+      runId, workspaceRoot: root, permission: 'workspace' }, source))) } })
+  const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture',
+    protocol: 'openai-chat', baseURL: 'https://fixture.invalid', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' },
+    billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
+  let phase = 'author', project = '', turn = 0, table = ''
+  const provider: ModelProvider = { async *stream(request) {
+    if (!turn && phase === 'embedded') {
+      const item = request.messages.find(message => String(message.content).includes('"projectScripts"'))
+      const text = String(item?.content)
+      const [ref] = JSON.parse(text.slice(text.indexOf('[')))
+      expect(ref.projectScripts).toEqual([script])
+      expect(ref.scriptDocs).toEqual({ [script]: 'Count seats in a workbook.' })
+      expect(ref.projectTables).toEqual([{ filename: '报名.xlsx', path: 'workbooks/data.xlsx' }])
+      expect(text).not.toContain('Long instructions')
+      table = ref.projectTables[0].path
+      project = ref.target
+    } else if (!turn) {
+      expect(request.tools?.find(tool => tool.name === 'tools.load')?.description).toContain('compute.run')
+      expect(request.tools?.some(tool => tool.name === 'programmatic.execute')).toBe(true)
+    }
+    const calls = !turn++ ? [{ id: phase, name: 'programmatic.execute', argumentsText: JSON.stringify({ code: phase }) }] : []
+    yield { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: request.requestId,
+      nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls,
+      assistant: { role: 'assistant', content: calls.length ? '' : '已核对', ...(calls.length ? { tool_calls: calls.map(call => ({
+        id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
+  } }
+  const programmatic = new ProgrammaticToolRunner({ execute: async runtime => {
+    if (runtime.code === 'author') {
+      await runtime.call('file.mkdir', { name: 'tools' })
+      await runtime.call('file.write', { path: script, mode: 'create', content: code })
+    } else {
+      const definition = (await runtime.describe!(['compute.run']))[0]
+      expect(definition?.inputSchema.properties).toMatchObject({ script: {}, dependencies: {}, projectSources: {}, inputArgs: {} })
+      const discovered = await runtime.call('tools.load', {})
+      expect(discovered).toMatchObject({ kind: 'read', data: { workspaceScripts: [script] } })
+      const launched = await runtime.call('compute.run', phase === 'embedded'
+        ? { project, script, projectSources: [table], inputArgs: true }
+        : { script: discovered.kind === 'read' && (discovered.data as { workspaceScripts: string[] }).workspaceScripts[0] })
+      if (launched.kind !== 'read') throw new Error('Unexpected compute response')
+      const { job } = launched.data as { job: string }
+      const waited = await runtime.call('job.wait', { job, milliseconds: 5000 })
+      expect(waited).toMatchObject({ kind: 'read', data: { status: 'ready',
+        output: { entries: [{ stream: 'stdout', message: 'boundary' }], complete: true, setupLogEntries: 45, nextAfter: 46 } } })
+      expect(await runtime.call('job.logs', { job, limit: 1 })).toMatchObject({ kind: 'read',
+        data: { entries: [{ stream: 'system', message: 'environment log' }] } })
+    }
+    return { status: 'completed', value: phase }
+  } })
+  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, programmatic, files: host.agentFiles,
+    runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }),
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('no attachments') } }, serializePayload: serializeModelPayload }) })
+  const run = async (name: string, documentId?: string) => {
+    phase = name
+    turn = 0
+    const started = await engine.start({ conversationId: name, taskId: name, selection, permission: 'workspace', workspaceRoot: root,
+      instruction: '处理报名表', documents: documentId ? [{ documentId, writable: [{ kind: 'document' }] }] : [] })
+    const ended = await engine.wait(started.runId)
+    expect(ended.tools[0]?.result, JSON.stringify([ended.failure, ended.tools.map(item => item.result)])).toMatchObject({
+      kind: 'read', data: { status: 'completed' } })
+  }
+  try {
+    await run('author')
+    expect(start).not.toHaveBeenCalled()
+    await run('reuse')
+    expect(start.mock.calls[0]?.[0]).toMatchObject({ code, dependencies: ['openpyxl>=3.1,<4'], scope: root, inputs: [], argv: ['/job/input/__main__.py'] })
+    const course = createBlankCourseProjectV10()
+    course.assets = { helper: { id: 'helper', path: script, mimeType: 'text/x-python' },
+      workbook: { id: 'workbook', filename: '报名.xlsx', path: 'workbooks/data.xlsx' } }
+    const current = code.replace('boundary', 'updated')
+    const doc = await host.internalAPI.create({ kind: 'course-v10', project: course, resources: { components: {},
+      assets: { helper: new TextEncoder().encode(current), workbook: new Uint8Array([41]) } } }, 'trip.glx')
+    await run('embedded', doc.documentId)
+    expect(start.mock.calls[1]?.[0]).toMatchObject({ code: current, inputs: [{ name: '报名.xlsx', bytes: new Uint8Array([41]) }],
+      argv: ['/job/input/__main__.py', '/job/input/报名.xlsx'] })
+    await host.tools.beginRun({ runId: 'limited', actor: 'agent', documents: [{ documentId: doc.documentId, writable: [] }],
+      fileAccess: { permission: 'workspace', workspaceRoot: root } })
+    const limited = await host.tools.issueTarget('limited', doc.documentId, { kind: 'document' })
+    for (const target of [limited, project]) expect(await host.tools.execute('limited', target, {
+      name: 'compute.run', input: { project: target, script } })).toMatchObject({ kind: 'error' })
+    expect(start).toHaveBeenCalledTimes(2)
+  } finally {
+    await engine.shutdown()
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})

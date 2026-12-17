@@ -415,6 +415,40 @@ it.each([
 
 
 describe('ordinary mutable data and non-resource styles', () => {
+  it('reads indexed DOM-derived labels and numbers for text, calculations and comparisons without a resource warning', () => {
+    const code = `const items=Array.from(document.querySelectorAll("li"));
+      const labels=items.map(item=>item.textContent);
+      const sizes=items.map(item=>item.textContent.length);
+      items.forEach((item,i)=>{
+        item.style.width=sizes[i]/4*100+"%";
+        item.textContent=labels[i]+" "+String(sizes[i])+(sizes[i]>=3?"!":"");
+      });`
+    const result = extractHtmlResources({ html: '<ul><li>AB</li><li>ABC</li></ul><script src="list.js"></script>',
+      siblingFiles: new Map([['list.js', new TextEncoder().encode(code)]]) })
+    expect(validateHtmlImport(result)).toEqual([])
+    const doc = new DOMParser().parseFromString(result.html, 'text/html')
+    new Function('document', doc.querySelector('script')!.textContent!)(doc)
+    expect([...doc.querySelectorAll('li')].map(item => [item.textContent, item.style.width]))
+      .toEqual([['AB 2', '50%'], ['ABC 3!', '75%']])
+  })
+  it.each([
+    'img.src = "assets/" + values[i]',
+    'img.src = String(values[i])',
+    'values[i]()',
+    'const callback = values[i]; callback()',
+    'function run(String){String(values[i])}',
+    'tag`url(${values[i]})`',
+  ])('keeps URL and callable uses of indexed values visible: %s', use => {
+    const html = `<script>const values=Array.from(document.querySelectorAll("li")).map(item=>item.textContent); ${use}</script>`
+    expect(validateHtmlImport(extractHtmlResources({ html }))).toContainEqual(
+      expect.objectContaining({ level: 'warning', code: 'unsupported-dynamic-url-sink' }))
+  })
+  it('does not mistake an imported function for the global String conversion', () => {
+    const html = '<script type="module">import {display as String} from "./format.js"; String(rows[i])</script>'
+    const siblingFiles = new Map([['format.js', new TextEncoder().encode('export const display = x => x()')]])
+    expect(validateHtmlImport(extractHtmlResources({ html, siblingFiles }))).toContainEqual(
+      expect.objectContaining({ level: 'warning', code: 'unsupported-dynamic-url-sink' }))
+  })
   it('runs dynamic local callback dispatch and HTML input feedback while collecting static resources', () => {
     const code = `const input=document.querySelector('input');const output=document.querySelector('output');
       const actions={answer:()=>{output.innerHTML='<strong>'+input.value+'</strong>';}};

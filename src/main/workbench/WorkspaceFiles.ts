@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import type { WorkspaceEntryKind, WorkspaceOperationStatus, WorkspaceMutationKind, RegisteredWorkspaceRoot, ResolvedWorkspaceEntry, WorkspaceListItem, WorkspaceListPage, WorkspaceItemResult, WorkspaceOperationResult, WorkspaceMutationAction } from '../../shared/workbench/workspaceFiles'
 import type { DocumentKind, DocumentResources } from '../../shared/workbench/document'
+import type { WorkbookChanges } from '../../shared/workbench/workbookStructure'
 export type { WorkspaceEntryKind, WorkspaceOperationStatus, WorkspaceMutationKind, RegisteredWorkspaceRoot, ResolvedWorkspaceEntry, WorkspaceListItem, WorkspaceListPage, WorkspaceItemResult, WorkspaceOperationResult, WorkspaceMutationAction } from '../../shared/workbench/workspaceFiles'
 import { readDocumentFileVersion } from './documentJournal'
 import { markdownReferences } from './documentSourceResources'
@@ -16,6 +17,7 @@ export type WorkspaceAroundMutation = (
 ) => Promise<WorkspaceItemResult>
 
 export interface WorkspaceFilesDependencies {
+  workbookChanges?(filename: string, from: readonly string[], to: string): Promise<WorkbookChanges | undefined>
   creationReceiptDirectory?: string
   captureCopyContent?(source: string, kind: WorkspaceEntryKind): Promise<readonly { sourcePath: string; relativePath: string; bytes: Uint8Array;
     markdown?: { source: string; resources: DocumentResources } }[]>
@@ -198,6 +200,10 @@ export class WorkspaceFiles {
     const root = this.roots.get(workspaceId)
     if (!root) throw new WorkspaceFilesError('unknown-workspace', '工作区句柄无效')
     return { ...root }
+  }
+
+  workbookChanges(filename: string, from: readonly string[], to: string) {
+    return this.dependencies.workbookChanges?.(filename, from, to)
   }
 
   /** The document writer calls this only after an acknowledged atomic save. */

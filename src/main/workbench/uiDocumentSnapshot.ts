@@ -52,6 +52,9 @@ export function uiDocumentResult(input: DocumentHostRequest, result: unknown): u
       return { ...observation, model: observation.model ? uiDocumentModel(observation.model) : null }
     }
     case 'read-head':
+    case 'inspect-course-sources':
+    case 'preview-office-copy':
+    case 'independent-course-copy':
     case 'reveal':
     case 'recovery-summaries':
     case 'read-authoring-drafts':

@@ -1,11 +1,14 @@
 import { OfficeRibbon, RibbonButton, RibbonGroup, RibbonRow, RibbonFileActions } from './OfficeRibbon'
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   ArrowDownAZ, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowRightToLine, ArrowUpAZ, ArrowUpToLine, Baseline, Bold,
   ChartColumnBig, Check, Columns3, Divide, Eraser, Eye, FilePenLine, FilePlus2, FilterX, Grid2x2, Hash, Italic,
   ListFilter, ListFilterPlus, PaintBucket, Rows3, Search, Sigma, TableCellsMerge, TableCellsSplit, TableProperties, Underline,
 } from 'lucide-react'
 import { FitRow } from '../../ui/FitRow'
+import { resourceContentSha256Async } from '../../../shared/resourceContent'
+import { displayCell } from '../../../shared/workbench/officeCellValue'
+import type { WorkspaceCellTarget } from '../../../shared/workbench/workspaceLinks'
 import type { OfficeEditContent } from '../../../shared/workbench/officeFiles'
 import type { OfficeDocumentSnapshot } from '../../../shared/workbench/officeDocument'
 import type { OfficeEditorHandle } from './officeEditorHandle'
@@ -22,29 +25,42 @@ import { XlsxChartComposer, XlsxFindBar, XlsxSummaryPanel } from './XlsxProducti
 import { indexWorksheet, quickFormula, quickFunctions, selectionStats, type QuickFunction } from './xlsxProductivity'
 import { planXlsxAutoFill } from './xlsxAutoFill'
 import { xlsxGridSelectionLabel } from './xlsxGridSelection'
+import { usePropertyDraftFlush } from '../../ui/properties/PropertyControls'
 import './officeLeafEditor.css'
 import './xlsxFileEditor.css'
 import './xlsxRibbon.css'
 
 type Edit = Extract<OfficeEditContent, { format: 'xlsx' }>['edits'][number]
+type EmbeddedView = { bindingKey: string; sheet: string; cell: string }
+type RevealCell = WorkspaceCellTarget & { handled(): void }
+
+/** Register only GLX-owned inputs. File tabs already have their own flush owner. */
+function EmbeddedDraft({ flush, port }: { flush(): Promise<boolean>; port: Parameters<typeof usePropertyDraftFlush>[1] }) {
+  usePropertyDraftFlush(flush, port)
+  return null
+}
 
 const formulaIcons = { SUM: Sigma, AVERAGE: Divide, COUNT: Hash, MAX: ArrowUpToLine, MIN: ArrowDownToLine, SUBTOTAL: ListFilterPlus }
 
 /** A virtualized grid whose edits patch original worksheet parts through the shared file owner. */
-export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorProps>(function XlsxFileEditor({
-  snapshot, name, active = true, onEdit, onUndo, onRedo, onDirtyChange, onFocusChange, autoSave, onAutoSaveChange, onSave, onSaveAs,
+export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorProps & { embedded?: EmbeddedView; revealCell?: RevealCell }>(function XlsxFileEditor({
+  snapshot, name, active = true, onEdit, onUndo, onRedo, onDirtyChange, onFocusChange, autoSave, onAutoSaveChange, onSave, onSaveAs, embedded, revealCell,
 }, ref) {
-  const [toolsOpen, setToolsOpen] = useState(true)
+  const [toolsOpen, setToolsOpen] = useState(!embedded)
   const [toolTab, setToolTab] = useState('开始')
   const drafts = useRef(new Map<string, { sheet: string; cell: string; text: string }>())
   const columnDrafts = useRef(new Map<string, { type: 'columnWidth'; sheet: string; column: number; width: number }>())
   const baseline = useRef<OfficeDocumentSnapshot | null>(null), latest = useRef(snapshot); latest.current = snapshot
   const busyRef = useRef(false), composing = useRef(false), grid = useRef<XlsxCellGridHandle>(null)
+  const handledReveal = useRef<RevealCell | undefined>(undefined)
+  const [workspaceJump, setWorkspaceJump] = useState<RevealCell>()
+  const inFlight = useRef<Promise<boolean> | undefined>(undefined)
+  const resumeFocus = useRef<HTMLElement | null>(null)
   const editVersion = useRef(0)
   const pendingCut = useRef<XlsxPendingCut | null>(null)
   const selectedSheetPart = useRef<string | undefined>(undefined), focusCallback = useRef(onFocusChange); focusCallback.current = onFocusChange
   const [busy, setBusy] = useState(false), [, update] = useState(0), [error, setError] = useState<string | null>(null)
-  const [sheetName, setSheetName] = useState(''), [selectedCell, setSelectedCell] = useState('A1'), [addressInput, setAddressInput] = useState('A1')
+  const [sheetName, setSheetName] = useState(embedded?.sheet ?? ''), [selectedCell, setSelectedCell] = useState(embedded?.cell ?? 'A1'), [addressInput, setAddressInput] = useState(embedded?.cell ?? 'A1')
   const [sheetAction, setSheetAction] = useState<'add' | 'rename' | null>(null), [sheetInput, setSheetInput] = useState('')
   const [selectedRanges, setSelectedRanges] = useState<readonly string[] | null>(null)
   const selectedRange = selectedRanges?.length === 1 ? selectedRanges[0] : null, multipleRanges = (selectedRanges?.length ?? 0) > 1
@@ -70,6 +86,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const barBackgrounds = useMemo(() => xlsxDataBarBackgrounds(sheet), [sheet])
   const { cells, invalid: invalidCells, merged: mergedRanges } = index
   const dirty = drafts.current.size > 0 || columnDrafts.current.size > 0
+  const hasUnsavedChanges = dirty || snapshot.draftDirty
   const selected = position(selectedCell) ?? { row: 1, column: 1 }
   const rangeRef = selectedRange ?? selectedCell, selectedBounds = parsedMergedRanges([rangeRef])[0] ?? rangeBetween(selectedCell)
   const actionRanges = selectedRanges?.length ? selectedRanges : [selectedCell], rangeLabel = xlsxGridSelectionLabel(actionRanges)
@@ -152,13 +169,22 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   function focus(cell: string) {
     setSelectedCell(cell); setAddressInput(cell)
   }
-  async function commit(extra: Edit[] = [], expectedBinding?: OfficeDocumentSnapshot['binding']): Promise<boolean> {
+  function commit(extra: Edit[] = [], expectedBinding?: OfficeDocumentSnapshot['binding']): Promise<boolean> {
+    if (!embedded) return apply(extra, expectedBinding)
+    if (inFlight.current) return extra.length ? Promise.resolve(false) : inFlight.current
+    const action = apply(extra, expectedBinding).finally(() => { inFlight.current = undefined })
+    inFlight.current = action
+    return action
+  }
+  async function apply(extra: Edit[], expectedBinding?: OfficeDocumentSnapshot['binding']): Promise<boolean> {
     if (composing.current) { setError('请先完成当前输入，再保存或切换。'); return false }
     const edits: Edit[] = [...drafts.current.values()].map(value => ({ sheet: value.sheet, cell: value.cell, value: parseInput(value.cell, value.text) }))
     edits.push(...columnDrafts.current.values())
     edits.push(...extra)
     if (!edits.length) { setError(null); return true }
     if (busyRef.current) return false
+    if (embedded && document.activeElement instanceof HTMLElement && document.activeElement.closest('.embedded-workbook'))
+      resumeFocus.current = document.activeElement
     busyRef.current = true; setBusy(true); setError(null)
     try {
       await onEdit(expectedBinding ?? (baseline.current ?? latest.current).binding, { format: 'xlsx', edits })
@@ -168,6 +194,17 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     finally { busyRef.current = false; setBusy(false) }
   }
   useImperativeHandle(ref, () => ({ flush: () => commit() }))
+  useEffect(() => {
+    if (!busy && resumeFocus.current) {
+      if (document.activeElement === document.body) resumeFocus.current.focus({ preventScroll: true })
+      resumeFocus.current = null
+    }
+  }, [busy])
+  useEffect(() => {
+    if (!embedded) return
+    const frame = requestAnimationFrame(() => grid.current?.jump(embedded.cell))
+    return () => cancelAnimationFrame(frame)
+  }, [])
   async function history(action: () => Promise<void>) {
     // The shared History owner drains this editor once more before publishing.
     // Its empty flush must succeed; this gate owns shortcut reentrancy instead.
@@ -185,6 +222,47 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     setSheetName(name); setSelectedRanges(null); focus(ref)
     requestAnimationFrame(() => grid.current?.jump(ref))
   }
+  useEffect(() => {
+    if (!revealCell || !active || embedded || handledReveal.current === revealCell) return
+    let cancelled = false
+    const editing = () => hasUnsavedChanges || sheetAction || composing.current || busyRef.current
+    const finish = (version?: string) => {
+      if (cancelled) return
+      handledReveal.current = revealCell
+      const { sheet: name, cell } = revealCell
+      const target = sheets.find(item => item.name === name && !item.state)
+      const entry = target?.cells.find(item => item.cell === cell)
+      const point = position(cell)
+      if (editing())
+        setError('工作簿有未保存的修改或正在编辑。已保留当前选区，请处理后再定位。')
+      else if (!version || version !== revealCell.version)
+        setError('工作簿版本已变化，请刷新文件关联后再定位。')
+      else if (!target || !entry || !point || !displayCell(target, entry) ||
+        parsedMergedRanges(target.mergedRanges).some(range => rangeContains(range, point) && cellName(range.first) !== cell))
+        setError(`无法定位 ${name}!${cell}，请核对工作表和单元格是否仍可见且有内容。`)
+      else {
+        setError(null); setSheetName(name); setSelectedRanges(null); focus(cell)
+        setWorkspaceJump(revealCell)
+      }
+      revealCell.handled()
+    }
+    // An open Office draft has a session token, even when its bytes match the saved file.
+    const version = snapshot.binding.fileVersion
+    if (!editing() && version.startsWith('office-draft:'))
+      void resourceContentSha256Async(snapshot.bytes).then(finish, () => finish())
+    else finish(version)
+    return () => { cancelled = true }
+  }, [revealCell, active, embedded, snapshot, hasUnsavedChanges, sheetAction, sheets])
+  // A sheet switch remounts the virtualized grid. Jump only after its new ref is installed.
+  useLayoutEffect(() => {
+    if (!workspaceJump) return
+    setWorkspaceJump(undefined)
+    if (!active || sheet?.name !== workspaceJump.sheet || selectedCell !== workspaceJump.cell) return
+    grid.current?.jump(selectedCell)
+    // The same cell can still be active beneath a sticky heading after manual scrolling.
+    grid.current?.viewport()?.querySelector(`[data-cell="${selectedCell}"]`)?.closest('.office-xlsx-cell')
+      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [workspaceJump, active, sheet?.name, selectedCell])
   async function summarize(operation: QuickFunction) {
     if (!sheet || busy || !requireSingleArea('快速公式')) return
     if (dirty) { setError('请先按 Enter 确认当前输入，再插入快速公式。'); return }
@@ -218,7 +296,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       if (!busy) styleSelection(key === 'b' ? { bold: !selectedStyle?.bold } : key === 'i' ? { italic: !selectedStyle?.italic } : { underline: !selectedStyle?.underline })
       return
     }
-    if (key === 's') { event.preventDefault(); event.stopPropagation(); void (onSave ?? commit)() }
+    if (key === 's' && !embedded) { event.preventDefault(); event.stopPropagation(); void (onSave ?? commit)() }
     if (key === 'z' || key === 'y') { event.preventDefault(); event.stopPropagation(); void history(key === 'y' || event.shiftKey ? onRedo : onUndo) }
     if (key === 'd' || key === 'r') { event.preventDefault(); event.stopPropagation(); void fill(key === 'd' ? 'down' : 'right') }
   }
@@ -297,7 +375,6 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     setError(null)
     notifyDrafts()
   }
-  const hasUnsavedChanges = dirty || snapshot.draftDirty
   const sheetIndex = sheet ? sheets.indexOf(sheet) : -1
   function sheetCommand(command: string) {
     if (!requireSingleArea('工作表结构调整')) return
@@ -424,6 +501,25 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   }
 
   return <section className="office-leaf-editor office-sheet-editor" aria-label={`${name} Excel 编辑器`} aria-busy={busy} hidden={!active} onKeyDown={keydown}>
+    {embedded && <EmbeddedDraft flush={() => commit()} port={{
+      hasDirty: () => drafts.current.size > 0 || columnDrafts.current.size > 0,
+      inFlight: () => inFlight.current,
+      isComposing: () => composing.current,
+      readDraft: () => ({ bindingKey: embedded.bindingKey, label: '工作簿输入', kind: 'structured', composing: composing.current,
+        baseline: (baseline.current ?? latest.current).binding.fileVersion,
+        raw: JSON.stringify({ cells: [...drafts.current.values()], columns: [...columnDrafts.current.values()] }) }),
+      restoreDraft: record => {
+        if (record.baseline !== latest.current.binding.fileVersion) { setError('上次输入对应的内嵌工作簿已变化，原输入已保留。'); return false }
+        try {
+          const held = JSON.parse(record.raw)
+          if (!Array.isArray(held.cells) || !Array.isArray(held.columns)) return false
+          for (const cell of held.cells) drafts.current.set(draftKey(cell.sheet, cell.cell), cell)
+          for (const col of held.columns) columnDrafts.current.set(draftKey(col.sheet, String(col.column)), col)
+          baseline.current = latest.current; notifyDrafts()
+          return true
+        } catch { return false }
+      },
+    }} />}
     <OfficeRibbon label="表格功能区" activeTab={toolTab} onTabChange={setToolTab} expanded={toolsOpen} onToggle={() => setToolsOpen(value => !value)}
       header={<RibbonFileActions name={name} busy={busy} dirty={!!hasUnsavedChanges}
         onSave={() => void (onSave ?? commit)()} onSaveAs={onSaveAs} autoSave={autoSave} onAutoSaveChange={onAutoSaveChange}

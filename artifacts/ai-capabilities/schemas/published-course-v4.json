@@ -70,6 +70,10 @@
           "mimeType": {
             "type": "string"
           },
+          "programFileVersion": {
+            "minLength": 1,
+            "type": "string"
+          },
           "remote": {
             "additionalProperties": false,
             "properties": {
@@ -103,7 +107,8 @@
                   "model-svg",
                   "open-library",
                   "image-model",
-                  "asset-library"
+                  "asset-library",
+                  "agent-result"
                 ],
                 "type": "string"
               },
@@ -148,6 +153,135 @@
           "width": {
             "exclusiveMinimum": 0,
             "type": "number"
+          },
+          "workbookMoves": {
+            "items": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "name": {
+                      "maxLength": 31,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "sheetAdd",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "name": {
+                      "maxLength": 31,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "sheet": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "sheetRename",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "sheet",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "sheet": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "sheetDelete",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "sheet"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "count": {
+                      "maximum": 20000,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "index": {
+                      "maximum": 1048576,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "sheet": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "insertRows",
+                        "deleteRows"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "sheet",
+                    "index",
+                    "count"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "count": {
+                      "maximum": 16384,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "index": {
+                      "maximum": 16384,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "sheet": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "insertColumns",
+                        "deleteColumns"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "sheet",
+                    "index",
+                    "count"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "workbookVersion": {
+            "minLength": 1,
+            "type": "string"
           }
         },
         "required": [
@@ -763,6 +897,85 @@
           "authoring": {
             "additionalProperties": false,
             "properties": {
+              "designView": {
+                "additionalProperties": false,
+                "properties": {
+                  "assetId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "layerJumps": {
+                    "additionalProperties": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "assetId"
+                ],
+                "type": "object"
+              },
+              "officeView": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "assetId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "end": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "format": {
+                        "const": "docx",
+                        "type": "string"
+                      },
+                      "start": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "assetId",
+                      "format"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "assetId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "format": {
+                        "const": "pptx",
+                        "type": "string"
+                      },
+                      "slidePart": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "assetId",
+                      "format",
+                      "slidePart"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
               "programBookmarks": {
                 "items": {
                   "additionalProperties": false,
@@ -782,6 +995,101 @@
                   "type": "object"
                 },
                 "type": "array"
+              },
+              "programLink": {
+                "additionalProperties": false,
+                "properties": {
+                  "adopted": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "commit": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "managedAssetIds": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "mode": {
+                    "enum": [
+                      "live",
+                      "manual",
+                      "pinned"
+                    ],
+                    "type": "string"
+                  },
+                  "path": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "paths": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "version": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "mode",
+                  "version",
+                  "paths",
+                  "adopted"
+                ],
+                "type": "object"
+              },
+              "programOriginal": {
+                "additionalProperties": false,
+                "properties": {
+                  "adopted": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "entry": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "files": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "assetId": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "path": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "assetId"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "version": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "entry",
+                  "version",
+                  "files"
+                ],
+                "type": "object"
               },
               "records": {
                 "additionalProperties": {
@@ -879,6 +1187,25 @@
                           "maximum": 9007199254740991,
                           "minimum": 0,
                           "type": "integer"
+                        },
+                        "textSlot": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "allStates": {
+                              "type": "boolean"
+                            },
+                            "separator": {
+                              "type": "string"
+                            },
+                            "suffix": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "separator",
+                            "suffix"
+                          ],
+                          "type": "object"
                         }
                       },
                       "required": [
@@ -993,6 +1320,135 @@
                   "type": "string"
                 },
                 "type": "object"
+              },
+              "workbook": {
+                "additionalProperties": false,
+                "properties": {
+                  "assetId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "range": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "sheet": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "assetId",
+                  "sheet",
+                  "range"
+                ],
+                "type": "object"
+              },
+              "workbookProgram": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "aliases": {
+                        "additionalProperties": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "assetId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "input": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "range": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "read": {
+                        "items": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "sheet": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "sheetAlias": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "values": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "assetId",
+                      "sheet",
+                      "read",
+                      "values",
+                      "input",
+                      "range"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "aliases": {
+                        "additionalProperties": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "assetId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "read": {
+                        "items": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      },
+                      "sheet": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "sheetAlias": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "values": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "assetId",
+                      "sheet",
+                      "read",
+                      "values"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "workbookSnapshot": {
+                "type": "string"
               }
             },
             "type": "object"
@@ -1331,6 +1787,85 @@
                               "authoring": {
                                 "additionalProperties": false,
                                 "properties": {
+                                  "designView": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "assetId": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "layerJumps": {
+                                        "additionalProperties": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "propertyNames": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "type": "object"
+                                      }
+                                    },
+                                    "required": [
+                                      "assetId"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "officeView": {
+                                    "oneOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "assetId": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "end": {
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991,
+                                            "type": "integer"
+                                          },
+                                          "format": {
+                                            "const": "docx",
+                                            "type": "string"
+                                          },
+                                          "start": {
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "assetId",
+                                          "format"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "assetId": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "format": {
+                                            "const": "pptx",
+                                            "type": "string"
+                                          },
+                                          "slidePart": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "assetId",
+                                          "format",
+                                          "slidePart"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  },
                                   "programBookmarks": {
                                     "items": {
                                       "additionalProperties": false,
@@ -1350,6 +1885,101 @@
                                       "type": "object"
                                     },
                                     "type": "array"
+                                  },
+                                  "programLink": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "adopted": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "commit": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "managedAssetIds": {
+                                        "items": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "mode": {
+                                        "enum": [
+                                          "live",
+                                          "manual",
+                                          "pinned"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "path": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "paths": {
+                                        "items": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "version": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "path",
+                                      "mode",
+                                      "version",
+                                      "paths",
+                                      "adopted"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "programOriginal": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "adopted": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "entry": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "files": {
+                                        "items": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "assetId": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "path": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "path",
+                                            "assetId"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "version": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "entry",
+                                      "version",
+                                      "files"
+                                    ],
+                                    "type": "object"
                                   },
                                   "records": {
                                     "additionalProperties": {
@@ -1447,6 +2077,25 @@
                                               "maximum": 9007199254740991,
                                               "minimum": 0,
                                               "type": "integer"
+                                            },
+                                            "textSlot": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "allStates": {
+                                                  "type": "boolean"
+                                                },
+                                                "separator": {
+                                                  "type": "string"
+                                                },
+                                                "suffix": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "separator",
+                                                "suffix"
+                                              ],
+                                              "type": "object"
                                             }
                                           },
                                           "required": [
@@ -1561,6 +2210,135 @@
                                       "type": "string"
                                     },
                                     "type": "object"
+                                  },
+                                  "workbook": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "assetId": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "range": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "sheet": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "assetId",
+                                      "sheet",
+                                      "range"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "workbookProgram": {
+                                    "anyOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "aliases": {
+                                            "additionalProperties": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
+                                          },
+                                          "assetId": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "input": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "range": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "read": {
+                                            "items": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "type": "array"
+                                          },
+                                          "sheet": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "sheetAlias": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "values": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "assetId",
+                                          "sheet",
+                                          "read",
+                                          "values",
+                                          "input",
+                                          "range"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "aliases": {
+                                            "additionalProperties": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
+                                          },
+                                          "assetId": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "read": {
+                                            "items": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "minItems": 1,
+                                            "type": "array"
+                                          },
+                                          "sheet": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "sheetAlias": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "values": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "assetId",
+                                          "sheet",
+                                          "read",
+                                          "values"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  },
+                                  "workbookSnapshot": {
+                                    "type": "string"
                                   }
                                 },
                                 "type": "object"

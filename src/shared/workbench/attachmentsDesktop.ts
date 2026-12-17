@@ -12,7 +12,7 @@ export const attachmentsDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('snapshot'), attachmentId: id }).strict(),
   z.object({ type: z.literal('representation'), attachmentId: id, representationId: z.string().min(1) }).strict(),
   z.object({ type: z.literal('thumbnail'), attachmentId: id, representationId: z.string().min(1) }).strict(),
-  z.object({ type: z.literal('extract'), attachmentId: id, requestId: id, images: z.enum(['auto', 'all']).optional(), pages: z.object({ from: z.number().int().positive(), to: z.number().int().positive() }).strict().refine(range => range.to >= range.from).optional() }).strict(),
+  z.object({ type: z.literal('extract'), attachmentId: id, requestId: id, preview: z.literal(true).optional(), images: z.enum(['auto', 'all']).optional(), pages: z.object({ from: z.number().int().positive(), to: z.number().int().positive() }).strict().refine(range => range.to >= range.from).optional() }).strict(),
   z.object({ type: z.literal('cancel'), requestId: id }).strict(),
 ])
 export interface AttachmentIntakeFile { authorizationId?: string; name: string; error?: string; workspace?: { workspaceId: string; entryId: string } }
@@ -27,6 +27,6 @@ export interface AttachmentsDesktopAPI extends AttachmentReader {
   release(authorizationIds: string[]): Promise<void>
   receive(input: { requestId?: string; name: string; bytes: Uint8Array; source: 'paste' | 'drop' | 'file'; mediaType?: string }): Promise<AttachmentSnapshot>
   snapshot(attachmentId: string): Promise<AttachmentSnapshot>
-  extract(input: { attachmentId: string; requestId: string; images?: 'auto' | 'all'; pages?: { from: number; to: number } }): Promise<AttachmentSnapshot>
+  extract(input: { attachmentId: string; requestId: string; preview?: true; images?: 'auto' | 'all'; pages?: { from: number; to: number } }): Promise<AttachmentSnapshot>
   cancel(requestId: string): Promise<void>
 }

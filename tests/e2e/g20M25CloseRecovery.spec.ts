@@ -105,7 +105,7 @@ test('M25-T02 failed HTML draft can cancel then confirm discard without overwrit
     const tree = page.getByRole('tree', { name: '工作空间文件' })
     await tree.getByRole('button', { name: 'failed.html', exact: true }).dblclick()
     const region = page.getByRole('region', { name: '教学文档 failed.html' })
-    await region.getByRole('toolbar', { name: 'HTML 视图', exact: true }).getByRole('button', { name: '源码', exact: true }).click()
+    await region.getByRole('group', { name: 'HTML 视图', exact: true }).getByRole('button', { name: '源码', exact: true }).click()
     const source = region.getByLabel('纯文本编辑', { exact: true })
     await source.fill('<!doctype html><p>当前未保存稿</p>')
     const documentId = await page.evaluate(async path => (await window.desktopAPI.documents!.list())

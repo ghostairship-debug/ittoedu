@@ -4,8 +4,13 @@ export interface ComputeJobInput {
   jobId: string
   language: 'python'
   code?: string
+  /** Chosen by the host from the frozen workspace or task, never supplied by the model. */
+  scope?: string
+  dependencies?: string[]
   program?: string
   argv?: readonly string[]
+  /** Pass the frozen input paths to an ordinary command-line script. */
+  inputArgs?: boolean
   inputs?: readonly { name: string; bytes: Uint8Array }[]
   outputNames?: readonly string[]
 }
@@ -28,6 +33,8 @@ export interface ComputeJobSnapshot {
   outputDiagnostics?: readonly { name: string; code: string; message: string }[]
   locations?: { input: string; work: string; output: string }
   inputs?: readonly { name: string; version: string; byteLength: number }[]
+  /** Cursor immediately before program output, if a successful run logged setup. */
+  programOutputAfter?: number
   exitCode?: number | null
   reason?: string
 }

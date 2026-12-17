@@ -5,6 +5,12 @@ import { lightEditTextOverridesSchema } from '../../shared/contracts/runtime/lig
 export { componentAuthorRecordSchema as webAuthoringRecordSchema, componentAuthorRecordsSchema as webAuthoringRecordsSchema } from '../../shared/contracts/component-platform/schema'
 
 export const webDataSchema = z.object({ html: z.string(), css: z.string().optional(),
+  /** Software-owned correspondence for a complete HTML lesson projected across slide roots. */
+  lessonPages: z.object({
+    entry: z.string(), pages: z.array(z.object({ pageId: z.string(), rootId: z.string() })),
+    /** Explicit teacher choice. Existing lessons retain their authored sequence. */
+    followCards: z.boolean().optional(),
+  }).optional(),
   /** Persistent local author values; runtime bindings and mount generations are observations only. */
   authoringRecords: componentAuthorRecordsSchema.optional(),
   /** Explicit page-copy replacements, including text rendered by later program states. */

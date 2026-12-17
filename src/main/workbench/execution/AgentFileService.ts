@@ -19,7 +19,8 @@ import type { OfficeFileResult, OfficeFileService } from '../office/OfficeFileSe
 import type { WordPreviewPdf } from '../office/WordPreviewService'
 import type { OfficeObjectSourceInspection } from '../../../shared/workbench/officeObjectEdit'
 import { findXlsxMatches } from '../../../shared/workbench/xlsxProductivity'
-import { rememberOfficeTargets, resolveOfficeEdit, resolveOfficeObjectEdit, type OfficeTargets, type OfficeImageReader } from '../office/resolveOfficeEdit'
+import { rememberOfficeTargets, resolveOfficeEdit, resolveOfficeObjectEdit, type OfficeImageReader } from '../office/resolveOfficeEdit'
+import type { FieldObservation } from './officeFieldTools'
 import { bindOfficeCardEdit } from './officeCardScope'
 import { officeDraftSession } from '../office/OfficeDrafts'
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
@@ -72,7 +73,8 @@ export class AgentFileService implements AgentFilePort {
   private readonly officeBindings = new Map<string, Map<string, {
     latest: FileArtifactBinding
     printOnRead?: boolean
-    observed: Map<string, OfficeTargets & { binding: FileArtifactBinding; bytes?: Uint8Array }>
+    observed: Map<string, FieldObservation>
+    linkSources?: Map<string, string>
   }>>()
   private readonly capturedOfficeDrafts = new Map<string, Map<string, string>>()
   private readonly officeCards = new Map<string, NonNullable<ExecutionFileContext['officeCard']>>()
@@ -119,13 +121,15 @@ export class AgentFileService implements AgentFilePort {
     let bindings = this.officeBindings.get(runId)
     if (!bindings) { bindings = new Map(); this.officeBindings.set(runId, bindings) }
     const key = this.officeKey(binding.path)
-    const observed = bindings.get(key)?.observed ?? new Map()
-    if (bytes || inspection?.format === 'pptx') {
+    const previous = bindings.get(key)
+    const observed = previous?.observed ?? new Map<string, FieldObservation>()
+    if (bytes || inspection?.format === 'pptx' || inspection?.format === 'docx') {
       const revision = { ...observed.get(binding.fileVersion), binding, ...(bytes ? { bytes } : {}) }
       if (inspection) rememberOfficeTargets(revision, inspection)
+      if (inspection && 'workspaceFields' in inspection) revision.fields = inspection.workspaceFields
       observed.set(binding.fileVersion, revision)
     }
-    bindings.set(key, { latest: binding, observed, printOnRead })
+    bindings.set(key, { latest: binding, observed, printOnRead, linkSources: previous?.linkSources })
   }
   private capturedOfficeSession(runId: string, filename: string): string | undefined {
     const key = this.officeKey(filename)
@@ -189,6 +193,18 @@ export class AgentFileService implements AgentFilePort {
     const filename = await this.filename(context, raw)
     context.assertActive?.()
     return filename
+  }
+  /** Called on explicit discovery only. No imports, code reads or global index. */
+  async workspaceScripts(context: AgentFileContext): Promise<string[]> {
+    try {
+      const { directory } = await this.directory(context, 'tools')
+      if (!isInsideRoot(context.workspaceRoot, directory)) return []
+      const files = await fs.readdir(directory, { withFileTypes: true })
+      return files.filter(file => file.isFile() && /\.py$/i.test(file.name)).map(file => 'tools/' + file.name)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
   }
   async preflightCreate(context: AgentFileContext, raw: unknown): Promise<{ directory: string; outside: boolean }> {
     const input = creationInput(raw)
@@ -474,12 +490,12 @@ export class AgentFileService implements AgentFilePort {
     }
     if (name === 'office.inspect') {
       const filename = scope.paths[0]!, binding = await this.bindOfficeForRun(context.runId, service, filename)
-      const { object, find, preview: requested, trial } = officeContentSchemas[name].parse(raw)
+      const { object, find, preview: requested, trial, links } = officeContentSchemas[name].parse(raw)
       // Consume the new design's first proof on a whole-document read, even
       // if the author first looked up a cell or fixed a formula in this run.
       const last = this.officeBindings.get(context.runId)?.get(this.officeKey(filename))
       const pending = last?.printOnRead && last.latest.fileVersion === binding.fileVersion
-      const focused = !!(object || find || trial)
+      const focused = !!(object || find || trial || links)
       const preview = requested ?? (!focused && pending)
       const keepPending = pending && focused && !preview
       if (trial && officeFormat(filename) !== 'xlsx') throw new Error('trial 仅用于 XLSX 工作表。')
@@ -496,6 +512,18 @@ export class AgentFileService implements AgentFilePort {
           ...(result && result.proofImages?.length ? { proofImages: result.proofImages } : {}) }
       }
       if (find && officeFormat(filename) !== 'xlsx') throw new Error('find 仅用于 XLSX 工作表。')
+      if (links) {
+        const { fieldRead, fieldSourceKey, fieldSummary, runFieldTool } = await import('./officeFieldTools.js')
+        const request = await fieldRead(links, this.host.files, context, binding)
+        const result = await runFieldTool(this.host.files, service, context, binding, request, {})
+        const { observedBytes, inspection } = result.officeResult
+        if (!observedBytes) throw new Error('未取得关联目标版本，请重新读取文稿。')
+        this.rememberOfficeBinding(context.runId, binding, observedBytes, inspection, keepPending)
+        const known = this.officeBindings.get(context.runId)!.get(this.officeKey(filename))!
+        const sourceKey = fieldSourceKey(request)
+        if (sourceKey && result.sourceVersion) (known.linkSources ??= new Map()).set(sourceKey, result.sourceVersion)
+        return inspect(observedBytes, { binding, links: fieldSummary(result, request) }, inspection)
+      }
       if (object) {
         if (officeFormat(filename) !== object.format) throw new Error('对象原生结构的格式与当前文件不符。')
         const { inspectOfficeObjectSourceOffThread } = await import('../office/officeContentWorker.js')
@@ -600,6 +628,15 @@ export class AgentFileService implements AgentFilePort {
       result = await service.editObject(binding, content, editContext)
     } else {
       const edit = officeContentSchemas[name].parse(raw)
+      if ('field' in edit.content) {
+        if (!observed) throw new Error('请先用 office.inspect 的 links 读取要关联的文稿。')
+        const { fieldChange, runFieldTool } = await import('./officeFieldTools.js')
+        const { request, sourceVersion } = await fieldChange(edit.content.field, this.host.files, context, binding, known?.linkSources)
+        const { officeResult, conflicts, notices, range } = await runFieldTool(this.host.files, service, context, binding,
+          request, { ...editContext, sourceVersion }, { observed, card, onlySelection: edit.onlySelection })
+        const outcome = await writeOutcome(officeResult, edit.preview, known?.printOnRead && known.latest.fileVersion === binding.fileVersion, binding)
+        return { ...outcome, data: { ...outcome.data as object, links: { conflicts, notices, ...(range && { cells: range.cells }) } } }
+      }
       const content = await resolveOfficeEdit(edit.content, observed?.slides, readImage)
       if (content.format === 'pptx' && card && (card.restrictToSelection || edit.onlySelection))
         bindOfficeCardEdit(card, { name, input: { ...edit, content } }, true)

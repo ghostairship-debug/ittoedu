@@ -28,6 +28,7 @@ export interface HtmlDocumentEditorProps {
   documentActions?: ReactNode
   onTargetSource?(target: HtmlSourceSelection | null): void
   documents?: DocumentHostAPI
+  onOpenDocument?(path: string): Promise<void>
   onOpenModel?(path: string): Promise<void>
 }
 
@@ -37,7 +38,7 @@ export interface HtmlDocumentEditorHandle extends PlainTextDocumentEditorHandle 
 }
 
 /** HTML is still one canonical text document. The preview lease is a view of its committed source. */
-export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocumentEditorProps>(function HtmlDocumentEditor({ tabId, active = true, committed, source, onDraft, onUndo, onRedo, onSave, onPendingDraftChange, documentActions, onTargetSource, documents, onOpenModel }, ref) {
+export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocumentEditorProps>(function HtmlDocumentEditor({ tabId, active = true, committed, source, onDraft, onUndo, onRedo, onSave, onPendingDraftChange, documentActions, onTargetSource, documents, onOpenDocument, onOpenModel }, ref) {
   const committedSource = committed.model.kind === 'text' ? committed.model.source : ''
   const latestSource = useRef(source); latestSource.current = source
   const latestCommittedSource = useRef(committedSource); latestCommittedSource.current = committedSource
@@ -251,7 +252,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       </label>)}
     </details>}
     <div className="html-document-editor__preview" hidden={mode !== 'preview'}>
-      {lease ? <HtmlPreviewPane lease={lease} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
+      {lease ? <HtmlPreviewPane onOpenDocument={onOpenDocument} lease={lease} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
         target={target} onTargetChange={selectTarget}
         onRevealSource={address => { selectTarget({ revision, source: address }); setViewIssue(null); setMode('source') }}
         onUndo={onUndo} onRedo={onRedo} onSave={onSave} toolbarLeading={viewControls}

@@ -9,7 +9,7 @@ import { preparePortableHtml } from './preparePortableHtml'
 
 export async function exportHtmlDocument(window: BrowserWindow, documents: DocumentHostService,
   input: HtmlDocumentExportRequest, control?: HtmlBuildControl) {
-  const capture = (build?: string) => documents.captureHtmlExport(input, build).catch(error => {
+  const capture = (build?: string, frozenEntry?: string) => documents.captureHtmlExport(input, build, frozenEntry).catch(error => {
     throw new UserFacingError('未能读取网页当前稿', error instanceof Error ? error.message : '文档不可用。', '请确认网页及所需文件仍可用后重试。')
   })
   let captured = await capture(), bytes: Uint8Array

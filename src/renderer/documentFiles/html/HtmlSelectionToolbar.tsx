@@ -1,6 +1,6 @@
 import { useImperativeHandle, useState, type Ref } from 'react'
 import type { TextFormatShortcut } from '../../../shared/editorShortcuts'
-import { MoreHorizontal, Pencil, Check } from 'lucide-react'
+import { CodeXml, MoreHorizontal, Pencil, Check } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewEditOutcome, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { authorSpotIsSvgText } from '../../../core/components/authoring/componentAuthorEdits'
@@ -9,11 +9,12 @@ import type { QuickBarRect, QuickBarBounds } from '../../editing/quickbar/placeQ
 import { TextFormatActions, textFormatTogglePatch } from '../../editing/quickbar/TextFormatActions'
 import { domTextFormatView, domTextStylePatch } from '../../editing/quickbar/domTextFormatting'
 import { HtmlTargetAiButton } from './HtmlTargetAiButton'
+import { HtmlJsxTextEditor } from './HtmlJsxTextEditor'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
 
 export interface HtmlSelectionToolbarHandle { toggleFormat(format: TextFormatShortcut): void }
 
-export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, style, onEdit, onStyle, prepareTarget, commands }: {
+export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, style, onEdit, onStyle, onOpenDocument, prepareTarget, commands }: {
   target: HtmlSelectedTarget
   committed: DocumentSnapshot
   lease: HtmlPreviewLease
@@ -23,6 +24,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   composing: boolean
   style: Record<string, string | undefined>
   onEdit(): void
+  onOpenDocument?(path: string): Promise<void>
   onStyle(patch: Record<string, string | null>): Promise<HtmlPreviewEditOutcome>
   prepareTarget(): Promise<HtmlSelectedTarget>
   commands?: Ref<HtmlSelectionToolbarHandle>
@@ -32,6 +34,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   const authoring = target.report.authoring ?? (target.resolved.status === 'editable' ? target.resolved.locator.authoring : undefined)
   const svg = authorSpotIsSvgText({ binding: authoring?.record.binding })
   const view = domTextFormatView(target.report.rawText, style, svg)
+  const call = target.report.jsxCall, tag = target.report.domPath.at(-1)?.name
   const apply = async (patch: Record<string, string | null>) => {
     if (busy || !Object.keys(patch).length) return
     setBusy(true); setIssue(null)
@@ -50,6 +53,12 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
       {target.resolved.status === 'editable' && <QuickBarButton
         label={editing ? '完成编辑' : target.report.kind === 'text' ? '编辑文字' : '编辑图片'}
         text={editing ? '完成' : '编辑'} icon={editing ? <Check size={14} /> : <Pencil size={14} />} onClick={onEdit} />}
+      {!editing && tag && call && onOpenDocument && lease.development?.running && target.report.kind === 'text' &&
+        <QuickBarPopoverButton label="改源文字" text="改源文字" icon={<CodeXml size={14} />}>
+          {() => <HtmlJsxTextEditor key={JSON.stringify([lease.loadId, call, tag, target.report.rawText])}
+            lease={lease} call={call} tag={tag} original={target.report.rawText} openDocument={onOpenDocument}
+            entry={committed.model.kind === 'text' ? committed.model.source : ''} />}
+        </QuickBarPopoverButton>}
       {target.report.kind === 'text' && target.resolved.status === 'editable' && <>
         {target.report.geometry ? <TextFormatActions view={view} patch={patch => { void apply(domTextStylePatch(style, svg, view, patch)) }}
           alignment={Boolean(target.report.geometry) && /^(?:p|div|h[1-6]|li|td|th|section|article|blockquote|pre|header|footer|main|aside)$/.test(authoring?.record.binding.path.at(-1)?.tag ?? '')}

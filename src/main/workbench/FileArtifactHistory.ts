@@ -3,8 +3,14 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { deserialize, serialize } from 'node:v8'
 import type { OfficeHistoryEntry, OfficeHistorySnapshot } from '../../shared/workbench/officeFiles'
+import { reverseWorkbookEdits, type WorkbookChanges, type WorkbookStructureEdit } from '../../shared/workbench/workbookStructure'
 
-export interface ArtifactHistoryChange { before: Uint8Array; after: Uint8Array; entry: OfficeHistoryEntry; historyGroup?: string }
+export interface ArtifactHistoryChange {
+  before: Uint8Array; after: Uint8Array; entry: OfficeHistoryEntry; historyGroup?: string
+  workbookEdits?: WorkbookStructureEdit[] | null
+  /** A continued AI group undoes to its original bytes but starts its new edits at the saved head. */
+  extendsHead?: boolean
+}
 export interface ArtifactHistorySequence {
   offset: number
   branchOffset: number
@@ -15,6 +21,7 @@ export interface ArtifactHistorySnapshot extends OfficeHistorySnapshot { headGro
 export interface ArtifactHistoryMetadata {
   actor: OfficeHistoryEntry['actor']; label: string; operationId?: string
   historyGroup?: string
+  workbookEdits?: WorkbookStructureEdit[] | null
   sequence?: ArtifactHistorySequence
 }
 export interface OfficeDraftRecovery {
@@ -28,15 +35,63 @@ export interface OfficeDraftRecovery {
 }
 type HistoryAction = 'push' | 'undo' | 'redo'
 interface StoredEntry extends OfficeHistoryEntry { before: string; after: string; historyGroup?: string }
-type PendingHistory = { token: string; before: string; after: string } & (
+type WorkbookStep = { before: string; after: string; edits?: WorkbookStructureEdit[] | null }
+type PendingHistory = { token: string; before: string; after: string; workbook?: WorkbookStep[] } & (
   { action: HistoryAction; entry: StoredEntry } | { action: 'sequence'; past: StoredEntry[]; future: StoredEntry[] })
 interface HistoryRecord {
   version: 1; path: string; head: string; past: StoredEntry[]; future: StoredEntry[]
   pending?: PendingHistory
+  // Saved readers can still refer to an intermediate AI save or a discarded
+  // redo branch. Retain their coordinate transitions, never a second copy of cell data.
+  workbook?: WorkbookStep[]
 }
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const canonical = (filename: string) => process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
 const validHash = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+
+function workbookSteps(record: HistoryRecord): WorkbookStep[] {
+  // Old journals have byte identities but no recorded structural intent.
+  return record.workbook ?? [...record.past, ...record.future].map(({ before, after }) => ({ before, after }))
+}
+
+function movements(steps: WorkbookStep[], from: string[], to: string, head: string): WorkbookChanges | undefined {
+  // Walk outwards from the requested bytes once. Each baseline then follows
+  // its path back towards those bytes, reversing only moves it actually undid.
+  const links = new Map<string, WorkbookStep[]>()
+  function add(step: WorkbookStep) {
+    const list = links.get(step.after) ?? []
+    list.push(step)
+    links.set(step.after, list)
+  }
+  for (const step of steps) {
+    add(step)
+    add({ before: step.after, after: step.before, edits: step.edits && reverseWorkbookEdits(step.edits) })
+  }
+  // A third-party save is an unknown step. It is harmless to a reader already
+  // at the last structural change, but unsafe for one still behind it.
+  if (!links.has(to) && head !== to) add({ before: head, after: to })
+  const queue = [to], next = new Map<string, WorkbookStep>()
+  for (const version of queue) {
+    for (const step of links.get(version) ?? []) {
+      if (step.before === to || next.has(step.before)) continue
+      next.set(step.before, step)
+      queue.push(step.before)
+    }
+  }
+  const result: WorkbookChanges = {}
+  for (const source of from) {
+    if (!next.has(source)) continue
+    const edits: WorkbookStructureEdit[] = []
+    let unknown = false
+    for (let step = next.get(source); step; step = next.get(step.after)) {
+      if (step.edits === null) { result[source] = null; break }
+      if (step.edits === undefined) unknown = true
+      else edits.push(...step.edits)
+    }
+    if (result[source] !== null && (edits.length || !unknown)) result[source] = unknown ? null : edits
+  }
+  return Object.keys(result).length ? result : undefined
+}
 
 /** Journals the existing binary file owner's accepted writes; it never writes user files. */
 export class FileArtifactHistory {
@@ -120,6 +175,7 @@ export class FileArtifactHistory {
   private finish(record: HistoryRecord): HistoryRecord {
     const pending = record.pending
     if (!pending) return record
+    if (pending.workbook?.length) record.workbook = [...workbookSteps(record), ...pending.workbook]
     if (pending.action === 'sequence') { record.past = pending.past; record.future = pending.future }
     else if (pending.action === 'push') { record.past.push(pending.entry); record.future = [] }
     else if (pending.action === 'undo') {
@@ -131,6 +187,19 @@ export class FileArtifactHistory {
     }
     record.head = pending.after; delete record.pending
     return record
+  }
+  /** Notification can arrive between publication and confirmation. Do not
+   * settle or discard a pending write based on a caller's earlier read. */
+  async workbookChanges(filename: string, from: readonly string[], to: string): Promise<WorkbookChanges | undefined> {
+    const sources = [...new Set(from.filter(version => validHash(version) && version !== to))]
+    if (!sources.length || !validHash(to) || !/\.xlsx$/i.test(filename)) return
+    let record: HistoryRecord
+    try { record = this.validate(JSON.parse(await fs.readFile(this.filename(filename), 'utf8')), filename) }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
+    const published = record.pending?.after === to ? record.pending.workbook : undefined
+    if (!published?.length && !record.workbook) return
+    const steps = published?.length ? [...workbookSteps(record), ...published] : record.workbook!
+    return movements(steps, sources, to, record.head)
   }
   private async read(filename: string, bytes: Uint8Array): Promise<HistoryRecord> {
     let record: HistoryRecord
@@ -167,10 +236,13 @@ export class FileArtifactHistory {
   async prepareWrite(filename: string, before: Uint8Array, after: Uint8Array, metadata: ArtifactHistoryMetadata): Promise<string | undefined> {
     let record = await this.read(filename, before)
     const beforeHash = digest(before), afterHash = digest(after)
+    const workbook: WorkbookStep[] | undefined = /\.xlsx$/i.test(filename) ? [] : undefined
     if (record.head !== beforeHash) {
       // An external edit starts a new branch; retain the old record and all its content snapshots.
       await this.atomic(`${this.filename(filename)}.branch-${randomUUID()}`, JSON.stringify(record))
-      record = { version: 1, path: filename, head: beforeHash, past: [], future: [] }
+      // The external step is already on disk even if our candidate is cancelled.
+      record = { version: 1, path: filename, head: beforeHash, past: [], future: [],
+        ...(workbook && { workbook: [...workbookSteps(record), { before: record.head, after: beforeHash }] }) }
     }
     if (beforeHash === afterHash) return
     if (metadata.sequence) {
@@ -180,9 +252,10 @@ export class FileArtifactHistory {
       if (past.length || future.length) {
         let head = candidate.head
         if (offset === 0) await this.put(before)
-        const persist = async ({ before, after, entry, historyGroup }: ArtifactHistoryChange) => {
+        const persist = async ({ before, after, entry, historyGroup, workbookEdits, extendsHead }: ArtifactHistoryChange) => {
           if (digest(before) !== head) throw new Error('草稿历史链与保存版本不一致')
           const afterHash = await this.put(after)
+          workbook?.push({ before: extendsHead ? beforeHash : head, after: afterHash, edits: workbookEdits })
           const result = { ...entry, before: head, after: afterHash, ...(historyGroup ? { historyGroup } : {}) }
           head = afterHash
           return result
@@ -202,23 +275,24 @@ export class FileArtifactHistory {
       }
       if (candidate.head !== afterHash) throw new Error('草稿历史最终版本与保存内容不一致')
       const token = randomUUID()
-      record.pending = { token, action: 'sequence', before: beforeHash, after: afterHash, past: candidate.past, future: candidate.future }
+      record.pending = { token, action: 'sequence', before: beforeHash, after: afterHash, past: candidate.past, future: candidate.future, workbook }
       await this.write(record)
       return token
     }
     await this.put(before); await this.put(after)
+    workbook?.push({ before: beforeHash, after: afterHash, edits: metadata.workbookEdits })
     const historyGroup = metadata.actor === 'ai' ? metadata.historyGroup : undefined
     const previous = record.past.at(-1)
     const token = randomUUID()
     if (historyGroup && previous?.historyGroup === historyGroup && !record.future.length) {
       const past = [...record.past.slice(0, -1), { ...previous, after: afterHash }]
-      record.pending = { token, action: 'sequence', before: beforeHash, after: afterHash, past, future: [] }
+      record.pending = { token, action: 'sequence', before: beforeHash, after: afterHash, past, future: [], workbook }
       await this.write(record)
       return token
     }
     const entry: StoredEntry = { id: metadata.operationId ?? randomUUID(), actor: metadata.actor, label: metadata.label,
       at: new Date().toISOString(), before: beforeHash, after: afterHash, ...(historyGroup ? { historyGroup } : {}) }
-    record.pending = { token, action: 'push', entry, before: beforeHash, after: afterHash }
+    record.pending = { token, action: 'push', entry, before: beforeHash, after: afterHash, workbook }
     await this.write(record)
     return token
   }

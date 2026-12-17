@@ -1,0 +1,14 @@
+.original-document-diff {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.original-document-diff thead th {
+  position: sticky;
+  top: 0;
+}
+.original-document-diff td > div {
+  max-height: min(32vh, 260px);
+  overflow: auto;
+}

@@ -9,6 +9,7 @@ import { componentFileContentSource } from '../../../core/projectFiles/component
 import type { ContentApplyIntent, ContentApplySource } from '../../../core/contentApply/planning/types'
 import type { ComponentImplementation } from '../../../shared/contracts/component-platform'
 import { captureHtmlDirectoryClosure, readHtmlClosure, resolveSourceInputPath } from '../htmlImport/readHtmlClosure'
+import { captureProgramOriginal, programVersion } from '../htmlImport/programOriginal'
 import { readComponentSourceClosure } from './componentSourceClosure'
 import { prepareContentResources, prepareImageResource, type PreparedContentResource } from '../contentApply/resources/contentResources'
 import { assetReferencePath, cssUrlReferences, projectReferencePath } from '../../../shared/composition/projectReferences'
@@ -146,6 +147,7 @@ export async function readInlinePageDraftInput(input: {
 /** Read-only source admission shares the task's actual file access and realpath closure. */
 export async function readComponentProjectFileInput(input: {
   from: string
+  currentWorkbook?(filename: string): Promise<Uint8Array | undefined>
   fileAccess: ToolRunGrant['fileAccess']
   /** Host capture wins over disk; sourceHtml can be a captured independent page. */
   sourceHtml?: string
@@ -161,9 +163,10 @@ export async function readComponentProjectFileInput(input: {
   const html = extension === '.html' || extension === '.htm'
   const opened = TEXT.has(extension) && (!html || input.sourceHtml === undefined || selected.missing)
     ? await input.currentSource?.(filename) : undefined
-  if (selected.missing && opened === undefined) throw selected.missing
+  const workbook = extension === '.xlsx' ? await input.currentWorkbook?.(filename) : undefined
+  if (selected.missing && opened === undefined && !workbook) throw selected.missing
   const current = html && input.sourceHtml !== undefined ? input.sourceHtml : opened
-  const bytes = current === undefined ? new Uint8Array(await fs.readFile(filename)) : new TextEncoder().encode(current)
+  const bytes = workbook ?? (current === undefined ? new Uint8Array(await fs.readFile(filename)) : new TextEncoder().encode(current))
   const text = current ?? (html ? decodeComponentHtmlSource(bytes).text : TEXT.has(extension) ? new TextDecoder('utf-8', { fatal: true }).decode(bytes) : undefined)
   if (html) {
     const styled = applyPageDraftStyle(text!, input.sharedCss)
@@ -360,6 +363,19 @@ export async function prepareComponentProjectFileSource(input: ComponentProjectF
   if (extension === '.css' && (file.kind === 'html' || file.kind === 'page') && file.target?.kind === 'instance') {
     return { kind: 'data', fields: [{ path: ['css'], value: input.text }] }
   }
+  // Preserve only the already admitted closure, before adding project assets
+  // for rendering. No second filesystem read or directory scan.
+  let programOriginal
+  if (input.programEntry && file.kind === 'html' && /\.html?$/i.test(extension)) {
+    const files = input.siblingFiles ?? new Map<string, Uint8Array>()
+    try {
+      const entry = path.posix.normalize(input.programEntry).replace(/^(?:[A-Za-z]:)?\/+/, '')
+      programOriginal = { original: captureProgramOriginal(entry, input.bytes, files), version: programVersion(input.bytes, files) }
+    } catch (error) {
+      input.diagnostics = [...input.diagnostics ?? [], { level: 'warning', code: 'program-original',
+        message: '未能保留独立源码目录。' + (error instanceof Error ? error.message : String(error)), repairable: true }]
+    }
+  }
   if (file.kind === 'html' || file.kind === 'page' || file.kind === 'structure' && ['insert', 'redo'].includes(_intent)) {
     const siblings = new Map(input.siblingFiles ?? [])
     for (const asset of Object.values(input.assetContext?.assets ?? {})) {
@@ -369,6 +385,7 @@ export async function prepareComponentProjectFileSource(input: ComponentProjectF
     input.siblingFiles = siblings
   }
   const source = componentFileContentSource(file, input.text, input)
+  if (programOriginal && source.kind === 'html') return { ...source, resourceReferences: projectReferences, programOriginal }
   return source.kind === 'html' ? { ...source, resourceReferences: projectReferences,
     original: { bytes: input.bytes, filename: path.basename(input.filename),
     mimeType: extension === '.html' || extension === '.htm' ? 'text/html' : 'text/plain' } } : source

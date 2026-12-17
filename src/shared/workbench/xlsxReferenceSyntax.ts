@@ -1,4 +1,5 @@
 import { columnName, XLSX_COLUMN_LIMIT, XLSX_ROW_LIMIT } from './xlsxCoordinates'
+import type { SheetEdit } from './xlsxProductivity'
 
 export interface A1Coordinate { column?: number; row?: number; columnAbsolute?: boolean; rowAbsolute?: boolean }
 export interface A1Range { source: string; first: A1Coordinate; last?: A1Coordinate; separator?: string }
@@ -27,6 +28,49 @@ export function parseA1Range(source: string): A1Range | null {
 export function spellA1(point: A1Coordinate): string {
   return (point.column === undefined ? '' : (point.columnAbsolute ? '$' : '') + columnName(point.column))
     + (point.row === undefined ? '' : (point.rowAbsolute ? '$' : '') + point.row)
+}
+
+export interface XlsxAxisChange { sheet: string; axis: 'row' | 'column'; index: number; count: number; deleting: boolean }
+
+export function xlsxAxisChange(edit: Extract<SheetEdit, { type: 'insertRows' | 'deleteRows' | 'insertColumns' | 'deleteColumns' }>): XlsxAxisChange {
+  return { sheet: edit.sheet, axis: edit.type.endsWith('Rows') ? 'row' : 'column',
+    index: edit.index, count: edit.count, deleting: edit.type.startsWith('delete') }
+}
+
+/** Return the remaining interval after insertion/deletion. Absolute references
+ * participate in structural edits too: dollar signs only affect copying. */
+export function shiftAxisInterval(a: number, b: number, change: Omit<XlsxAxisChange, 'sheet' | 'axis'>): [number, number] | null {
+  const reverse = a > b, first = Math.min(a, b), last = Math.max(a, b), end = change.index + change.count - 1
+  let nextFirst = first, nextLast = last
+  if (!change.deleting) {
+    if (first >= change.index) nextFirst += change.count
+    if (last >= change.index) nextLast += change.count
+  } else if (last < change.index) { /* unchanged */ }
+  else if (first > end) { nextFirst -= change.count; nextLast -= change.count }
+  else {
+    const remainingFirst = first < change.index ? first : end + 1
+    const remainingLast = last > end ? last : change.index - 1
+    if (remainingFirst > remainingLast) return null
+    nextFirst = remainingFirst > end ? remainingFirst - change.count : remainingFirst
+    nextLast = remainingLast > end ? remainingLast - change.count : remainingLast
+  }
+  return reverse ? [nextLast, nextFirst] : [nextFirst, nextLast]
+}
+
+export function shiftA1Range(source: string, change: XlsxAxisChange): string {
+  const range = parseA1Range(source)
+  if (!range) throw new Error(`不能可靠移动引用：${source}`)
+  return shiftRange(range, change)
+}
+
+export function shiftRange({ source, first, last }: A1Range, change: XlsxAxisChange): string {
+  const axis = change.axis, start = first[axis]
+  if (start === undefined) return source
+  const shifted = shiftAxisInterval(start, last?.[axis] ?? start, change)
+  if (!shifted || shifted.some(value => value < 1 || value > (axis === 'row' ? XLSX_ROW_LIMIT : XLSX_COLUMN_LIMIT))) return '#REF!'
+  first[axis] = shifted[0]
+  if (last) last[axis] = shifted[1]
+  return spellA1(first) + (last ? ':' + spellA1(last) : '')
 }
 
 // Consume strings and quoted sheet labels as a whole, including labels

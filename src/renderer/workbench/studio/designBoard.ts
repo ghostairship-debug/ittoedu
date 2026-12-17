@@ -1,33 +1,10 @@
 import { z } from 'zod'
+import { boardSchema, layerKinds, type DesignBoard, type DesignLayer, type LayerKind } from '../../../shared/workbench/designArchive'
+export { boardSchema, layerKinds, blendNames, type DesignBoard, type DesignLayer, type LayerKind, type Blend } from '../../../shared/workbench/designArchive'
 
 const id = z.string().min(1)
-const finite = z.number().finite()
-const color = z.string().regex(/^#[a-f0-9]{6}$/i)
-export const layerKinds = { text: '文字', rectangle: '矩形', ellipse: '椭圆', image: '图片' }
-export type LayerKind = keyof typeof layerKinds
-export const blendNames = {
-  'source-over': '正常', multiply: '正片叠底', screen: '滤色', overlay: '叠加', 'soft-light': '柔光',
-  'hard-light': '强光', darken: '变暗', lighten: '变亮', difference: '差值', color: '颜色',
-} as const
-export type Blend = keyof typeof blendNames
-const layerSchema = z.object({
-  id, group: id.optional(), name: z.string(), type: z.enum(['text', 'rectangle', 'ellipse', 'image']),
-  x: finite, y: finite, width: finite.positive(), height: finite.positive(), rotation: finite, opacity: finite.min(0).max(1),
-  hidden: z.boolean(), locked: z.boolean(), flip: z.boolean(), color, radius: finite.nonnegative(),
-  blend: z.enum(Object.keys(blendNames) as [Blend, ...Blend[]]).optional(), flipY: z.boolean().optional(),
-  gradient: color.optional(), gradientAngle: finite.min(-360).max(360).optional(),
-  border: color.optional(), borderWidth: finite.min(0).max(200).optional(),
-  text: z.string(), fontSize: finite.positive(), bold: z.boolean(), align: z.enum(['left', 'center', 'right']),
-  image: z.instanceof(Blob).optional(), fit: z.enum(['cover', 'contain', 'fill']),
-}).strict().refine(l => l.type === 'image' ? !!l.image : !l.image)
-const dimension = finite.int().min(16).max(6144)
-export const boardSchema = z.object({
-  id, name: z.string(), width: dimension, height: dimension, background: color, transparent: z.boolean(), layers: z.array(layerSchema),
-}).strict().refine(b => new Set(b.layers.map(l => l.id)).size === b.layers.length)
 export const deskSchema = z.object({ active: id, boards: z.array(boardSchema) }).strict()
   .refine(d => d.boards.some(b => b.id === d.active) && new Set(d.boards.map(b => b.id)).size === d.boards.length)
-export type DesignLayer = z.infer<typeof layerSchema>
-export type DesignBoard = z.infer<typeof boardSchema>
 export type DesignDesk = z.infer<typeof deskSchema>
 
 export function newLayer(type: LayerKind, patch: Partial<DesignLayer> = {}): DesignLayer {

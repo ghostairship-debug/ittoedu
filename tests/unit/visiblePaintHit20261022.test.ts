@@ -87,6 +87,95 @@ it('descends only into the visible nested document', async () => {
   expect(result).toEqual({ covered: false, shown: 'Nested' })
 })
 
+it('hits a scaled SVG through a hollow frame while retaining its painted edges and opaque foreground', async () => {
+  await html(`<style>#stage {background:navy;transform:scale(.8);transform-origin:top left}
+    #stage::after {content:'';position:absolute;inset:0;pointer-events:none;border:5px solid red;box-shadow:inset 0 0 24px #081f4233}
+    #stage.cover::after {background:white}</style>
+    <div class="box" id="stage"><svg width="240" height="120"><rect width="240" height="120"/>
+      <text x="120" y="70" text-anchor="middle" fill="white">距离 45 米</text></svg></div>`)
+  const result = await page.evaluate(() => {
+    const factory = new Function(`return ${(window as any).HitLab.domAuthoringFactorySource()}`)()
+    const author = factory(document.documentElement, { records: () => ({}) })
+    const field = document.querySelector('text')!, stage = document.getElementById('stage')!
+    const rect = field.getBoundingClientRect(), x = rect.x + rect.width / 2, y = rect.y + rect.height / 2
+    const edge = author.paintedElementAt(21, y)?.id
+    const hit = author.hit(x, y)?.initialValue, visible = author.painted(field.firstChild!)
+    stage.className = 'box cover'
+    const covered = author.hit(x, y)?.initialValue, hidden = !author.painted(field.firstChild!)
+    author.dispose(); return { edge, hit, visible, covered, hidden }
+  })
+  expect(result).toEqual({ edge: 'stage', hit: '距离 45 米', visible: true, covered: undefined, hidden: true })
+})
+
+it('selects the wrapped explanation across a line gap without changing its bold lead-in', async () => {
+  await html(`<div class="box" style="background:white"><div style="font:20px/38px monospace;word-break:break-all"><b>Observe.</b>Look at the ear tips now</div></div>`)
+  const result = await page.evaluate(() => {
+    const author = (window as any).HitLab.createDomAuthoring(document.documentElement, { records: () => ({}) })
+    const rect = document.createRange(), bold = document.querySelector('b')!
+    rect.selectNodeContents(bold.nextSibling!)
+    const { x, y, width, height } = rect.getBoundingClientRect()
+    const explanation = author.hit(x + width / 2, y + height / 2)?.initialValue
+    const first = bold.getBoundingClientRect()
+    const judgment = author.hit(first.x + first.width / 2, first.y + first.height / 2)?.initialValue
+    author.dispose(); return { explanation, judgment }
+  })
+  expect(result).toEqual({ explanation: 'Look at the ear tips now', judgment: 'Observe.' })
+})
+
+it('moves a figure from a bar and retains independent editing of its labels', async () => {
+  await html(`<div data-cw-move-anchor="heading" class="box"><h2 id="heading" style="margin:0">报名情况</h2>
+    <svg width="240" height="70"><rect width="120" height="20" fill="red"/><text id="readout" x="10" y="54">甲班</text></svg>
+    <button>恢复</button></div>`)
+  const result = await page.evaluate(() => {
+    const records: Record<string, unknown> = {}
+    const author = (window as any).HitLab.createDomAuthoring(document.documentElement, { records: () => records })
+    const hit = (selector: string) => {
+      const r = document.querySelector(selector)!.getBoundingClientRect()
+      return author.hit(r.x + r.width / 2, r.y + r.height / 2)
+    }
+    const title = hit('rect'), label = hit('#readout'), button = hit('button')
+    const geometry = author.geometry(title.node)
+    const measure = () => ['h2', 'rect', '#readout', 'button'].map(selector => document.querySelector(selector)!.getBoundingClientRect().left)
+    const before = measure()
+    const offset = () => measure().map((x, index) => Math.round(x - before[index]!))
+    records[title.authorKey] = { ...title.record, overrides: { geometry: { control: true, translateX: 13 } } }
+    author.refresh()
+    const moved = offset()
+    records[label.authorKey] = { ...label.record, overrides: { geometry: { translateX: 17 } } }
+    author.refresh()
+    const individual = offset()
+    author.dispose()
+    return { title: title.initialValue, label: label.initialValue, button: button.initialValue,
+      whole: !!geometry.control, moved, individual, reset: offset() }
+  })
+  expect(result).toEqual({ title: '报名情况', label: '甲班', button: '恢复', whole: true, moved: [13, 13, 13, 13],
+    individual: [13, 13, 30, 13], reset: [0, 0, 0, 0] })
+})
+
+it('keeps the moved trial chart on a professional title redraw without borrowing a different trial', async () => {
+  await html(`<figure data-trial-table="rates" data-id="rates"><div data-cw-move-anchor="trial-title" class="box">
+    <h2 id="trial-title">报名情况</h2><svg width="240" height="40"><rect width="120" height="20"/></svg></div></figure>`)
+  const result = await page.evaluate(() => {
+    const records: Record<string, unknown> = {}
+    const author = (window as any).HitLab.createDomAuthoring(document.documentElement, { records: () => records })
+    const title = document.querySelector('h2')!, rect = document.querySelector('rect')!
+    const field = author.describe(title.firstChild)
+    const left = rect.getBoundingClientRect().left
+    records[field.authorKey] = { ...field.record, overrides: { geometry: { control: true, translateX: 15 } } }
+    author.refresh()
+    title.textContent = '两班报名率'
+    author.refresh()
+    const moved = rect.getBoundingClientRect().left - left
+    const renamed = author.describe(title.firstChild)
+    document.querySelector('figure')!.dataset.id = 'another'
+    author.refresh()
+    const other = rect.getBoundingClientRect().left - left
+    author.dispose()
+    return { moved, other, value: renamed.initialValue, same: renamed.authorKey === field.authorKey }
+  })
+  expect(result).toEqual({ moved: 15, other: 0, value: '两班报名率', same: true })
+})
+
 it('reports only visible author content and restores the same hidden leaves when they are shown', async () => {
   await html(`<style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}</style>
     <p>Visible</p><img id="photo" src="photo.png" style="opacity:0;width:240px;height:120px">

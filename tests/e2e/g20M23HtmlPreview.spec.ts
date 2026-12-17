@@ -244,9 +244,9 @@ test('M23-T02 HTML preview paginates fixed, flow and camera layouts and keeps pl
 
     await toolbar.getByRole('button', { name: '上一页', exact: true }).click()
     await expect(toolbar).toContainText('2 / 3')
-    await region.getByRole('toolbar', { name: 'HTML 视图', exact: true }).getByRole('button', { name: '源码', exact: true }).click()
+    await region.getByRole('group', { name: 'HTML 视图', exact: true }).getByRole('button', { name: '源码', exact: true }).click()
     await expect(region.getByLabel('纯文本编辑', { exact: true })).toBeVisible()
-    await region.getByRole('toolbar', { name: 'HTML 视图', exact: true }).getByRole('button', { name: '预览', exact: true }).click()
+    await region.getByRole('group', { name: 'HTML 视图', exact: true }).getByRole('button', { name: '预览', exact: true }).click()
     await expect(toolbar).toContainText('2 / 3')
     await expect(preview.locator('#flow-page')).toBeVisible()
     await expect(preview.locator('#fixed-page output')).toHaveText('计数：1')

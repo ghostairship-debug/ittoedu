@@ -1,6 +1,7 @@
 import {prepareExistingObjectLayout,existingLayoutChanges,compileExistingObjectLayout,type ExistingLayoutRequest,type ExistingLayoutMeasurement} from '../course/existingObjectLayout'
 import { componentSurfaces, componentContainers } from '../../shared/contracts/component-platform/project'
 import { isNativeProjectFilename, nativeProjectStem } from '../../shared/nativeProjectFile'
+import { isProgramTextField } from '../../shared/workbench/execution'
 import { createProjectDefinitionDiscoveryEntries, type ComponentDiscoveryEntry } from '../../shared/componentDiscovery'
 import { mapAcknowledgedComponentRange, mapAcknowledgedRange, type ComponentTextSplice, type SourceSplice } from './ToolReadCoverage'
 import { HostToolCoordinator, hostTaskTargetContexts, hostToolRegistration, imageInput, isHostToolName, type HostToolServices } from './HostToolServices'
@@ -12,6 +13,8 @@ import { executeViewCheck, viewActionToolRegistration, viewCheckRegistration, ty
 import { pptxImportRegistration } from './CourseImportTools'
 import { officeToolRegistration } from './ToolCatalog'
 import type { HostImageInput, PrepareImageResourcePort } from './imageResource'
+import type { EmbeddedOfficeSnapshot } from '../../shared/workbench/embeddedOffice'
+import type { OfficeAgentEditContent, OfficeEditContent } from '../../shared/workbench/officeFiles'
 import type { PrepareMediaResourcePort } from './mediaResource'
 import type { AssetSource } from '../../shared/contracts/media-v1/types'
 import type { ImageAssetResource } from './imageAssetMetadata'
@@ -87,6 +90,7 @@ import { planAggregateMarkdownTextEdit } from '../../shared/document/aggregateTe
 import type { SpatialViewportCapture } from '../../shared/workbench/spatialViewport'
 import { courseInteractionRuleReference, type CourseAuthoringReference } from '../course/courseAuthoringReferences'
 import type { ComponentProjectFileBatchItem } from '../projectFiles/componentPlatform/coordinator'
+import type { SavedWorkspaceRead, SavedWorkspaceReader } from '../projectFiles/componentPlatform/workspaceOriginal'
 import { UnfulfilledNativeDeclarationError } from '../contentApply/planning/UnfulfilledNativeDeclarationError'
 import { planCreationSceneLinks, type CreationLinkOperation } from './creationSceneLinks'
 import type { CreationSceneLink } from '../../shared/workbench/creationWorkflow'
@@ -211,6 +215,13 @@ function writableKinds(model: DocumentModel, writable: readonly ToolTarget[]): T
 }
 
 export interface DocumentToolGatewayOptions { prepareImage?: PrepareImageResourcePort; prepareMedia?: PrepareMediaResourcePort; services?: HostToolServices;
+  embeddedWorkbook?: import('../course/embeddedWorkbook').WorkbookRunner
+  embeddedProgram?: import('../../shared/workbench/embeddedProgramFiles').EmbeddedProgramRunner
+  embeddedOffice?: import('../course/embeddedOffice').OfficeRunner
+  resolveEmbeddedOfficeEdit?(input: OfficeAgentEditContent, snapshot: EmbeddedOfficeSnapshot,
+    readImage: (source: string) => Promise<HostImageInput | null>): Promise<OfficeEditContent>
+  renderOffice?: import('../course/embeddedOffice').OfficeRenderer
+  renderDesign?: import('../course/embeddedDesignFields').DesignRenderer
   /** Main's existing read path owner canonicalizes a physical path; virtual project paths stay in their owner. */
   resolveFilePath?(from: string, fileAccess: ToolRunGrant['fileAccess'], runId: string): Promise<string>
   readRunTextFile?(from: string, fileAccess: ToolRunGrant['fileAccess'], runId: string): Promise<string>
@@ -223,6 +234,8 @@ export interface DocumentToolGatewayOptions { prepareImage?: PrepareImageResourc
       state: 'resolved' | 'unresolved' | 'unknown'; code: string; instanceId?: string; reference?: string; assetId?: string; reason: string }>
     apply(input: { baseline: ComponentProjectSnapshot; request: ContentApplyRequest; operationId: string; requestDigest: string; runId: string; runLeaseId: string; actor: ToolRunGrant['actor']; readExpectations?: ComponentExpectation[]; assertActive(): void }): Promise<ContentApplyResult>
     source(from: string, fileAccess: ToolRunGrant['fileAccess'], sourceHtml?: string, sharedCss?: string): Promise<ComponentProjectFileInput>
+    savedWorkspaceSource?(input: SavedWorkspaceRead, access: NonNullable<ToolRunGrant['fileAccess']>,
+      binding: DocumentSnapshot['binding']): ReturnType<SavedWorkspaceReader>
     presentationScript?(from: string, fileAccess: ToolRunGrant['fileAccess']): Promise<{ markdown: string; directory: string }>
     inlinePage?(assetBase: string, content: string, fileAccess: ToolRunGrant['fileAccess']): Promise<ComponentProjectFileInput>
     prepareSource?(input: ComponentProjectFileInput, file: ComponentProjectFile, intent: ContentApplyIntent,
@@ -266,6 +279,7 @@ export class DocumentToolGateway implements ToolGateway {
   constructor(private readonly registry: DocumentRegistry, private readonly drivers: readonly DocumentDriver[], private readonly createId: () => string, private readonly options: DocumentToolGatewayOptions = {}) {
     this.hostServicesConfigured = options.services !== undefined
     this.hostTools = new HostToolCoordinator(options.services ?? {}, registry, {
+      resolveComputeProject: (runId, project) => this.resolveEditTarget(runId, project),
       resolveImage: async (runId, id) => {
         const run = this.run(runId), handle = this.handle(runId, id)
         const snapshot = await this.registry.get(handle.documentId).drain()
@@ -299,6 +313,32 @@ export class DocumentToolGateway implements ToolGateway {
       },
     })
     this.componentProjectFiles = new ComponentProjectFileCoordinator({
+      embeddedWorkbook: options.embeddedWorkbook,
+      embeddedProgram: options.embeddedProgram,
+      embeddedOffice: options.embeddedOffice,
+      resolveEmbeddedOfficeEdit: options.resolveEmbeddedOfficeEdit ? (runId, input, snapshot) =>
+        options.resolveEmbeddedOfficeEdit!(input, snapshot, source => this.hostTools.readImageReference(runId, source)) : undefined,
+      renderOffice: options.renderOffice,
+      renderDesign: options.renderDesign,
+      savedWorkspaceReader: (runId, current) => {
+        const run = this.run(runId), access = run.grant.fileAccess
+        if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+        if (access?.permission === 'read-only' || !this.canWrite(run, current, { kind: 'document' }))
+          throw new ToolError('not-authorized', '工作空间关联需要当前工程的整件写权限。')
+        // Pause and unlink are metadata edits. Only adopting a source needs disk authority.
+        return async request => {
+          if (!access?.workspaceRoot) throw new ToolError('not-authorized', '请在工程所在工作空间中关联已保存的文件。')
+          const read = options.componentContent?.savedWorkspaceSource
+          if (!read) throw new ToolError('service-unavailable', '当前宿主无法读取工作空间原件。')
+          const result = await read(request, access, current.binding)
+          if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+          const identity = this.registry.get(current.documentId).readIdentity()
+          if (identity.epoch !== current.epoch || identity.binding.kind !== current.binding.kind ||
+            (identity.binding.kind === 'file' && current.binding.kind === 'file' && identity.binding.path !== current.binding.path))
+            throw new ToolError('project-changed', '工程位置已改变，请重新读取后再关联。')
+          return result
+        }
+      },
       document: (runId, selector, access) => this.componentProjectDocument(runId, selector, access, true),
       committedRevision: (basis, revision) => {
         const snapshot = this.registry.get(basis.documentId).readRevision(revision)
@@ -864,6 +904,14 @@ export class DocumentToolGateway implements ToolGateway {
       wholeDocumentWritable: writable.some(target => target.kind === 'document') }
   }
 
+  /** Opening workspace prompts omit the family catalog. Disclose only frozen, permitted image roles. */
+  runImageRoles(runId: string) {
+    const run = this.run(runId)
+    if (run.grant.fileAccess?.permission === 'read-only' || !run.advertised?.names.has('image.generate')
+      && !run.advertised?.names.has('image.edit')) return
+    return this.hostTools.describeImages(runId)
+  }
+
   private toolFamilyConfiguration(runId: string, family: ToolFamily): string {
     const search = family === 'external' ? this.hostTools.describeSearch(runId) : undefined
     if (search) return ` 联网搜索配置：${search.detail}；这说明冻结配置，不是本次真实执行成功。`
@@ -1282,6 +1330,15 @@ export class DocumentToolGateway implements ToolGateway {
       }
       if (isSourceDocumentModel(snapshot.model)) run.sources.set(snapshot.documentId, snapshot.model.source)
       refreshed = this.capture(runId, snapshot, target, writable, handle.readOnly)
+      // A confirmed field is a fresh observation, just like a targeted read.
+      // The original digest can predate unrelated edits that moved its source span.
+      if (writable && target.kind === 'course-instance' && target.authorField) {
+        const ranges = run.contentReads.get(snapshot.documentId)?.ranges
+        if (ranges) for (const [key, entry] of ranges) {
+          if (equalComponentValue(entry.target, handle.target)) ranges.delete(key)
+        }
+        this.recordContentRead(runId, snapshot, target)
+      }
       const defaultHandle = run.contentTarget ? this.handles.get(run.contentTarget) : undefined
       if (run.contentTarget === handleId || defaultHandle && defaultHandle.documentId === handle.documentId
         && defaultHandle.epoch === handle.epoch && defaultHandle.lease === handle.lease
@@ -1689,8 +1746,16 @@ export class DocumentToolGateway implements ToolGateway {
     if (session.readIdentity().kind !== 'course-v10') return
     // Keep the guard until cleanup has settled the existing run/Job/Session barriers.
     // No additional lock store or recoverable lifecycle is introduced.
-    session.setHumanEditingGuard(() => [...this.runs.values()].some(run => run.grant.holdHumanEditing
-      && run.grant.actor === 'agent' && run.grant.documents.some(doc => doc.documentId === documentId && doc.writable.length > 0)))
+    session.setHumanEditingGuard(() => [...this.runs.values()].some(run => {
+      if (!run.grant.holdHumanEditing || run.grant.actor !== 'agent') return false
+      const doc = run.grant.documents.find(item => item.documentId === documentId)
+      if (!doc?.writable.length) return false
+      // A single selected program field already follows disjoint changes and
+      // rejects overlapping ones. Keep agent ownership and full generation locks.
+      const scoped = !run.grant.delegatedBy && doc.writable.length === 1 && isProgramTextField(doc.writable[0])
+        && doc.selection?.length === 1 && isProgramTextField(doc.selection[0])
+      return !scoped
+    }))
     session.setAuthoringGuard((before, after) => {
       for (const run of this.runs.values()) if (!run.stopped) for (const ranges of run.creationReviews?.values() ?? [])
         for (const range of ranges) if (range.documentId === documentId && range.epoch === session.readIdentity().epoch
@@ -2374,7 +2439,7 @@ export class DocumentToolGateway implements ToolGateway {
     const assembly = call.name === 'project.apply' && (input?.intent === 'program.set'
       || input?.intent === 'surface.add' && Array.isArray(input.pages)
         && input.pages.every(page => page?.kind === 'slide' && typeof page.content === 'string' && page.from === undefined))
-    if ((!assembly && !['file.save', 'batch'].includes(call.name)) || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
+    if ((!assembly && !['file.save', 'document.export', 'batch'].includes(call.name)) || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
       || !Number.isSafeInteger(expectedDocument.revision) || expectedDocument.revision < 0)
       throw new ToolError('invalid-save-expectation', '宿主保存版本约束无效')
     return documentDigest({ call, hostExpectedDocument: expectedDocument })
@@ -3325,9 +3390,10 @@ export class DocumentToolGateway implements ToolGateway {
           const document = { kind: 'document' } as const
           const writable = handle.writable && this.canWrite(this.run(runId), snapshot, document)
           const inspected = this.capture(runId, snapshot, document, writable, handle.readOnly)
-          const fields = new Map(inspectCourseTemplateFields(snapshot.model.project).map((field, index) => [`f${index + 1}`, field]))
+          const issues: string[] = []
+          const fields = new Map(inspectCourseTemplateFields(snapshot.model.project, issues).map((field, index) => [`f${index + 1}`, field]))
           this.handle(runId, inspected).templateFields = fields
-          return { kind: 'read', data: { target: inspected, fields: Array.from(fields, ([id, field]) => ({
+          return { kind: 'read', data: { target: inspected, ...(issues.length ? { issues } : {}), fields: Array.from(fields, ([id, field]) => ({
             id, owner: field.owner, original: field.original,
             ...(field.label !== field.original ? { label: field.label } : {}),
             ...(field.property !== '正文' ? { property: field.property } : {}),

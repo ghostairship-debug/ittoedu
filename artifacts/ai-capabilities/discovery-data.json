@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "cea1c6bc36fe78c9848a6deedac402c07c7236e9c244ddd86ca91869648c1c77",
+  "semanticVersion": "a470ac9b615d4dac67c6281044f98bfce3c7d8db6c90481ba40df70db4cb89ff",
   "entries": [
     {
       "id": "artifact.save",
@@ -261,7 +261,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "运行原生 Python 计算，优先复用已有 Python；没有时按需自动下载，缺少 NumPy、pandas、Matplotlib 时补装到所用环境，保留已有库版本，冲突明确报告。以当前用户权限运行本地进程，不是浏览器沙箱。sources 点名本任务输入，软件冻结字节与版本。通过 os.environ['GUOLING_INPUT_DIR'] 和 os.environ['GUOLING_OUTPUT_DIR'] 获取真实输入/输出目录；当前目录即输出目录，不使用 /job 路径。可用 outputNames 点名成果，省略时发现实际产物。ready 仅表示成果可用，未保存到用户文件；最终交付沿 artifact.save。"
+      "summary": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传整件 project 句柄时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或用脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程内路径）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]。命令行脚本可设 inputArgs:true 将两组文件路径依次传入 sys.argv[1:]。当前目录即 GUOLING_OUTPUT_DIR，outputNames 可省略。ready 后用 artifact.save 另存。"
     },
     {
       "id": "course-project-v11",
@@ -1503,7 +1503,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "从授权 PDF/DOCX/PPTX 原件或已有派生来源建立不可变提取快照。PDF/PPTX pages 使用真实页/slide，DOCX 只能全文/段落。auto 优先文字并保留扫描/图形页图，all 为所有选定 PDF 页准备页图；Office 保留文字与嵌入图像。软件分批、复用并保留原件及局部缺口，返回派生 attachmentId 后用 material.list/find/read，不执行文件内容。"
+      "summary": "从授权原件或已有派生来源建立不可变提取快照。PDF/PPTX pages 使用真实页/slide，DOCX 只能全文/段落，XLSX 提取可见单元格、公式和重算结果。auto 优先文字并保留扫描/图形页图，all 为所有选定 PDF 页准备页图；Word 和 PPT 保留文字与嵌入图像。软件保留原件及局部缺口，返回派生 attachmentId 后用 material.list/find/read，不执行文件内容。"
     },
     {
       "id": "material.find",
@@ -1526,7 +1526,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "在一份授权 PDF/DOCX/PPTX 或文本材料中按原文字面量检索，软件按需准备缓存，不必先提取。可指定 pages；省略时分批扫描，nextCursor 配合同一原材料/query 续扫。返回真实页/段落、短上下文、缺口与未读页段；未扫描、图片或提取失败不冒充没有命中。用 material.read 回读命中表示。"
+      "summary": "在授权 PDF/DOCX/PPTX、XLSX 可见单元格或文本材料中按原文字面量检索，无需手工提取。PDF/PPTX 可指定 pages。nextCursor 配合同一原材料/query 续扫。返回来源、短上下文、缺口与未读页段。用 material.read 回读命中表示。"
     },
     {
       "id": "material.list",
@@ -2124,7 +2124,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "修改已读工程路径，可撤销并进入恢复稿，不自动存盘。小改文字或JSON用{path,edits:[{old:已读唯一短原文,new:替换短原文}]}，省略intent。content/from/edits三选一，edits是字段，同项全部替换成功才提交。普通content保留原对象frame、顺序及邻居。style改外观/CSS，redo重做明确范围。 多幕成稿用{path:\"pages\",intent:\"surface.add\",firstPage,pagesFrom:\"作品/02-呈现脚本.md\",assetBase:\"素材目录\"}。各幕标题下用html围栏，共用css一次，围栏外说明留在原稿。也可顶层pages给content/from，共用sharedCss。firstPage用file.create首个空白页path。assetBase是相对素材所在目录，软件保存依赖。from可用计算或子任务同组来源。 独立场景用命名页，场内变化用命名状态。按钮data-guoling-nav=\"step.next\"或\"step.previous\"沿状态和页序推进。pages项可给reveals:[{title:\"查阅来源\",show:[\"馆方图注\"]}]，show匹配独立对象aria-label或作者名称。单根静态流式页可用data-guoling-fit=\"page\"按高试排。等分周期用data-guoling-repeat=\"总格数\"包一轮静态子元素。 insert添加HTML/CSS/SVG，软件测量grid/flex。原生文字/表/图/选择题用有CSS尺寸的<guoling-native>及JSON {nativeType:text/table/chart/choice,inputs:{text:…/table:…/chart:…/choice:…}}。choice给options:[{text,correct:true},{text}]和feedback:{success,failure}，已有题干省prompt。原生标题用text加appearance:{fontSize,bold,color}，h1/h2按能力转换。 对象草稿用{kind:\"objects\",objects:[{definitionId,data}或{builtinKey,data?}]}。builtinKey支持guoling.text/formula/shape/table/chart/input，省略data取默认，提供时须完整。frame为{width,height,transform}，children为子稿。无frame原生group可用grid/flex。精确定位用batch内object.insert/update。 跨场景连续时钟或相机且无需分场编辑时用entry.html + intent:program.set，不作creation Workflow正式页面目标。主Source enhance追加导出函数的JS/TS模块，完整组件用content，.modules/路径局改单个模块。实例覆盖只改当前实例，共享定义影响全部引用。设置/主题/正文/旅程/容器用project.json/theme.css/body/spatial.json/container.json。 operations批改已有路径，可用项一次提交撤销，普通失败保留兄弟项，必要候选链失败不提交该链。按operationIndex查committed/not_committed/unknown，只修失败项。unknown沿原operationId结算不重放，staleSnapshot重读。canonical batch规划失败全批不提交。成功files给路径和提交版本，complete区分全文与目录。 surface.add/surface.title的targets[]给surfaceId、path和整页target。source.imports用imports:{导入名称:已读components共享Source主入口路径或null}连接或解除指定绑定。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
+      "summary": "修改已读工程路径，可撤销并进入恢复稿，不自动存盘。小改文字或JSON用{path,edits:[{old:已读唯一短原文,new:替换短原文}]}，省略intent。content/from/edits三选一，edits是字段，同项全部替换成功才提交。普通content保留原对象frame、顺序及邻居。style改外观/CSS，redo重做明确范围。 多幕成稿用{path:\"pages\",intent:\"surface.add\",firstPage,pagesFrom:\"作品/02-呈现脚本.md\",assetBase:\"素材目录\"}。各幕标题下用html围栏，共用css一次，围栏外说明留在原稿。也可顶层pages给content/from，共用sharedCss。firstPage用file.create首个空白页path。assetBase是相对素材所在目录，软件保存依赖。from可用计算或子任务同组来源。 独立场景用命名页，场内变化用命名状态。按钮data-guoling-nav=\"step.next\"或\"step.previous\"沿状态和页序推进。pages项可给reveals:[{title:\"查阅来源\",show:[\"馆方图注\"]}]，show匹配独立对象aria-label或作者名称。单根静态流式页可用data-guoling-fit=\"page\"按高试排。等分周期用data-guoling-repeat=\"总格数\"包一轮静态子元素。 insert添加HTML/CSS/SVG，软件测量grid/flex。向页面insert的from为.xlsx时内嵌原表，project.read其路径获取改表、联动用法。tools/*.py 可直接新建工程脚本。原生文字/表/图/选择题用有CSS尺寸的<guoling-native>及JSON {nativeType:text/table/chart/choice,inputs:{text:…/table:…/chart:…/choice:…}}。choice给options:[{text,correct:true},{text}]和feedback:{success,failure}，已有题干省prompt。原生标题用text加appearance:{fontSize,bold,color}，h1/h2按能力转换。 对象草稿用{kind:\"objects\",objects:[{definitionId,data}或{builtinKey,data?}]}。builtinKey支持guoling.text/formula/shape/table/chart/input，省略data取默认，提供时须完整。frame为{width,height,transform}，children为子稿。无frame原生group可用grid/flex。精确定位用batch内object.insert/update。 跨场景连续时钟或相机且无需分场编辑时用entry.html + intent:program.set，不作creation Workflow正式页面目标。主Source enhance追加导出函数的JS/TS模块，完整组件用content，.modules/路径局改单个模块。实例覆盖只改当前实例，共享定义影响全部引用。设置/主题/正文/旅程/容器用project.json/theme.css/body/spatial.json/container.json。 operations批改已有路径，可用项一次提交撤销，普通失败保留兄弟项，必要候选链失败不提交该链。按operationIndex查committed/not_committed/unknown，只修失败项。unknown沿原operationId结算不重放，staleSnapshot重读。canonical batch规划失败全批不提交。成功files给路径和提交版本，complete区分全文与目录。 surface.add/surface.title的targets[]给surfaceId、path和整页target。source.imports用imports:{导入名称:已读components共享Source主入口路径或null}连接或解除指定绑定。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
     },
     {
       "id": "project.list",
@@ -3711,7 +3711,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "新建 GLX，软件装配素材并保存。讲演每页一份 HTML，连续作品用单份。仅需交付工程时设 finish 为 true。复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path 是相对文件名，可声明 JSON requiredKeys。明确授权新建并保存连续互动作品时，output.program 指定 GLX，path 只作组内 HTML 入口。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。复用已有设计，需另做策划时按授权审阅。局改直接接续。已建工程的分工制作可用preset=creation:{project,design,requirements?:{criteria,checks?,conditions?,maxRepairs?},units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。design仅为承接策划的内联技术摘要。共同设计用design.shared，links可声明跨组出口与入口供宿主正式接线，entryCheck可提交一段必要播放路径供宿主实点。生产提交正式内容后即结束，软件接收版本、机械检查并保存；普通draft不因原请求非空或默认模板给每页每组派模型checker，原要求与已知缺陷仍须保留。requirements承接必要内容、编辑性、布局和作者功能；checks按真实要求、具体风险或明确审查指令列出仍需独立判断的维度，省略或空数组不派额外模型检查；conditions由软件核对适用路径上的精确文字或正式作者动作。单元review:{criteria,checks?,maxRepairs?}补充局部独立判断，不能降低任务requirements；不追加生产者自检循环。独立只读checker在隔离预览中直接读取暂时只读的正式范围、原始目标和必要证据，阻断缺陷触发有限局部返修，无进展或证据不足即保留事实。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；声明文件已确认未发布时可用retry/node/reason继续原成果交付；未知结果先查原回执，不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。"
+      "summary": "新建 GLX 并保存，提交 HTML、逐页 HTML 或工作空间网页入口。可同时导出离线网页，仅需交付时设 finish 为 true。复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path 是相对文件名，可声明 JSON requiredKeys。明确授权新建并保存连续互动作品时，output.program 指定 GLX，path 只作组内 HTML 入口。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。复用已有设计，需另做策划时按授权审阅。局改直接接续。已建工程的分工制作可用preset=creation:{project,design,requirements?:{criteria,checks?,conditions?,maxRepairs?},units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。design仅为承接策划的内联技术摘要。共同设计用design.shared，links可声明跨组出口与入口供宿主正式接线，entryCheck可提交一段必要播放路径供宿主实点。生产提交正式内容后即结束，软件接收版本、机械检查并保存；普通draft不因原请求非空或默认模板给每页每组派模型checker，原要求与已知缺陷仍须保留。requirements承接必要内容、编辑性、布局和作者功能；checks按真实要求、具体风险或明确审查指令列出仍需独立判断的维度，省略或空数组不派额外模型检查；conditions由软件核对适用路径上的精确文字或正式作者动作。单元review:{criteria,checks?,maxRepairs?}补充局部独立判断，不能降低任务requirements；不追加生产者自检循环。独立只读checker在隔离预览中直接读取暂时只读的正式范围、原始目标和必要证据，阻断缺陷触发有限局部返修，无进展或证据不足即保留事实。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；声明文件已确认未发布时可用retry/node/reason继续原成果交付；未知结果先查原回执，不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。"
     }
   ],
   "resourcePaths": [

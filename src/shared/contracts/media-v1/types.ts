@@ -38,12 +38,13 @@ export interface AssetMeta {
   duration?: number
 }
 
-export const ASSET_SOURCE_KINDS = ['user-material', 'model-svg', 'open-library', 'image-model', 'asset-library'] as const
-/** Where a managed asset came from: user material, a model-drawn SVG, an open image library, an image model or the asset library. */
+export const ASSET_SOURCE_KINDS = ['user-material', 'model-svg', 'open-library', 'image-model', 'asset-library', 'agent-result'] as const
+/** The source is known even when a native Agent does not specify how an image was made. */
 export type AssetSourceKind = typeof ASSET_SOURCE_KINDS[number]
 
 export const ASSET_SOURCE_KIND_LABELS: Readonly<Record<AssetSourceKind, string>> = {
   'user-material': '用户材料', 'model-svg': '模型绘制', 'open-library': '开放图库', 'image-model': '图像模型生成', 'asset-library': '资产库',
+  'agent-result': '原生 Agent 返回',
 }
 
 /** One line for lists: kind, licence and author. */

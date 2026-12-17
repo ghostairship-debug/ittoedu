@@ -1,6 +1,10 @@
 # 果铃工作台
 
-果铃工作台是通用办公 Agent。GLX 工程创作是首要卖点和第一核心能力，Office 居第二，目标是高保真播放与预览、AI 全能力改写，通过轻量编辑与专业工具协作实现，无需完整复制重型 Office 引擎。任务管理、视频编辑、图片编辑和邮件管理列为后续能力。
+果铃是人和 AI 共同创作、办公和管理文件的综合工作台。工作空间组织文件、关联和本地版本。GLX 复合工程是核心创作能力，把 Word、PPT、Excel、分层设计和互动网页放在同一画布，保留可编辑原件。独立 Office 文件也能直接协作。Web 负责运行和交付。
+
+查看[下一代总体架构](docs/development-plan/GLX_CREATION_SYSTEM_DESIGN.md)、[开发方案](docs/development-plan/GLX_PHASE_2_PROPOSAL.md)与[本地试用记录](docs/development-plan/WORKSPACE_RESULTS.md)。新能力在开发版验证。Office 沿用原格式、专业编辑与外部工具协作，任务管理、视频编辑、图片编辑和邮件管理按既有计划推进。
+
+本机可从[综合工作台导览](output/workbench-20261217/亲子春游说明会/从这里开始.html)开始。先在浏览器里试算或投票，再用[开发版](output/next-creation-preview/启动果铃创作开发版.lnk)打开可编辑的工程副本。本机样件和[完整体验包](output/workbench-20261217/果铃综合工作台体验包.zip)保存在开发输出目录。
 
 当前开发目录为 `D:/果铃工作台` 的 `main`。版本及范围见[当前状态](docs/development-plan/CURRENT_STATUS.md)：正式作者工程为 **Project 11**，运行发布投影为 **Published 4**，组件接口为 **Component API 5**。现行 Project 10 在文件及恢复读取边界一次转换，后续写出 11；更老格式和旧 API 记录按历史或遗留范围读取。通用程序和容器的实际入口见[能力交接](docs/development-plan/20261020-glx-work-containers/CAPABILITY_HANDOFF.md)。
 

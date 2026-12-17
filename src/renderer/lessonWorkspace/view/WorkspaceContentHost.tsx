@@ -13,6 +13,7 @@ import { DocxFilePreview } from '../../documentFiles/office/DocxFilePreview'
 import { DocxFileEditor } from '../../documentFiles/office/DocxFileEditor'
 import { XlsxFileEditor } from '../../documentFiles/office/XlsxFileEditor'
 import { OfficeSelectionHost } from '../../documentFiles/office/OfficeSelectionTools'
+import { OfficeFieldLinks } from '../../documentFiles/office/OfficeFieldLinks'
 import './officeFileView.css'
 import { useWorkbenchSurface } from './WorkbenchSurface'
 function relativeFile(lesson: LessonWorkspace, filename: string) {
@@ -34,6 +35,11 @@ export function WorkspaceContentHost({ props, layout }: {
   const courseVisible = visible && tabs.isCourseActive
   const activeFileTab =
     tabs.tabs.find((tab) => tab.id === tabs.activeTab) ?? null;
+  const target = tabs.officeFieldTarget
+  const field = target && 'id' in target ? target : undefined
+  useLayoutEffect(() => {
+    if (target && target.tabId === tabs.activeTab) setLayoutPreview(null)
+  }, [target, tabs.activeTab])
   useLayoutEffect(() => {
     officeFocus.setOpenFiles(tabs.tabs.map(tab => {
       const binding = tab.pptxSnapshot?.binding ?? tab.officeSnapshot?.binding ?? tab.mediaSnapshot?.binding
@@ -135,7 +141,7 @@ export function WorkspaceContentHost({ props, layout }: {
                 }}
                 port={props.documentPort}
                 onClosed={() => tabs.removeTab(tab.id)}
-                onOpenMarkdownCopy={(path) => tabs.openTab({ kind: 'document', name: path.split(/[\\/]/).at(-1) ?? path, path, lesson: null })}
+                onOpenDocument={(path) => tabs.openTab({ kind: 'document', name: path.split(/[\\/]/).at(-1) ?? path, path, lesson: null })}
                 onOpenModel={path => tabs.openTab({ kind: 'media', name: path.split(/[\\/]/).at(-1) ?? path, path, lesson: null })}
                 onDirtyChange={(dirty) => tabs.updateDirty(tab.id, dirty)}
                 onSelectionChange={() => tabs.selectionChanged(tab.id)}
@@ -150,7 +156,7 @@ export function WorkspaceContentHost({ props, layout }: {
                 documentRef={{ kind: "file", path: tab.path || tab.name }}
                 port={props.documentPort}
                 onClosed={() => tabs.removeTab(tab.id)}
-                onOpenMarkdownCopy={(path) => tabs.openTab({ kind: 'document', name: path.split(/[\\/]/).at(-1) ?? path, path, lesson: null })}
+                onOpenDocument={(path) => tabs.openTab({ kind: 'document', name: path.split(/[\\/]/).at(-1) ?? path, path, lesson: null })}
                 onOpenModel={path => tabs.openTab({ kind: 'media', name: path.split(/[\\/]/).at(-1) ?? path, path, lesson: null })}
                 onDirtyChange={(dirty) => tabs.updateDirty(tab.id, dirty)}
                 onSelectionChange={() => tabs.selectionChanged(tab.id)}
@@ -158,6 +164,7 @@ export function WorkspaceContentHost({ props, layout }: {
               />
             )
           ) : tab.kind === 'presentation' || tab.kind === 'word' || tab.kind === 'spreadsheet' ? (
+            <OfficeFieldLinks tab={tab} capture={() => tabs.captureOfficeForImport(tab.id)}>
             <OfficeSelectionHost.Provider value={{ path: tab.path, prepare: () => tabs.prepareOfficeFiles([tab.path]), inputPending: tab.officeInputDirty, closing: tab.officeClosePending || tab.officeCloseLocked || tab.officeWindowSuspended,
               toolbarTrailing: tab.kind === 'word' && layoutPreview !== tab.path ? <>
                 <button type="button" disabled={tab.officePending} onClick={() => openWordLayout(tab.id)}>版式预览</button>
@@ -188,6 +195,7 @@ export function WorkspaceContentHost({ props, layout }: {
               </div>}
               {tab.pptxSnapshot?.editingError && <p className="office-file-view__message" role="alert">{tab.pptxSnapshot.editingError}</p>}
               {tab.kind === 'presentation' && tab.pptxSnapshot ? <PptxFileEditor
+                revealField={field?.tabId === tab.id ? field : undefined}
                 ref={tabs.officeEditorRef(tab.id)} snapshot={tab.pptxSnapshot} name={tab.name} active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}
                 autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
                 onCommit={(binding, bytes) => tabs.commitPptx(tab.id, binding, bytes)}
@@ -207,6 +215,7 @@ export function WorkspaceContentHost({ props, layout }: {
                     { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })
                   if (await actions.newCourseFromPptx(file)) { layout.setContentClosed(false); actions.setMobilePane('workbench') }
                 }} /> : tab.kind === 'word' && layoutPreview !== tab.path && tab.officeSnapshot ? <DocxFileEditor
+                  revealField={target?.tabId === tab.id && !('cell' in target) ? target : undefined}
                   ref={tabs.officeEditorRef(tab.id)} snapshot={tab.officeSnapshot} name={tab.name} active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}
                   autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
                   onEdit={(binding, content) => tabs.editOffice(tab.id, binding, content)}
@@ -214,6 +223,7 @@ export function WorkspaceContentHost({ props, layout }: {
                   onUndo={async () => { await tabs.moveOfficeHistory(tab.id, 'undo') }} onRedo={async () => { await tabs.moveOfficeHistory(tab.id, 'redo') }}
                   onDirtyChange={dirty => tabs.updateDirty(tab.id, dirty)}
                 /> : tab.kind === 'spreadsheet' && tab.officeSnapshot ? <XlsxFileEditor
+                  revealCell={target?.tabId === tab.id && 'cell' in target ? target : undefined}
                   ref={tabs.officeEditorRef(tab.id)} snapshot={tab.officeSnapshot} name={tab.name} active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}
                   autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
                   onEdit={(binding, content) => tabs.editOffice(tab.id, binding, content)}
@@ -247,6 +257,7 @@ export function WorkspaceContentHost({ props, layout }: {
                     </div>
                   </section>}
             </div></OfficeSelectionHost.Provider>
+            </OfficeFieldLinks>
           ) : tab.kind === 'media' && tab.mediaSnapshot ? (
             <MediaFileEditor
               ref={tabs.mediaEditorRef(tab.id)}

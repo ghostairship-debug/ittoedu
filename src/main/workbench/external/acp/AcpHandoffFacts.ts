@@ -26,7 +26,8 @@ const preview = (text: string, size: number) => text.length > size ? text.slice(
 const itemRead = (item: Pick<ExecutionItem, 'runId' | 'itemId'>, field: Extract<AcpHandoffReadInput, { section: 'item' }>['field'] = 'output') =>
   ({ tool: 'handoff.read' as const, input: { section: 'item' as const, runId: item.runId, itemId: item.itemId, field } });
 const workItem = (item: ExecutionItem) => item.itemId !== 'native-session'
-  && (['tool', 'edit', 'document.commit', 'document.save', 'run.state', 'run.end'].includes(item.type));
+  && (['tool', 'edit', 'document.commit', 'document.save', 'run.state', 'run.end'].includes(item.type)
+    || item.type === 'image' && item.source === 'external-mcp' && item.data.resourceIds?.some(id => id.startsWith('workspace-image:')));
 const unfinished = new Set(['queued', 'running', 'stopping', 'stopped', 'pending', 'unknown', 'failed', 'cancelled', 'conflict']);
 
 function workSummary(item: ExecutionItem) {

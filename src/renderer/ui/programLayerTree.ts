@@ -3,7 +3,7 @@ import { documentTextContentSchema, plainDocumentText } from '../../shared/docum
 import { authorFieldIdentity } from '../documents/interactionSelection'
 
 export type ProgramLayerField = { id: string; label: string; spot: ComponentAuthorSpot }
-type LayerBlock = { key: string; control?: string; fields: ProgramLayerField[] }
+type LayerBlock = { key: string; control?: string; text?: string; fields: ProgramLayerField[] }
 type LayerRegion = { key: string; title: string; blocks: LayerBlock[] }
 
 const landmarks = new Map(Object.entries({
@@ -37,7 +37,7 @@ function compareFields(a: ComponentAuthorSpot, b: ComponentAuthorSpot) {
 }
 
 export function programLayerTree(spots: readonly ComponentAuthorSpot[]): LayerRegion[] {
-  const regions = new Map<string, LayerRegion & { fallback: string }>()
+  const regions = new Map<string, LayerRegion & { fallback: string; heading?: LayerBlock }>()
   const blocks = new Map<string, LayerBlock>()
   for (const spot of [...spots].sort(compareFields)) {
     const path = spot.binding?.path ?? []
@@ -56,8 +56,8 @@ export function programLayerTree(spots: readonly ComponentAuthorSpot[]): LayerRe
       regions.set(key, area)
     }
     const field = { id: authorFieldIdentity(spot.instanceId, spot), label: labelOf(spot), spot }
-    if (!area.title && path.some(step => /^h[1-6]$|^figcaption$/.test(step.tag))) area.title = field.label
-    const blockKey = control >= 0 ? keyFor(control) : field.id
+    const anchor = spot.geometry?.textBlock
+    const blockKey = control >= 0 ? keyFor(control) : anchor ? JSON.stringify([key, anchor.authorKey]) : field.id
     let block = blocks.get(blockKey)
     if (!block) {
       const button = path[control]
@@ -66,8 +66,17 @@ export function programLayerTree(spots: readonly ComponentAuthorSpot[]): LayerRe
       area.blocks.push(block)
     }
     block.fields.push(field)
+    if (!area.heading && path.some(step => /^h[1-6]$|^figcaption$/.test(step.tag))) area.heading = block
   }
-  return [...regions.values()].map(({ key, title, fallback, blocks }) => ({ key, title: title || fallback, blocks }))
+  // Parent textIndex ignores inline children. Only the live block knows where
+  // its emphasis belongs between two direct text nodes.
+  for (const block of blocks.values()) {
+    if (block.fields.length < 2 || !block.fields[0].spot.geometry?.textBlock) continue
+    block.fields.sort((a, b) => (a.spot.geometry?.textBlock?.runIndex ?? 0) - (b.spot.geometry?.textBlock?.runIndex ?? 0))
+    block.text = block.fields.map(field => field.label).join('')
+  }
+  return [...regions.values()].map(({ key, title, fallback, heading, blocks }) =>
+    ({ key, title: title || heading?.text || heading?.fields[0].label || fallback, blocks }))
 }
 
 export function filterProgramLayers(regions: LayerRegion[], query: string): LayerRegion[] {
@@ -75,9 +84,9 @@ export function filterProgramLayers(regions: LayerRegion[], query: string): Laye
   if (!needle) return regions
   const matches = (value?: string) => value?.toLowerCase().includes(needle)
   return regions.flatMap(region => {
-    if (matches(region.title)) return [region]
-    // Keep a control's number, icon and label together when just one matches.
-    const blocks = region.blocks.filter(block => matches(block.control) || block.fields.some(field => matches(field.label)))
-    return blocks.length ? [{ ...region, blocks }] : []
+    // A heading can name the entire page. Prefer actual field hits, or a
+    // search for that sentence would also include every unrelated paragraph.
+    const blocks = region.blocks.filter(block => matches(block.control) || matches(block.text) || block.fields.some(field => matches(field.label)))
+    return blocks.length ? [{ ...region, blocks }] : matches(region.title) ? [region] : []
   })
 }

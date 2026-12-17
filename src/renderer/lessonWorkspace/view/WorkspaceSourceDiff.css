@@ -1,0 +1,41 @@
+.workspace-source-diff table {
+  width: 100%;
+  margin: 6px 0;
+  font: inherit;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.workspace-source-diff :is(th, td) {
+  padding: 5px 6px;
+  text-align: left;
+  vertical-align: top;
+  border: 1px solid var(--border);
+}
+.workspace-source-diff th { position: sticky; top: 0; background: var(--panel-bg-hover); font-weight: 550; }
+.workspace-source-diff :is(th, td):nth-child(-n+2) {
+  width: 54px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+.workspace-source-diff td:last-child { padding-left: 24px; }
+.workspace-source-diff td span {
+  display: inline-block;
+  width: 18px;
+  margin-left: -18px;
+  color: var(--diff-ink);
+  font-weight: 600;
+  user-select: none;
+}
+.workspace-source-diff tr[data-added=true] { --diff-ink: var(--green-deep); background: var(--accent-faint); }
+.workspace-source-diff tr[data-added=false] { --diff-ink: var(--danger); background: color-mix(in srgb, var(--danger) 6%, transparent); }
+.workspace-source-diff code {
+  font: 12px/1.6 Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+.workspace-source-diff mark { color: var(--diff-ink); background: color-mix(in srgb, var(--diff-ink) 12%, transparent); }
+.workspace-source-diff code small { font: 12px/1.6 sans-serif; color: var(--text-secondary); }

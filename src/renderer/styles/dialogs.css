@@ -189,6 +189,17 @@
   background: var(--surface-muted);
 }
 .course-export__summary span { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.course-export__omitted {
+  margin: 0 18px 12px;
+  padding: 8px 12px;
+  max-height: min(100px, 17dvh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--surface-muted);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  line-height: 1.55;
+}
 .course-export__pages, .export-preflight__list, .project-health-panel__body {
   overflow: auto;
   scrollbar-width: thin;

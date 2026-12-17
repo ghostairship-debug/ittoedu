@@ -65,10 +65,15 @@ export class ImageGenerationService {
     }
     return results
   }
-  private async atomic(filename: string, value: unknown) {
+  private async atomic(filename: string, value: unknown, assertActive?: () => void) {
     await fs.mkdir(path.dirname(filename), { recursive: true })
     const temporary = `${filename}.${randomUUID()}.tmp`
-    try { const file = await fs.open(temporary, 'wx', 0o600); try { await file.writeFile(JSON.stringify(value)); await file.sync() } finally { await file.close() }; await fs.rename(temporary, filename) }
+    try {
+      const file = await fs.open(temporary, 'wx', 0o600)
+      try { await file.writeFile(JSON.stringify(value)); await file.sync() } finally { await file.close() }
+      assertActive?.()
+      await fs.rename(temporary, filename)
+    }
     catch { await fs.rm(temporary, { force: true }).catch(() => undefined); throw new ImageGenerationError('image-storage-failed', '图片任务或资源未能完整保存。') }
   }
   private async load(filename: string): Promise<StoredImageJob | undefined> {
@@ -327,7 +332,7 @@ export class ImageGenerationService {
     this.maintenance = work.then(() => undefined, () => undefined)
     return work
   }
-  private async storeImage(input: HostImageInput, workspace?: { scope: string; source: AssetSource }): Promise<ImageResourceReference> {
+  private async storeImage(input: HostImageInput, workspace?: { scope: string; source: AssetSource; assertActive?: () => void }): Promise<ImageResourceReference> {
     const image = await prepareImageResource(input, randomUUID)
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(image.meta.mimeType)) throw new ImageGenerationError('unsupported-image', '生成结果必须是真实栅格图片。')
     const digest = hash(image.bytes), resourceId = `image_${digest}`
@@ -335,6 +340,7 @@ export class ImageGenerationService {
       width: image.meta.width!, height: image.meta.height!, byteLength: image.bytes.byteLength }
     const filename = path.join(this.directory, 'resources', `${digest}.blob`)
     await serial(filename, async () => {
+      workspace?.assertActive?.()
       await fs.mkdir(path.dirname(filename), { recursive: true })
       try {
         const existing = await fs.readFile(filename)
@@ -349,17 +355,19 @@ export class ImageGenerationService {
       let workspaceSources: Record<string, AssetSource> | undefined
       try { workspaceSources = (JSON.parse(await fs.readFile(metadataFile, 'utf8')) as { workspaceSources?: Record<string, AssetSource> }).workspaceSources }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-      if (workspace) workspaceSources = { ...workspaceSources, [workspace.scope]: workspace.source }
-      await this.atomic(metadataFile, { ...reference, ...(workspaceSources ? { workspaceSources } : {}) })
+      // An Agent returning a copy of a library image must retain its original attribution.
+      if (workspace && (workspace.source.kind !== 'agent-result' || !workspaceSources?.[workspace.scope]))
+        workspaceSources = { ...workspaceSources, [workspace.scope]: workspace.source }
+      await this.atomic(metadataFile, { ...reference, ...(workspaceSources ? { workspaceSources } : {}) }, workspace?.assertActive)
     })
     return reference
   }
   /** Downloaded candidates use the same immutable blobs, without pretending a model generation happened. */
-  registerWorkspaceResource(scope: string, image: HostImageInput, source: AssetSource): Promise<string> {
+  registerWorkspaceResource(scope: string, image: HostImageInput, source: AssetSource, assertActive?: () => void): Promise<string> {
     if (!/^workspace:[a-f0-9]{64}$/.test(scope)) return Promise.reject(new ImageGenerationError('invalid-image-scope', '独立图片缺少实际工作空间范围'))
     const frozenImage = { ...image, bytes: Uint8Array.from(image.bytes) }, frozenSource = assetSourceSchema.parse(source)
     const work = this.maintenance.then(async () => {
-      const reference = await this.storeImage(frozenImage, { scope, source: frozenSource })
+      const reference = await this.storeImage(frozenImage, { scope, source: frozenSource, assertActive })
       return `workspace-image:${scope.slice('workspace:'.length)}:${reference.resourceId}`
     })
     this.maintenance = work.then(() => undefined, () => undefined)

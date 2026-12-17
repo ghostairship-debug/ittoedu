@@ -15,6 +15,10 @@ vi.mock('../../src/renderer/ui/workspaces/useSlideNativeTextEditor', () => ({ us
 vi.mock('../../src/renderer/workbench/NativeSelectionContext', () => ({ NativeSelectionContext: () => null }))
 // This test.card fixture has no World. Exact author-field routing has its own
 // consumer tests; an unclaimed pointer must still reach the real gesture owner.
+vi.mock('../../src/renderer/components/CourseV10RuntimeView', () => {
+  const world = { targetElement: () => null }
+  return { useCourseV10Runtime: () => ({ world }) }
+})
 vi.mock('../../src/renderer/ui/workspaces/useComponentAuthorInteraction', () => ({ useComponentAuthorInteraction: () => ({
   editor: null, selectedSpot: undefined, authorBounds: undefined,
   pointerFromElement: () => false, contextMenuFromElement: () => false,
@@ -22,6 +26,19 @@ vi.mock('../../src/renderer/ui/workspaces/useComponentAuthorInteraction', () => 
 }) }))
 let restoreBox: () => void
 beforeAll(() => {
+  // jsdom has no paint stack. At the fixture's design size the projected
+  // neighbor spans x=568..635.2 and y=200..250.4. Let the real hit resolver
+  // and the deferred gesture owner consume the painted card.
+  const restore: (() => void)[] = []
+  for (const [owner, name, value] of [
+    [document, 'adoptedStyleSheets', []], [CSSStyleSheet.prototype, 'replaceSync', () => {}],
+    [document, 'elementsFromPoint', (x: number, y: number) => x >= 568 && x < 635.2 && y >= 200 && y < 250.4
+      ? [...document.querySelectorAll('[data-component-instance="neighbor"]')] : []],
+  ] as const) {
+    const old = Object.getOwnPropertyDescriptor(owner, name)
+    Object.defineProperty(owner, name, { configurable: true, writable: true, value })
+    restore.push(() => old ? Object.defineProperty(owner, name, old) : Reflect.deleteProperty(owner, name))
+  }
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('PointerEvent', class extends MouseEvent {
     pointerId: number
@@ -30,7 +47,7 @@ beforeAll(() => {
   const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 400))
   const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
   const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
-  restoreBox = () => { box.mockRestore(); width.mockRestore(); height.mockRestore() }
+  restoreBox = () => { box.mockRestore(); width.mockRestore(); height.mockRestore(); restore.forEach(fn => fn()) }
 })
 afterAll(() => { restoreBox(); vi.unstubAllGlobals() })
 afterEach(cleanup)
@@ -50,7 +67,7 @@ function fixture() {
   const commit = vi.fn(() => ack), select = vi.fn(), edits = vi.fn(async (_edits: ComponentEdit[], _captured?: CapturedCourseTarget) => {})
   const props: SpatialLocationWorkspaceProps = { documentId: 'a', project, surface: componentSurfaces(project)[0],
     view: initialSpatialSurfaceView(), selectionIds: ['text'], canvasMode: 'edit',
-    renderInstance: id => <div key={id} data-component-instance={id} />, captureTarget: () => captured,
+    renderInstance: id => <div key={id} data-component-instance={id} style={{ backgroundColor: 'white' }} />, captureTarget: () => captured,
     onEdits: edits, onSelect: select, onCamera() {}, onActivateFrame() {}, onGraphSelect() {}, onCanvasModeChange() {},
     contentEdit: draft, contentEditor: { read: () => draft, begin: () => draft, update() {}, commit, cancel() {}, undo() {}, redo() {}, report() {} } }
   const ui = render(<SpatialLocationWorkspace {...props} />), stage = screen.getByTestId('spatial-world-stage')
@@ -68,7 +85,7 @@ function fixture() {
 }
 
 it('continues the first neighboring drag after the original text ACK, including pointerup before ACK', async () => {
-  const h = fixture(); h.gesture()
+  const h = fixture(); await act(async () => h.gesture())
   expect(h.commit).toHaveBeenCalledTimes(1)
   expect(h.select).not.toHaveBeenCalled(); expect(h.edits).not.toHaveBeenCalled()
   await act(async () => h.accept())
@@ -83,7 +100,7 @@ it('continues the first neighboring drag after the original text ACK, including 
 })
 
 it('keeps the original text owner when its ACK is rejected and does not move the neighbor', async () => {
-  const h = fixture(); h.gesture()
+  const h = fixture(); await act(async () => h.gesture())
   await act(async () => h.reject())
   expect(screen.getByRole('alert')).toHaveTextContent('文字提交被拒绝')
   expect(h.props.contentEditor!.read!()!.data).toEqual({ value: 'draft' })
@@ -91,7 +108,7 @@ it('keeps the original text owner when its ACK is rejected and does not move the
 })
 
 it('does not replay a pending old-document drag into the newly active document', async () => {
-  const h = fixture(); h.gesture()
+  const h = fixture(); await act(async () => h.gesture())
   h.ui.rerender(<SpatialLocationWorkspace {...h.props} documentId="b" captureTarget={() => ({ ...h.captured, documentId: 'b', epoch: 'epoch-b' })} />)
   await act(async () => h.accept())
   expect(h.select).not.toHaveBeenCalled(); expect(h.edits).not.toHaveBeenCalled()
@@ -186,8 +203,8 @@ it('paints only the latest queued move in a frame and commits the actual pointer
     h.ui.rerender(<SpatialLocationWorkspace {...h.props} contentEdit={null} contentEditor={{ ...h.props.contentEditor!, read: () => null }} />)
     const node = h.stage.querySelector<HTMLElement>('[data-component-instance="neighbor"]')!
     const before = node.style.transform
-    fireEvent.pointerDown(h.stage, { pointerId: 10, button: 0, clientX: 620, clientY: 220 })
     const scheduled = schedule.mock.calls.length
+    await act(async () => { fireEvent.pointerDown(h.stage, { pointerId: 10, button: 0, clientX: 620, clientY: 220 }) })
     fireEvent.pointerMove(h.stage, { pointerId: 10, clientX: 635, clientY: 220 })
     fireEvent.pointerMove(h.stage, { pointerId: 10, clientX: 650, clientY: 220 })
     expect(schedule.mock.calls.length - scheduled).toBe(1)
@@ -203,7 +220,7 @@ it('paints only the latest queued move in a frame and commits the actual pointer
   } finally { h.ui.unmount(); vi.stubGlobal('requestAnimationFrame', request); vi.stubGlobal('cancelAnimationFrame', cancel) }
 })
 
-it('discards a queued move when its document scope changes', () => {
+it('discards a queued move when its document scope changes', async () => {
   const request = globalThis.requestAnimationFrame, cancel = globalThis.cancelAnimationFrame
   const frames = new Map<number, FrameRequestCallback>(), cancelled = vi.fn((id: number) => { frames.delete(id) })
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(1, callback); return 1 })
@@ -211,7 +228,7 @@ it('discards a queued move when its document scope changes', () => {
   const h = fixture()
   try {
     h.ui.rerender(<SpatialLocationWorkspace {...h.props} contentEdit={null} contentEditor={{ ...h.props.contentEditor!, read: () => null }} />)
-    fireEvent.pointerDown(h.stage, { pointerId: 11, button: 0, clientX: 620, clientY: 220 })
+    await act(async () => { fireEvent.pointerDown(h.stage, { pointerId: 11, button: 0, clientX: 620, clientY: 220 }) })
     fireEvent.pointerMove(h.stage, { pointerId: 11, clientX: 650, clientY: 220 })
     expect(frames.size).toBe(1)
     h.ui.rerender(<SpatialLocationWorkspace {...h.props} documentId="b" contentEdit={null}

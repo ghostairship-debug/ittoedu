@@ -9,6 +9,7 @@ import type { HostMediaInput } from './mediaResource'
 import type { AssetSource } from '../../shared/contracts/media-v1'
 import type { ComponentLibraryEntry } from '../../shared/contracts/component-platform/library'
 import type { ComputeArtifact, ComputeJobInput, ComputeJobSnapshot } from '../../shared/workbench/compute'
+import { isProjectPythonScript, scriptDependencies } from './projectPythonScript'
 import { DocumentRegistry } from '../documents/DocumentRegistry'
 import { documentDigest } from '../documents/documentDigest'
 import type { SkillServicePort, LocalToolRunIntent, LocalToolRunPreview, ReadonlyDelegationIntent, NativeDelegationIntent,
@@ -182,7 +183,9 @@ export interface HostToolServices {
 }
 export type HostJobRef = { runId: string; kind: 'image' | 'compute' | 'delegation'; jobId: string; callerRunId?: string }
 export type HostJobView = { kind: HostJobRef['kind']; jobId: string; status: string; terminal: boolean; snapshot: unknown }
-export type ComputeRunInput = Omit<ComputeJobInput, 'runId' | 'jobId'> & { sources?: readonly string[] }
+export type ComputeRunInput = Omit<ComputeJobInput, 'runId' | 'jobId' | 'scope'> & {
+  sources?: readonly string[]; script?: string; project?: string; projectSources?: readonly string[]
+}
 export interface HostTaskSourcePreparation { sources?: readonly PreparedTaskSource[]; prepareSources?(signal: AbortSignal): Promise<readonly PreparedTaskSource[]>;
   documentGrant?: import('../../shared/workbench/toolPorts').NativeDocumentGrant }
 export type DelegationRunInput = { goal: string; materials?: readonly string[]; sourceVersion?: 'current' | 'disk'; expectedArtifacts: readonly string[] }
@@ -263,6 +266,7 @@ function logicalTaskTargetContext(context: unknown, original: z.infer<typeof hos
 }
 
 interface HostAuthority {
+  resolveComputeProject?(runId: string, project: string): Promise<{ target: ToolTarget; model: DocumentSnapshot['model'] }>
   prepareNativeDocument?(runId: string, target: DelegationTarget, hostTaskTargets?: readonly unknown[]): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant>
   /** Only the Gateway may project current project facts through this run's actual readable scope. */
   projectDiscovery?(runId: string): Promise<readonly ComponentDiscoveryEntry[]>
@@ -708,11 +712,13 @@ export class HostToolCoordinator {
     this.builtInRun(runId)
     if (!this.services.jobs) return this.serviceUnavailable('通用作业服务尚未配置')
     const owner = await this.readableJobRef(runId, input)
-    const data = this.jobResult(await this.services.jobs.wait({ ...input, ...owner, callerRunId: runId, signal }))
+    const waited = await this.services.jobs.wait({ ...input, ...owner, callerRunId: runId, signal })
+    const data = this.jobResult(waited)
     this.builtInRun(runId)
     if (data.kind !== 'compute' || !data.terminal) return { kind: 'read', data }
     let output: unknown
-    try { output = shortJobOutput(await this.services.jobs.logs({ ...owner, after: 0, limit: 33 }), input.jobId) }
+    const after = (waited.snapshot as ComputeJobSnapshot).programOutputAfter ?? 0
+    try { output = shortJobOutput(await this.services.jobs.logs({ ...owner, after, limit: 33 }), input.jobId, after) }
     catch { output = { complete: false, unavailable: true, source: { tool: 'job.logs', input: { job: input.jobId, after: 0 } } } }
     this.builtInRun(runId)
     return { kind: 'read', data: { ...data, output } }
@@ -766,11 +772,41 @@ export class HostToolCoordinator {
     if (availability && !availability.available) return this.serviceUnavailable(availability.reason ?? '受限计算后端尚未配置')
     if (!operationId || operationId.length > 512) throw new Error('计算操作身份无效')
     const jobId = `compute-${documentDigest([runId, operationId])}`
-    const { sources, ...request } = input
-    if (sources?.length && !this.services.computeInputs) return this.serviceUnavailable('计算输入文件读取尚未接入')
-    const inputs = sources?.length ? await this.services.computeInputs!.freeze(runId, sources) : request.inputs
+    const { sources = [], script, project, projectSources = [], ...request } = input
+    const paths = script && !project ? [script, ...sources] : sources
+    if (paths.length && !this.services.computeInputs) return this.serviceUnavailable('计算输入文件读取尚未接入')
+    const inputs = [...((paths.length ? await this.services.computeInputs!.freeze(runId, paths) : request.inputs) ?? [])]
+    let scriptBytes: Uint8Array | undefined
+    if (project) {
+      // One authorized current revision supplies both the program and all its workbook inputs.
+      const resolved = await this.authority.resolveComputeProject?.(runId, project)
+      if (resolved?.target.kind !== 'document' || resolved.model.kind !== 'course-v10')
+        throw new Error('使用工程内工具需要本次任务的整件可编辑工程句柄。')
+      const { project: course, resources } = resolved.model
+      const asset = (path: string) => {
+        const item = Object.values(course.assets).find(value => value.path === path)
+        const bytes = item && resources.assets[item.id]
+        if (!item || !bytes) throw new Error(`工程内找不到素材 ${path}，请用 project.list 查看当前路径。`)
+        return { name: item.filename || path.split('/').at(-1)!, bytes }
+      }
+      if (script) {
+        if (!isProjectPythonScript(script)) throw new Error('工程脚本路径应为 tools/ 下的 .py 文件。')
+        scriptBytes = asset(script).bytes
+      }
+      for (const path of projectSources) inputs.push(asset(path))
+    } else if (script) {
+      const file = inputs.shift()
+      if (!file || !/\.py$/i.test(file.name) || file.name.includes('/')) throw new Error('script 需要一个已授权的 Python 文件。')
+      scriptBytes = file.bytes
+    }
+    if (scriptBytes) {
+      request.code = new TextDecoder('utf-8', { fatal: true }).decode(scriptBytes)
+      if (!request.code.trim()) throw new Error('脚本没有可运行的内容。')
+      request.dependencies ??= scriptDependencies(request.code)
+    }
     this.writableRun(runId)
-    const pending = this.services.compute.start({ ...structuredClone(request), ...(inputs ? { inputs } : {}), runId, jobId })
+    const pending = this.services.compute.start({ ...structuredClone(request), ...(inputs.length ? { inputs } : {}),
+      ...(request.dependencies?.length ? { scope: run.grant.fileAccess?.workspaceRoot ?? runId } : {}), runId, jobId })
     run.pendingCompute.add(pending)
     try {
       const snapshot = await pending

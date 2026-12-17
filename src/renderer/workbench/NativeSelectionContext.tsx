@@ -7,6 +7,8 @@ import { useContextMenu, type MenuCommand } from '../editing/commands/CommandMen
 import { IMAGE_FIT_LABEL, multiObjectCommands, singleObjectCommands, type SingleObjectState } from '../editing/commands/objectCommands'
 import { OBJECT_CONTEXT_MENU_EVENT, OBJECT_EDIT_EVENT, IMAGE_EDIT_EVENT, requestAuthorFieldAction, requestObjectEdit, type ImageEditRequest, type ObjectContextMenuRequest } from '../editing/commands/objectContextMenu'
 import { ImageEditControls, ImageEditPanel } from '../editing/image/ImageEditPanel'
+import { WorkspaceImagePicker } from '../editing/image/WorkspaceImagePicker'
+import { replaceCourseImageAtTarget } from '../media/commitCourseMediaAuthoring'
 import { ImageCropOverlay } from '../editing/crop/ImageCropOverlay'
 import { SlideLightActions, slideLightMenuItems } from '../editing/quickbar/SlideLightActions'
 import type { SlideLightCommand } from '../editing/commands/slideLightCommands'
@@ -22,7 +24,7 @@ import { captureCourseInstanceSelection, captureCourseAuthorField, usePinnedSele
 import type { ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import { authorFieldIdentity, interactionSelectionIdentity, selectionMatchesSpot } from '../documents/interactionSelection'
 import { courseAuthorFieldTarget } from '../../core/tools/ToolTargets'
-import { useRuntimeLightEditView } from '../composition/runtime/runtimeLightEditCommands'
+import { readRuntimeAuthorSpots, useRuntimeLightEditView } from '../composition/runtime/runtimeLightEditCommands'
 import { RuntimePageTextList } from './RuntimePageText'
 import './selectionContext.css'
 import { parentEditingGroup } from '../documents/containerEditingContext'
@@ -32,11 +34,12 @@ import { proEditorRailController } from '../ui/proEditorRailController'
 import { frameCorners, multiplyMatrices, type AffineMatrix } from '../../core/components/geometry'
 import { componentParentMatrix } from '../composition/crossSurfaceCommands'
 import { componentIsLocked, owningContainer } from '../../shared/contracts/component-platform/project'
+import { officeViewLabel } from '../composition/officeViewLabel'
 import { TextFormatActions, textFormatTogglePatch } from '../editing/quickbar/TextFormatActions'
 import { editorShortcut, type TextFormatShortcut } from '../../shared/editorShortcuts'
 import { isEditorTextInputEvent } from '../course/editorActionRouting'
 import { authorSpotFormatView, authorSpotStylePatch } from '../componentPlatform/surfaces/slide/authorSpotFormatting'
-import { authorSpotStyleEdits } from '../../core/components/authoring/componentAuthorEdits'
+import { authorSpotImageEdits, authorSpotStyleEdits } from '../../core/components/authoring/componentAuthorEdits'
 import { slideLightObjectCommands } from '../editing/commands/slideLightCommands'
 
 type ObjectProperties = Extract<PropertiesContext, { kind: 'slide-native' | 'multi-selection' }>
@@ -335,14 +338,34 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
     if (!documentId || !locationId) throw new Error('文档尚未就绪，请重新选择。')
     const selectedIds = [...itemIds]
     const snapshot = await workbenchSelection.prepare(documentId)
-    return selectedFieldValue ? captureCourseAuthorField(snapshot, locationId, selectedFieldValue, stateId)
-      : captureCourseInstanceSelection(snapshot, locationId, selectedIds, undefined, stateId)
+    if (!selectedFieldValue) return captureCourseInstanceSelection(snapshot, locationId, selectedIds, undefined, stateId)
+    const capture = captureCourseAuthorField(snapshot, locationId, selectedFieldValue, stateId)
+    if (selectedFieldValue.kind === 'text' && locationId === selectedFieldValue.instanceId) {
+      const spots = readRuntimeAuthorSpots(documentId, locationId).filter(s => s.kind === 'text'
+        && s.scope?.['document:path'] === selectedFieldValue.scope?.['document:path'])
+      const current = spots.findIndex(s => selectionMatchesSpot(interaction, s))
+      if (current !== -1) {
+        // Keep the actual question and choice from this view. Never persist
+        // the learner's activity into the document or infer a writable target from it.
+        const visible = spots.flatMap((s, i) => {
+          if (current === i || s.readingState === 'hidden') return []
+          const text = String(s.displayText ?? s.initialValue).trim().replace(/\s+/g, ' ')
+          if (!text) return []
+          const state = s.readingState === 'selected' ? '已选' : s.readingState === 'current' ? '当前' : ''
+          return [{ text: state ? text + ' [' + state + ']' : text, i, priority: state ? 0
+            : s.binding?.path.some(step => /^h[1-6]$/.test(step.tag)) ? 1 : 2 }]
+        }).sort((a, b) => a.priority - b.priority || Math.abs(a.i - current) - Math.abs(b.i - current))
+        capture.visibleContext = visible.slice(0, 28).sort((a, b) => a.i - b.i).map(s => s.text).join(' · ').slice(0, 1200)
+      }
+    }
+    return capture
   }
   // One object has its own AI card (M15); several objects still go to the assistant as one request.
+  const office = itemIds.length === 1 ? officeViewLabel(project?.instances[itemIds[0]!]) : undefined
   let authorTarget: ReturnType<typeof courseAuthorFieldTarget> | undefined
   try { if (selectedFieldValue && locationId) authorTarget = courseAuthorFieldTarget(locationId, selectedFieldValue, stateId) } catch { /* Report the unavailable local address without widening to the object. */ }
   const localAi = selectedField && !authorTarget ? <QuickBarButton label="此处没有可编辑的精确作者地址" text="AI" disabled onClick={() => {}} /> : (selectedField || single) && documentId && locationId && itemIds.length === 1
-    ? <ElementAiButton documentId={documentId} target={authorTarget ?? { kind: 'course-instance', surfaceId: locationId, instanceId: itemIds[0]!, stateId: stateId ?? null }} label={selectedField ? selectedField.kind === 'text' ? '所选内部文字' : '所选内部图片' : elementLabel(single!.view)} capture={captureSelected} />
+    ? <ElementAiButton documentId={documentId} target={authorTarget ?? { kind: 'course-instance', surfaceId: locationId, instanceId: itemIds[0]!, stateId: stateId ?? null }} label={selectedField ? selectedField.kind === 'text' ? '所选内部文字' : '所选内部图片' : office ?? elementLabel(single!.view)} capture={captureSelected} />
     : <QuickBarAiButton targetLabel={itemIds.length > 1 ? `所选 ${itemIds.length} 个对象` : '所选对象'}
       onSubmit={async instruction => { await workbenchSelection.request(await captureSelected(), instruction) }} />
   const { snapshot, recentAdjustment } = courseView
@@ -428,7 +451,7 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
       formatShortcut.current = { toggle: key => patch(textFormatTogglePatch(node, key)) }
     // Cropping and replacing a video are Slide-page tools for now (M21).
     const slidePage = selection?.kind === 'slide-native' && !selection.spatialMode
-    const slideLight = slidePage && !single.disabledReason ? actions?.slideLight : undefined
+    const slideLight = slidePage && !office && !single.disabledReason ? actions?.slideLight : undefined
     const lightSelection = slideLight?.readSelection()
     const lightTarget = lightSelection?.object
     const lightView = lightTarget?.itemId === node.id ? slideLight?.viewObject(lightTarget) : null
@@ -474,6 +497,17 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
     // A hidden object stays selected until the selection moves on, so it can be shown again in place.
     else if (!node.visible) content = <><QuickBarLabel>已隐藏</QuickBarLabel><QuickBarButton label="显示" text="显示" icon={<Eye size={14} />} onClick={() => patch({ visible: true })} /><QuickBarSeparator />{ai}</>
     else if (node.locked) content = <><QuickBarLabel>{node.ownLocked ? '已锁定' : '父组已锁定'}</QuickBarLabel>{node.ownLocked && <QuickBarButton label="解锁" text="解锁" icon={<Unlock size={14} />} onClick={() => patch({ locked: false })} />}<QuickBarSeparator />{ai}</>
+    else if (office) {
+      const edit = () => {
+        if (!root || !requestObjectEdit(root, node.id)) report('请双击原件进入编辑。')
+      }
+      const label = '编辑 ' + office
+      contextItems = [{ id: 'office.edit', group: 'primary', label, run: edit }, ...contextItems]
+      content = <>
+        <QuickBarButton label={label} text={label} onClick={edit} />
+        <QuickBarSeparator />{ai}<QuickBarMenu items={contextItems} />
+      </>
+    }
     else if (single.controller && node.type === 'external-component') {
       content = <>
         <QuickBarLabel>教师控制台</QuickBarLabel>
@@ -599,6 +633,21 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
           }, report) : undefined}>
           <p>{selectedAuthor ? '此处支持替换图片；其他显示属性由组件源码控制。' : '此处图片尚未显示，请定位到原位置后编辑。'}</p>
         </ImageEditControls> : null}
+      {enabled && documentId && (selectedAuthor?.kind === 'image' || !selectedField && single?.view.type === 'image'
+        && single.replaceImage && !single.disabledReason) && <WorkspaceImagePicker
+        key={JSON.stringify([documentId, snapshot?.epoch, locationId, stateId, itemIds, authorIdentity])}
+        source={selectedAuthor?.initialValue ?? (single?.view.type === 'image' ? single.view.assetId : undefined)}
+        label="从图片成果选择" apply={async image => {
+          const owner = useEditorStore.getState(), kernel = owner.courseKernel, target = kernel.captureTarget(documentId)
+          if (owner.courseView.activeDocumentId !== documentId || target.epoch !== snapshot?.epoch
+            || (target.surfaceId ?? target.rootInstanceId) !== locationId || target.activeStateId !== (stateId ?? null)
+            || !target.instanceId || target.instanceId !== itemIds[0] || componentIsLocked(target.editingProject, target.instanceId))
+            throw new Error('图片位置已变化或被锁定，请重新选择。')
+          if (!selectedField) return replaceCourseImageAtTarget(kernel, target, image)
+          if (!selectedAuthor || target.selectionIdentity !== authorIdentity) throw new Error('此处图片已变化，请重新选择。')
+          const edits = authorSpotImageEdits(target.editingProject, selectedAuthor, image, target.resources)
+          await kernel.editCaptured(kernel.capture(edits, target))
+        }} />}
       {notice && <p role="alert">{notice}</p>}
     </ImageEditPanel>}
   </span>

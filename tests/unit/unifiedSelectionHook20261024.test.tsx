@@ -221,6 +221,25 @@ describe('one hook selection and transform owner', () => {
     expect(h.state.courseBridge.editCaptured).not.toHaveBeenCalled()
   })
 
+  it('nudges an internal text block in the frameless program root without moving the whole program', async () => {
+    const root = h.runtime.project.instances.a
+    delete root.frame
+    h.runtime.project.rootIds = ['a']
+    h.view.rootInstanceId = 'a'
+    const captured = h.state.courseBridge.captureOwnedTarget()
+    h.state.courseBridge.captureOwnedTarget.mockReturnValue({ ...captured, rootInstanceId: 'a' })
+    const spot = h.fields[0]!
+    spot.geometry!.textBlock = { authorKey: spot.authorKey!, binding: spot.binding! }
+    const owner = mount()
+    await owner.phase()
+    await act(async () => { requestAuthorFieldAction({ action: 'nudge', documentId: 'doc', epoch: 'epoch',
+      selectionIdentity: interactionSelectionIdentity(h.view.interactionSelection), dx: 0, dy: 1 }) })
+    expect(owner.report.mock.calls).toEqual([])
+    expect(h.geometryEdits.mock.calls[0]?.[2]).toEqual({ textBlock: true, translateY: 1 })
+    expect(h.state.courseBridge.editCaptured).toHaveBeenCalledOnce()
+    expect(root.frame).toBeUndefined()
+  })
+
   it('nudges a field in surface units even when its owning object is rotated and scaled', async () => {
     h.runtime.project.instances.a.frame.transform = [0, 2, -2, 0, 0, 0]
     const owner = mount()

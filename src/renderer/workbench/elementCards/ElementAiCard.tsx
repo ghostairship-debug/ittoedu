@@ -5,7 +5,7 @@ import type { ExecutionSelectionTarget } from '../../../shared/workbench/executi
 import { ExecutionApprovalCard } from '../ExecutionApprovalCard'
 import { ExecutionQuestionCard } from '../ExecutionQuestionCard'
 import type { SelectionCapture } from '../SelectionContextController'
-import { elementCardKey, elementCards, useElementCard, type ElementCardEntry, type ElementCardEntryState } from './elementCardController'
+import { elementCardKey, elementCards, keptCurrentText, useElementCard, type ElementCardEntry, type ElementCardEntryState } from './elementCardController'
 import './elementCards.css'
 import { ExecutionTimeline } from '../ExecutionTimeline'
 import { ExecutionReplyContent } from '../ExecutionReplyContent'
@@ -47,8 +47,11 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
   const sendDisabled = !draft.trim() || sending || card.closing || card.unconfirmed || temporary && (card.busy || Boolean(card.textLost))
   const undoTitle = card.undo ? `撤销 AI 对${card.undo.fields.join('、')}的修改` : card.undoUnavailable ?? '没有可撤销的 AI 修改'
   const redoTitle = card.redo ? `重做 AI 对${card.redo.fields.join('、')}的修改` : '没有可重做的 AI 修改'
-  const process = { ...card.projection, items: card.projection.items.filter(item => item.type !== 'text'
-    || !card.entries.some(entry => entry.runId === item.runId && entry.reply === item.content.map(part => part.kind === 'text' ? part.text : '').join(''))) }
+  const process = { ...card.projection, items: card.projection.items.filter(item => {
+    if (question?.question.compareText && item.runId === question.runId && (item.type === 'text' || item.data.question?.compareText)) return false
+    return item.type !== 'text'
+      || !card.entries.some(entry => entry.runId === item.runId && entry.reply === item.content.map(part => part.kind === 'text' ? part.text : '').join(''))
+  }) }
   return <section className="element-ai-card" aria-label={`AI 修改：${card.label}`} onKeyDown={event => event.stopPropagation()}>
     <header className="element-ai-card__header">
       <Sparkles size={14} aria-hidden="true" />
@@ -62,6 +65,10 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
         disabled={card.busy || Boolean(card.question || card.approval)} title={card.busy ? '任务结束后可关闭；可先停止任务' : '关闭（修改保留）'} onClick={onClose}>×</button>
     </header>
     <div ref={body} className="element-ai-card__body" onScroll={event => { const node = event.currentTarget; follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 32 }}>
+    {count === 0 && card.canDirectText && card.target?.kind === 'course-instance' && card.target.authorField &&
+      <p className="element-ai-card__request" title={card.target.authorField.initialValue}>
+        选中的文字「{card.target.authorField.initialValue.trim().slice(0, 100)}{card.target.authorField.initialValue.trim().length > 100 ? '…' : ''}」
+      </p>}
     {process.items.length > 0 && <ExecutionTimeline projection={process}
       readBlob={ref => window.desktopAPI!.execution!.blob(card.projection.conversationId, ref)} workspaceId={card.workspaceId ?? undefined} />}
     {conflict && <div className="element-ai-card__confirm" role="alertdialog" aria-label={conflict.direction === 'undo' ? '确认撤销' : '确认重做'}>
@@ -79,7 +86,8 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
       : <ol className="element-ai-card__log" aria-label="修改记录">
         {card.entries.map(entry => <li key={entry.submissionId} className="element-ai-card__entry" data-state={entry.state}>
           <p className="element-ai-card__request">{entry.text}</p>
-          <p className="element-ai-card__state">{entry.queuePausedReason === 'user' ? '排队已暂停' : STATE_LABEL[entry.state]}</p>
+          <p className="element-ai-card__state">{keptCurrentText(card, entry) ? '已保留现句，建议未应用'
+            : entry.queuePausedReason === 'user' ? '排队已暂停' : STATE_LABEL[entry.state]}</p>
           {entry.reply && <div className="element-ai-card__reply">{renderProposal?.(entry) ?? <ExecutionReplyContent text={entry.reply} />}</div>}
           {entry.change?.lostTexts?.length ? <p className="element-ai-card__notice" role="status">
             之前改过的文字“{entry.change.lostTexts.join('”“')}”在新页面里找不到原文，这些文字修改不再生效。</p> : null}
@@ -110,6 +118,8 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
       {!studio && <label className="element-ai-card__scope"><input type="checkbox" checked={card.restrictToSelection}
         disabled={office && (!canRestrict || card.busy)}
         onChange={event => elementCards.setSelectionRestriction(cardKey, event.target.checked)} />仅修改此选区</label>}
+      {card.canDirectText && card.target?.kind === 'course-instance' && card.restrictToSelection &&
+        <small className="element-ai-card__hint">等待时可继续编辑。改到同一句时保留你的文字。</small>}
       {office && !canRestrict && <small className="element-ai-card__hint">此选区可以作为参考，暂无法限定为精确修改范围。</small>}
       <div className="element-ai-card__actions">
         {card.unconfirmed && <button type="button" disabled={sending} onClick={() => {

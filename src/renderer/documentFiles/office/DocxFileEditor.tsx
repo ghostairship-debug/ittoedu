@@ -8,6 +8,10 @@ import { FitRow } from '../../ui/FitRow'
 import { useWordPagePan } from './useWordPagePan'
 import type { DocxParagraphStyle, DocxTextStyle } from '../../../shared/workbench/officeFiles'
 import type { OfficeDocumentSnapshot } from '../../../shared/workbench/officeDocument'
+import type { OfficeField } from '../../../shared/workbench/officeFields'
+import type { WorkspaceWordTarget } from '../../../shared/workbench/workspaceLinks'
+import { wordSources } from '../../../shared/workbench/wordSources'
+import { wordTargetKey } from '../../../shared/workbench/workspaceOfficeLinks'
 import type { OfficeEditorHandle } from './officeEditorHandle'
 import type { OfficeLeafEditorProps } from './officeLeafEditorProps'
 import { createWordEditor } from './wordEditorKernel'
@@ -15,6 +19,7 @@ import { captureWordSaveFocus } from './wordSaveFocus'
 import { wordEditorSchema, wordFormatting, wordFormattingParagraphs, wordParagraphs, wordSelectedParagraphs, type WordEdit } from './wordEditorModel'
 import { QuickBarButton, QuickBarPopoverButton } from '../../editing/quickbar/SelectionQuickBar'
 import { OfficeSelectionHost, OfficeSelectionTools, type OfficeSelection } from './OfficeSelectionTools'
+import { OfficeFieldButton } from './OfficeFieldLinks'
 import { WordParagraphControls, WordTextControls } from './WordFormattingControls'
 import { wordFindMatches, wordSearchHighlights } from './wordFindReplace'
 import { wordCharacters, wordStatistics } from './wordStatistics'
@@ -47,9 +52,40 @@ const wordInlineFormats = [
   { flag: 'strike', label: '删除线', symbol: Strikethrough, icon: <s>S</s> },
 ] as const
 
+type DocxEditorProps = OfficeLeafEditorProps & {
+  initialParagraph?: number
+  revealField?: ({ id: string } | WorkspaceWordTarget) & { handled(): void }
+}
+
+function originalSelection(state: EditorState, doc: OfficeDocumentSnapshot['inspection'], { word }: WorkspaceWordTarget) {
+  if (doc.format !== 'docx') return '未找到来源文档。'
+  const key = wordTargetKey(word)
+  const item = wordSources(doc).items.find(entry => wordTargetKey(entry.target) === key)
+  const paragraph = item && wordParagraphs(state.doc).find(p => p.index === item.paragraph)
+  if (!item || !paragraph || paragraph.node.attrs.index !== paragraph.index || paragraph.node.textContent !== item.value)
+    return '当前稿中无法确定原段落，请核对文稿中的修改。'
+  return TextSelection.create(state.doc, paragraph.from, paragraph.from + item.value.length)
+}
+
+function fieldSelection(state: EditorState, fields: OfficeField[] | undefined, id: string) {
+  const matches = fields?.filter(field => field.id === id)
+  if (!matches?.length) return '当前稿中找不到这处关联。'
+  const [field] = matches
+  if (matches.length !== 1 || field.duplicateId) return '关联标记重复，无法确定文字位置。'
+  // Both the paragraph id and the UTF-16 range belong to this inspection only.
+  const paragraph = wordParagraphs(state.doc).find(item => 'p' + item.index === field.paragraphId)
+  if (!paragraph || paragraph.node.attrs.index !== paragraph.index || !field.value || field.start < 0 ||
+    paragraph.node.textContent.slice(field.start, field.start + field.value.length) !== field.value) {
+    return '当前稿中无法确定关联文字的位置。'
+  }
+  const from = paragraph.from + field.start
+  return TextSelection.create(state.doc, from, from + field.value.length)
+}
+
 /** ProseMirror supplies input and selection; the existing Office file service owns every write/history entry. */
-export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorProps>(function DocxFileEditor({
+export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(function DocxFileEditor({
   snapshot, name, active = true, onEdit, onUndo, onRedo, onDirtyChange, onFocusChange, autoSave, onAutoSaveChange, onSave, onSaveAs,
+  initialParagraph, revealField,
 }, ref) {
   const [toolsOpen, setToolsOpen] = useState(true)
   const [toolTab, setToolTab] = useState('开始')
@@ -62,6 +98,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const source = useRef(snapshot)
   const incoming = useRef(snapshot); incoming.current = snapshot
   const displayedBinding = useRef(JSON.stringify(snapshot.binding))
+  const revealed = useRef<string | null>(null)
   const composing = useRef(false), inFlight = useRef<Promise<boolean> | null>(null), domInputPending = useRef(false)
   const commandLock = useRef(false)
   const saveFocus = useRef<ReturnType<typeof captureWordSaveFocus> | null>(null)
@@ -151,6 +188,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       },
     })
     selectionChanged(kernel.current.view.state)
+    if (initialParagraph !== undefined && !revealField) kernel.current.focusParagraph(initialParagraph)
     return () => { saveFocus.current?.(false); saveFocus.current = null; kernel.current?.destroy(); kernel.current = null }
   }, [])
   useLayoutEffect(() => {
@@ -166,6 +204,30 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     if (binding !== displayedBinding.current) { kernel.current?.reset(snapshot.inspection); displayedBinding.current = binding }
   }, [snapshot, busy, dirty])
   useEffect(() => { const state = kernel.current?.view.state; if (active && state) selectionChanged(state) }, [active])
+  useEffect(() => {
+    if (!revealField) { revealed.current = null; return }
+    const key = 'word' in revealField ? 'source:' + wordTargetKey(revealField.word) : 'field:' + revealField.id
+    if (!active || busy || dirty || revealed.current === key) return
+    // Let a just-activated editor finish resetting, including StrictMode's remount.
+    let cancelled = false
+    queueMicrotask(() => {
+      const view = kernel.current?.view
+      if (cancelled || !view || hasDraft() || commandLock.current || inFlight.current ||
+        snapshot.inspection.format !== 'docx' || displayedBinding.current !== JSON.stringify(snapshot.binding)) return
+      const target = 'word' in revealField ? originalSelection(view.state, snapshot.inspection, revealField)
+        : fieldSelection(view.state, snapshot.inspection.workspaceFields, revealField.id)
+      revealed.current = key
+      if (typeof target === 'string') setError(target)
+      else {
+        setError(null)
+        // ProseMirror only scrolls when the browser selection is already inside the view.
+        view.focus()
+        view.dispatch(view.state.tr.setSelection(target).scrollIntoView())
+      }
+      revealField.handled()
+    })
+    return () => { cancelled = true }
+  }, [active, busy, dirty, revealField, snapshot])
   useLayoutEffect(() => { refreshWordPagination(kernel.current?.view) })
 
   function setSaving(value: boolean, lockInput = false) {
@@ -510,10 +572,15 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     }} onKeyDown={keydown} onPointerDownCapture={captureToolbarSelection} onFocusCapture={captureToolbarSelection}>
     <OfficeRibbon label="文档功能区" expanded={toolsOpen} onToggle={() => setToolsOpen(value => !value)}
       activeTab={toolTab} onTabChange={setToolTab}
-      header={<RibbonFileActions name={name} busy={busy} dirty={!!hasUnsavedChanges} onSave={() => void (onSave ?? commit)()}
+      header={<><OfficeFieldButton disabled={busy} table={tableContext ? {
+        label: '表格 ' + (tableContext.table + 1),
+        target: { format: 'docx', table: tableContext.table, row: tableContext.row, column: tableContext.column },
+      } : undefined} target={selection?.editScope && selection.editScope.start.paragraph === selection.editScope.end.paragraph
+        ? { paragraph: selection.index, start: selection.editScope.start.offset, text: selection.text } : undefined} />
+        <RibbonFileActions name={name} busy={busy} dirty={!!hasUnsavedChanges} onSave={() => void (onSave ?? commit)()}
         onSaveAs={onSaveAs} autoSave={autoSave} onAutoSaveChange={onAutoSaveChange}
         undoDisabled={busy || (!dirty && !snapshot.history.undoDepth)} redoDisabled={busy || dirty || !snapshot.history.redoDepth}
-        onUndo={() => void history(false)} onRedo={() => void history(true)} />}
+        onUndo={() => void history(false)} onRedo={() => void history(true)} /></>}
       tabs={[
         { label: '开始', toolbarLabel: 'Word 正文格式', content: <>
           <RibbonGroup label="格式刷">

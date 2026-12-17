@@ -1,0 +1,238 @@
+// @vitest-environment node
+import { expect, it } from 'vitest'
+import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { embeddedOfficeSource, planEmbeddedOfficeEdit, planOfficeInsertion, planOfficeLink, planOfficeView, type OfficeRenderer } from '../../src/core/course/embeddedOffice'
+import { SourceLinkConflict, WorkspaceViewConflict } from '../../src/core/course/embeddedSourceLink'
+import { DocumentSession } from '../../src/core/documents/DocumentSession'
+import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
+import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
+import { projectEmbeddedOffice } from '../../src/main/workbench/office/embeddedOfficeProjection'
+import { embeddedOffice } from '../../src/main/workbench/office/embeddedOffice'
+import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
+import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
+import { resolveComponentPresentation } from '../../src/shared/contracts/component-platform/project'
+import type { DocumentModel } from '../../src/shared/workbench/document'
+import type { OfficeEditContent } from '../../src/shared/workbench/officeFiles'
+
+const driver = new CourseV10Driver()
+type Course = Extract<DocumentModel, {kind: 'course-v10'}>
+function blank(): Course {
+  return { kind: 'course-v10', project: createBlankCourseProjectV10(), resources: { assets: {}, components: {} } }
+}
+function apply(model: Course, edits: ComponentEdit[]) {
+  return driver.apply(model, captureComponentOperation(model.project, edits)) as Course
+}
+
+// Exercise source ownership and range selection separately from the browser
+// renderer. No test-only change to the normal archive, history or publisher.
+const render: OfficeRenderer = async ({ inspection }, view) => {
+  if (inspection.format === 'docx' && view.format === 'docx')
+    return inspection.paragraphs.slice((view.start ?? 1) - 1, view.end).map(p => '<p>' + p.text + '</p>').join('')
+  if (inspection.format === 'pptx' && view.format === 'pptx')
+    return inspection.slides.find(slide => slide.part === view.slidePart)!.shapes.map(s => '<p>' + s.text + '</p>').join('')
+  throw new Error('视图与原件不一致')
+}
+
+it('keeps the public paragraph after a Word table is resized or removed and refuses a crop with no surviving paragraph', async () => {
+  let model = blank()
+  const page = model.project.rootIds[0]
+  const { bytes } = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
+    { type: 'table', rows: [['日期', '地点']] },
+    { type: 'paragraph', text: '公开通知' }, { type: 'paragraph', text: '内部备注' }, { type: 'paragraph', text: '内部名单' },
+  ] })
+  const snapshot = await projectEmbeddedOffice({ id: 'notice', format: 'docx', bytes })
+  const insert = await planOfficeInsertion(model, page, { range: { format: 'docx', start: 3, end: 3 } }, snapshot, render)
+  model = apply(model, insert.edits)
+  const id = insert.instanceId
+  expect(model.project.instances[id].data).toEqual({ html: '<p>公开通知</p>' })
+  const command = async (source: Course, content: OfficeEditContent) => {
+    const { version, ...input } = embeddedOfficeSource(source, id)
+    const next = await embeddedOffice({ ...input, expectedVersion: version, content })
+    return apply(source, await planEmbeddedOfficeEdit(source, id, next, render, version, content))
+  }
+  const drop: OfficeEditContent = { format: 'docx', edits: [
+    { type: 'tableStructure', action: 'deleteRow', table: 0, row: 0, column: 0 },
+  ] }
+  const shrunk = await command(model, drop)
+  const saved = driver.load(driver.serialize(shrunk)) as Course
+  expect(saved.project.instances[id].authoring?.officeView).toMatchObject({ start: 1, end: 1 })
+  const { payload } = await buildPublishedCourseV4({ project: saved.project, assetBytes: saved.resources.assets })
+  expect(JSON.stringify(payload)).toContain('公开通知')
+  expect(JSON.stringify(payload)).not.toContain('内部')
+  const enlarged = await command(model, { format: 'docx', edits: [
+    { type: 'tableStructure', action: 'insertRow', table: 0, row: 0, column: 0 },
+    { type: 'tableStructure', action: 'insertColumn', table: 0, row: 0, column: 0 },
+  ] })
+  expect(enlarged.project.instances[id].authoring?.officeView).toMatchObject({ start: 7, end: 7 })
+  expect(enlarged.project.instances[id].data).toEqual({ html: '<p>公开通知</p>' })
+  const cellOnly = apply(model, await planOfficeView(model, id, { format: 'docx', start: 1, end: 1 }, snapshot, render))
+  await expect(command(cellOnly, drop)).rejects.toThrow('显示范围')
+  const full = apply(cellOnly, await planOfficeView(cellOnly, id, { format: 'docx' }, snapshot, render))
+  expect((await command(full, drop)).project.instances[id].data).toEqual({ html: '<p>公开通知</p><p>内部备注</p><p>内部名单</p>' })
+}, 30000)
+
+it('redraws Word crops together, preserves the independent document, and packages only the displayed paragraphs', async () => {
+  let model = blank()
+  const page = model.project.rootIds[0]
+  const { bytes } = await applyOfficeContent(undefined, { format: 'docx', operation: 'create',
+    blocks: [{ type: 'paragraph', text: '内部记录' }, { type: 'paragraph', text: '报名通知' }, { type: 'paragraph', text: '周五出发' }] })
+  const snapshot = await projectEmbeddedOffice({ id: 'note', format: 'docx', bytes })
+  const range = { format: 'docx' as const, start: 2, end: 2 }
+  const first = await planOfficeInsertion(model, page, { range }, snapshot, render)
+  model = apply(model, first.edits)
+  const original = embeddedOfficeSource(model, first.instanceId)
+  const shared = await planOfficeInsertion(model, page, { assetId: original.id }, snapshot, render)
+  model = apply(model, shared.edits)
+  model = apply(model, await planOfficeView(model, shared.instanceId, { ...range, end: 3 }, snapshot, render))
+  const copy = await planOfficeInsertion(model, page, { range }, snapshot, render)
+  model = apply(model, copy.edits)
+  expect(Object.keys(model.project.assets)).toHaveLength(2)
+
+  const content: OfficeEditContent = { format: 'docx', edits: [
+    { type: 'paragraph', index: 1, text: '最新通知' }, { type: 'insertParagraph', after: 0, text: '尚未公布' },
+  ] }
+  const changed = await projectEmbeddedOffice({ id: original.id, bytes, format: 'docx', content })
+  const edits = await planEmbeddedOfficeEdit(model, shared.instanceId, changed, render, original.version, content)
+  const command = captureComponentOperation(model.project, edits)
+  const late = await planOfficeInsertion(model, page, { assetId: original.id }, snapshot, render)
+  expect(() => driver.apply(apply(model, late.edits), command)).toThrow()
+  const session = await DocumentSession.create({ documentId: 'doc', epoch: 'epoch', model,
+    binding: { kind: 'untitled', suggestedName: '春游.glx' } }, driver, { async append() {}, async save() { throw new Error('未使用') } })
+  const context = { documentId: 'doc', epoch: 'epoch', actor: 'human' as const }
+  await expect(session.execute({ ...context, operationId: 'change', baseRevision: 0, mutation: { type: 'command', command } }))
+    .resolves.toMatchObject({ status: 'applied' })
+  const current = session.read()
+  expect(current.undoDepth).toBe(1)
+  const saved = driver.load(driver.serialize(current.model)) as Course
+  const { instances } = saved.project
+  expect(instances[first.instanceId].data).toEqual({ html: '<p>最新通知</p>' })
+  expect(instances[shared.instanceId].data).toEqual({ html: '<p>最新通知</p><p>周五出发</p>' })
+  expect(instances[copy.instanceId].data).toEqual({ html: '<p>报名通知</p>' })
+  const word = inspectOfficeContent(embeddedOfficeSource(saved, first.instanceId).bytes, 'docx')
+  expect(word).toMatchObject({ paragraphs: [{ text: '内部记录' }, { text: '尚未公布' }, { text: '最新通知' }, { text: '周五出发' }] })
+  await session.execute({ ...context, operationId: 'undo', baseRevision: 1, mutation: { type: 'undo' } })
+  expect((session.read().model as Course).project.instances[shared.instanceId].data).toEqual({ html: '<p>报名通知</p><p>周五出发</p>' })
+  const { payload } = await buildPublishedCourseV4({ project: saved.project, assetBytes: saved.resources.assets })
+  expect(payload.assets).toEqual({})
+  expect(JSON.stringify(payload)).not.toMatch(/内部记录|尚未公布|officeView|officeVersion/)
+})
+
+it('targets a slide by part, updates the original, and prevents a presentation state from publishing an old view', async () => {
+  let model = blank()
+  const page = model.project.rootIds[0]
+  const { bytes } = await applyOfficeContent(undefined, { format: 'pptx', operation: 'create',
+    slides: [{ title: '准备中' }, { title: '到站' }] })
+  const snapshot = await projectEmbeddedOffice({ id: 'slides', format: 'pptx', bytes })
+  if (snapshot.inspection.format !== 'pptx') throw new Error('需要 PPTX')
+  const slide = snapshot.inspection.slides[1]
+  const plan = await planOfficeInsertion(model, page, { range: { format: 'pptx', slidePart: slide.part } }, snapshot, render)
+  const id = plan.instanceId
+  model = apply(model, plan.edits)
+  const source = embeddedOfficeSource(model, id)
+  const shape = slide.shapes.find(item => item.text === '到站')!
+  const content: OfficeEditContent = { format: 'pptx', edits: [
+    { type: 'text', slide: 1, part: slide.part, partVersion: slide.partVersion, shapeId: shape.shapeId, text: '抵达' },
+  ] }
+  const changed = await projectEmbeddedOffice({ ...source, content })
+  model = apply(model, await planEmbeddedOfficeEdit(model, id, changed, render, source.version))
+  const saved = driver.load(driver.serialize(model)) as Course
+  const deck = inspectOfficeContent(embeddedOfficeSource(saved, id).bytes, 'pptx')
+  expect(deck).toMatchObject({ slides: [{ shapes: expect.arrayContaining([expect.objectContaining({ text: '准备中' })]) },
+    { shapes: expect.arrayContaining([expect.objectContaining({ text: '抵达' })]) }] })
+  saved.project.instances[page].container!.presentation = { states: [{ id: 'step', title: '到达',
+    overrides: { [id]: { data: { html: '旧状态' }, authoring: { records: {} } } } }] }
+  const state = resolveComponentPresentation(saved.project, page, 'step')
+  expect(state.instances[id].authoring?.officeView).toEqual({ assetId: source.id, format: 'pptx', slidePart: slide.part })
+  const { payload } = await buildPublishedCourseV4({ project: saved.project, assetBytes: saved.resources.assets })
+  expect(payload.assets).toEqual({})
+  expect(JSON.stringify(payload)).toContain('抵达')
+  expect(JSON.stringify(payload)).not.toMatch(/旧状态|准备中|officeView|officeVersion/)
+})
+
+it('moves a shared Word crop with native paragraph IDs, preserves local changes and disconnects without losing the adopted original', async () => {
+  let model = blank()
+  const page = model.project.rootIds[0], path = '家长/报名.docx'
+  const initial = await applyOfficeContent(undefined, { format: 'docx', operation: 'create',
+    blocks: [{ type: 'paragraph', text: '通知' }, { type: 'paragraph', text: '甲班' }] })
+  const pkg = new OfficePackage(initial.bytes)
+  const xml = pkg.xml(pkg.main())
+  descendants(xml, NS.word, 'p')[1].setAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', 'w14:paraId', '1234ABCD')
+  pkg.write(pkg.main())
+  const bytes = pkg.save(), run = projectEmbeddedOffice
+  const snapshot = await run({ id: 'note', format: 'docx', bytes })
+  const first = await planOfficeInsertion(model, page, {}, snapshot, render)
+  const id = first.instanceId
+  model = apply(model, first.edits)
+  const assetId = embeddedOfficeSource(model, id).id
+  const crop = await planOfficeInsertion(model, page, { assetId, range: { format: 'docx', start: 2, end: 2 } }, snapshot, render)
+  model = apply(model, crop.edits)
+  model = apply(model, await planOfficeLink(model, id, { action: 'link', mode: 'live', path, bytes }, run, render))
+  const next = await applyOfficeContent(bytes, { format: 'docx', operation: 'edit',
+    edits: [{ type: 'paragraph', index: 1, text: '乙班' }, { type: 'insertParagraph', after: 0, text: '新增标题' }] })
+  model = apply(model, await planOfficeLink(model, id, { action: 'refresh', bytes: next.bytes }, run, render))
+  expect(model.project.instances[id].data).toEqual({ html: '<p>通知</p><p>新增标题</p><p>乙班</p>' })
+  expect(model.project.instances[crop.instanceId].data).toEqual({ html: '<p>乙班</p>' })
+  const local = await run({ id: 'note', format: 'docx', bytes: next.bytes,
+    content: { format: 'docx', edits: [{ type: 'paragraph', index: 2, text: '人工修改' }] } })
+  model = apply(model, await planEmbeddedOfficeEdit(model, id, local, render, embeddedOfficeSource(model, id).version))
+  await expect(planOfficeLink(model, id, { action: 'refresh', bytes }, run, render)).rejects.toBeInstanceOf(SourceLinkConflict)
+  const released = apply(model, await planOfficeLink(model, id, { action: 'unlink' }, run, render))
+  const saved = driver.load(driver.serialize(released)) as Course
+  expect(saved.project.assets[assetId].workspaceLink).toBeUndefined()
+  expect(saved.project.instances[crop.instanceId].data).toEqual({ html: '<p>人工修改</p>' })
+})
+
+it('refreshes full Word directly but requires confirmation of the same uncertain crop and revision', async () => {
+  let model = blank()
+  const page = model.project.rootIds[0], path = '通知.docx', run = projectEmbeddedOffice
+  const doc = async (text: string) => (await applyOfficeContent(undefined, { format: 'docx', operation: 'create',
+    blocks: [{ type: 'paragraph', text: '通知' }, { type: 'paragraph', text }] })).bytes
+  const bytes = await doc('春游'), initial = await run({ id: 'note', format: 'docx', bytes })
+  const first = await planOfficeInsertion(model, page, {}, initial, render)
+  const id = first.instanceId
+  model = apply(model, first.edits)
+  model = apply(model, await planOfficeLink(model, id, { action: 'link', mode: 'manual', path, bytes }, run, render))
+  const updated = await doc('秋游')
+  model = apply(model, await planOfficeLink(model, id, { action: 'refresh', bytes: updated }, run, render))
+  model = apply(model, await planOfficeView(model, id, { format: 'docx', start: 2, end: 2 },
+    await run({ id: 'note', format: 'docx', bytes: updated }), render))
+  const refresh = (bytes: Uint8Array, confirmView?: string) => planOfficeLink(model, id, { action: 'refresh', bytes, confirmView }, run, render)
+  const problem = await refresh(bytes).catch((e: WorkspaceViewConflict) => e)
+  if (!(problem instanceof WorkspaceViewConflict)) throw new Error('应保留原选段并提示复核。')
+  expect(problem.message).toMatch(/秋游.*春游/)
+  await expect(refresh(await doc('冬游'), problem.version)).rejects.toBeInstanceOf(WorkspaceViewConflict)
+  await expect(refresh((await run({ id: 'blank', format: 'docx' })).bytes, problem.version)).rejects.toThrow('连续段落')
+  const refreshed = apply(model, await refresh(bytes, problem.version))
+  expect(refreshed.project.instances[id].data).toEqual({ html: '<p>春游</p>' })
+  expect(model.project.instances[id].data).toEqual({ html: '<p>秋游</p>' })
+})
+
+it('refreshes a PPT placement by slide identity and avoids guessing after a slide replacement or removal', async () => {
+  let model = blank()
+  const page = model.project.rootIds[0], path = '汇报.pptx', run = projectEmbeddedOffice
+  const { bytes } = await applyOfficeContent(undefined, { format: 'pptx', operation: 'create',
+    slides: [{ title: '封面' }, { title: '行程' }] })
+  const snapshot = await run({ id: 'slides', format: 'pptx', bytes })
+  if (snapshot.inspection.format !== 'pptx') throw new Error('需要 PPTX')
+  const slide = snapshot.inspection.slides[1]
+  const plan = await planOfficeInsertion(model, page, { range: { format: 'pptx', slidePart: slide.part } }, snapshot, render)
+  const id = plan.instanceId
+  model = apply(model, plan.edits)
+  model = apply(model, await planOfficeLink(model, id, { action: 'link', mode: 'live', path, bytes }, run, render))
+  const changed = await applyOfficeContent(bytes, { format: 'pptx', operation: 'edit', edits: [
+    { type: 'text', slide: 1, part: slide.part, partVersion: slide.partVersion, shapeId: slide.shapes.find(item => item.text === '行程')!.shapeId, text: '路线' },
+  ] })
+  const refresh = (bytes: Uint8Array) => planOfficeLink(model, id, { action: 'refresh', bytes }, run, render)
+  const adopted = apply(model, await refresh(changed.bytes))
+  expect(adopted.project.instances[id].data).toMatchObject({ html: expect.stringContaining('路线') })
+  const pkg = new OfficePackage(changed.bytes)
+  descendants(pkg.xml(pkg.main()), NS.slide, 'sldId')[1].setAttribute('id', '742')
+  pkg.write(pkg.main())
+  await expect(refresh(pkg.save())).rejects.toBeInstanceOf(WorkspaceViewConflict)
+  await expect(refresh((await run({ id: 'blank', format: 'pptx' })).bytes)).rejects.toThrow('幻灯片')
+  await expect(refresh((await run({ id: 'wrong', format: 'docx' })).bytes)).rejects.toThrow()
+  const pinned = apply(model, await planOfficeLink(model, id, { action: 'link', mode: 'pinned', path, commit: 'a'.repeat(40), bytes }, run, render))
+  await expect(planOfficeLink(pinned, id, { action: 'refresh', bytes: changed.bytes }, run, render)).rejects.toThrow('固定')
+})

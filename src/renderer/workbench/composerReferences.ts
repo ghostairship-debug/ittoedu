@@ -7,7 +7,8 @@ export function referenceIdentity(reference: ExecutionDocumentReference): string
 }
 export function targetLabel(target: ExecutionSelectionTarget): string {
   if (target.kind === 'course-surface') return '当前页面'
-  if (target.kind === 'course-instance') return target.authorField?.kind === 'image' ? '所选图片' : target.dataPath ? '所选文字' : '所选对象'
+  if (target.kind === 'course-instance') return target.authorField?.kind === 'image' ? '所选图片'
+    : target.authorField?.kind === 'text' || target.dataPath ? '所选文字' : '所选对象'
   if (target.kind === 'course-object') return '所选对象'
   if (target.kind === 'flow-block') return '所选内容块'
   if (target.kind === 'html-author-field' && target.field === 'src') return '所选图片'

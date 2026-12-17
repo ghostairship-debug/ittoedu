@@ -67,6 +67,10 @@ interface ElementCardViewFields {
 }
 export type ElementCardView = ElementCardViewFields & { kind: 'element' | 'text'; target: ExecutionSelectionTarget }
 export type AnyElementCardView = ElementCardView | (ElementCardViewFields & { kind: 'office' | 'studio'; target: null })
+export function keptCurrentText(card: AnyElementCardView, entry: ElementCardEntry) {
+  return card.projection.items.some(item => item.runId === entry.runId && item.data.question?.compareText
+    && item.data.answer?.choices[0] === 0)
+}
 export interface OfficeCardCapture { fileContext: ExecutionFileContext; selectionInstruction: string }
 export interface ElementCardPorts {
   execution(): ExecutionDesktopAPI | undefined
@@ -471,7 +475,8 @@ export class ElementCardController {
       }
       const contentOutput = card.kind === 'text' ? document?.contentOutput
         : directOutput === 'text' && document?.targets[0]?.kind === 'course-instance'
-          ? { kind: 'content' as const, documentId: document.documentId, target: document.targets[0] } : undefined
+          ? { kind: 'content' as const, documentId: document.documentId, target: document.targets[0],
+            ...(document.visibleContext ? { visibleContext: document.visibleContext } : {}) } : undefined
       const request = { workspaceId, conversationId: current.conversationId, submissionId,
         text: studioContext ?? [text, office?.selectionInstruction].filter(Boolean).join('\n\n'),
         documents: document ? [selectionReference(document, permission !== 'read-only', restrictToSelection)] : [], attachments: [], mode: 'queue' as const,

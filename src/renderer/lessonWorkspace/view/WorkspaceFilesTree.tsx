@@ -2,7 +2,7 @@ import { isNativeProjectFilename } from '../../../shared/nativeProjectFile'
 import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
 import { createPortal } from 'react-dom'
 import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type DragEvent } from 'react'
-import { ChevronDown, ChevronRight, File, FileCode2, FileText, Folder, FolderOpen, Plus, Presentation, RotateCw } from 'lucide-react'
+import { ChevronDown, ChevronRight, File, FileCode2, FileText, Folder, FolderOpen, History, Plus, Presentation, RotateCw } from 'lucide-react'
 import type { LessonDesktopRequest, LessonDesktopResult, LessonDirectoryEntry } from '../../../shared/lessonDesktopContract'
 import { type RegisteredWorkspaceRoot, type WorkspaceFilesAPI, type WorkspaceFilesRequest, type WorkspaceListItem, type WorkspaceOperationResult } from '../../../shared/workbench/workspaceFiles'
 import type { SaveDirectoryContext } from '../../../shared/workbench/desktop'
@@ -14,10 +14,15 @@ import { snapshotWorkspaceDrop } from './workspaceDropFiles'
 import { parseWorkspaceEntryDrag, WORKSPACE_ENTRIES_DRAG_TYPE, writeWorkspaceEntryDrag } from '../workspaceMediaDrag'
 import { CommandMenuItems, ContextMenu, moveMenuFocus } from '../../editing/commands/CommandMenu'
 import { explorerContextCommands, explorerNewCommands, type ExplorerCommandPorts } from './explorerCommands'
+import { workspaceSourceType, type WorkspaceLinkTarget } from '../../../shared/workbench/workspaceLinks'
+import { useWorkspaceMediaSource } from '../workspaceMediaSourceContext'
+import { WorkspaceVersionsDialog, type WorkspaceVersionTarget } from './WorkspaceVersionsDialog'
+import { WorkspaceLinksDialog } from './WorkspaceLinksDialog'
 
 /** The header stays fixed as the file tree scrolls. Its controls still belong to this tree. */
 export const WorkspaceFileToolsHost = createContext<HTMLDivElement | null>(null)
 
+export type WorkspaceFileTarget = WorkspaceLinkTarget | 'source'
 type Entry = Extract<WorkspaceListItem, { status: 'accessible' }>
 type Dialog = 'create-markdown' | 'create-course' | 'create-text' | 'create-html' | 'mkdir' | 'rename' | 'copy' | 'move' | 'trash'
 type Row = { entry: Entry; parentId: string }
@@ -32,9 +37,11 @@ function sameEntries(left: readonly WorkspaceListItem[] | undefined, right: read
   }))
 }
 function icon(name: string) { return /\.(md|markdown)$/i.test(name) ? <FileText size={16} /> : isNativeProjectFilename(name) ? <Presentation size={16} /> : /\.html?$/i.test(name) ? <FileCode2 size={16} /> : <File size={16} /> }
-export function WorkspaceFilesTree({ directory, files, operation, refreshVersion = 0, onFile, onDirectory, onScope, onSaveDirectoryChange, onImportHtml, onImportFlow }: {
+export function WorkspaceFilesTree({ directory, files, operation, refreshVersion = 0, onFile, onDirectory, onOpenFolder, onScope, onSaveDirectoryChange, onImportHtml, onImportFlow }: {
   directory: string; files: WorkspaceFilesAPI; operation?(request: LessonDesktopRequest): Promise<LessonDesktopResult>; refreshVersion?: number
-  onFile(entry: LessonDirectoryEntry): void; onDirectory(path: string): void
+  onFile(entry: LessonDirectoryEntry, target?: WorkspaceFileTarget): void
+  onDirectory(path: string): void
+  onOpenFolder?(workspaceId: string, entryId: string): void
   onScope?(path: string, kind: 'folder' | 'file', workspaceId?: string): void
   onSaveDirectoryChange?(directory: SaveDirectoryContext | null): void
   onImportHtml?(directory: SaveDirectoryContext, sourceEntryId?: string): void
@@ -46,6 +53,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   const [expanded, setExpanded] = useState(new Set<string>()), [selection, setSelection] = useState(new Set<string>())
   const [anchor, setAnchor] = useState<string>(), [parentId, setParentId] = useState<string>()
   const [dialog, setDialog] = useState<Dialog>(), [name, setName] = useState('')
+  const [panel, setPanel] = useState<{ kind: 'versions'; targets: WorkspaceVersionTarget[] } | { kind: 'links'; entry: Entry }>()
   // One Slide canvas size per course, chosen when the course is created (M19).
   const [canvasPreset, setCanvasPreset] = useState<string>(SLIDE_CANVAS_PRESETS[0]!.id)
   const [destination, setDestination] = useState<string>(), [destinations, setDestinations] = useState<{ id: string; name: string }[]>([])
@@ -66,8 +74,14 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   const [createAt, setCreateAt] = useState<{ left: number; top: number }>()
   const dialogRef = useRef<HTMLElement>(null), dialogReturnFocus = useRef<HTMLElement | null>(null)
   const dialogTarget = useRef<{ workspaceId: string; generation: number; sourceEntryIds: string[]; directoryEntryId?: string } | null>(null)
-  const rows: Row[] = []
-  const flatten = (id: string) => { for (const entry of pages[id] ?? []) if (entry.status === 'accessible') { rows.push({ entry, parentId: id }); if (entry.kind === 'directory' && expanded.has(entry.entryId)) flatten(entry.entryId) } }
+  const rows: (Row & { path: string })[] = []
+  const flatten = (id: string, prefix = '') => {
+    for (const entry of pages[id] ?? []) if (entry.status === 'accessible') {
+      const path = prefix + entry.name
+      rows.push({ entry, parentId: id, path })
+      if (entry.kind === 'directory' && expanded.has(entry.entryId)) flatten(entry.entryId, path + '/')
+    }
+  }
   if (root) flatten(root.rootEntryId)
   const selected = rows.filter(row => selection.has(row.entry.entryId)), single = selected.length === 1 ? selected[0].entry : undefined
   const targetDirectory = parentId ?? root?.rootEntryId
@@ -106,6 +120,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   useEffect(() => {
     const generation = ++epoch.current
     directoryLoads.current.clear()
+    setPanel(undefined); setMenu(undefined)
     lock.current = null; dialogTarget.current = null
     const watchId = crypto.randomUUID()
     let watched: RegisteredWorkspaceRoot | undefined
@@ -194,12 +209,12 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       else buttons.current.get(anchor ?? '')?.focus()
     })
   }, [dialog, anchor])
-  const open = async (entry: Entry) => {
+  const open = async (entry: Entry, openFile = onFile) => {
     if (!root) return
     const generation = epoch.current, currentRoot = root
     const resolved = await files({ type: 'resolve', workspaceId: root.workspaceId, entryId: entry.entryId })
     if (generation !== epoch.current || active.current?.workspaceId !== currentRoot.workspaceId) return
-    if (entry.kind === 'file') onFile({ name: entry.name, kind: 'file', path: resolved.resolvedPath })
+    if (entry.kind === 'file') openFile({ name: entry.name, kind: 'file', path: resolved.resolvedPath })
     else { onDirectory(resolved.resolvedPath); setExpanded(value => new Set([...value, entry.entryId])); await load(entry.entryId, currentRoot, generation) }
   }
   const openExternal = async () => {
@@ -260,6 +275,26 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     } while (cursor)
     setDestinations(value => [...value, ...page.filter(entry => !value.some(item => item.id === entry.entryId)).map(entry => ({ id: entry.entryId, name: entry.name }))])
   }
+  // A location and a selection for a local version both use the tree's
+  // paginated handles. Looking up a file does not open or select its folder.
+  const findItem = useCallback(async (current: RegisteredWorkspaceRoot, path: string, generation: number, refresh = false) => {
+    const segments = path.split('/')
+    const ancestorIds: string[] = []
+    let currentDirId = current.rootEntryId
+    const windows = /^[A-Za-z]:[\\/]/.test(current.resolvedPath) || current.resolvedPath.startsWith('\\\\')
+    for (const [i, segment] of segments.entries()) {
+      const match = (e: WorkspaceListItem): e is Entry => e.status === 'accessible' &&
+        (e.name === segment || windows && e.name.toLowerCase() === segment.toLowerCase())
+      let found = !refresh ? pagesRef.current[currentDirId]?.find(match) : undefined
+      if (!found) found = (await load(currentDirId, current, generation)).find(match)
+      if (generation !== epoch.current) return
+      if (!found) throw new Error('未在资源管理器中找到：' + path)
+      if (i === segments.length - 1) return { targetEntry: found, ancestorIds, currentDirId }
+      if (found.kind !== 'directory') throw new Error('路径包含非文件夹：' + segment)
+      ancestorIds.push(found.entryId)
+      currentDirId = found.entryId
+    }
+  }, [load])
   const revealItem = useCallback(async (detail: RevealInExplorerDetail) => {
     const ticket = ++scopeTicket.current
     const currentRoot = active.current
@@ -287,27 +322,12 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       requestAnimationFrame(() => { document.querySelector<HTMLElement>('.workspace-tree-root')?.scrollIntoView?.({ block: 'nearest' }) })
       return
     }
-    const segments = cleanPath.split('/'), generation = epoch.current
-    let currentDirId = currentRoot.rootEntryId
-    const ancestorIds: string[] = []
-    let targetEntry: Entry | undefined
-
-    for (let i = 0; i < segments.length; i++) {
-      const segment = segments[i], isLast = i === segments.length - 1
-      let entries = pagesRef.current[currentDirId]
-      if (!entries || !entries.some(e => e.status === 'accessible' && e.name === segment)) {
-        entries = await load(currentDirId, currentRoot, generation)
-      }
-      if (generation !== epoch.current || ticket !== scopeTicket.current) return
-      const found = entries?.find((e): e is Entry => e.status === 'accessible' && e.name === segment)
-      if (!found) { setNotice(`未在资源管理器中找到：${cleanPath}`); return }
-      if (isLast) { targetEntry = found }
-      else {
-        if (found.kind !== 'directory') { setNotice(`路径包含非文件夹：${segment}`); return }
-        ancestorIds.push(found.entryId); currentDirId = found.entryId
-      }
-    }
-    if (!targetEntry || generation !== epoch.current || ticket !== scopeTicket.current) return
+    const generation = epoch.current
+    const match = await findItem(currentRoot, cleanPath, generation).catch(reason => {
+      if (generation === epoch.current && ticket === scopeTicket.current) setNotice(message(reason))
+    })
+    if (!match || generation !== epoch.current || ticket !== scopeTicket.current) return
+    const { targetEntry, ancestorIds, currentDirId } = match
     if (ancestorIds.length > 0) setExpanded(prev => new Set([...prev, ...ancestorIds]))
     const directoryEntryId = targetEntry.kind === 'directory' ? targetEntry.entryId : currentDirId
     setParentId(directoryEntryId)
@@ -331,7 +351,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     }
     scrollTarget()
     requestAnimationFrame(() => { if (ticket === scopeTicket.current && generation === epoch.current) scrollTarget() })
-  }, [files, load, onScope, onSaveDirectoryChange, onFile])
+  }, [files, findItem, onScope, onSaveDirectoryChange, onFile])
   useEffect(() => {
     const handler = (event: Event) => {
       const custom = event as CustomEvent<RevealInExplorerDetail>
@@ -476,7 +496,26 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   const action = (type: Dialog) => { closeCreateMenu(); void begin(type).catch(reason => setError(message(reason))) }
   // One definition per operation (M21): the right-click menu and the 新建 menu show the same items.
   const blocked = !root ? '工作空间未就绪' : busy ? '正在处理文件…' : null
+  const { placeOriginal } = useWorkspaceMediaSource()
+  const originalType = single?.kind === 'file' && workspaceSourceType(single.name)
+  const capability = single?.kind === 'file' && single.entryId === menu?.sourceEntryId ? fileCapabilities(single.name) : undefined
+  const versions = () => {
+    closeCreateMenu()
+    setPanel({ kind: 'versions', targets: selected.flatMap(({ entry, path }) =>
+      entry.kind === 'file' ? [{ entryId: entry.entryId, path }] : []) })
+  }
   const commandPorts: ExplorerCommandPorts = {
+    versions,
+    openFolder: single?.kind === 'directory' && root && onOpenFolder
+      ? () => onOpenFolder(root.workspaceId, single.entryId) : undefined,
+    editSvgSource: single && capability?.openKind === 'media' && capability.sourceKind === 'text'
+      ? () => { void open(single, file => onFile(file, 'source')).catch(reason => setError(message(reason))) } : undefined,
+    placeOriginal: originalType && root && placeOriginal ? {
+      label: originalType === 'html' ? '关联到当前 GLX…' : '放入当前 GLX…',
+      run: () => placeOriginal(root.workspaceId, single.entryId),
+    } : undefined,
+    links: single?.kind === 'file' && /\.(xlsx|docx|pptx|glx|design\.json|html?|css|m?js|json|png|jpe?g|webp|gif|svg|woff2?|mp4|mp3)$/i.test(single.name)
+      ? () => setPanel({ kind: 'links', entry: single }) : undefined,
     importFlow: () => { if (single && root && onImportFlow) onImportFlow({ workspaceId: root.workspaceId, directoryEntryId: parentId ?? root.rootEntryId }, single.entryId); setMenu(undefined) },
     create: type => action(type),
     importHtml: () => { if (root && menu && onImportHtml) { onImportHtml({ workspaceId: root.workspaceId, directoryEntryId: menu.directoryEntryId }, menu.sourceEntryId); setMenu(undefined) } },
@@ -512,6 +551,8 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
         </div>
       </details>
       <button type="button" title="刷新文件列表" aria-label="刷新" disabled={busy || !root} onClick={() => { void refresh().catch(reason => setError(message(reason))) }}><RotateCw size={14} aria-hidden="true" />{!toolsHost && <span>刷新</span>}</button>
+      <button type="button" title="本地版本 · 保存选中文件或查看历史" aria-label="本地版本" aria-haspopup="dialog"
+        disabled={busy || !root} onClick={versions}><History size={15} aria-hidden="true" /></button>
     </div>
   )
   const feedback = <>
@@ -525,6 +566,26 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       {fileActions}
     </>, toolsHost) : fileActions}
     {!dialog && feedback}
+    {root && panel?.kind === 'versions' && <WorkspaceVersionsDialog files={files} workspaceId={root.workspaceId} targets={panel.targets}
+      onOpenCopy={onOpenFolder && (entryId => { setPanel(undefined); onOpenFolder(root.workspaceId, entryId) })}
+      onClose={() => setPanel(undefined)} onReveal={path => {
+        setPanel(undefined)
+        void revealItem({ workspaceId: root.workspaceId, path, kind: 'folder' }).catch(reason => setError(message(reason)))
+      }} />}
+    {root && panel?.kind === 'links' && <WorkspaceLinksDialog root={root} workspaceId={root.workspaceId} files={files}
+      onPlaceBook={placeOriginal && (embedded => {
+        setPanel(undefined)
+        placeOriginal(root.workspaceId, panel.entry.entryId, undefined, embedded)
+      })}
+      entry={panel.entry} onOpen={onFile} onClose={() => setPanel(undefined)} onVersions={async paths => {
+        const generation = epoch.current
+        const targets = await Promise.all(paths.map(async path => {
+          const item = await findItem(root, path, generation, true)
+          if (item?.targetEntry.kind !== 'file') throw new Error('请重新确认要保存的文件 ' + path)
+          return { entryId: item.targetEntry.entryId, path }
+        }))
+        if (generation === epoch.current) setPanel(current => current === panel ? { kind: 'versions', targets } : current)
+      }} />}
     <div role="tree" aria-label="工作空间文件" aria-multiselectable="true" onKeyDown={keyboard} onContextMenu={event => { if (!root || (event.target instanceof Element && event.target.closest('.lesson-tree-row, .workspace-tree-root'))) return; event.preventDefault(); setSelection(new Set()); setParentId(root.rootEntryId); setMenu({ x: event.clientX, y: event.clientY, directoryEntryId: root.rootEntryId, htmlImport: 'pick' }) }}>
       {!toolsHost && rootButton}
       {root && renderEntries(root.rootEntryId)}

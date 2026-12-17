@@ -16,11 +16,18 @@ const relativePath = text.refine(value => !/^(?:[a-z]:|[\\/])/i.test(value)
   && !value.replace(/\\/g, '/').split('/').some(part => !part || part === '.' || part === '..')
   && !value.includes(':') && !value.includes('\0'), 'Use an explicit relative output file without traversal')
 const inlineHtml = z.string().refine(value => value.trim().length > 0)
+export const manuscriptSource = {
+  html: z.union([inlineHtml, z.array(inlineHtml).min(1)]).optional().describe('完整 HTML 或按页排列的 HTML 数组。与 from 二选一。'),
+  from: relativePath.regex(/\.html?$/i).optional().describe('已有多文件网页只交工作空间中的 HTML 入口相对路径，连同引用文件保存为可编辑工程。'),
+}
+export const hasOneManuscript = ({ html, from }: { html?: string | string[]; from?: string }) =>
+  (html === undefined) !== (from === undefined)
 export const inlineProgramSchema = z.object({
   create: relativePath.regex(/\.glx$/i).describe('工作空间中要新建的 .glx 相对路径。'),
-  html: z.union([inlineHtml, z.array(inlineHtml).min(1)]).describe('完整 HTML 或按页排列的 HTML 数组，可含样式与脚本。'),
-  finish: z.literal(true).optional().describe('本次任务全部要求止于交付该工程时设 true，软件按保存回执结束。若还需导出、验证等则省略。'),
-}).strict()
+  ...manuscriptSource,
+  offline: relativePath.regex(/\.html$/i).optional().describe('用户同时要离线网页时，填写要另存的 .html 相对路径。'),
+  finish: z.literal(true).optional().describe('只需交付工程和已选的离线网页时设 true，软件按实际回执结束。仍需其他操作或验证时省略。'),
+}).strict().refine(hasOneManuscript, '请提交 html 或 from 之一。')
 export const workflowProductSchema = z.object({
   file: relativePath,
   format: z.enum(['json', 'text']).optional(),
@@ -80,10 +87,10 @@ function newProjectNode(id: string, label: string, destination: string, kind: 'p
 
 // Inline authors and sealed workers share the same guarded create → apply → save receipts.
 function newWorkNodes(id: string, label: string, destination: string,
-  source: { content: string } | { from: WorkflowArtifactReference } | { slides: string[] }): WorkflowNode[] {
+  source: { content: string } | { from: WorkflowArtifactReference | string } | { slides: string[] }): WorkflowNode[] {
   const kind = 'slides' in source ? 'slides' : 'program'
   const name = kind === 'slides' ? '讲演' : '互动作品'
-  const creation = newProjectNode(id, label, destination, kind, 'from' in source ? source.from.$artifact.node : undefined)
+  const creation = newProjectNode(id, label, destination, kind, 'from' in source && typeof source.from !== 'string' ? source.from.$artifact.node : undefined)
   const created = (...path: string[]) => ({ $ref: { node: creation.id, path: ['data', ...path] } })
   const project = created('target')
   const input = 'slides' in source
@@ -99,10 +106,18 @@ function newWorkNodes(id: string, label: string, destination: string,
   ]
 }
 
-export function compileInlineProgram({ create, html }: z.infer<typeof inlineProgramSchema>, instruction = ''): WorkflowDefinition {
+export function compileInlineProgram({ create, html, from, offline }: z.infer<typeof inlineProgramSchema>, instruction = ''): WorkflowDefinition {
   const content = typeof html === 'string' ? independentHtmlSlides(html) ?? html : html
-  return { schemaVersion: 2, name: create, nodes: newWorkNodes(workflowTaskIdentity(create), create, create,
-    typeof content === 'string' ? { content } : { slides: markSlideStepReveals(content, instruction) }) }
+  const id = workflowTaskIdentity(create)
+  const nodes = newWorkNodes(id, create, create, content === undefined ? { from: from! }
+    : typeof content === 'string' ? { content } : { slides: markSlideStepReveals(content, instruction) })
+  if (offline) {
+    const kind = Array.isArray(content) ? 'slides' : 'program'
+    nodes.push({ id: id + ':export-' + kind, label: create + ' · 导出离线网页', kind: 'tool', needs: [id + ':save-' + kind],
+      call: { name: 'document.export', input: { target: { $ref: { node: id + ':create-' + kind, path: ['data', 'target'] } },
+        format: 'html-offline', destination: offline } } })
+  }
+  return { schemaVersion: 2, name: create, nodes }
 }
 
 /** Compile once into the existing graph. This owns no execution state or permissions. */

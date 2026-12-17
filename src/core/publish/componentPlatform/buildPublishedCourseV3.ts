@@ -19,6 +19,8 @@ import { prepareBrowserScripts } from './prepareBrowserScripts'
 import { publishedImageDemands, runtimeImageAssetIds } from './imageDemand'
 import type { ImageDerivativeDemand } from '../../../shared/imageDerivative'
 import { resourceContentSha256Async } from '../../../shared/resourceContent'
+import { projectWorkbookRuntime } from '../../../shared/workbench/workbookRuntime'
+import { isProjectPythonScript } from '../../tools/projectPythonScript'
 
 export interface ComponentPublishDiagnostic {
   code: 'asset-bytes-missing' | 'asset-url-unusable' | 'source-not-compiled' | 'source-compile-failed' | 'source-compile-warning' | 'online-remote-asset' | 'network-dependency' | 'asset-encoding-warning'
@@ -113,6 +115,7 @@ export async function buildPublishedCourseV4(
       ? await implementation(original, ['definitions', id, 'implementation']) : original }
   }
   async function prepareWebInstance(instance: CourseProjectV10['instances'][string], dataPath: Array<string | number>) {
+    instance = projectWorkbookRuntime(instance)
     const effective = instance.implementationOverride ?? project.definitions[instance.definitionId]?.implementation
     // Scenarios stay private unless the author enabled the visible range for readers.
     if (componentDefinitionBuiltinKey(project.definitions[instance.definitionId]) === 'guoling.table' && instance.data
@@ -234,8 +237,19 @@ export async function buildPublishedCourseV4(
   for (const [containerId, containerInstance] of Object.entries(instances)) for (const [stateIndex, state] of (containerInstance.container?.presentation?.states ?? []).entries()) {
     const effective = resolveComponentPresentation(project, containerId, state.id)
     versions.push(effective)
-    for (const [id, override] of Object.entries(state.overrides)) if (override.data !== undefined && effective.instances[id])
-      override.data = (await prepareWebInstance(effective.instances[id], ['instances', containerId, 'container', 'presentation', 'states', stateIndex, 'overrides', id, 'data'])).data
+    for (const [id, override] of Object.entries(state.overrides)) {
+      if (override.authoring) {
+        delete override.authoring.workbook
+        delete override.authoring.workbookProgram
+        delete override.authoring.workbookSnapshot
+        delete override.authoring.officeView
+        delete override.authoring.designView
+        delete override.authoring.programLink
+        delete override.authoring.programOriginal
+      }
+      if (override.data !== undefined && effective.instances[id])
+        override.data = (await prepareWebInstance(effective.instances[id], ['instances', containerId, 'container', 'presentation', 'states', stateIndex, 'overrides', id, 'data'])).data
+    }
   }
 
   const assetIds=new Set<string>()
@@ -265,9 +279,14 @@ export async function buildPublishedCourseV4(
   for (const origin of project.logic?.network?.connectOrigins ?? []) diagnostics.push({
     code: 'network-dependency', message: `课程声明网络地址 ${origin}；导出保留网络行为，相应功能在离线时需要网络。`, path: ['logic', 'network', 'connectOrigins'],
   })
-  for (const [id, asset] of Object.entries(project.assets)) {
+  for (const [id, original] of Object.entries(project.assets)) {
+    if (original.workbookVersion || original.officeVersion || original.designVersion ||
+      original.programFileVersion || isProjectPythonScript(original.path)) continue
     if(!assetIds.has(id))continue
     check()
+    // A linked image is itself a playback asset. Keep its workspace origin
+    // out of both delivery encoders and the published metadata.
+    const { workspaceLink: _origin, ...asset } = original
     const { path: _authorPath, ...metadata } = asset
     assets[id] = metadata
     // remote.url is the delivery URL for these bytes; source.url remains attribution.

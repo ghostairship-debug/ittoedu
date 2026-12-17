@@ -1,4 +1,5 @@
 import { arrayMove } from '@dnd-kit/sortable'
+import { lessonOrder } from '../../components/web/lessonPages'
 import { componentSurface } from '../../shared/contracts/component-platform/project'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Globe2, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react'
@@ -164,6 +165,11 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
     ? state.spatialViewStates[documentId]?.[view.surfaceId]?.activeCameraFrameId ?? null : null)
   const track = useRef<HTMLOListElement>(null)
   const cards = useMemo(() => view.project ? buildBottomSceneCards(view.project) : [], [view.project])
+  const presentationNumbers = useMemo(() => {
+    const order = view.project && lessonOrder(view.project)
+    if (!order?.some((id, index) => id !== cards[index]?.key)) return
+    return new Map(order.map((id, index) => [id, index + 1]))
+  }, [view.project, cards])
   const menu = useContextMenu()
   const [collapsed, setCollapsed] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -289,6 +295,9 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
       const nestedSlide = active && !localActive && currentSurface?.kind === 'slide' ? currentSurface : null
       const slideId = nestedSlide?.id ?? (card.kind === 'slide' ? card.key : null)
       const pageType = card.kind === 'slide' ? '演示页' : card.kind === 'flow' ? '流式布局' : card.kind === 'program' ? '程序' : '无限画布'
+      const presentationNumber = presentationNumbers?.get(card.key)
+      const number = String(card.number).padStart(2, '0')
+      const position = presentationNumber ? `工程第 ${card.number} 张卡片，演示第 ${presentationNumber} 页` : undefined
       return <li key={card.key} className={'bottom-scene-card' + (card.kind !== 'slide' ? ' bottom-scene-card--' + card.kind : '') + (active ? ' bottom-scene-card--active' : '')}
         data-current-card={active} data-kind={card.kind} data-testid={(card.kind === 'slide' ? 'bottom-scene-' : card.kind === 'program' ? 'bottom-program-' : 'bottom-page-') + card.key}
         draggable={card.kind !== 'program' && draggable}
@@ -296,10 +305,12 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
         onContextMenu={event => openMenu(event, card.kind === 'program' ? '程序操作' : '页面操作', cardCommands(card))} {...dragProps(card)}>
         <div className="bottom-scene-card__header" draggable={card.kind === 'program' && draggable}>
           {renamingCard ? <RenameField blocked={authorBlocked} label={card.kind === 'program' ? '程序名称' : '页面名称'} value={card.page.label} onCommit={name => { setRenaming(null); renameCard(card, name) }} onCancel={() => setRenaming(null)} /> :
-            <button type="button" className="bottom-scene-card__main" aria-current={active ? 'page' : undefined} aria-label={(card.kind === 'program' ? '程序 ' : '页面 ') + card.number + '：' + card.page.label} title={card.page.label} onClick={() => goTo(card.page)}>
+            <button type="button" className="bottom-scene-card__main" aria-current={active ? 'page' : undefined}
+              aria-label={position ? `${card.page.label}，${position}` : (card.kind === 'program' ? '程序 ' : '页面 ') + card.number + '：' + card.page.label}
+              title={position ? `${card.page.label}（${pageType}）\n${position}` : card.page.label} onClick={() => goTo(card.page)}>
               {!collapsed && (card.kind === 'slide' ? <SceneThumbnail locationId={card.key} /> : <span className="bottom-scene-card__surface-mark" aria-hidden="true">{card.kind === 'flow' ? '文' : card.kind === 'program' ? '程' : '空'}</span>)}
               <span className="bottom-scene-card__identity">
-                <small>{String(card.number).padStart(2, '0')}{!collapsed && ' · ' + pageType}</small>
+                <small>{presentationNumber ? `卡片 ${number}` : number}{!collapsed && (presentationNumber ? ` · 演示 ${presentationNumber}` : ' · ' + pageType)}</small>
                 <strong>{card.page.label}</strong>
               </span>
             </button>}

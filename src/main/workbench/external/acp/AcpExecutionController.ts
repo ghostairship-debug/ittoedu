@@ -7,9 +7,10 @@ import type { AcpHandoffReadInput, AcpHostEvent, AcpHostSnapshot, AcpSessionSegm
 import type { ExecutionPermissionMode } from '../../../../shared/workbench/executionPermission';
 import { AcpAgentHost, type AcpDomainBinding } from './AcpAgentHost';
 import { AcpHandoffFacts } from './AcpHandoffFacts';
+import { acpImageResult, type AcpImageResult } from './AcpImageResult';
 
 type Identity = { workspaceId: string; conversationId: string };
-interface Turn { runId: string; taskId: string; text: string; finalText: string; startedAt: number }
+interface Turn { runId: string; taskId: string; text: string; finalText: string; startedAt: number; generation: number; images: Promise<void>[] }
 interface SubmissionAuthority { generation: number; segmentId?: string }
 export interface AcpExecutionControllerOptions extends Identity {
   cwd: string;
@@ -19,6 +20,7 @@ export interface AcpExecutionControllerOptions extends Identity {
   readSegments?(): Promise<AcpSessionSegment[]>;
   readExecution?(): Promise<ExecutionProjection>;
   readExecutionBlob?(ref: ExecutionBlobRef): Promise<Uint8Array>;
+  receiveImage?(runId: string, image: AcpImageResult, assertActive: () => void): Promise<string>;
   /** Refine nonempty conversation history using the existing durable event sequence. */
   canReplaceUnpersistedSession?(segment: AcpSessionSegment, acceptedRunIds: readonly string[]): Promise<boolean>;
   /** Prepare current document scopes only for a new submission, never for an ACK lookup. */
@@ -127,7 +129,8 @@ export class AcpExecutionController {
     const documents = await this.options.prepareDocuments?.(input) ?? input.documents;
     this.assertUnacceptedAuthority(authority);
     let accepted = false;
-    const turn: Turn = { runId: randomUUID(), taskId: input.submissionId, text: input.text, finalText: '', startedAt: Date.now() };
+    const turn: Turn = { runId: randomUUID(), taskId: input.submissionId, text: input.text, finalText: '', startedAt: Date.now(),
+      generation: authority.generation, images: [] };
     const conversation = await this.options.update(current => {
       const previous = current.messages.find(message => message.messageId === input.submissionId);
       if (previous) {
@@ -154,10 +157,13 @@ export class AcpExecutionController {
     this.settlingTurn = this.host.prompt(prompt, { taskId: turn.taskId, documents, fileContext: input.fileContext,
       capabilityProfile: input.capabilityProfile, skills: input.skills }).then(async result => {
       const cancelled = result.stopReason === 'cancelled';
+      if (cancelled && this.authorityGeneration === turn.generation) ++this.authorityGeneration;
+      await Promise.all(turn.images);
       if (turn.finalText) await this.options.update(current => current.messages.some(message => message.messageId === `${turn.taskId}:reply`) ? null : ({
         messages: [...current.messages, { messageId: `${turn.taskId}:reply`, role: 'assistant', text: turn.finalText, createdAt: Date.now(), attachmentIds: [], runId: turn.runId }] }));
       await this.emit(turn, 'end', 'run.end', { status: cancelled ? 'stopped' : 'completed', label: cancelled ? '原生会话已停止' : '原生 Agent 本轮结束', phase: 'ended' });
     }, async error => {
+      await Promise.all(turn.images);
       await this.emit(turn, 'end', 'run.end', { status: 'failed', label: '原生 Agent 本轮未完成', error: error instanceof Error ? error.message : String(error), phase: 'ended' });
       if (turn.finalText) await this.options.update(current => current.messages.some(message => message.messageId === `${turn.taskId}:reply`) ? null : ({
         messages: [...current.messages, { messageId: `${turn.taskId}:reply`, role: 'assistant', text: turn.finalText, createdAt: Date.now(), attachmentIds: [], runId: turn.runId }] }));
@@ -221,7 +227,15 @@ export class AcpExecutionController {
     const turn = this.turn, update = event.update;
     if (!turn || !update || event.replay) return;
     if (update.sessionUpdate === 'agent_message_chunk') {
-      const content = update.content as { type?: string; text?: string } | undefined;
+      const content = update.content as Record<string, unknown> | undefined;
+      const image = content && acpImageResult(content);
+      if (image) {
+        if (this.authorityGeneration !== turn.generation) return;
+        const id = 'native-image:' + turn.images.length;
+        // A reply is a candidate, never a request to run another provider or alter a document.
+        turn.images.push(this.receiveImage(turn, id, image).catch(() => undefined));
+        return;
+      }
       if (content?.type !== 'text' || typeof content.text !== 'string') return;
       turn.finalText += content.text;
       void this.emit(turn, 'reply', 'text', { text: content.text, status: 'running' }, 'append').catch(() => undefined);
@@ -230,6 +244,22 @@ export class AcpExecutionController {
       void this.emit(turn, `native:${update.toolCallId}`, 'tool', { label: typeof update.title === 'string' ? `原生工具 · ${update.title}` : '原生工具',
         status: typeof update.status === 'string' ? update.status : 'running', toolName: typeof update.kind === 'string' ? `native.${update.kind}` : 'native.tool' }).catch(() => undefined);
     }
+  }
+
+  private async receiveImage(turn: Turn, itemId: string, image: AcpImageResult): Promise<void> {
+    let resource: string;
+    try {
+      if (!this.options.receiveImage) throw new Error('图片服务未连接');
+      resource = await this.options.receiveImage(turn.runId, image, () => {
+        if (this.turn !== turn || this.authorityGeneration !== turn.generation) throw new Error('原生 Agent 任务已停止');
+      });
+    } catch {
+      if (this.authorityGeneration !== turn.generation) return;
+      return this.emit(turn, itemId, 'image', { status: 'failed', label: '原生图片未接收',
+        error: '请让 Agent 直接交回有效的 PNG、JPEG、WebP 原图或工作空间内的图片文件。没有重新生成。' });
+    }
+    await this.emit(turn, itemId, 'image', { status: 'ready', label: '原生 Agent 图片已加入工作空间图片成果',
+      resourceIds: [resource], output: JSON.stringify({ resource, htmlSource: 'cw-result:' + encodeURIComponent(resource) }) });
   }
 
   private emit(turn: Turn, itemId: string, type: ExecutionEventInput['type'], data: ExecutionEventInput['data'], update: ExecutionEventInput['update'] = 'snapshot'): Promise<void> {

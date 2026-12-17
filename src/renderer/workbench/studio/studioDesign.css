@@ -3,6 +3,14 @@
   color: var(--text-primary); background: var(--panel-bg); font-size: 13px; container-type: inline-size;
 }
 .design-loading { padding: 20px; }
+.studio.embedded-studio-design { flex: 1; height: auto; }
+.design-panel .design-image-replace {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: 6px;
+  height: 28px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.design-image-replace:hover { background: var(--panel-bg-hover); }
+.design-image-replace:focus-within { outline: 2px solid var(--accent); }
+.design-image-replace input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .design-toolbar [data-group=switch] select { width: 128px; font-weight: 600; text-overflow: ellipsis; }
 .design-toolbar > :is([data-group=tools], [data-group=insert], [data-group=primary])::before {
   content: ''; width: 1px; height: 18px; margin-right: 5px; background: var(--border);

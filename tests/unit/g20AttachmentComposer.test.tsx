@@ -200,6 +200,20 @@ function twoSlides() {
   return zipSync(files)
 }
 
+it('previews the opening Office excerpt without replacing the original or committing a new selection', async () => {
+  const f = await fixture({ extract: extractAttachmentMaterial }); let refs: InputAttachmentReference[] = []
+  render(<Harness api={f.api} changed={value => { refs = value }} />)
+  fireEvent.drop(screen.getByLabelText('聊天'), { dataTransfer: { files: [new File([Uint8Array.from(twoSlides()).buffer], '说明.pptx')], getData: () => '' } })
+  await waitFor(() => expect(refs).toHaveLength(1))
+  const before = structuredClone(refs)
+  fireEvent.click(screen.getByText('说明.pptx').closest('summary')!)
+  fireEvent.click(screen.getByRole('button', { name: '预览材料内容' }))
+  const preview = await screen.findByRole('dialog', { name: '附件预览：说明.pptx' })
+  expect(preview).toHaveTextContent('第 2 页')
+  expect(preview).toHaveTextContent('Second slide')
+  expect(refs).toEqual(before)
+})
+
 it('keeps page reselection after actual Office extraction and preserves the current draft when extraction is cancelled', async () => {
   const f = await fixture({ extract: extractAttachmentMaterial }); let refs: InputAttachmentReference[] = []
   render(<Harness api={f.api} changed={value => { refs = value }} />)

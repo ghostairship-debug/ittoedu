@@ -263,19 +263,19 @@ export class ComponentRuntimeWorld {
               ...(port.subscribeControls ? { subscribeControls: (listener: () => void) => subscribe(port.subscribeControls!, listener) } : {}),
               ...(port.registerControl ? { registerControl: binding => {
                 if(!alive())return ()=>{}
-                const off=port.registerControl!({get actions(){return binding.actions},present:()=>alive()&&canView()&&binding.present()})
+                const off=port.registerControl!({get actions(){return binding.actions},modal:binding.modal,present:()=>alive()&&canView()&&binding.present()})
                 scope.cleanup(off);return off
               } } : {}),
-              bindControl: (element,action)=>{
+              bindControl: (element,action,mode)=>{
                 const ownRoot=mountedRoot
                 if(!alive()||!ownRoot||!navigationControlOwnedBy(ownRoot,element))throw new Error('导航控件不属于当前组件挂载')
                 if(!binder){
                   binder=createNavigationControlBinder({root:ownRoot,live:()=>alive()&&canView(),read:guarded.read,canExecute:guarded.canExecute,execute:guarded.execute,
-                    report:(id,action,visible)=>{controlReports.get(id)?.off();const entry={visible,off:()=>{}};controlReports.set(id,entry);entry.off=port.registerControl?.({actions:[action],present:()=>alive()&&canView()&&entry.visible})??(()=>{})},
+                    report:(id,action,visible,modal)=>{controlReports.get(id)?.off();const entry={visible,off:()=>{}};controlReports.set(id,entry);entry.off=port.registerControl?.({actions:[action],modal,present:()=>alive()&&canView()&&entry.visible})??(()=>{})},
                     remove:id=>{controlReports.get(id)?.off();controlReports.delete(id)},error:message=>this.report(message)})
                   scope.cleanup(()=>{binder?.dispose();binder=undefined});subscribe(port.subscribe,()=>binder?.refresh())
                 }
-                return binder.bind(element,action)
+                return binder.bind(element,action,mode)
               },
               ...(port.subscribePlacement ? { subscribePlacement: (listener: () => void) => subscribe(port.subscribePlacement!, listener) } : {}),
               ...(port.forContainer ? { forContainer: (id: string) => alive() ? wrap(port.forContainer!(id)) : guarded } : {}),

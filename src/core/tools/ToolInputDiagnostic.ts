@@ -18,8 +18,9 @@ function localIssues(issues: readonly z.ZodIssue[], input: unknown, prefix: Prop
     // An explicit batch is a shape choice, independent of how many children fail.
     // Comparing its total error cost with a scalar call invents a missing path.
     const value = valueAt(input, path)
-    const explicit = value && typeof value === 'object' && Object.hasOwn(value, 'operations')
-      ? issue.errors.filter(branch => branch.some(item => item.path[0] === 'operations')) : []
+    const choice = value && typeof value === 'object'
+      ? (path.at(-1) === 'content' ? ['edits', 'field'] : ['operations']).find(key => Object.hasOwn(value, key)) : undefined
+    const explicit = choice ? issue.errors.filter(branch => branch.some(item => item.path[0] === choice)) : []
     const branches = (explicit.length ? explicit : issue.errors).map(branch => localIssues(branch, input, path))
     return branches.reduce((nearest, branch) => cost(branch) < cost(nearest) ? branch : nearest)
   })
