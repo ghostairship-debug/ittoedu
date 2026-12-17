@@ -27902,13 +27902,36 @@
     },
     "GLXR18-loom-glx1c": {
       "id": "GLXR18-loom-glx1c",
-      "status": "in_progress",
+      "status": "verified",
       "modifiedFiles": [],
-      "changes": [],
-      "tests": [],
+      "changes": [
+        "同条件布巷·开放日 glx 普通委托，保留首试及完整回执。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797530411002-baa5dbf7",
+          "taskId": "GLXR18-loom-glx1c",
+          "label": "同条件布巷·开放日 glx 普通委托，保留首试及完整回执",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:13:52.110Z",
+          "log": "output/execution-checkpoints/1797530411002-baa5dbf7/command.log"
+        }
+      ],
       "blockers": [],
-      "nextAction": "Observe output/execution-checkpoints/1797530411002-baa5dbf7/result.json; do not replay this command before resolving its outcome.",
-      "updatedAt": "2026-12-17T18:00:11.039Z"
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:18:31.268Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797530411002-baa5dbf7/result.json",
+        "output/execution-checkpoints/1797530411002-baa5dbf7/command.log"
+      ],
+      "gitFiles": []
     },
     "GLXR18-MOVE-LIVE": {
       "id": "GLXR18-MOVE-LIVE",
@@ -27968,6 +27991,190 @@
         "tests/unit/webAuthoringDom.test.ts"
       ],
       "updatedAt": "2026-12-17T18:02:24.142Z"
+    },
+    "GLXR18-capture-glx1c": {
+      "id": "GLXR18-capture-glx1c",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "首份交齐副本留证，保留原目录位置。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797530578297-157a17f0",
+          "taskId": "GLXR18-capture-glx1c",
+          "label": "首份交齐副本留证，保留原目录位置",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:08:17.039Z",
+          "log": "output/execution-checkpoints/1797530578297-157a17f0/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:18:31.537Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797530578297-157a17f0/result.json",
+        "output/execution-checkpoints/1797530578297-157a17f0/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-fixed-grain-before": {
+      "id": "GLXR18-fixed-grain-before",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797531315547-750247f4",
+          "taskId": "GLXR18-fixed-grain-before",
+          "label": "从原稿提取的固定织纹下，标题和图片均可操作",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:15:18.120Z",
+          "log": "output/execution-checkpoints/1797531315547-750247f4/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "旧失败原样保留。相应操作已由 GLXR18-fixed-grain 实测通过，不重复执行旧命令。",
+      "updatedAt": "2026-12-17T18:18:39.091Z",
+      "goalRefs": [
+        "G21"
+      ],
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797531315547-750247f4/command.log",
+        "output/execution-checkpoints/1797531331672-a08ed8be/command.log"
+      ]
+    },
+    "GLXR18-fixed-grain": {
+      "id": "GLXR18-fixed-grain",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "固定织纹下编辑标题、图片，同时保留实色遮挡与边框。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797531331672-a08ed8be",
+          "taskId": "GLXR18-fixed-grain",
+          "label": "固定织纹下编辑标题、图片，同时保留实色遮挡与边框",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:15:37.081Z",
+          "log": "output/execution-checkpoints/1797531331672-a08ed8be/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:18:31.795Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797531331672-a08ed8be/result.json",
+        "output/execution-checkpoints/1797531331672-a08ed8be/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-grain-build": {
+      "id": "GLXR18-grain-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "修正织纹下的画布命中，回原主题实测。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797531346509-91fa9ac3",
+          "taskId": "GLXR18-grain-build",
+          "label": "修正织纹下的画布命中，回原主题实测",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:16:04.693Z",
+          "log": "output/execution-checkpoints/1797531346509-91fa9ac3/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:18:32.041Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797531346509-91fa9ac3/result.json",
+        "output/execution-checkpoints/1797531346509-91fa9ac3/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-loom-glx2c": {
+      "id": "GLXR18-loom-glx2c",
+      "status": "in_progress",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "Observe output/execution-checkpoints/1797531495712-efee9dab/result.json; do not replay this command before resolving its outcome.",
+      "updatedAt": "2026-12-17T18:18:15.743Z"
+    },
+    "GLXR18-capture-glx2c": {
+      "id": "GLXR18-capture-glx2c",
+      "status": "in_progress",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "Observe output/execution-checkpoints/1797531503451-de0ff97f/result.json; do not replay this command before resolving its outcome.",
+      "updatedAt": "2026-12-17T18:18:23.485Z"
+    },
+    "GLXR18-GRAIN": {
+      "id": "GLXR18-GRAIN",
+      "status": "verified",
+      "modifiedFiles": [
+        "src/components/web/paintHit.ts",
+        "tests/unit/visiblePaintHit20261022.test.ts",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json"
+      ],
+      "changes": [
+        "固定在整页上且色标均半透明的混合纹理允许选择底下的实际文字和图片。保留实色遮挡。",
+        "现版开放日原件实操确认标题可双击，人改混排标题、画布拖图和原表联动均已进入周末接续现场。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "继续同稿二改与交接，按生产路径累计收益。",
+      "goalRefs": [
+        "G17",
+        "G18",
+        "G21"
+      ],
+      "evidence": [
+        "output/glx-recursive-1218/audit/织纹命中续审.md",
+        "output/glx-recursive-1218/audit/现版首创.md",
+        "output/execution-checkpoints/1797531331672-a08ed8be/command.log",
+        "output/execution-checkpoints/1797531346509-91fa9ac3/result.json",
+        "output/glx-recursive-1218/live/runs/ops-glx-c-final2/manual.json",
+        "output/glx-recursive-1218/live/runs/loom-glx2c/manual.json"
+      ],
+      "commitMessage": "Reach editable artwork through translucent fixed print textures",
+      "gitFiles": [
+        "src/components/web/paintHit.ts",
+        "tests/unit/visiblePaintHit20261022.test.ts",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json"
+      ],
+      "updatedAt": "2026-12-17T18:19:16.115Z"
     }
   },
   "runs": {
@@ -44754,7 +44961,7 @@
       "jobId": "1797530411002-baa5dbf7",
       "taskId": "GLXR18-loom-glx1c",
       "label": "同条件布巷·开放日 glx 普通委托，保留首试及完整回执",
-      "status": "running",
+      "status": "passed",
       "requestedAt": "2026-12-17T18:00:11.039Z",
       "specFile": "output/execution-checkpoints/1797530411002-baa5dbf7/spec.json",
       "log": "output/execution-checkpoints/1797530411002-baa5dbf7/command.log",
@@ -44762,43 +44969,132 @@
       "supervisorPid": 36676,
       "childPid": 22068,
       "startedAt": "2026-12-17T18:00:11.216Z",
-      "lastHeartbeatAt": "2026-12-17T18:02:21.366Z"
+      "lastHeartbeatAt": "2026-12-17T18:13:52.238Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:13:52.110Z"
+    },
+    "1797530578297-157a17f0": {
+      "jobId": "1797530578297-157a17f0",
+      "taskId": "GLXR18-capture-glx1c",
+      "label": "首份交齐副本留证，保留原目录位置",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:02:58.331Z",
+      "specFile": "output/execution-checkpoints/1797530578297-157a17f0/spec.json",
+      "log": "output/execution-checkpoints/1797530578297-157a17f0/command.log",
+      "statusFile": "output/execution-checkpoints/1797530578297-157a17f0/result.json",
+      "supervisorPid": 40872,
+      "childPid": 48996,
+      "startedAt": "2026-12-17T18:02:58.503Z",
+      "lastHeartbeatAt": "2026-12-17T18:08:17.167Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:08:17.039Z"
+    },
+    "1797531315547-750247f4": {
+      "jobId": "1797531315547-750247f4",
+      "taskId": "GLXR18-fixed-grain-before",
+      "label": "从原稿提取的固定织纹下，标题和图片均可操作",
+      "status": "failed",
+      "requestedAt": "2026-12-17T18:15:15.579Z",
+      "specFile": "output/execution-checkpoints/1797531315547-750247f4/spec.json",
+      "log": "output/execution-checkpoints/1797531315547-750247f4/command.log",
+      "statusFile": "output/execution-checkpoints/1797531315547-750247f4/result.json",
+      "supervisorPid": 93412,
+      "childPid": 46992,
+      "startedAt": "2026-12-17T18:15:15.750Z",
+      "lastHeartbeatAt": "2026-12-17T18:15:18.257Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:15:18.120Z"
+    },
+    "1797531331672-a08ed8be": {
+      "jobId": "1797531331672-a08ed8be",
+      "taskId": "GLXR18-fixed-grain",
+      "label": "固定织纹下编辑标题、图片，同时保留实色遮挡与边框",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:15:31.704Z",
+      "specFile": "output/execution-checkpoints/1797531331672-a08ed8be/spec.json",
+      "log": "output/execution-checkpoints/1797531331672-a08ed8be/command.log",
+      "statusFile": "output/execution-checkpoints/1797531331672-a08ed8be/result.json",
+      "supervisorPid": 55716,
+      "childPid": 28940,
+      "startedAt": "2026-12-17T18:15:31.878Z",
+      "lastHeartbeatAt": "2026-12-17T18:15:37.221Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:15:37.081Z"
+    },
+    "1797531346509-91fa9ac3": {
+      "jobId": "1797531346509-91fa9ac3",
+      "taskId": "GLXR18-grain-build",
+      "label": "修正织纹下的画布命中，回原主题实测",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:15:46.551Z",
+      "specFile": "output/execution-checkpoints/1797531346509-91fa9ac3/spec.json",
+      "log": "output/execution-checkpoints/1797531346509-91fa9ac3/command.log",
+      "statusFile": "output/execution-checkpoints/1797531346509-91fa9ac3/result.json",
+      "supervisorPid": 92136,
+      "childPid": 22284,
+      "startedAt": "2026-12-17T18:15:46.729Z",
+      "lastHeartbeatAt": "2026-12-17T18:16:04.834Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:16:04.693Z"
+    },
+    "1797531495712-efee9dab": {
+      "jobId": "1797531495712-efee9dab",
+      "taskId": "GLXR18-loom-glx2c",
+      "label": "同条件布巷·周末 glx 普通委托，保留首试及完整回执",
+      "status": "running",
+      "requestedAt": "2026-12-17T18:18:15.743Z",
+      "specFile": "output/execution-checkpoints/1797531495712-efee9dab/spec.json",
+      "log": "output/execution-checkpoints/1797531495712-efee9dab/command.log",
+      "statusFile": "output/execution-checkpoints/1797531495712-efee9dab/result.json",
+      "supervisorPid": 47904,
+      "childPid": 23472,
+      "startedAt": "2026-12-17T18:18:15.911Z",
+      "lastHeartbeatAt": "2026-12-17T18:19:16.008Z"
+    },
+    "1797531503451-de0ff97f": {
+      "jobId": "1797531503451-de0ff97f",
+      "taskId": "GLXR18-capture-glx2c",
+      "label": "首份交齐副本留证，保留原目录位置",
+      "status": "running",
+      "requestedAt": "2026-12-17T18:18:23.485Z",
+      "specFile": "output/execution-checkpoints/1797531503451-de0ff97f/spec.json",
+      "log": "output/execution-checkpoints/1797531503451-de0ff97f/command.log",
+      "statusFile": "output/execution-checkpoints/1797531503451-de0ff97f/result.json",
+      "supervisorPid": 78608,
+      "childPid": 74756,
+      "startedAt": "2026-12-17T18:18:23.672Z",
+      "lastHeartbeatAt": "2026-12-17T18:19:13.763Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "GLXR18-MOVE-LIVE",
+    "taskId": "GLXR18-GRAIN",
     "status": "verified",
-    "at": "2026-12-17T18:02:24.144Z",
+    "at": "2026-12-17T18:19:16.117Z",
     "evidence": [
-      "output/glx-recursive-1218/audit/展位与关联续审.md",
-      "output/glx-recursive-1218/tour/move-glx/画布复测.md",
-      "output/execution-checkpoints/1797530096375-385baf1b/command.log",
-      "output/execution-checkpoints/1797530278932-ea82d418/result.json",
-      "output/execution-checkpoints/1797530314927-44a4c9fe/result.json",
-      "output/execution-checkpoints/1797530321441-0dd11aa9/result.json"
+      "output/glx-recursive-1218/audit/织纹命中续审.md",
+      "output/glx-recursive-1218/audit/现版首创.md",
+      "output/execution-checkpoints/1797531331672-a08ed8be/command.log",
+      "output/execution-checkpoints/1797531346509-91fa9ac3/result.json",
+      "output/glx-recursive-1218/live/runs/ops-glx-c-final2/manual.json",
+      "output/glx-recursive-1218/live/runs/loom-glx2c/manual.json"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-17T18:02:24.007Z",
-    "head": "e70e24d22384ea0cc1028838f3b31862defe4c8b",
+    "checkedAt": "2026-12-17T18:19:15.929Z",
+    "head": "35b119e13e6b9350bd87b35628a8028084065e36",
     "status": [
-      " M artifacts/ai-capabilities/discovery-data.json",
-      " M artifacts/ai-capabilities/discovery.json",
-      " M artifacts/ai-capabilities/index.json",
-      " M artifacts/ai-capabilities/tools/project.apply.json",
-      " M artifacts/ai-capabilities/tools/workflow.json",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
-      " M src/components/web/authoringDom.ts",
-      " M src/core/course/embeddedWorkbook.ts",
-      " M src/core/projectFiles/componentPlatform/coordinator.ts",
-      " M src/core/tools/ProjectFileTools.ts",
-      " M src/core/tools/WorkflowIntent.ts",
-      " M src/shared/generated/courseAgentCapabilities.json",
-      " M tests/integration/glxWorkbookProgramTools.test.ts",
-      " M tests/unit/webAuthoringDom.test.ts"
+      " M src/components/web/paintHit.ts",
+      " M tests/unit/visiblePaintHit20261022.test.ts",
+      "?? docs/development-plan/EXECUTION_CHECKPOINT.json.lock"
     ]
   },
-  "lastSavedAt": "2026-12-17T18:02:24.144Z",
+  "lastSavedAt": "2026-12-17T18:19:16.117Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -54470,7 +54766,7 @@
             },
             {
               "path": "src/components/web/paintHit.ts",
-              "sha256": "def5cbfc47c4747bfbb3bfadc01d163cf92f5e6975399a00a53468cf8492248a"
+              "sha256": "d892aa6c5c9daf6ae831cc3535562d8ca04eec8480e7c8cfe03004cc5a306233"
             },
             {
               "path": "output/execution-checkpoints/1797505795719-91fbdb85/command.log",
@@ -54478,7 +54774,7 @@
             },
             {
               "path": "tests/unit/visiblePaintHit20261022.test.ts",
-              "sha256": "8a757d73be95d95d3623d63bc0aeba52c9042f3e8ce8dd5dfe59776e32d0b62d"
+              "sha256": "5d3a8794d317a4a02c3d56d667980440c5fe91b47093635c1bb96b299017513b"
             },
             {
               "path": "output/glx-recursive-1217/第二层复核.md",
@@ -54523,6 +54819,26 @@
             {
               "path": "output/glx-recursive-1218/tour/move-glx/drag-i7jmXL/reader-M34Eo6/单页实点.json",
               "sha256": "2682c66781efb2e25b930b5929e9b2a50071800266b8d8dbe08cb0b1863e2925"
+            },
+            {
+              "path": "output/glx-recursive-1218/audit/展位与关联续审.md",
+              "sha256": "771d093e91c1a1a9ee40ee82b3dd31efc36b200d253a63668c212948d13e2253"
+            },
+            {
+              "path": "output/execution-checkpoints/1797531331672-a08ed8be/command.log",
+              "sha256": "b4bc7c0f8ba94bbf955df94e86e4c48623830e772004adc0b221544421c319e9"
+            },
+            {
+              "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/manual.json",
+              "sha256": "0817db553f7d155bf7cde07715522cf27dcc04bdbe4bc08152b1b2ae6c67e600"
+            },
+            {
+              "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/02 双击首行.png",
+              "sha256": "8342c7a5063878159bf84e51403d3998c974e562488a94398fdd8fc5ba7a538f"
+            },
+            {
+              "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/04 手改未存.png",
+              "sha256": "75202ac35da66a646e88c11542e7061664f5d4c5d0fd7163c08c03b404a5d0f5"
             }
           ],
           "evidence": [
@@ -54598,7 +54914,7 @@
                 },
                 {
                   "path": "src/components/web/paintHit.ts",
-                  "sha256": "def5cbfc47c4747bfbb3bfadc01d163cf92f5e6975399a00a53468cf8492248a"
+                  "sha256": "d892aa6c5c9daf6ae831cc3535562d8ca04eec8480e7c8cfe03004cc5a306233"
                 },
                 {
                   "path": "output/execution-checkpoints/1797505795719-91fbdb85/command.log",
@@ -54606,7 +54922,7 @@
                 },
                 {
                   "path": "tests/unit/visiblePaintHit20261022.test.ts",
-                  "sha256": "8a757d73be95d95d3623d63bc0aeba52c9042f3e8ce8dd5dfe59776e32d0b62d"
+                  "sha256": "5d3a8794d317a4a02c3d56d667980440c5fe91b47093635c1bb96b299017513b"
                 },
                 {
                   "path": "output/glx-recursive-1217/第二层复核.md",
@@ -54651,11 +54967,31 @@
                 {
                   "path": "output/glx-recursive-1218/tour/move-glx/drag-i7jmXL/reader-M34Eo6/单页实点.json",
                   "sha256": "2682c66781efb2e25b930b5929e9b2a50071800266b8d8dbe08cb0b1863e2925"
+                },
+                {
+                  "path": "output/glx-recursive-1218/audit/展位与关联续审.md",
+                  "sha256": "771d093e91c1a1a9ee40ee82b3dd31efc36b200d253a63668c212948d13e2253"
+                },
+                {
+                  "path": "output/execution-checkpoints/1797531331672-a08ed8be/command.log",
+                  "sha256": "b4bc7c0f8ba94bbf955df94e86e4c48623830e772004adc0b221544421c319e9"
+                },
+                {
+                  "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/manual.json",
+                  "sha256": "0817db553f7d155bf7cde07715522cf27dcc04bdbe4bc08152b1b2ae6c67e600"
+                },
+                {
+                  "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/02 双击首行.png",
+                  "sha256": "8342c7a5063878159bf84e51403d3998c974e562488a94398fdd8fc5ba7a538f"
+                },
+                {
+                  "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/04 手改未存.png",
+                  "sha256": "75202ac35da66a646e88c11542e7061664f5d4c5d0fd7163c08c03b404a5d0f5"
                 }
               ],
               "review": {
-                "path": "output/glx-recursive-1218/audit/展位与关联续审.md",
-                "sha256": "771d093e91c1a1a9ee40ee82b3dd31efc36b200d253a63668c212948d13e2253"
+                "path": "output/glx-recursive-1218/audit/织纹命中续审.md",
+                "sha256": "c1b5b0ea7820ba4f7dbad9f60ddeaa62c1708471bf976e4659a4701a38a5f233"
               }
             }
           ],
@@ -55401,7 +55737,7 @@
             },
             {
               "path": "src/components/web/paintHit.ts",
-              "sha256": "def5cbfc47c4747bfbb3bfadc01d163cf92f5e6975399a00a53468cf8492248a"
+              "sha256": "d892aa6c5c9daf6ae831cc3535562d8ca04eec8480e7c8cfe03004cc5a306233"
             },
             {
               "path": "output/execution-checkpoints/1797505795719-91fbdb85/command.log",
@@ -55409,7 +55745,7 @@
             },
             {
               "path": "tests/unit/visiblePaintHit20261022.test.ts",
-              "sha256": "8a757d73be95d95d3623d63bc0aeba52c9042f3e8ce8dd5dfe59776e32d0b62d"
+              "sha256": "5d3a8794d317a4a02c3d56d667980440c5fe91b47093635c1bb96b299017513b"
             },
             {
               "path": "src/renderer/ui/Workspace.tsx",
@@ -55478,6 +55814,26 @@
             {
               "path": "output/glx-recursive-1218/tour/move-glx/drag-i7jmXL/reader-M34Eo6/单页实点.json",
               "sha256": "2682c66781efb2e25b930b5929e9b2a50071800266b8d8dbe08cb0b1863e2925"
+            },
+            {
+              "path": "output/glx-recursive-1218/audit/展位与关联续审.md",
+              "sha256": "771d093e91c1a1a9ee40ee82b3dd31efc36b200d253a63668c212948d13e2253"
+            },
+            {
+              "path": "output/execution-checkpoints/1797531331672-a08ed8be/command.log",
+              "sha256": "b4bc7c0f8ba94bbf955df94e86e4c48623830e772004adc0b221544421c319e9"
+            },
+            {
+              "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/manual.json",
+              "sha256": "0817db553f7d155bf7cde07715522cf27dcc04bdbe4bc08152b1b2ae6c67e600"
+            },
+            {
+              "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/02 双击首行.png",
+              "sha256": "8342c7a5063878159bf84e51403d3998c974e562488a94398fdd8fc5ba7a538f"
+            },
+            {
+              "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/04 手改未存.png",
+              "sha256": "75202ac35da66a646e88c11542e7061664f5d4c5d0fd7163c08c03b404a5d0f5"
             }
           ],
           "evidence": [
@@ -55517,7 +55873,7 @@
                 },
                 {
                   "path": "src/components/web/paintHit.ts",
-                  "sha256": "def5cbfc47c4747bfbb3bfadc01d163cf92f5e6975399a00a53468cf8492248a"
+                  "sha256": "d892aa6c5c9daf6ae831cc3535562d8ca04eec8480e7c8cfe03004cc5a306233"
                 },
                 {
                   "path": "output/execution-checkpoints/1797505795719-91fbdb85/command.log",
@@ -55525,7 +55881,7 @@
                 },
                 {
                   "path": "tests/unit/visiblePaintHit20261022.test.ts",
-                  "sha256": "8a757d73be95d95d3623d63bc0aeba52c9042f3e8ce8dd5dfe59776e32d0b62d"
+                  "sha256": "5d3a8794d317a4a02c3d56d667980440c5fe91b47093635c1bb96b299017513b"
                 },
                 {
                   "path": "src/renderer/ui/Workspace.tsx",
@@ -55594,11 +55950,31 @@
                 {
                   "path": "output/glx-recursive-1218/tour/move-glx/drag-i7jmXL/reader-M34Eo6/单页实点.json",
                   "sha256": "2682c66781efb2e25b930b5929e9b2a50071800266b8d8dbe08cb0b1863e2925"
+                },
+                {
+                  "path": "output/glx-recursive-1218/audit/展位与关联续审.md",
+                  "sha256": "771d093e91c1a1a9ee40ee82b3dd31efc36b200d253a63668c212948d13e2253"
+                },
+                {
+                  "path": "output/execution-checkpoints/1797531331672-a08ed8be/command.log",
+                  "sha256": "b4bc7c0f8ba94bbf955df94e86e4c48623830e772004adc0b221544421c319e9"
+                },
+                {
+                  "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/manual.json",
+                  "sha256": "0817db553f7d155bf7cde07715522cf27dcc04bdbe4bc08152b1b2ae6c67e600"
+                },
+                {
+                  "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/02 双击首行.png",
+                  "sha256": "8342c7a5063878159bf84e51403d3998c974e562488a94398fdd8fc5ba7a538f"
+                },
+                {
+                  "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/04 手改未存.png",
+                  "sha256": "75202ac35da66a646e88c11542e7061664f5d4c5d0fd7163c08c03b404a5d0f5"
                 }
               ],
               "review": {
-                "path": "output/glx-recursive-1218/audit/展位与关联续审.md",
-                "sha256": "771d093e91c1a1a9ee40ee82b3dd31efc36b200d253a63668c212948d13e2253"
+                "path": "output/glx-recursive-1218/audit/织纹命中续审.md",
+                "sha256": "c1b5b0ea7820ba4f7dbad9f60ddeaa62c1708471bf976e4659a4701a38a5f233"
               }
             }
           ],

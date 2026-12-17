@@ -103,6 +103,25 @@ it('moves a live canvas under layered print grain and leaves SVG text independen
   expect(observed).toMatchObject({word:'靠窗',canvas:'canvas',svg:'svg',content:255,width:170,labelDx:'靠窗'})
 })
 
+it('lets the author reach text and a picture through translucent stops on a fixed page texture', async () => {
+  await html(`<style>body{background:ivory;min-height:100vh}
+    body:before{content:"";position:fixed;inset:0;z-index:4;pointer-events:none;mix-blend-mode:multiply;
+      background:repeating-linear-gradient(90deg,#9e703008 0 1px,transparent 1px 4px),repeating-linear-gradient(#98601107 0 1px,transparent 1px 3px)}
+    body.opaque:before{background:linear-gradient(black,blue)}</style>
+    <h1 style="margin:0">巷口的<br><span>小策展人</span></h1><img width="120" height="120" alt="晾衣绳">`)
+  const actual = await page.evaluate(() => {
+    const author = (window as any).HitLab.createDomAuthoring(document.documentElement, { records: () => ({}) })
+    const title = document.querySelector('h1')!, image = document.querySelector('img')!
+    const read = () => [author.hit(16, 18)?.node === title.firstChild, author.hit(60, image.y + 60)?.node === image]
+    const visible = read()
+    document.body.classList.add('opaque')
+    const opaque = read()
+    author.dispose()
+    return { visible, opaque }
+  })
+  expect(actual).toEqual({ visible: [true,true], opaque: [false,false] })
+})
+
 it('can pick an image below a printed texture without picking through the frame or a solid cover', async () => {
   await html(`<style>.frame{transform:rotate(-4deg);filter:drop-shadow(2px 6px 1px #1113)}
     .frame:before{content:"";position:absolute;top:-5px;left:-10%;width:120%;height:10px;background:brown;box-shadow:inset 0 3px #c7894e;z-index:1}
