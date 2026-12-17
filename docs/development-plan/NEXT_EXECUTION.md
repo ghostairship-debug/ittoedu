@@ -1,6 +1,10 @@
 # 下一阶段开发
 
-## 长程 Goal 接续 · 2026-12-18
+## 第五层 · 2026-12-18
+
+G17–G20 已依次签收。按 G21.benefit 继续[第四层原稿与账目](../../output/glx-recursive-1218/audit/第四层裁决.md)，从两组实际接手的周末版本独立增改巡展。检查断网使用、再改再出与累计收益。保留首试失败、已补救成本与不等质时点。中断先核对检查点与真实运行回执，避免重复派发。
+
+## 历史 · 长程 Goal 接续 · 2026-12-18
 
 从[完整执行提示词](GLX_RECURSIVE_GOAL.md)、[五层方案](GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md#stages)第 04–10 节与[最新验收口径](GLX_RECURSIVE_EXECUTION_HANDOFF.md#当前执行口径)开始。优先核[检查点](EXECUTION_CHECKPOINT.json)的实际当前层。2026-12-17 用户已授权必要的现有付费模型验证。Astra 仅 GPT-6.3，正式对照 High，Luna 只用于轻量通路。保留逐文件提交推送授权。禁止自行发布、部署或替换日常安装版。
 
