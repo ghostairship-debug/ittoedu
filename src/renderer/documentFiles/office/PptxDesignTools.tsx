@@ -141,7 +141,8 @@ export function PptxMotionTools(props: Props) {
     const [kind, effect] = value.split(':')
     if (!selected.length || !effect) return
     const added = selected.map((target, index): EditAnimationStep => {
-      const timing = { target, trigger: index ? 'withPrev' as const : 'click' as const, durationMs: effect === 'appear' ? 1 : 500, delayMs: 0 }
+      // The editor accepts 60 ms at minimum, including step-start / step-end effects.
+      const timing = { target, trigger: index ? 'withPrev' as const : 'click' as const, durationMs: effect === 'appear' ? 60 : 500, delayMs: 0 }
       if (kind === 'emphasis' && (effect === 'spin' || effect === 'grow')) return { ...timing, kind, effect }
       if ((kind === 'entrance' || kind === 'exit') && (effect === 'appear' || effect === 'fade' || effect === 'fly'
         || effect === 'wipe' || effect === 'zoom' || effect === 'dissolve')) return { ...timing, kind, effect }

@@ -29,6 +29,7 @@ export interface EmbeddedDesignContext extends EmbeddedSourceContext {
 
 const message = (reason: unknown) => reason instanceof Error ? reason.message : String(reason)
 type Slides = Extract<OfficeContentInspection, { format: 'pptx' }>['slides']
+export const PPT_SLIDE_HINT = '画布和网页只展示所选页。有“播放步骤”按钮时可逐步演示，其他页面显示静态画面。双击画布中的幻灯片可编辑完整原件，在原件放映中使用音视频和跨页跳转。'
 
 export function SlideChoice({ slides, part, choose }: { slides: Slides; part: string; choose(part: string): void }) {
   return <label className="form-field">展示幻灯片
@@ -146,7 +147,7 @@ export function EmbeddedOfficeProperties({ context }: { context: EmbeddedOfficeC
   return <SourceSection context={context} title={word ? '内嵌 Word 文档' : '内嵌 PPT 幻灯片'}
     icon={word ? <FileText size={14} /> : <Presentation size={14} />} action={word ? '取出 DOCX 文件' : '取出 PPTX 文件'}>
     <p className="property-hint">
-      {word ? '双击可编辑全文。网页仅显示所选范围。' : '双击可编辑整份演示稿。画布与网页静态展示选定页，不播放动画和媒体。'}
+      {word ? '双击可编辑全文。网页仅显示所选范围。' : PPT_SLIDE_HINT}
     </p>
     {context.source && <EmbeddedOfficeSource key={context.source.key} source={context.source} name={context.name} />}
     {context.fields && <EmbeddedOfficeFields key={view.assetId} context={context.fields} />}

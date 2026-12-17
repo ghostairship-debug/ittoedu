@@ -72,6 +72,8 @@ it('edits a real PPTX canvas in Chromium, paints visible thumbnails and hands sa
     await checkTab('放映')
     await page.getByLabel('幻灯片切换效果').selectOption('fade')
     await page.getByLabel('为选中对象添加动画').selectOption('entrance:fade')
+    await page.getByLabel('为选中对象添加动画').selectOption('exit:appear')
+    await page.getByLabel('为选中对象添加动画').selectOption('entrance:appear')
     await page.getByRole('button', { name: '动画顺序和计时' }).click()
     await page.getByLabel('动画时长 1').selectOption('1000')
     const popup = (await page.getByRole('dialog', { name: '动画顺序和计时' }).boundingBox())!
@@ -87,9 +89,27 @@ it('edits a real PPTX canvas in Chromium, paints visible thumbnails and hands sa
       const doc = reopened.editor.doc, [first, second] = doc.slideOrder
       expect(querySlideNotes(doc, [first]).value).toBe('留给学生的第一个问题')
       expect(querySlideTransition(doc, [first]).value?.type).toBe('fade')
-      expect(querySlideAnimations(doc, [first]).value).toMatchObject([{ effect: 'fade', durationMs: 1000 }])
+      expect(querySlideAnimations(doc, [first]).value).toMatchObject([
+        { effect: 'fade', durationMs: 1000 }, { kind: 'exit', effect: 'appear' }, { kind: 'entrance', effect: 'appear' },
+      ])
       expect(queryElementLink(doc, [doc.slides[first].children[1]]).value).toEqual({ kind: 'slide', slideId: second })
     } finally { reopened.dispose() }
+    await page.setViewportSize({ width: 1160, height: 740 })
+    await page.getByRole('button', { name: '从当前页播放' }).click()
+    const stage = page.locator('.pptx-file-preview__surface')
+    const sun = stage.locator('[data-el]').last()
+    await page.getByText('本页动画 0 / 3').waitFor()
+    await sun.waitFor({ state: 'attached' })
+    expect(await sun.isVisible()).toBe(false)
+    for (const [i, visible] of [true, false, true].entries()) {
+      await page.getByRole('button', { name: '下一步', exact: true }).click()
+      await page.getByText('本页动画 ' + (i + 1) + ' / 3').waitFor()
+      await stage.evaluate(node => Promise.allSettled(node.getAnimations({ subtree: true }).map(effect => effect.finished)).then(() => {}))
+      await expect.poll(() => sun.isVisible()).toBe(visible)
+      if (screenshot) await page.screenshot({ path: screenshot.replace(/\.png$/, '-step-' + (i + 1) + '.png') })
+    }
+    await page.getByRole('button', { name: '返回编辑' }).click()
+    await page.setViewportSize({ width: 570, height: 680 })
     await page.getByRole('tab', { name: '插入' }).click()
     await page.getByRole('button', { name: '插入表格' }).click()
     await checkTab('表格')

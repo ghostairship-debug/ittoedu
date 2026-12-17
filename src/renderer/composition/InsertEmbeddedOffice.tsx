@@ -7,7 +7,7 @@ import type { OfficeContentInspection } from '../../shared/workbench/officeFiles
 import type { LessonFileTab } from '../lessonWorkspace/controller/useDocumentTabsController'
 import { readWorkspaceOfficeBytes, useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 import { useEditorStore } from '../store/editorStore'
-import { SlideChoice } from '../ui/properties/EmbeddedOfficeProperties'
+import { PPT_SLIDE_HINT, SlideChoice } from '../ui/properties/EmbeddedOfficeProperties'
 import { focusPathKey, officeFocus } from '../workbench/officeFocus'
 import { captureOfficePlacement } from './XlsxCourseTables'
 import { insertEmbeddedOffice, inspectEmbeddedOffice, type EmbeddedOfficeInsertOptions } from './embeddedOffice'
@@ -48,14 +48,14 @@ function SelectSlide({ offer, close }: { offer: SlideOffer; close(): void }) {
         <h2 className="modal__title">选择展示页</h2>
         <p className="property-hint" style={{ overflowWrap: 'anywhere' }}>{offer.options.name} · 共 {offer.slides.length} 页</p>
         <SlideChoice slides={offer.slides} part={part} choose={choose} />
-        <p className="modal__message">画布和网页静态展示此页，不播放动画和媒体。工程保留整份演示稿，双击可编辑。</p>
+        <p className="modal__message">{PPT_SLIDE_HINT}</p>
         {issue && <p role="alert">{issue}</p>}
       </div>
     </div>
     <div className="modal__actions">
       <button type="button" className="secondary-button" disabled={busy} onClick={close}>取消</button>
       <button type="button" className="primary-button" disabled={busy} onClick={() => void insert()}>
-        {busy ? '正在插入…' : '插入静态展示页'}
+        {busy ? '正在插入…' : '插入展示页'}
       </button>
     </div>
   </dialog>, document.body)
@@ -65,7 +65,7 @@ const sourceKinds = {
   docx: { title: 'Word 文档', icon: FileText, create: '新建 Word', file: 'DOCX', accept: '.docx',
     hint: '双击编辑全文，可在属性中指定展示段落。' },
   pptx: { title: 'PPT 幻灯片', icon: Presentation, create: '新建 PPT', file: 'PPTX', accept: '.pptx',
-    hint: '静态展示选定的一页，双击编辑整份演示稿。' },
+    hint: '展示选定的一页，双击编辑整份演示稿。' },
   design: { title: '分层设计', icon: Layers3, create: '新建设计', file: '设计 JSON', accept: '.json',
     hint: '可插入果铃设计文件。双击编辑图层，播放时展示画板。' },
 }

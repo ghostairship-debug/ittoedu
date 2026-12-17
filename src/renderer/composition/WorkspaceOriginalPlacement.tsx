@@ -10,7 +10,7 @@ import { capturedCourseViewIsCurrent } from '../documents/CourseV10DocumentBridg
 import { readWorkspaceOfficeBytes, useWorkspaceMediaSource, type WorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 import { mediaAuthoringError } from '../media/commitCourseMediaAuthoring'
 import { useEditorStore } from '../store/editorStore'
-import { SlideChoice } from '../ui/properties/EmbeddedOfficeProperties'
+import { PPT_SLIDE_HINT, SlideChoice } from '../ui/properties/EmbeddedOfficeProperties'
 import { focusPathKey, officeFocus } from '../workbench/officeFocus'
 import { insertEmbeddedDesign } from './embeddedDesign'
 import { insertEmbeddedImage } from './embeddedImage'
@@ -167,7 +167,7 @@ function OriginalDialog({ offer, close }: { offer: Offer; close(): void }) {
         : (draft ? '嵌入当前稿，包含未保存的修改。' : '嵌入完整原件，之后可单独编辑。')}</p>
       {format === 'pptx' && (slides ? <>
         <SlideChoice slides={slides} part={part} choose={choose} />
-        <p className="modal__message">保留整份演示稿。画布和网页静态展示所选页，不播放动画和媒体。</p>
+        <p className="modal__message">{PPT_SLIDE_HINT}</p>
       </> : !issue && <p role="status">正在读取演示稿…</p>)}
       {issue && <p role="alert" style={{ overflowWrap: 'anywhere' }}>{issue}</p>}
     </div></div>

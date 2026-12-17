@@ -1,5 +1,6 @@
 import path from 'node:path'
-import { OfficePackage, descendants, NS } from './officePackage'
+import { OfficePackage, children, descendants, NS } from './officePackage'
+import { noteBodies } from './pptxSpeakerNotes'
 import { pptxFieldExtension, tagPrefix } from './workspaceFieldsMarker'
 import type { OfficeFormat } from '../../../shared/workbench/officeFiles'
 
@@ -40,12 +41,22 @@ function slideParts(pkg: OfficePackage): Set<string> {
 }
 
 // Prefix changes and attribute ordering are not content changes. Keep text and opaque attributes.
-function canonical(node: Node): unknown {
+function canonical(node: Node, omitted?: ReadonlySet<Node>): unknown {
   if (node.nodeType !== 1) return [node.nodeType, node.nodeValue]
   const element = node as Element
   const attributes = Array.from(element.attributes).filter(attr => attr.namespaceURI !== 'http://www.w3.org/2000/xmlns/')
     .map(attr => [attr.namespaceURI ?? '', attr.localName ?? attr.name, attr.value]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
-  return [element.namespaceURI ?? '', element.localName, attributes, Array.from(element.childNodes).map(canonical)]
+  return [element.namespaceURI ?? '', element.localName, attributes,
+    Array.from(element.childNodes).filter(child => !omitted?.has(child)).map(child => canonical(child, omitted))]
+}
+
+// SetNotes rewrites the existing body paragraphs. A slide number, image,
+// footer or another placeholder on the notes page is not part of that edit.
+function notesFrame(pkg: OfficePackage, part: string) {
+  const bodies = noteBodies(pkg, part)
+  if (bodies.length !== 1) fail('无法唯一定位演讲者备注正文：' + part)
+  const paragraphs = new Set<Node>(children(bodies[0], NS.drawing, 'p'))
+  return JSON.stringify(canonical(pkg.xml(part).documentElement, paragraphs))
 }
 
 // A field belongs to its text run. Never exempt a list containing another payload,
@@ -117,17 +128,25 @@ export function validateOfficeCandidate(original: Uint8Array, bytes: Uint8Array,
   const newSlides = format === 'pptx' ? slideParts(after) : new Set<string>()
   const mutable = new Set(['[Content_Types].xml', main, relPart(main), 'docProps/app.xml', 'docProps/core.xml'])
   const deletable = new Set<string>()
+  const editedNotes = new Set(changed.filter(name => before.parts[name] && after.parts[name]
+    && beforeTypes(name) === 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml'))
   for (const part of oldSlides) {
     mutable.add(part); mutable.add(relPart(part))
-    if (newSlides.has(part)) continue
-    deletable.add(part); deletable.add(relPart(part))
+    const retained = newSlides.has(part)
+    if (!retained) { deletable.add(part); deletable.add(relPart(part)) }
+    else if (!editedNotes.size) continue
     const relations = relPart(part)
     if (!before.parts[relations]) continue
     const targets = before.relationships(part)
     for (const relation of descendants(before.xml(relations), NS.relationship, 'Relationship')) {
       if (!relation.getAttribute('Type')?.endsWith('/notesSlide')) continue
       const note = targets.get(relation.getAttribute('Id') ?? '')
-      if (note) { deletable.add(note); deletable.add(relPart(note)) }
+      if (!note) continue
+      if (!retained) { deletable.add(note); deletable.add(relPart(note)) }
+      else if (editedNotes.has(note)) {
+        if (notesFrame(before, note) !== notesFrame(after, note)) fail('演讲者备注正文以外的内容改变：' + note)
+        mutable.add(note)
+      }
     }
   }
   for (const name of changed) {

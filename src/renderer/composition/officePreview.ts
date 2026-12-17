@@ -22,18 +22,30 @@ export async function buildEmbeddedOfficeHtml(snapshot: OfficeDocumentSnapshot, 
     const slide = deck.slides[index]
     if (slide?.editInfo?.origin.part !== view.slidePart) throw new Error('无法确定指定幻灯片在原件中的位置。')
     const notice = notices.get(index)!
+    // The SVG remains the print view and the no-script fallback. Reuse its
+    // shape ids for supported click builds without serializing the source deck.
+    let svg = await slideToSvgFile(deck, slide, [...staticHidden(slide)])
+    if (/(?:href=["']|url\(['"]?)blob:/i.test(svg)) throw new Error('幻灯片中有图片或字体无法带到离线网页，请核对本页资源。')
+    // This projection has no deck navigator. Keep the shape (and its animation
+    // id), but do not offer a focusable jump to a slide we did not include.
+    if (svg.includes('data-slide=')) {
+      const page = document.createElement('template')
+      page.innerHTML = svg
+      for (const link of page.content.querySelectorAll('a[data-slide]')) link.replaceWith(...link.childNodes)
+      svg = page.innerHTML
+    }
+    const steps = slide.animations?.length && !notice.media
+      ? (await import('./officeSlideSteps')).slideStepControls(slide.animations, svg)
+      : ''
     const limitations = [
       notice.externalAssets && '外链图片未加载',
       notice.media && '音视频只显示封面',
       notice.unsupported.length && '部分对象请在原件中核对',
-      (slide.animations?.length || slide.transition) && '仅显示动画终态',
+      slide.animations?.length && !steps && '仅显示动画终态',
+      slide.transition && '单页不播放换页效果',
     ].filter(Boolean)
-    // Same final animation state as the PPT print projection. Resolve package
-    // assets while their local blob URLs are still owned by this presentation.
-    const svg = await slideToSvgFile(deck, slide, [...staticHidden(slide)])
-    if (/(?:href=["']|url\(['"]?)blob:/i.test(svg)) throw new Error('幻灯片中有图片或字体无法带到离线网页，请核对本页资源。')
-    if (limitations.length) report?.('幻灯片静态展示，' + limitations.join('、') + '。已保留完整原件。')
+    if (limitations.length) report?.((steps ? '幻灯片可播放本页步骤，' : '幻灯片静态展示，') + limitations.join('、') + '。已保留完整原件。')
     return head + '<style>html,body{width:100%;height:100%;margin:0;overflow:hidden}body>svg{display:block;width:100%;height:100%}</style>' +
-      '</head><body data-office-view="pptx">' + svg + '</body></html>'
+      '</head><body data-office-view="pptx">' + svg + steps + '</body></html>'
   } finally { deck.dispose?.() }
 }

@@ -3,7 +3,7 @@ import { children, descendants, NS, OfficePackage } from './officePackage'
 import { paragraphText, replaceParagraphs } from './pptxParagraphs'
 
 // Slide numbers, headers and the slide image are separate placeholders on a notes page.
-function noteBodies(pkg: OfficePackage, part: string) {
+export function noteBodies(pkg: OfficePackage, part: string) {
   return descendants(pkg.xml(part), NS.slide, 'sp')
     .filter(shape => descendants(shape, NS.slide, 'ph')[0]?.getAttribute('type') === 'body')
     .flatMap(shape => children(shape, NS.slide, 'txBody'))

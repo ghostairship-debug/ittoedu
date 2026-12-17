@@ -166,7 +166,7 @@ it('inserts current Word and PPT drafts, shares or copies the source, and shows 
   const dialog = within(await screen.findByRole('dialog', { name: '选择展示页' }))
   const second = dialog.getByRole('option', { name: /第 2 页.*上车/ }) as HTMLOptionElement
   fireEvent.change(dialog.getByLabelText('展示幻灯片'), { target: { value: second.value } })
-  click('插入静态展示页')
+  click('插入展示页')
   expect(within(await screen.findByLabelText('内嵌 PPT 幻灯片')).getByText('工作空间关联')).toBeInTheDocument()
   expect(prepareOfficeFiles).toHaveBeenCalledWith([tabs[1].path])
   expect(current().authoring?.officeView).toMatchObject({ format: 'pptx', slidePart: second.value })
