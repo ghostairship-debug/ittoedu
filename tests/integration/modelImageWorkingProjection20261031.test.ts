@@ -31,6 +31,12 @@ it('shrinks only the model working view with exact derived metadata and a read a
   expect(metadata.width).toBe(2048); expect(metadata.height).toBe(1024)
   expect(derived.byteLength).toBeLessThan(png.byteLength)
   expect(await projection.project(originals, { runId: 'fixture-run', originals })).toEqual(result)
+  const low = { ...capture, content: [{ type: 'image_url', image_url: { url: originalUrl, detail: 'low' } }] } as ModelChatMessage
+  const [preview] = await projection.project([low], { runId: 'fixture-run', originals: [low] })
+  const payload = preview!.content as Array<{ text?: string; image_url?: { url: string } }>
+  const thumbnail = await sharp(Buffer.from(payload[1]!.image_url!.url.split(',')[1]!, 'base64')).metadata()
+  expect(thumbnail).toMatchObject({ width: 768, height: 384 })
+  expect(payload[0]!.text).toContain('run:fixture-run:0')
   // A requested original round uses the captured bytes, not the cached derivative.
   const explicit = { ...capture, content: [{ type: 'image_url', image_url: { url: originalUrl, detail: 'high' } }] } as ModelChatMessage
   expect((await projection.project([explicit], { runId: 'fixture-run', originals }))[0]).toBe(explicit)

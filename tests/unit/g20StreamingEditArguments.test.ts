@@ -11,6 +11,13 @@ function rejects(action: () => unknown, code: string) {
 }
 
 describe('S06 strict incremental text.replace arguments', () => {
+  it('preserves an explicit completion flag without accepting a malformed JSON literal', () => {
+    const stream = create()
+    stream.push(0, '{"target":"t", "finish": tr')
+    stream.push(1, 'ue, "content":"启程"}')
+    expect(stream.finish('{"target":"t", "finish": true, "content":"启程"}')).toEqual({ target: 't', content: '启程', finish: true })
+    rejects(() => create().finish('{"content":"启程","finish":tr ue}'), 'invalid-type')
+  })
   it('projects actual Chinese, escaped newlines and emoji before finish even with one UTF-16 unit per chunk', () => {
     const stream = create()
     const raw = '{"target":"t-1","content":"中文😀\\n下一行\\uD83D\\uDE80\\t结束"}'

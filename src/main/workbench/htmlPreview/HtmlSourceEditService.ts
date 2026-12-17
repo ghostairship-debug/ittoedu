@@ -15,6 +15,7 @@ import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthori
 import { neededHtmlFrameSources } from '../../../shared/html/htmlFrameAuthoring'
 import { prepareHtmlFramePassiveResources } from './htmlFramePassiveResources'
 import { sourceDocumentFormat } from '../documentSourceResources'
+import { locateJsxText } from './viteJsxText'
 
 type ResolveRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.resolve-target' }>
 type EditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }>
@@ -215,7 +216,14 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         }
         const records = readHtmlAuthoringRecords(source)
         const previous = records[authoring.authorKey]
-        const current = previous ? { ...previous, ...(anchoredBinding ? { binding: authoring.record.binding } : {}) } : authoring.record
+        let current = previous ? { ...previous, ...(anchoredBinding ? { binding: authoring.record.binding } : {}) } : authoring.record
+        const call = record.report.jsxCall
+        if (!current.binding.jsxLiteral && call?.reactKey && call.count === 1 && context.jsxMaps && current.kind === 'text') {
+          const literal = await locateJsxText(context.rootRealPath, context.jsxMaps, { call,
+            value: record.report.rawText, tag: record.report.domPath.at(-1)?.name ?? '' })
+          if (literal && !literal.declaration)
+            current = { ...current, binding: { ...current.binding, jsxLiteral: true } }
+        }
         const overrides = { ...current.overrides }
         let patchValue = record.report.rawText
         if (request.change.kind === 'text') { overrides.text = request.change.value; patchValue = request.change.value }

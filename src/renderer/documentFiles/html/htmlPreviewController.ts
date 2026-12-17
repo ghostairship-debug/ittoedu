@@ -317,7 +317,9 @@ export class HtmlPreviewController {
       if (response.revision !== this.revision) { void this.resolve(targets, intent); return }
       this.resolvingSelection = null
       if (resolved.status !== 'editable') {
-        this.select(next, '不能直接修改这个位置；可以让 AI 修改本页 HTML 源码。')
+        if (report.jsxCall && this.lease.development?.running) {
+          this.select(next, intent === 'edit' ? '请点“改源文字”查找对应的组件源码。' : undefined)
+        } else this.select(next, '不能直接修改这个位置；可以让 AI 修改本页 HTML 源码。')
         return
       }
       this.select(next)

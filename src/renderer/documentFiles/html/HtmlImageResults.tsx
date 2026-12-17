@@ -24,16 +24,25 @@ export function WorkspaceImageThumbnail({ source, read, alt = '' }: {
   return src ? <img alt={alt} src={src} style={{ maxWidth: '100%' }} /> : <span>{src === undefined ? '读取中…' : '无法预览'}</span>
 }
 
-/** Only the visible page requests thumbnails. The original is read on explicit selection. */
-export function HtmlImageResults({ directory, workspaceId, busy, choose }: (
+type ImageResultsProps = (
   | { directory: string | null; workspaceId?: never }
   | { workspaceId: string; directory?: never }
 ) & {
   busy: boolean
   choose(item: WorkspaceImageChoice): void
-}) {
+}
+
+export function HtmlImageResults(props: ImageResultsProps) {
+  // A switched workspace must never offer a previous workspace's thumbnails
+  // or original actions while waiting for the new directory.
+  return <WorkspaceResults key={JSON.stringify([props.workspaceId, props.directory])} {...props} />
+}
+
+/** Only the visible page requests thumbnails. The original is read on explicit selection. */
+function WorkspaceResults({ directory, workspaceId, busy, choose }: ImageResultsProps) {
   const [items, setItems] = useState<WorkspaceImageChoice[]>()
-  const [page, setPage] = useState(0)
+  const [group, setPage] = useState(0)
+  const [query, setQuery] = useState('')
   const [issue, setIssue] = useState('')
   const { execution, imageResults } = window.desktopAPI
   const read = imageResults?.readChoice
@@ -48,7 +57,6 @@ export function HtmlImageResults({ directory, workspaceId, busy, choose }: (
         if (!live || request !== serial) return
         setIssue('')
         setItems(choices)
-        setPage(0)
       } catch (error) {
         if (live && request === serial) setIssue(error instanceof Error ? error.message : String(error))
       }
@@ -76,22 +84,32 @@ export function HtmlImageResults({ directory, workspaceId, busy, choose }: (
   if (issue) return <p role="alert">{issue}</p>
   if (!items || !read) return <p role="status">正在读取图片成果…</p>
   if (!items.length) return <p role="status">当前工作空间还没有生成、修改、下载或由 Agent 交回的图片。</p>
+  const term = query.trim().toLowerCase()
+  const matches = term ? items.filter(item => [item.source?.title, item.source?.author, labels[item.kind], item.kind]
+    .some(value => value?.toLowerCase().includes(term))) : items
+  const groups = Math.ceil(matches.length / pageSize), page = Math.max(0, Math.min(group, groups - 1))
   return <div className="html-image-results" role="group" aria-label="工作空间图片成果">
-    {items.slice(page * pageSize, (page + 1) * pageSize).map((item, index) => {
+    {(items.length > pageSize || query) && <input type="search" className="html-image-results__search" aria-label="筛选图片成果"
+      placeholder="搜名称、作者或类型" value={query} disabled={busy}
+      onChange={event => { setQuery(event.target.value); setPage(0) }}
+      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation() } }} />}
+    {!matches.length && <p className="html-image-results__empty" role="status">未找到匹配图片。</p>}
+    {matches.slice(page * pageSize, (page + 1) * pageSize).map((item, index) => {
       const label = `${labels[item.kind]} ${page * pageSize + index + 1}`
       return <button className="html-image-results__item" key={JSON.stringify(item.ref)} type="button" disabled={busy}
         aria-label={`使用${label} ${item.source?.title ?? ''}`.trim()}
         title={item.source ? assetSourceDetail(item.source) : workspaceId ? '添加这张图片的原图' : `用这张${labels[item.kind]}替换当前图片`}
         onClick={() => choose(item)}>
         <WorkspaceImageThumbnail source={item.ref} read={read} />
+        {item.source?.title && <small>{item.source.title}</small>}
         <small>{labels[item.kind]} · {item.width}×{item.height}</small>
         {item.source?.license && <small>{[item.source.license.id, item.source.author].filter(Boolean).join(' · ')}</small>}
       </button>
     })}
-    {items.length > pageSize && <div className="html-image-results__pages">
+    {groups > 1 && <div className="html-image-results__pages">
       <button type="button" disabled={busy || !page} onClick={() => setPage(page - 1)}>上一组</button>
-      <span>{page + 1} / {Math.ceil(items.length / pageSize)}</span>
-      <button type="button" disabled={busy || (page + 1) * pageSize >= items.length} onClick={() => setPage(page + 1)}>下一组</button>
+      <span>{page + 1} / {groups}</span>
+      <button type="button" disabled={busy || page + 1 >= groups} onClick={() => setPage(page + 1)}>下一组</button>
     </div>}
   </div>
 }

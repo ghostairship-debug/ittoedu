@@ -1,10 +1,11 @@
 import { componentContainers } from '../../shared/contracts/component-platform/project'
+import { authorInlineGraphic } from '../../shared/html/inlineGraphic'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import { applyDocumentModelUpdate } from '../../core/documents/documentStateEffects'
 import { componentDefinitionBuiltinKey, resolveComponentPresentation, type ComponentSurface } from '../../shared/contracts/component-platform/project'
-import { readTarget } from '../../core/tools/ToolTargets'
+import { mapExternalCourseTextTarget, targetFootprint } from '../../core/tools/ToolTargets'
 import type { ImageResourceReference } from '../../shared/workbench/images'
 import type { ImageApplyCapture, ImageInsertionFrame, ImageResultOwner, ImageResultsDesktopAPI, ImageResultView } from '../../shared/workbench/imageResultsDesktop'
 import { workbenchSelection } from './SelectionContextController'
@@ -123,24 +124,31 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
   const selection = documentId ? workbenchSelection.getManual(documentId) : null
   const replacementTarget = selection?.targets.length === 1 && selection.targets[0]?.kind === 'course-instance' ? selection.targets[0] : null
   const replacementInstance = project && replacementTarget ? resolveComponentPresentation(project, replacementTarget.surfaceId ?? null, replacementTarget.stateId ?? null).instances[replacementTarget.instanceId] : null
-  const replacement = replacementTarget && replacementTarget.dataPath === undefined && replacementTarget.from === undefined
+  const replacement = selection && selection.epoch === selected?.epoch && selection.revision === selected.revision
+    && replacementTarget && replacementTarget.dataPath === undefined && replacementTarget.from === undefined
     && replacementTarget.to === undefined && replacementTarget.fieldScope !== 'flowLayout' && replacementInstance
-    && project && componentDefinitionBuiltinKey(project.definitions[replacementInstance.definitionId]) === 'guoling.image' ? selection : null
+    && project && (replacementTarget.authorField ? replacementTarget.authorField.kind === 'image' && !authorInlineGraphic(replacementTarget.authorField)
+      : componentDefinitionBuiltinKey(project.definitions[replacementInstance.definitionId]) === 'guoling.image') ? replacementTarget : null
   const act = async (work: () => Promise<void>) => { if (busy) return; setBusy(true); setError(''); try { await work() } catch (cause) { setError((cause as Error).message) } finally { setBusy(false) } }
   const refresh = async () => setView(await api.read(owner))
   const capture = async (mode: 'insert' | 'replace'): Promise<ImageApplyCapture> => {
     if (!documents || !selected) throw new Error('请明确选择要应用图片的 果铃工程')
-    const exact = mode === 'replace' ? structuredClone(workbenchSelection.getManual(documentId)) : null
+    const exact = mode === 'replace' ? structuredClone(replacement) : null
     const targetSurface = locationId, targetDocument = documentId, targetEpoch = selected.epoch
     const current = await workbenchSelection.prepare(documentId)
     if (current.documentId !== targetDocument || current.epoch !== targetEpoch || current.model.kind !== 'course-v10') throw new Error('目标课件已改变，请重新选择')
     if (mode === 'replace') {
-      const address = exact?.targets.length === 1 ? exact.targets[0] : undefined
-      if (!address || address.kind !== 'course-instance' || address.dataPath !== undefined || address.from !== undefined
-        || address.to !== undefined || address.fieldScope === 'flowLayout' || exact?.epoch !== current.epoch) throw new Error('请在正文中选中一张完整图片')
-      readTarget(current.model, address)
+      if (!exact || !selection) throw new Error('请在正文中选中一张完整图片')
+      let address = exact
+      if (selected.revision !== current.revision) {
+        const mapped = mapExternalCourseTextTarget(selected.model, current.model, exact)
+        if (mapped.kind !== 'course-instance' || targetFootprint(selected.model, exact) !== targetFootprint(current.model, mapped))
+          throw new Error('选中的图片已改变，请重新选择')
+        address = mapped
+      }
       return { documentId: targetDocument, epoch: current.epoch, revision: current.revision,
-        address: { kind: 'course-instance', surfaceId: address.surfaceId, instanceId: address.instanceId, stateId: address.stateId ?? null }, label: exact!.label }
+        address: { kind: 'course-instance', surfaceId: address.surfaceId, instanceId: address.instanceId, stateId: address.stateId ?? null,
+          ...(address.authorField ? { authorField: address.authorField } : {}) }, label: selection.label }
     }
     const surface = componentContainers(current.model.project).find(value => value.id === targetSurface)
     if (!surface) {
@@ -189,7 +197,7 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
       </details>}
       <div><button type="button" disabled={busy || !documentId || !locationId || !frame || Boolean(retryKind)} onClick={() => void act(() => apply('insert'))}>插入图片</button>
         <button type="button" disabled={busy || !replacement || Boolean(retryKind)} onClick={() => void act(() => apply('replace'))}>替换选中图片</button></div>
-      <small>{replacement ? `替换目标：${replacement.label}` : '替换时请在所选 果铃工程中选中一个图片对象。'}</small>
+      <small>{replacement ? `替换目标：${selection!.label}` : '替换时请在所选果铃工程中选中一张画布或网页内的图片。'}</small>
       <label>继续编辑图片<textarea value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="描述这张图片需要怎样修改" /></label>
       <small>使用当前图片编辑设置发起新请求；保留原图，不自动应用。</small>
       <button type="button" disabled={busy || !prompt.trim() || Boolean(retryKind)} onClick={() => void act(async () => {

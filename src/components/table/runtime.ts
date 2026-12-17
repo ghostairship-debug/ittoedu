@@ -1,6 +1,6 @@
 import { mountDocumentInlineComponents } from '../../shared/document/textInteraction'
 import type { ComponentInstance, ComponentRuntimeImplementation, JsonValue } from '../../shared/contracts/component-platform'
-import { parseTableData, tableTrialCellIds, TABLE_TRIAL_STATE, type TableTrial } from './data'
+import { canFillTableCell, parseTableData, tableTrialCellIds, TABLE_TRIAL_STATE, type TableTrial } from './data'
 import { layoutTable, renderTableSvg } from './render'
 import { outputTableHtml } from './output'
 
@@ -55,6 +55,12 @@ export const tableRuntimeImplementation: ComponentRuntimeImplementation = {
       }
     }
     let controls: ReturnType<typeof reader> | undefined
+    const readerFields = new Set<HTMLTextAreaElement>()
+    let playing = false
+    const offPlaying = scope.events.subscribe('__runtime.playing', value => {
+      playing = value === true
+      for (const field of readerFields) field.hidden = !playing
+    })
     let releaseInline: (() => void) | undefined
     let authorFields: (() => void)[] = []
     const releaseFields = () => { authorFields.forEach(release => release()); authorFields = [] }
@@ -80,11 +86,43 @@ export const tableRuntimeImplementation: ComponentRuntimeImplementation = {
       scope.events.emit('__runtime.text-ranges', { instanceId: instance.id })
       element = next
       releaseFields()
+      readerFields.clear()
       const controlled = data.trial && tableTrialCellIds(data.trial)
+      let richCells: Map<string | undefined, HTMLElement> | undefined
       for (const cell of layoutTable(data, { width, height }).cells) {
         if (controlled?.has(cell.id)) continue
         const rowIndex = data.rows.findIndex(row => row.cells.some(value => value.id === cell.id))
         const cellIndex = rowIndex < 0 ? -1 : data.rows[rowIndex].cells.findIndex(value => value.id === cell.id)
+        const body = data.rows[rowIndex]?.cells[cellIndex]
+        if (body?.readerFill && canFillTableCell(body, cell.isHeader, controlled)) {
+          // Keep the response in this playback across slide switches and trial repaints.
+          const key = 'table.fill:' + JSON.stringify([instance.id, cell.id])
+          const field = next.ownerDocument.createElement('textarea')
+          const previousValue = scope.state.get(key)
+          field.hidden = !playing
+          field.autocomplete = 'off'
+          field.value = typeof previousValue === 'string' ? previousValue : ''
+          field.placeholder = '填写 · 刷新清空'
+          field.title = '填写内容只在本次打开时保留，刷新后清空。'
+          field.setAttribute('aria-label', `第 ${cell.rowIndex + 1} 行第 ${cell.columnIndex + 1} 列填写，刷新后清空`)
+          field.addEventListener('input', () => {
+            if (playing && scope.isActive()) scope.state.set(key, field.value)
+          })
+          richCells ??= new Map(Array.from(next.querySelectorAll<HTMLElement>('td[data-table-cell-id]'),
+            node => [node.dataset.tableCellId, node] as const))
+          const td = richCells.get(cell.id), host = td ?? next
+          host.style.position = 'relative'
+          field.style.cssText = 'position:absolute;box-sizing:border-box;margin:0;resize:none;padding:3px 6px;border-radius:4px;border:1px dashed #33728c;color:#133949;background:#f2fbff;pointer-events:auto;line-height:1.25'
+          field.style.fontFamily = cell.style.fontFamily
+          field.style.fontSize = cell.style.fontSize + 'px'
+          field.style.textAlign = cell.style.horizontalAlign
+          field.style.left = (td ? 2 : cell.x + 2) + 'px'
+          field.style.top = (td ? 2 : cell.y + 2) + 'px'
+          field.style.width = td ? 'calc(100% - 4px)' : cell.width - 4 + 'px'
+          field.style.height = td ? 'calc(100% - 4px)' : cell.height - 4 + 'px'
+          host.append(field)
+          readerFields.add(field)
+        }
         const value = rowIndex < 0 ? data.columns.find(column => column.id === cell.columnId)?.header
           : data.rows[rowIndex].cells[cellIndex].content ?? data.rows[rowIndex].cells[cellIndex].text
         const path = rowIndex < 0 ? ['columns', String(data.columns.findIndex(column => column.id === cell.columnId)), 'header']
@@ -98,7 +136,7 @@ export const tableRuntimeImplementation: ComponentRuntimeImplementation = {
             'font-weight': s.bold ? '700' : '400', 'font-style': s.italic ? 'italic' : 'normal', 'text-align': s.horizontalAlign, 'line-height': '1.2', 'white-space': 'pre-wrap' } }))
       }
     }
-    const dispose = () => { if (disposed) return; disposed = true; releaseInline?.(); releaseFields(); controls?.dispose(); element?.remove(); element = undefined }
+    const dispose = () => { if (disposed) return; disposed = true; offPlaying(); readerFields.clear(); releaseInline?.(); releaseFields(); controls?.dispose(); element?.remove(); element = undefined }
     scope.cleanup(dispose)
     paint()
     return {

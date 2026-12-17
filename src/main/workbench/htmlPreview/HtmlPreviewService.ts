@@ -52,6 +52,7 @@ export interface HtmlPreviewEditContext {
   snapshot: DocumentSnapshot
   /** Source bytes actually served by this lease; never a child-supplied filesystem path. */
   frameSources?: HtmlFrameSources
+  jsxMaps?: ViteJsxMaps
 }
 
 /** Main-only identity for a live HTML action session. It never grants document writes. */
@@ -464,7 +465,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (!snapshot) { this.removeLease(lease); return null }
     return { lease: lease.public, tabId: lease.tabId, rootRealPath: lease.rootRealPath,
       entryRealPath: lease.entryRealPath, bindingPath: lease.binding.kind === 'file' ? lease.binding.path : '', snapshot,
-      frameSources: { ...lease.frameSources } }
+      frameSources: { ...lease.frameSources }, jsxMaps: lease.jsxMaps }
   }
 
   /** An action session must start from the exact source revision that created its frame.
@@ -579,7 +580,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
         return response
       }
       if (target.relativePath !== 'component.html') return notFound(method)
-      return htmlPreviewResponse(lease.entryHtml, { contentType: 'text/html; charset=utf-8', method,
+      return htmlPreviewResponse(lease.entryHtml, { contentType: 'text/html; charset=utf-8', method, componentBootstrap: true,
         mediaOrigins: lease.mediaOrigins, connectOrigins: lease.connectOrigins, resourceSources: lease.resourceSources })
     }
     const snapshot = await this.snapshotFor(lease)

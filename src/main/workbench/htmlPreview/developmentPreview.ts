@@ -7,6 +7,7 @@ import { resolveHtmlPreviewResource } from './htmlPreviewResources'
 import { htmlPreviewResponse } from './htmlPreviewResponse'
 import type { LocalDevelopment } from './localDevelopment'
 import { rememberJsxMap, type ViteJsxMaps } from './viteJsxText'
+import { instrumentVuePreview } from './viteVueText'
 
 async function requestProject(session: LocalDevelopment, pathname: string, method: string, accept: string) {
   const { origin } = session.status
@@ -40,8 +41,11 @@ export async function developmentResource(session: LocalDevelopment, pathname: s
   try {
     const response = await requestProject(session, pathname, method, request.headers.get('accept') ?? '*/*')
     const contentType = response.headers.get('content-type') ?? 'application/octet-stream'
-    const body = method === 'HEAD' || response.status === 204 ? null : new Uint8Array(await response.arrayBuffer())
-    if (jsxMaps && body && response.status === 200) rememberJsxMap(jsxMaps, request.url, response.url, session.basePath, body)
+    let body: Uint8Array | null = method === 'HEAD' || response.status === 204 ? null : new Uint8Array(await response.arrayBuffer())
+    if (jsxMaps && body && response.status === 200) {
+      rememberJsxMap(jsxMaps, request.url, response.url, session.basePath, body)
+      body = instrumentVuePreview(jsxMaps, request.url, body)
+    }
     if (models && method === 'GET' && response.status === 200 && body && isGlb(body)) {
       // Losing the file while the request is in flight must not break playback.
       await rememberModel(session, response.url, body, models).catch(() => {})

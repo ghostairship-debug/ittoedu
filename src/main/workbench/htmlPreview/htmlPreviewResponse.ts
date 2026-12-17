@@ -16,7 +16,7 @@ const BASE_CSP = [
   "sandbox allow-scripts allow-same-origin",
 ]
 
-export function htmlPreviewContentSecurityPolicy(mediaOrigins: readonly string[], connectOrigins: readonly string[] = [], resourceSources: readonly HtmlResourceSource[] = []): string {
+export function htmlPreviewContentSecurityPolicy(mediaOrigins: readonly string[], connectOrigins: readonly string[] = [], resourceSources: readonly HtmlResourceSource[] = [], componentBootstrap = false): string {
   const allowed = [...new Set(mediaOrigins)].filter(value => {
     try {
       const url = new URL(value)
@@ -44,16 +44,18 @@ export function htmlPreviewContentSecurityPolicy(mediaOrigins: readonly string[]
     sources("media-src 'self' data: blob:", [...allowed, ...origins('media')]),
     ...BASE_CSP.slice(3).map(directive => directive === "font-src 'self' data:"
       ? sources(directive, [...origins('font'), ...origins('stylesheet')]) : directive === "connect-src 'self'"
-      ? `${directive}${connections.length ? ` ${connections.join(' ')}` : ''}` : directive),
+      // Embedded data uses this opaque component's own blob:null/... URLs.
+      // 'self' alone does not include those URLs in Chromium.
+      ? sources(componentBootstrap ? directive + ' blob:' : directive, connections) : directive),
   ].join('; ')
 }
 
 export function htmlPreviewResponse(
   body: Uint8Array | string | null,
-  input: { status?: number; contentType?: string; mediaOrigins?: readonly string[]; connectOrigins?: readonly string[]; resourceSources?: readonly HtmlResourceSource[]; method?: string } = {},
+  input: { status?: number; contentType?: string; mediaOrigins?: readonly string[]; connectOrigins?: readonly string[]; resourceSources?: readonly HtmlResourceSource[]; method?: string; componentBootstrap?: boolean } = {},
 ): Response {
   const headers = new Headers({
-    'Content-Security-Policy': htmlPreviewContentSecurityPolicy(input.mediaOrigins ?? [], input.connectOrigins, input.resourceSources),
+    'Content-Security-Policy': htmlPreviewContentSecurityPolicy(input.mediaOrigins ?? [], input.connectOrigins, input.resourceSources, input.componentBootstrap),
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'Cache-Control': 'no-store',

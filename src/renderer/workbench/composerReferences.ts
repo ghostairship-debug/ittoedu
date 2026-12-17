@@ -7,6 +7,10 @@ export function referenceIdentity(reference: ExecutionDocumentReference): string
 }
 export function targetLabel(target: ExecutionSelectionTarget): string {
   if (target.kind === 'course-surface') return '当前页面'
+  if (target.kind === 'course-instance' && target.authorField?.kind === 'text' && target.surfaceId === target.instanceId) {
+    const text = target.authorField.initialValue.replace(/\s+/g, ' ').trim()
+    if (text) return '所选文字「' + (text.length > 20 ? [...text].slice(0, 20).join('') + '…' : text) + '」'
+  }
   if (target.kind === 'course-instance') return target.authorField?.kind === 'image' ? '所选图片'
     : target.authorField?.kind === 'text' || target.dataPath ? '所选文字' : '所选对象'
   if (target.kind === 'course-object') return '所选对象'
@@ -19,7 +23,10 @@ export function splitComposerReferences(captured: readonly ExecutionDocumentRefe
   return captured.flatMap(reference => {
     const targets = reference.selection ?? []
     const surface = targets.find(target => target.kind === 'course-surface')
-      ?? targets.flatMap(target => 'surfaceId' in target ? [{ kind: 'course-surface' as const, surfaceId: target.surfaceId }]
+      // A standalone HTML program uses the root instance itself as its
+      // authoring scope. It has no parent page to add to the submission.
+      ?? targets.flatMap(target => target.kind === 'course-instance' && target.surfaceId === target.instanceId ? []
+        : 'surfaceId' in target ? [{ kind: 'course-surface' as const, surfaceId: target.surfaceId }]
         : target.kind === 'course-object' ? [{ kind: 'course-surface' as const, surfaceId: target.locationId }] : [])[0]
     const page = { ...structuredClone(reference), selection: surface ? [surface] : undefined, pinned: false,
       referenceId: surface ? `${reference.documentId}:page:${surface.surfaceId}` : `${reference.documentId}:file`, displayLabel: surface ? '当前页面' : '文档' }
@@ -29,6 +36,19 @@ export function splitComposerReferences(captured: readonly ExecutionDocumentRefe
     }))]
   })
 }
+/** Opening the source tab of a restricted selection also emits a document
+ * focus. That automatic focus cannot expand the requested write range. */
+function respectPinnedScopes(references: ExecutionDocumentReference[]) {
+  const restricted = new Set(references.filter(item => item.pinned && item.selection?.length
+    && item.writable.length && item.writable.every(scope => scope.kind !== 'document')).map(item => item.documentId))
+  // A pinned field of a standalone program already references that document.
+  // Keep its existing grants, and always retain an explicit whole-file pin.
+  const programs = new Set(references.filter(item => item.pinned && item.selection?.some(target =>
+    target.kind === 'course-instance' && target.surfaceId === target.instanceId && target.authorField)
+    && item.writable.some(scope => scope.kind === 'document')).map(item => item.documentId))
+  return references.filter(item => item.pinned || !restricted.has(item.documentId)
+    && (item.selection?.length || !programs.has(item.documentId)))
+}
 export function mergeAutomaticReferences(current: readonly ExecutionDocumentReference[], automatic: readonly ExecutionDocumentReference[], removed: ReadonlySet<string> = new Set()): ExecutionDocumentReference[] {
   const merged = new Map<string, ExecutionDocumentReference>()
   for (const reference of [...current.filter(reference => reference.pinned), ...automatic]) {
@@ -36,12 +56,12 @@ export function mergeAutomaticReferences(current: readonly ExecutionDocumentRefe
     const target = JSON.stringify([reference.documentId, reference.selection ?? []])
     if (!merged.has(target)) merged.set(target, reference)
   }
-  return [...merged.values()]
+  return respectPinnedScopes([...merged.values()])
 }
 export function pinReferences(current: readonly ExecutionDocumentReference[], added: readonly ExecutionDocumentReference[]): ExecutionDocumentReference[] {
   const replacements = new Map(added.map(reference => [referenceIdentity(reference), { ...structuredClone(reference), pinned: true }]))
-  return [...current.map(reference => replacements.get(referenceIdentity(reference)) ?? reference),
-    ...[...replacements.values()].filter(reference => !current.some(value => referenceIdentity(value) === referenceIdentity(reference)))]
+  return respectPinnedScopes([...current.map(reference => replacements.get(referenceIdentity(reference)) ?? reference),
+    ...[...replacements.values()].filter(reference => !current.some(value => referenceIdentity(value) === referenceIdentity(reference)))])
 }
 
 export function documentScopeOptions(reference: ExecutionDocumentReference, current: ExecutionDocumentReference | undefined, paged: boolean) {
@@ -72,6 +92,13 @@ export function documentReferenceLocation(reference: ExecutionDocumentReference,
     ? snapshot.model.source : undefined
   const locations = reference.selection?.map(target => {
     if (target.kind === 'course-surface') return `页面「${title(target.surfaceId)}」`
+    if (target.kind === 'course-instance' && target.surfaceId === target.instanceId && target.authorField) {
+      const field = target.authorField
+      const item = field.binding?.context?.map(value => value.value).join(' / ')
+        || field.binding?.path.findLast(step => step.attributes?.value)?.attributes?.value
+        || Object.entries(field.scope ?? {}).find(([key]) => key.startsWith('dom:'))?.[1]
+      return [targetLabel(target), item].filter(Boolean).join(' · ')
+    }
     if (target.kind === 'course-instance') return `${targetLabel(target)}「${title(target.instanceId)}」 · ${title(target.surfaceId)}`
     if (target.kind === 'course-object') return `对象「${title(target.itemId)}」 · ${title(target.locationId)}`
     if (target.kind === 'flow-block' || target.kind === 'flow-range') return `内容块「${title(target.blockId)}」 · ${title(target.surfaceId)}`

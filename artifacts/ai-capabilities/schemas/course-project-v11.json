@@ -1469,6 +1469,10 @@
                           },
                           "type": "array"
                         },
+                        "jsxLiteral": {
+                          "const": true,
+                          "type": "boolean"
+                        },
                         "kind": {
                           "const": "dom",
                           "type": "string"
@@ -2358,6 +2362,10 @@
                                                 "type": "object"
                                               },
                                               "type": "array"
+                                            },
+                                            "jsxLiteral": {
+                                              "const": true,
+                                              "type": "boolean"
                                             },
                                             "kind": {
                                               "const": "dom",

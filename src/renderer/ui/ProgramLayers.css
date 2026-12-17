@@ -105,3 +105,10 @@
   background: var(--panel-bg);
   font-size: 12px;
 }
+
+.program-layer-live-choice {
+  flex: none;
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 11px;
+}

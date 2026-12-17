@@ -17,7 +17,7 @@ import type { ComponentAuthorField } from '../contracts/component-platform/runti
 import { taskCapabilitySelectionSchema } from './taskCapabilities'
 
 const id = z.string().min(1), index = z.number().int().nonnegative()
-const componentAuthorFieldSchema: z.ZodType<Omit<ComponentAuthorField, 'initialValue'> & { initialValue: string }> = z.object({
+export const componentAuthorFieldSchema: z.ZodType<Omit<ComponentAuthorField, 'initialValue'> & { initialValue: string }> = z.object({
   kind: z.enum(['text', 'image']), authorKey: id.optional(), scope: componentAuthorRecordSchema.shape.scope,
   binding: componentAuthorRecordSchema.shape.binding.optional(), bindingStatus: z.enum(['bound', 'unmounted', 'unresolved', 'source-required']).optional(),
   fieldScope: z.enum(['data', 'authoring']).optional(), dataPath: z.array(id).optional(), initialValue: z.string(),

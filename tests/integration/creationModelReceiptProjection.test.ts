@@ -5,8 +5,12 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { boundedToolResult } from '../../src/core/tools/modelDeliveryBudget'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
+import { publicContentApplyReceipt } from '../../src/core/tools/publicWriteReceipt'
+import { ContentApplyService } from '../../src/main/workbench/contentApply/applyService'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -27,7 +31,7 @@ function complete(request: ModelRequest, name?: string, input?: unknown): Extrac
   const calls = name ? [{ id: request.requestId, name, argumentsText: JSON.stringify(input) }] : []
   return { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'local-response',
     actualModel: selection.model, nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls,
-    assistant: { role: 'assistant', content: '', ...(calls.length ? { tool_calls: calls.map(call => ({
+    assistant: { role: 'assistant', content: calls.length ? '' : '已收到操作结果。', ...(calls.length ? { tool_calls: calls.map(call => ({
       id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText },
     })) } : {}) } }
 }
@@ -41,10 +45,13 @@ it('projects canonical receipts through public MCP and built-in messages while r
     const host = new DocumentHostService(path.join(directory, 'documents'))
     const document = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('Receipt'),
       resources: { assets: {}, components: {} } }, 'receipt.h5lesson')
-    const originalExecute = host.tools.execute.bind(host.tools), originals: ToolResult[] = []
+    // ContentApplyService retains the canonical request. The Gateway and run
+    // journal receive the already-public projection of its operation receipt.
+    const applied = vi.spyOn(ContentApplyService.prototype, 'apply')
+    const originalExecute = host.tools.execute.bind(host.tools), gatewayReplies: ToolResult[] = []
     const execute = vi.spyOn(host.tools, 'execute').mockImplementation(async (...args) => {
       const result = await originalExecute(...args)
-      if (args[2].name === 'project.apply') originals.push(result)
+      if (args[2].name === 'project.apply') gatewayReplies.push(result)
       return result
     })
     mcp = await residentMcpFixture({ host, directory, workspaceRoot })
@@ -57,9 +64,9 @@ it('projects canonical receipts through public MCP and built-in messages while r
     const externalCss = '.lesson { color: blue; }'
     const reply = await callTool(client, 'project.apply', { path: 'theme.css', content: externalCss })
     expect(reply.isError, JSON.stringify(reply.structuredContent.result)).toBe(false)
-    const externalRaw = originals[0]!
-    expect(externalRaw).toMatchObject({ kind: 'read', data: { commit: 'committed', receipt: { status: 'applied' } } })
-    const expectedExternal = modelToolResult('project.apply', externalRaw)
+    const external = gatewayReplies[0]!
+    expect(external).toMatchObject({ kind: 'read', data: { commit: 'committed', receipt: { status: 'applied' } } })
+    const expectedExternal = modelToolResult('project.apply', external)
     expect(reply.structuredContent.result).toEqual(expectedExternal)
     expect(JSON.parse(reply.content[0]!.text!)).toEqual(expectedExternal)
 
@@ -81,35 +88,54 @@ it('projects canonical receipts through public MCP and built-in messages while r
     const finished = await engine.wait(started.runId)
     expect(finished.status).toBe('completed')
     const tool = finished.tools.find(item => item.call.name === 'project.apply')!
-    const builtinRaw = originals[1]!
-    expect(tool.result).toEqual(builtinRaw)
-    expect((await runs.read(started.runId))!.tools.find(item => item.call.name === 'project.apply')!.result).toEqual(builtinRaw)
+    const builtin = gatewayReplies[1]!
+    expect(tool.result).toEqual(builtin)
+    expect((await runs.read(started.runId))!.tools.find(item => item.call.name === 'project.apply')!.result).toEqual(builtin)
     const message = requests.at(-1)!.messages.find(item => item.role === 'tool' && item.tool_call_id === tool.providerCallId)!
-    expect(JSON.parse(String(message.content))).toEqual(modelToolResult('project.apply', builtinRaw))
+    expect(JSON.parse(String(message.content))).toEqual(modelToolResult('project.apply', builtin))
 
-    for (const [raw, css] of [[externalRaw, externalCss], [builtinRaw, builtinCss]] as const) {
-      if (raw.kind !== 'read') throw new Error('Expected canonical apply envelope')
-      const data = raw.data as any, unchanged = structuredClone(raw)
-      const projected = modelToolResult('project.apply', raw) as typeof raw
-      const receipt = (projected.data as any).receipt
-      expect(data.receipt.appliedChanges.changes.some((change: any) => 'value' in change)).toBe(true)
-      expect(receipt.appliedChanges).toEqual({ affectedTargets: data.receipt.appliedChanges.affectedTargets,
-        changes: data.receipt.appliedChanges.changes.map(({ value: _value, ...change }: any) => change) })
-      expect(receipt).toMatchObject({ documentId: document.documentId, operationId: data.receipt.operationId,
-        beforeRevision: data.receipt.beforeRevision, revision: data.receipt.revision, persistence: 'recoverable', status: 'applied' })
-      expect(projected.data).toMatchObject({ input: { intent: 'canonical', edits: [{ type: 'project.theme.set', fields: ['theme'] }] },
-        insertedIds: data.insertedIds, diagnostics: data.diagnostics })
-      expect(JSON.stringify(projected.data)).not.toContain(css)
+    const journal = await createDocumentJournal({ directory: path.join(directory, 'documents') }).inspect(document.documentId)
+    expect(applied).toHaveBeenCalledTimes(2)
+    for (const [index, css] of [externalCss, builtinCss].entries()) {
+      const settled = applied.mock.settledResults[index]!
+      if (settled.type !== 'fulfilled') throw new Error('Expected completed content transaction')
+      const data = settled.value, original = data.receipt
+      if (original?.status !== 'applied' || !original.appliedChanges) throw new Error('Expected applied changes')
+      expect(await host.internalAPI.lookup(document.documentId, original.operationId)).toEqual(original)
+      expect(journal?.operations.find(item => item.operationId === original.operationId)?.result).toEqual(original)
+      expect(JSON.stringify(original.appliedChanges.changes)).toContain(css)
       expect(JSON.stringify(data.input)).toContain(css)
-      const direct: ToolResult = { kind: 'document-operation', result: data.receipt, affected: ['stable-handle'] }
+
+      const raw = { kind: 'read' as const, data }, unchanged = structuredClone(raw)
+      const published = publicContentApplyReceipt(data), receipt = published.receipt
+      expect(receipt).toEqual({ ...original, appliedChanges: { affectedTargets: original.appliedChanges.affectedTargets,
+        changes: original.appliedChanges.changes.map(({ value: _value, ...change }) => change) } })
+      expect(receipt).toMatchObject({ documentId: document.documentId, beforeRevision: index, revision: index + 1,
+        persistence: 'recoverable', status: 'applied' })
+      expect(gatewayReplies[index]).toEqual({ kind: 'read', data: { path: 'theme.css', ...published } })
+      expect(published).not.toHaveProperty('input')
+      expect(JSON.stringify(gatewayReplies[index])).not.toContain(css)
+      const projected = modelToolResult('project.apply', raw)
+      expect(projected).toMatchObject({ kind: 'read', data: { ...published,
+        input: { intent: 'canonical', edits: [{ type: 'project.theme.set', fields: ['theme'] }] } } })
+      expect(JSON.stringify(projected)).not.toContain(css)
+      const direct: ToolResult = { kind: 'document-operation', result: original, affected: ['stable-handle'] }
       expect(modelToolResult('object.update', direct)).toEqual({ ...direct, result: receipt })
       expect(raw).toEqual(unchanged)
       expect(modelToolResult('project.read', raw)).toBe(raw)
     }
-    const authored: ToolResult = { kind: 'read', data: { text: '作者原文'.repeat(12_000),
+    const authored = { kind: 'read' as const, data: { text: '作者原文',
       receipt: { appliedChanges: { changes: [{ value: 'authored value' }] } }, appliedChanges: 'authored field' } }
     expect(modelToolResult('file.read', authored)).toBe(authored)
     expect(modelToolResult('project.apply', authored)).toBe(authored)
+    const large = { ...authored, data: { ...authored.data, text: authored.data.text.repeat(12_000) } }
+    const original = structuredClone(large)
+    for (const name of ['file.read', 'project.apply']) {
+      const delivered = modelToolResult(name, large)
+      expect(delivered).toEqual(boundedToolResult(name, large))
+      expect(delivered).toMatchObject({ modelDelivery: { complete: false } })
+      expect(large).toEqual(original)
+    }
     expect(await host.internalAPI.read(document.documentId)).toMatchObject({ revision: 2, undoDepth: 2,
       model: { project: { theme: { css: builtinCss } } } })
     expect(execute.mock.calls.filter(args => args[2].name === 'project.apply')).toHaveLength(2)

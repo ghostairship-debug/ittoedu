@@ -6,7 +6,7 @@ import type { ContentApplyDiagnostic } from '../../../core/contentApply/planning
 import { contentApplyFact } from '../../../core/tools/modelToolResult'
 import { modelJsonFits } from '../../../core/tools/modelDeliveryBudget'
 import type { ViewCheckInput, ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
-import { serviceToolOutcome, toolFailed } from './executionOutcome'
+import { savedSelection, serviceToolOutcome, toolFailed } from './executionOutcome'
 import { toolRegistration } from '../../../core/tools/ToolCatalog'
 import { workflowTextProduct } from '../../../core/tools/WorkflowIntent'
 import { contextMessageId, projectModelDeliveryValue } from './ExecutionContextProjection'
@@ -103,7 +103,7 @@ export function settleWorkflowTool(node: WorkflowNodeState, tool: ExecutionToolR
   const requiredPlayback = tool.call.name === 'view.check' && (tool.call.input as { purpose?: string } | undefined)?.purpose === 'required'
   const playbackIncomplete = requiredPlayback && data?.check?.status !== 'passed'
   const failed = !tool.result || tool.observationFailure || playbackIncomplete
-    || toolFailed(tool.call.name, tool.result) && !acceptedJob
+    || toolFailed(tool.call.name, tool.result) && !acceptedJob && !savedSelection(tool)
   node.status = failed ? 'failed' : 'succeeded'
   node.finishedAt = now
   if (failed) node.error = tool.result?.kind === 'error' ? tool.result.message
@@ -227,7 +227,7 @@ export function workflowContextData(record: ExecutionRunRecord, sources: Readonl
       const program = node.kind === 'tool' && node.id.endsWith(':program') && node.call.name === 'project.apply'
         && node.call.input && typeof node.call.input === 'object' && 'intent' in node.call.input && node.call.input.intent === 'program.set'
       const playback = node.kind === 'tool' && node.call.name === 'view.check' && /:check-(?:reveal|choice)$/.test(node.id)
-      const save = node.kind === 'tool' && node.call.name === 'file.save' && /:save-(?:slides|program)$/.test(node.id)
+      const save = node.kind === 'tool' && node.call.name === 'file.save' && (node.id === 'existing:save' || /:save-(?:slides|program)$/.test(node.id))
       if (status.status !== 'succeeded' && !((slides || program || playback || save) && status.status === 'failed')) return []
       if (!slides && !program && !playback && !save && node.kind !== 'worker' && state.definition.nodes.some(other => other.needs?.includes(node.id))) return []
       const budget = Math.max(1024, Math.floor(12000 / state.definition.nodes.length))

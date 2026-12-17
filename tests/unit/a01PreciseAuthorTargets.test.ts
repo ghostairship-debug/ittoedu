@@ -31,6 +31,39 @@ async function harness(f=fixture()){
  return {...f,driver,registry,session,gateway,handle}
 }
 describe('A01 exact author field targets',()=>{
+ it('can acknowledge an in-place label change on one of two controls operating a shared panel',async()=>{
+  const button=(label:string)=>`<button aria-controls="details"><span>${label}</span></button>`
+  const initial=button('前一场')+button('后一场'), f=fixture(initial), start=initial.indexOf('后一场')
+  f.target=courseAuthorFieldTarget(f.surfaceId,{...f.spot,initialValue:'后一场',authorKey:'selected',bindingStatus:'bound',
+   binding:{kind:'dom',baseline:'后一场',path:[{tag:'body',index:1},{tag:'button',index:1,attributes:{'aria-controls':'details'}},{tag:'span',index:0}]},
+   sourceRegion:{...f.spot.sourceRegion!,start,end:start+3}})
+  const h=await harness(f)
+  const reply=await h.gateway.execute('r','next',{name:'text.replace',input:{target:h.handle,content:'下一场安排'}})
+  expect(reply).toMatchObject({kind:'document-operation',result:{status:'applied'}})
+  expect(h.session.read().model).toMatchObject({project:{instances:{box:{data:{html:button('前一场')+button('下一场安排')}}}}})
+ })
+ it.each(['data-id','value','aria-controls'])('keeps a pending edit on the original nested action identified by %s',async attribute=>{
+  const item=(key:string, label='领取')=>`<button ${attribute}="${key}"><span>${label}</span></button>`
+  const initial=item('late')+item('soon'), f=fixture(initial), start=initial.indexOf('领取')
+  f.target=courseAuthorFieldTarget(f.surfaceId,{...f.spot,initialValue:'领取',authorKey:'selected',bindingStatus:'bound',
+   ...(attribute==='data-id'?{scope:{'dom:1:data-id':'late'}}:{}),
+   binding:{kind:'dom',baseline:'领取',path:[{tag:'body',index:1},{tag:'button',index:0,
+     ...(attribute==='data-id'?{}:{attributes:{[attribute]:'late'}})},{tag:'span',index:0}]},
+   sourceRegion:{...f.spot.sourceRegion!,start,end:start+2}})
+  const h=await harness(f), before=h.session.read()
+  const projectWith=(html:string)=>{const next=structuredClone(f.model);next.project.instances.box.data={html};return next}
+  expect(()=>mapExternalCourseTextTarget(f.model,projectWith(item('soon')),f.target)).toThrow()
+  expect(()=>mapExternalCourseTextTarget(f.model,projectWith(item('soon')+item('late','人工改动')),f.target)).toThrow()
+  const wrapped=item('soon')+item('late').replace('<span>', '<div><span>').replace('</span>', '</span></div>')
+  expect(mapExternalCourseTextTarget(f.model,projectWith(wrapped),f.target)).toMatchObject({
+   authorField:{sourceRegion:{start:wrapped.lastIndexOf('领取')}},
+  })
+  await h.session.execute({documentId:before.documentId,epoch:before.epoch,baseRevision:before.revision,operationId:'move-actions',actor:'human',
+   mutation:{type:'command',command:captureComponentOperation(f.project,[{type:'data.set',instanceId:'box',path:['html'],value:item('soon')+item('late')}])}})
+  const reply=await h.gateway.execute('r','edit-invite',{name:'text.replace',input:{target:h.handle,content:'带信赴约'}})
+  expect(reply).toMatchObject({kind:'document-operation',result:{status:'applied'}})
+  expect(h.session.read().model).toMatchObject({project:{instances:{box:{data:{html:item('soon')+item('late','带信赴约')}}}}})
+ })
  it.each(['新剩余','剩余席位','交换两项'])('keeps a complete HTML field on its own element after %s', async change=>{
   const html='<main><p id="a">剩余</p><p id="b">剩余</p></main>'
   const f=fixture(html), start=html.indexOf('剩余')

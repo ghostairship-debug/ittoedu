@@ -144,7 +144,9 @@ const toolCallDefinition: HostTool = { name: 'tools.call', label: '调用已发�
   schema: z.toJSONSchema(toolCallSchema) as Record<string, unknown> }
 const loadToolDefinition: HostTool = { name: loadToolsDefinition.name, label: '展开工具', read: true, kind: 'load',
   schema: z.toJSONSchema(loadToolsSchema) as Record<string, unknown>, description: loadToolsDefinition.description }
-const fileLabels: Record<AgentFileToolName, string> = { 'file.list': '列出文件', 'file.search': '搜索文件', 'file.open': '打开文件', 'file.create': '新建文件',
+// Local version history belongs to the built-in assistant's workspace, outside the MCP grant.
+const fileLabels: Record<AgentFileToolName, string | null> = { 'file.list': '列出文件', 'file.search': '搜索文件', 'file.open': '打开文件', 'file.create': '新建文件',
+  'file.versions': null, 'file.archive': null,
   'file.observe': '比较磁盘版本', 'file.reconcile': '处理文件变化',
   'file.read': '读取文件', 'file.grep': '搜索正文', 'file.write': '写入文件', 'file.patch': '修改文件', 'file.mkdir': '新建文件夹', 'file.copy': '复制文件',
   'file.move': '移动文件', 'file.rename': '重命名', 'file.trash': '移入回收站' }
@@ -540,9 +542,11 @@ export class ExternalMcpService implements ResidentMcpHandler {
     const hostVisible = (name: string) => initialHostToolVisible(name, scope.toolProfile) || hostLoaded(name)
     const tools: HostTool[] = domain.map(tool => ({ name: tool.name, description: tool.description, schema: tool.schema, read: tool.manual.group === 'read', label: tool.manual.label, kind: 'gateway' }))
     for (const tool of agentFileTools) {
+      const label = fileLabels[tool.name]
+      if (!label) continue
       const mutation = (agentFileMutationNames as readonly string[]).includes(tool.name)
       if ((mode === 'discovery' || hostVisible(tool.name)) && (!mutation || scope.permission !== 'read-only')) tools.push(projectTaskToolDefinition({ name: tool.name,
-        description: tool.description, schema: tool.inputSchema, read: !mutation, label: fileLabels[tool.name], kind: 'file' as const }, selection.capabilityProfile, hostLoaded(tool.name)))
+        description: tool.description, schema: tool.inputSchema, read: !mutation, label, kind: 'file' as const }, selection.capabilityProfile, hostLoaded(tool.name)))
     }
     if (scope.permission !== 'read-only' && hostVisible(createCourseFromHtmlTool.name)) tools.push({ name: createCourseFromHtmlTool.name, description: createCourseFromHtmlTool.description,
       schema: z.toJSONSchema(createCourseFromHtmlInputSchema) as Record<string, unknown>, read: false, label: createCourseFromHtmlTool.manual.label, kind: 'course' })
@@ -554,8 +558,9 @@ export class ExternalMcpService implements ResidentMcpHandler {
     if (service) return service
     if (name === loadToolsDefinition.name) return loadToolDefinition
     const file = agentFileTools.find(tool => tool.name === name)
-    if (file && (scope.permission !== 'read-only' || !(agentFileMutationNames as readonly string[]).includes(name))) return { name, description: file.description, schema: file.inputSchema,
-      read: !(agentFileMutationNames as readonly string[]).includes(name), label: fileLabels[file.name], kind: 'file' }
+    const label = file && fileLabels[file.name]
+    if (file && label && (scope.permission !== 'read-only' || !(agentFileMutationNames as readonly string[]).includes(name))) return { name, description: file.description, schema: file.inputSchema,
+      read: !(agentFileMutationNames as readonly string[]).includes(name), label, kind: 'file' }
     if (file) return undefined
     if (name === createCourseFromHtmlTool.name && scope.permission !== 'read-only') return { name, description: createCourseFromHtmlTool.description,
       schema: z.toJSONSchema(createCourseFromHtmlInputSchema) as Record<string, unknown>, read: false, label: createCourseFromHtmlTool.manual.label, kind: 'course' }

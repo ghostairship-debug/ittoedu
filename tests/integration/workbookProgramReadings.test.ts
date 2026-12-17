@@ -8,11 +8,12 @@ import { planEmbeddedWorkbookEdit, planWorkbookBinding, planWorkbookInsertion, p
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
+import { selectedWorkbookSource } from '../../src/core/projectFiles/componentPlatform/projection'
 import { projectEmbeddedWorkbook as run } from '../../src/main/workbench/office/embeddedWorkbookProjection'
 import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
 import { resolveComponentPresentation, type ComponentInstance } from '../../src/shared/contracts/component-platform/project'
 import type { DocumentModel } from '../../src/shared/workbench/document'
-import { projectWorkbookRuntime } from '../../src/shared/workbench/workbookRuntime'
+import { portableWorkbookHtml, projectWorkbookRuntime } from '../../src/shared/workbench/workbookRuntime'
 
 const driver = new CourseV10Driver(), sheet = '活动'
 type Course = Extract<DocumentModel, { kind: 'course-v10' }>
@@ -47,6 +48,26 @@ function runtime(instance: ComponentInstance) {
   return runInNewContext(script + ';window.workbook.sheet("活动")', { window: {} })
 }
 
+it('keeps standalone readings usable, then supersedes the exported snapshot when relinked to a different range', () => {
+  const markup = '<!doctype html><!-- <head> --><html><head><meta charset="utf-8"><title>活动</title></head><body>演示</body></html>'
+  const original = JSON.stringify({ name: sheet, cells: { B1: '北门</script>', C1: 4 },
+    input: 'C1', minimum: 3, maximum: 4, original: 4, columns: { D1: ['6', '8'] } })
+  const { html, notice } = portableWorkbookHtml(markup, original)
+  expect(html.indexOf('charset=')).toBeLessThan(html.indexOf('<script'))
+  expect(notice).toContain('快照')
+  const source = /<script [^>]*>(.*?)<\/script>/s.exec(html)![1]
+  const reader = runInNewContext(source + ';window.workbook.sheet("活动")', { window: {} })
+  expect(reader.cell('B1')).toBe('北门</script>')
+  expect(reader.trial({ C1: 3 }).D1).toBe('6')
+  const values = JSON.stringify({ name: sheet, cells: { C1: 9 } })
+  const current = { id: 'page', definitionId: WEB_DEFINITION.id, data: { html },
+    authoring: { workbookProgram: { assetId: 'book', sheet, read: ['C1'], values } } }
+  expect(runtime(current).cell('C1')).toBe(9)
+  expect(JSON.stringify(projectWorkbookRuntime(current).data)).not.toContain('北门')
+  expect(portableWorkbookHtml(html, values).html).not.toContain('北门')
+  expect(portableWorkbookHtml(html, '{"error":"已删除"}').html).toBe(markup)
+})
+
 it('reads a regular sheet without an integer input, recalculates formulas and keeps old HTML names after moving cells', async () => {
   const { model, view } = await example()
   const bind = (read: string[]) => planWorkbookBinding(model, view, 'reader', { sheet }, read, run)
@@ -64,6 +85,10 @@ it('reads a regular sheet without an integer input, recalculates formulas and ke
   const reopened = driver.load(driver.serialize(apply(linked, edited.edits))) as Course
   const instance = reopened.project.instances.reader
   expect(instance.authoring?.workbookProgram).toMatchObject({ sheet: '集合', read: ['B2', 'C2', 'D2', 'B3'] })
+  const selected = selectedWorkbookSource(reopened, 'reader')
+  expect(selected).toMatchObject({ sheet: '集合', sheetAlias: '活动', program: expect.stringMatching(/\.content\.html$/),
+    path: selectedWorkbookSource(reopened, view)!.path, read: ['B2', 'C2', 'D2', 'B3'], aliases: { B2: 'B1' } })
+  expect(JSON.stringify(selected)).not.toMatch(/东门|隐藏名单/)
   expect([runtime(instance).cell('B1'), runtime(instance).cell('D1')]).toEqual(['东门', 10])
   await expect(planWorkbookBinding(reopened, view, 'reader', { sheet: '集合' }, ['B2', 'B1'], run)).rejects.toThrow('原地址 B1')
   await expect(planEmbeddedWorkbookEdit(reopened, view, { format: 'xlsx', edits: [
@@ -89,6 +114,7 @@ it('refreshes readings and trials from one snapshot, freezes both on unlink and 
   const { reader, slider } = saved.project.instances
   expect(reader.authoring?.programLink).toEqual(model.project.instances.reader.authoring?.programLink)
   expect(reader.authoring?.workbookProgram).toBeUndefined()
+  expect(selectedWorkbookSource(saved, 'reader')).toBeUndefined()
   expect(reader.data).toEqual(model.project.instances.reader.data)
   expect(runtime(reader).cell('B1')).toBe('西门')
   expect(runtime(slider).trial({ C1: 3 }).D1).toBe('6')

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { ModelToolDefinition } from '../../shared/workbench/modelProvider'
 import type { WorkflowDefinition } from '../../shared/workbench/workflow'
 import { taskCapabilitySelectionSchema } from '../../shared/workbench/taskCapabilities'
-import { compileInlineProgram, compileWorkflowPlan, inlineProgramSchema, workflowPlanSchema, workflowProductSchema, workflowWorkerExecutorSchema } from './WorkflowIntent'
+import { compileInlineProgram, compileWorkflowPlan, existingDeliverySchema, inlineProgramSchema, workflowPlanSchema, workflowProductSchema, workflowWorkerExecutorSchema } from './WorkflowIntent'
 import { creationWorkflowSchema } from './CreationWorkflowInput'
 
 const reservedKeys = new Set(['__proto__', 'constructor', 'prototype'])
@@ -72,6 +72,11 @@ const customStart = z.object({ action: z.literal('start'), definition: workflowD
 const planStart = z.object({ action: z.literal('start'), plan: workflowPlanSchema }).strict()
 export const inlineProgramDescription = '新建 GLX 并保存，提交 HTML、逐页 HTML 或工作空间网页入口。可同时导出离线网页，仅需交付时设 finish 为 true。'
 export const inlineProgramStart = z.object({ action: z.literal('start'), program: inlineProgramSchema }).strict()
+export const existingDeliveryStart = z.object({ action: z.literal('start'), delivery: existingDeliverySchema }).strict()
+export const existingDeliveryTool: ModelToolDefinition = {
+  name: 'workflow', description: '仅按明确要求在修改后一次交付当前 GLX 的另存工程或离线网页，可两者同时选。软件自动避让重名并按实际回执答复，纯修改无需交付。',
+  inputSchema: z.toJSONSchema(existingDeliveryStart) as ModelToolDefinition['inputSchema'],
+}
 const creationStart = creationWorkflowSchema.safeExtend({ action: z.literal('start'), preset: z.literal('creation') }).strict()
 const planRevise = z.object({ action: z.literal('revise'), plan: workflowPlanSchema,
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), reason: nonempty }).strict()
@@ -92,6 +97,7 @@ const parallelStart = z.object({ action: z.literal('start'), preset: z.literal('
 }).strict()
 export const workflowInputSchema = z.union([
   inlineProgramStart,
+  existingDeliveryStart,
   creationStart,
   planStart,
   planRevise,

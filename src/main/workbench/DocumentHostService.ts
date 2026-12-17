@@ -12,6 +12,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { DocumentRegistry } from '../../core/documents/DocumentRegistry'
 import type { DocumentSession, DocumentSaveObserver } from '../../core/documents/DocumentSession'
+import { documentHasUnsavedChanges } from '../../core/documents/documentStateEffects'
 import { createMarkdownDriver } from '../../core/drivers/MarkdownDriver'
 import { createTextDriver, TextEncodingError } from '../../core/drivers/TextDriver'
 import { createDocumentArchiveDriver, loadDocumentArchive } from './documentArchiveWorker'
@@ -206,8 +207,9 @@ export class DocumentHostService {
               input.assertActive()
               return this.dispatch({ documentId: current.documentId, epoch: input.baseline.epoch, baseRevision: current.revision,
                 operationId: input.operationId, requestDigest: input.requestDigest, actor: input.actor, runId: input.runId, runLeaseId: input.runLeaseId,
-                mutation: { type: 'command', command: { ...command, expected: [...new Map([...command.expected, ...(input.readExpectations ?? [])]
-                  .map(expected => [JSON.stringify(expected.path), expected])).values()] } } })
+                // The selected field may still match in a newer source. Its
+                // dependencies must not replace the plan's older write basis.
+                mutation: { type: 'command', command: { ...command, expected: [...command.expected, ...input.readExpectations ?? []] } } })
             } },
           measure: async request => (await import('./contentApply/measurement/ElectronHtmlDesignMeasurement.js')).measureHtmlAtDesignViewport(request),
           compilation: this.compilation,
@@ -737,10 +739,12 @@ export class DocumentHostService {
     }
     // Closing/discarding the authoring document does not invalidate the original
     // disk publication. A retained proof can be queried without reopening it.
-    const revision = current?.revision ?? (await this.journal.inspect(documentId))?.revision ?? proof.savedRevision
+    const retained = current ? undefined : await this.journal.inspect(documentId)
+    const revision = current?.revision ?? retained?.revision ?? proof.savedRevision
+    const dirty = current?.dirty ?? (!!retained && revision !== proof.savedRevision && documentHasUnsavedChanges(retained))
     return { status: 'saved', documentId, epoch: proof.epoch, path: proof.binding.path,
       savedRevision: proof.savedRevision, currentRevision: revision, fileVersion: proof.binding.version,
-      dirty: revision !== proof.savedRevision, warnings: [...(proof.warnings ?? []), ...(revision === proof.savedRevision ? [] : ['原操作已保存；之后的修改未由该操作保存'])] }
+      dirty, warnings: [...(proof.warnings ?? []), ...(dirty ? ['原操作已保存；之后的修改未由该操作保存'] : [])] }
   }
 
   /** overwriteConfirmed is supplied only after the native dialog, never from renderer arguments. */
@@ -904,7 +908,7 @@ export class DocumentHostService {
           }
           let unresolved = false
           try { this.fileCoordinator.assertResolved([], [entry.documentId]) } catch { unresolved = true }
-          if (entry.savedRevision === entry.revision && !unresolved && !inputs.some(envelope => envelope.documentId === entry.documentId)) continue
+          if (!(entry.dirty ?? entry.savedRevision !== entry.revision) && !unresolved && !inputs.some(envelope => envelope.documentId === entry.documentId)) continue
           summaries.push({ documentId: entry.documentId, epoch: entry.epoch, revision: entry.revision,
             binding: entry.binding, kind: entry.kind, name: name(entry.binding, entry.title), dirty: true, recoverable: true })
         }
@@ -935,7 +939,7 @@ export class DocumentHostService {
           let bindingUnresolved = false
           try { this.fileCoordinator.assertResolved([], [documentId]) } catch { bindingUnresolved = true }
           const drafts = state && await this.inputs.read(state)
-          if (state && (state.savedRevision !== state.revision || bindingUnresolved || drafts && (drafts.advanced.length || drafts.properties.length || drafts.sourceConflict || drafts.flow?.length))) snapshots.push({ documentId, epoch: state.epoch, revision: state.revision, model: state.model, binding: state.binding, dirty: true, saving: false, recoverable: true, undoDepth: state.past.length, redoDepth: state.future.length })
+          if (state && (documentHasUnsavedChanges(state) || bindingUnresolved || drafts && (drafts.advanced.length || drafts.properties.length || drafts.sourceConflict || drafts.flow?.length))) snapshots.push({ documentId, epoch: state.epoch, revision: state.revision, model: state.model, binding: state.binding, dirty: true, saving: false, recoverable: true, undoDepth: state.past.length, redoDepth: state.future.length })
         }
         for (const envelope of await this.inputs.list()) {
           if (!envelope.records.length || this.registry.has(envelope.documentId) || snapshots.some(item => item.documentId === envelope.documentId)) continue

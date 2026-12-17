@@ -86,7 +86,10 @@ interface RuntimeRecord extends ComponentRuntimeHandle {
   localIssues: Map<string, ComponentRuntimeIssue>
   updateFailed?: boolean
   mount?: Promise<MountedComponent | null>
-  mounted?: MountedComponent
+  mounted?: MountedComponent & {
+    /** The editor realm must still own the exact source text node. False keeps normal replacement. */
+    tryUpdateAuthorText?(instance: ComponentInstance): Promise<boolean>
+  }
   request: ComponentRuntimeRequest
   signature: string
   generationSignature: string
@@ -104,6 +107,7 @@ interface Preparation {
   signature: string
   controller: AbortController
   record?: RuntimeRecord
+  updatingText?: boolean
   promise: Promise<ComponentRuntimeHandle | null>
 }
 
@@ -266,6 +270,11 @@ export class ComponentRuntimeHost {
       slot = { retiring: Promise.resolve() }
       instances.set(request.instance.id, slot)
     }
+    // A rapid Undo can ask for the old signature while its replacement is
+    // already crossing the realm port. Order it after the acknowledgement.
+    if (slot.preparing?.updatingText && slot.active && slot.active.request.root === request.root
+      && environmentIdentity(slot.active.request) === environmentIdentity(request))
+      return slot.preparing.promise.then(handle => handle?.scope.isActive() ? this.sync(request) : null)
     const signature = requestSignature(request, slot)
     const priorInput = slot.input
     const sameInput = priorInput?.signature === signature && (priorInput.request.instance === request.instance
@@ -380,7 +389,31 @@ export class ComponentRuntimeHost {
       const runtimeRequest = (request: ComponentRuntimeRequest): ComponentRuntimeRequest => prepared.webModuleGraph
         ? { ...request, instance: { ...request.instance,
           data: { ...request.instance.data as object, moduleGraph: prepared.webModuleGraph } as unknown as JsonValue } } : request
-      const readySignature = generationSignature(runtimeRequest(pending.request), prepared, previous?.webDocument ?? prepared.isWebDocument?.())
+      const ready = runtimeRequest(pending.request)
+      const readySignature = generationSignature(ready, prepared, previous?.webDocument ?? prepared.isWebDocument?.())
+      // Only a text change in the current Web document is eligible. Compare
+      // the independently loaded module graph, workbook and artifact as usual.
+      const priorData = previous?.request.instance.data, nextData = ready.instance.data
+      if (previous?.webDocument && previous.scope.isActive() && previous.mounted?.tryUpdateAuthorText
+        && previous.request.root === ready.root && hasWebContentData(priorData) && hasWebContentData(nextData)
+        && previous.generationSignature !== readySignature && priorData.html !== nextData.html
+        && previous.generationSignature === generationSignature({ ...ready, instance: { ...ready.instance,
+          data: { ...nextData as object, html: priorData.html } } }, prepared, true)) {
+        previous.updates = previous.updates.catch(() => {}).then(async () => {
+          if (controller.signal.aborted || !previous.scope.isActive() || pending.request.canProject?.() === false) return
+          pending.updatingText = true
+          const request = pending.request
+          try {
+            const patched = await previous.mounted!.tryUpdateAuthorText!(runtimeRequest(request).instance)
+            if (!patched || !previous.scope.isActive()) return
+            previous.signature = pending.signature
+            previous.generationSignature = readySignature
+            this.acceptUpdate(previous, request)
+          } finally { pending.updatingText = false }
+        })
+        await previous.updates
+        if (controller.signal.aborted) { await releasePrepared(); return null }
+      }
       if (previous?.scope.isActive() && previous.generationSignature === readySignature && previous.request.root === pending.request.root) {
         // Detached preparation acquired no mounted lease. Release it and retain the active generation.
         await releasePrepared()
@@ -388,7 +421,7 @@ export class ComponentRuntimeHost {
         previous.signature = pending.signature
         slot.preparing = undefined
         // Hidden data remains pending: do not advance record.request until it can be projected.
-        if (pending.request.canProject?.() === false) { this.notifyCapabilities(pending.request); return previous }
+        if (previous.request === pending.request || pending.request.canProject?.() === false) { this.notifyCapabilities(pending.request); return previous }
         previous.updates = previous.updates.catch(() => {}).then(() => {
           const request = pending.request
           return this.update(previous, request, runtimeRequest(request).instance)
@@ -551,21 +584,24 @@ export class ComponentRuntimeHost {
         && contentSignature(record.request.instance) !== contentSignature(request.instance)) {
         await record.mounted.update(preparedInstance)
       }
-      if (!record.scope.isActive()) return
-      if (record.request.instance.frame !== request.instance.frame
-        && JSON.stringify(record.request.instance.frame) !== JSON.stringify(request.instance.frame)) {
-        record.mounted.updatePlacement?.(request.instance.frame)
-      }
-      const oldHtml = record.webDocument && hasWebContentData(record.request.instance.data) ? record.request.instance.data.html : undefined
-      record.request = request
-      record.updateFailed = false
-      this.applied(record, request)
-      if (record.webDocument && hasWebContentData(request.instance.data) && oldHtml !== request.instance.data.html) this.notifyCapabilities(request)
+      if (record.scope.isActive()) this.acceptUpdate(record, request)
     } catch (error) {
       record.updateFailed = true
       this.report(error, 'update', request)
       throw error
     }
+  }
+
+  private acceptUpdate(record: RuntimeRecord, request: ComponentRuntimeRequest): void {
+    if (record.request.instance.frame !== request.instance.frame
+      && JSON.stringify(record.request.instance.frame) !== JSON.stringify(request.instance.frame)) {
+      record.mounted?.updatePlacement?.(request.instance.frame)
+    }
+    const oldHtml = record.webDocument && hasWebContentData(record.request.instance.data) ? record.request.instance.data.html : undefined
+    record.request = request
+    record.updateFailed = false
+    this.applied(record, request)
+    if (record.webDocument && hasWebContentData(request.instance.data) && oldHtml !== request.instance.data.html) this.notifyCapabilities(request)
   }
 
   private record(

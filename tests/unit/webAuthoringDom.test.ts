@@ -45,6 +45,68 @@ describe('persistent local DOM authoring', () => {
     consumer.refresh()
     expect([...root.querySelectorAll('p')].map(node => node.textContent)).toEqual(['same', 'same'])
   })
+  it('keeps a real control destination through an empty repaint and asynchronous reorder without data ids', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const item = (value: string) => `<button value="${value}" aria-controls="details"><span>夜读</span></button>`
+    root.innerHTML = item('early') + item('late') + item('third')
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const adapter = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => adapter.dispose())
+    const late = adapter.scan()[1]!
+    expect(late.bindingStatus).toBe('bound')
+    root.firstChild!.remove()
+    root.firstChild!.remove()
+    expect(adapter.scan()).toHaveLength(1)
+    // A separate control also updates on the tick that repopulates the list.
+    root.innerHTML = item('late') + item('early') + item('third')
+    expect(adapter.scan()[0]).toMatchObject({ authorKey: late.authorKey, bindingStatus: 'bound' })
+    root.lastChild!.remove()
+    records[late.authorKey] = { ...late.record, overrides: { text: '带信赴约' } }
+    adapter.refresh()
+    expect(root.textContent).toBe('带信赴约夜读')
+    root.innerHTML = item('late') + item('late')
+    expect(adapter.scan().every(field => field.bindingStatus === 'unresolved')).toBe(true)
+    expect(root.textContent).toBe('夜读夜读')
+    root.innerHTML = item('early') + item('late')
+    adapter.refresh()
+    expect(root.textContent).toBe('夜读带信赴约')
+  })
+
+  it('allows distinct controls to update a shared panel without mistaking that panel for a unique item', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const button = (name: string) => `<button aria-controls="details"><span>${name}</span></button>`
+    root.innerHTML = button('前一场') + button('后一场')
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const adapter = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => adapter.dispose())
+    const next = adapter.scan()[1]!
+    expect(next.bindingStatus).toBe('bound')
+    records[next.authorKey] = { ...next.record, overrides: { text: '下一场' } }
+    root.innerHTML = button('后一场') + button('前一场')
+    adapter.refresh()
+    expect(root.textContent).toBe('下一场前一场')
+    root.innerHTML = button('后一场') + button('后一场')
+    adapter.refresh()
+    expect(root.textContent).toBe('后一场后一场')
+  })
+  it('selects one nested action inside a keyed card and does not lend its caption to another action', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const card = (actions: string[]) => `<article data-key="late">${actions.map(action =>
+      `<button class="${action}"><span>预约</span></button>`).join('')}</article>`
+    root.innerHTML = card(['details', 'invite'])
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const adapter = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => adapter.dispose())
+    const selection = adapter.scan()[1]!
+    expect(selection.bindingStatus).toBe('bound')
+    records[selection.authorKey] = { ...selection.record, overrides: { text: '带信赴约' } }
+    root.innerHTML = card(['invite', 'details'])
+    adapter.refresh()
+    expect(root.textContent).toBe('带信赴约预约')
+    root.innerHTML = card(['details'])
+    adapter.refresh()
+    expect(root.textContent).toBe('预约')
+  })
   it('follows one item in its own region across a wrapped redraw and preserves the edit through conflicts', async () => {
     const root = document.createElement('div'); document.body.append(root)
     const row = (id: string, value = '蓝柄伞', wrap = true) => `<button data-id="${id}">${wrap

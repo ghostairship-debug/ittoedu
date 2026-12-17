@@ -204,6 +204,8 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   const heading = readableExecutionData(item.data.label || (item.type === 'tool' ? item.data.toolName : undefined) || titles[item.type])
   const savedFile = item.type === 'tool' && item.source === 'builtin' && item.data.saveStatus === 'saved'
     && (item.data.toolName === 'file.write' || item.data.toolName === 'file.save')
+  const editConflict = item.type === 'tool' && item.source === 'builtin' && facts.application === 'conflict'
+    && (item.data.toolName === 'text.replace' || item.data.toolName === 'project.apply')
   const body = <>
     {nativeImage && imageResults?.readChoice && <WorkspaceImageThumbnail source={nativeImage} read={imageResults.readChoice} alt="原生 Agent 返回图片" />}
     {item.type === 'image' && item.data.jobId && imageResults && workspaceId && conversationId
@@ -238,10 +240,14 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   const isCollapsible = item.type !== 'text'
   return <article data-execution-item={`${item.runId}:${item.itemId}`} className={`execution-timeline__card execution-timeline__card--${item.type.replace('.', '-')}`} aria-label={titles[item.type]}>
     {isCollapsible ? <details open={expanded} onToggle={event => { if (event.currentTarget.open !== expanded) onExpanded(event.currentTarget.open) }}>
-      <summary><strong>{heading}</strong>{displayedStatus && <span> · {savedFile ? '已保存' : displayedStatus}</span>}</summary>
+      <summary><strong>{heading}</strong>{displayedStatus && <span> · {editConflict ? '修改冲突' : savedFile ? '已保存' : displayedStatus}</span>}</summary>
       {source && <small>{source}</small>}{item.data.toolName && <small>工具：{item.data.toolName}</small>}{expanded && body}
     </details> : <><Sparkles className="execution-timeline__reply-mark" size={17} aria-hidden="true" />
       {heading !== titles.text && <header><strong>{heading}</strong></header>}{source && <small>{source}</small>}{body}</>}
+    {editConflict && !expanded && <div role="status">
+      {item.data.error ? <TextContent text={item.data.error} />
+        : <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} />}
+    </div>}
     {savedFile && onOpenSavedFile && <button type="button" className="execution-timeline__file-result" title={item.data.documentName}
       onClick={() => onOpenSavedFile(item.runId, item.itemId)}><FileText size={15} /><span>{item.data.documentName ? `打开文件：${readableExecutionData(item.data.documentName)}` : '打开文件'}</span><ArrowRight size={14} /></button>}
     {delegation && isExecutionDelegationItem(item) && <ExecutionDelegationCard item={item} conversationId={conversationId} delegation={delegation} />}

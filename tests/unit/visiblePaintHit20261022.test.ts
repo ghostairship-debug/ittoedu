@@ -61,6 +61,33 @@ it('keeps visible decoration selectable but exposes the page through clear pixel
   expect(result).toEqual({ clear: false, painted: true, erased: false, background: true, interactive: true, batched: [false, true], bordered: true })
 })
 
+it('moves a live canvas under layered print grain and leaves SVG text independently addressable', async () => {
+  await html(`<style>body::after,.sheet::after{content:'';position:absolute;inset:0;pointer-events:none;background:gray;opacity:.07;mix-blend-mode:multiply}
+    body::after{position:fixed;z-index:8}.sheet{transform:rotate(-2deg);background:white}canvas{display:block;background:navy}</style>
+    <div class="sheet box"><canvas id="picture" width="210" height="110" aria-label="三色"></canvas></div>
+    <svg id="seat" style="margin-left:350px" width="170" height="115"><rect width="170" height="115"/>
+      <text x="85" y="90" text-anchor="middle" fill="white">靠窗</text></svg>`)
+  const observed = await page.evaluate(() => {
+    const factory = new Function(`return ${(window as any).HitLab.domAuthoringFactorySource()}`)()
+    const records: Record<string, unknown> = {}
+    const adapter = factory(document.documentElement, { records: () => records, inlineGraphics: true })
+    const seat = adapter.hit(380,30), word = adapter.hit(435,85), image = adapter.hit(95,60)
+    const picture = document.querySelector('canvas')!
+    const context = picture.getContext('2d')!, start = picture.getBoundingClientRect().x
+    context.fillRect(0,0,1,1)
+    for (const graphic of [seat,image]) records[graphic.authorKey] = { ...graphic.record, overrides: { geometry: { translateX:18 } } }
+    picture.setAttribute('aria-label','单色')
+    adapter.refresh()
+    const result = { word: word.initialValue, canvas: image.node.localName, svg: seat.node.localName,
+      dx: picture.getBoundingClientRect().x-start, content: context.getImageData(0,0,1,1).data[3],
+      width: adapter.geometry(seat.node).frame.width, labelDx: adapter.hit(453,85).initialValue }
+    adapter.dispose()
+    return result
+  })
+  expect(observed.dx).toBeCloseTo(18,1)
+  expect(observed).toMatchObject({word:'靠窗',canvas:'canvas',svg:'svg',content:255,width:170,labelDx:'靠窗'})
+})
+
 it('honours empty-content pseudo covers, transparent text and open shadow foregrounds', async () => {
   await html(`<style>#cover::before{content:"";position:absolute;inset:0;background:#fff;pointer-events:none!important}</style>
     <p class="box" style="margin:0;font:30px sans-serif">Behind</p><div id="cover" class="box"></div><span id="ghost" style="position:absolute;left:320px;top:20px;color:transparent">Invisible</span><div id="shadow" style="position:absolute;left:20px;top:200px"></div>`)

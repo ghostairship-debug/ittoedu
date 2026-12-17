@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { componentAuthorFieldSchema } from './executionDesktop'
 import type { ImageJobSnapshot } from './images'
 import type { DocumentOperationResult } from './document'
 import type { AssetSource } from '../contracts/media-v1'
@@ -17,7 +18,8 @@ export interface WorkspaceImageChoice {
 }
 export const imageApplyTargetSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('course-surface'), surfaceId: id }).strict(),
-  z.object({ kind: z.literal('course-instance'), surfaceId: id.optional(), instanceId: id, stateId: id.nullable().optional() }).strict(),
+  z.object({ kind: z.literal('course-instance'), surfaceId: id.optional(), instanceId: id, stateId: id.nullable().optional(),
+    authorField: componentAuthorFieldSchema.refine(field => field.kind === 'image', '请选择图片字段').optional() }).strict(),
 ])
 export const imageApplyCaptureSchema = z.object({ documentId: id, epoch: id, revision: index, address: imageApplyTargetSchema, label: z.string().min(1).max(1024) }).strict()
 export type ImageApplyCapture = z.infer<typeof imageApplyCaptureSchema>

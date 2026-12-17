@@ -27,6 +27,7 @@ import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/wo
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { DocumentHostService } from '../DocumentHostService'
 import { createBlankCourseProjectV10 } from '../../../core/course/createCourseProjectV10'
+import { documentDigest } from '../../../core/documents/documentDigest'
 import { createCourseProjectV10Archive } from '../../../core/drivers/codecs/courseProjectV10Archive'
 import { transferEntryName, validateWorkspaceEntryName } from '../WorkspaceFiles'
 
@@ -225,6 +226,12 @@ export class AgentFileService implements AgentFilePort {
     if (name === 'file.create') {
       const input = creationInput(raw), preflight = await this.preflightCreate(context, input)
       paths = [path.join(preflight.directory, input.name)]
+    } else if (name === 'file.archive') {
+      const { destination } = agentFileSchemas[name].parse(raw)
+      const { directory } = await this.directory(context, path.dirname(destination))
+      if (!isInsideRoot(context.workspaceRoot, directory)) throw new AgentFilePermissionError('历史文件只能另存到当前工作空间。')
+      validateWorkspaceEntryName(path.basename(destination))
+      paths = [path.join(directory, path.basename(destination))]
     } else if (name === 'file.write') {
       const input = agentFileSchemas[name].parse(raw)
       if (input.mode === 'create') {
@@ -668,6 +675,45 @@ export class AgentFileService implements AgentFilePort {
         opened: this.openedFile(context, filename, snapshot) }
     }
     if (name === 'file.observe') return this.observeFile(context, raw)
+    if (name === 'file.versions' || name === 'file.archive') {
+      const { operateWorkspaceVersions } = await import('../workspaceVersions.js')
+      const root = await this.host.files.registerRoot(context.workspaceRoot)
+      const workspaceId = root.workspaceId
+      context.assertActive?.()
+      if (name === 'file.versions') {
+        const input = agentFileSchemas[name].parse(raw)
+        const { versions } = await operateWorkspaceVersions(this.host.files, {
+          type: 'workspace-versions', workspaceId, request: { action: 'list' },
+        })
+        // Keep the original spelling for exact lookup. An unrelated file in
+        // the same commit is not part of this request.
+        return { data: { path: input.path, versions: versions.flatMap(version => {
+          const file = version.files.find(item => this.officeKey(item.path) === this.officeKey(input.path))
+          return file ? [{ commit: version.commit, name: version.name, createdAt: version.createdAt,
+            path: file.path, bytes: file.bytes }] : []
+        }) } }
+      }
+      const { commit, paths } = agentFileSchemas[name].parse(raw)
+      const scope = await this.preflightMutation(context, name, raw)
+      await this.requireMutationScope(context, scope.paths)
+      const destination = scope.paths[0]!
+      const identity = { runId: context.runId, operationId, requestDigest: documentDigest(context.operationCall!) }
+      const previous = await this.host.files.lookupCreation(identity)
+      if (previous) return { data: { ...previous.details, path: previous.path, operation: previous.operation,
+        historical: true, currentContentVerified: false } }
+      const selected = [...new Set(paths)]
+      const { bytes } = await operateWorkspaceVersions(this.host.files, {
+        type: 'workspace-versions', workspaceId, request: { action: 'archive', commit, paths: selected },
+      })
+      const targetDirectoryId = await this.entryId(root, path.dirname(destination))
+      const details = { commit, paths: selected }
+      context.assertActive?.()
+      const operation = await this.host.files.createFile({ workspaceId, operationId, targetDirectoryId,
+        name: path.basename(destination), format: 'file', bytes, exclusive: true,
+        creationReceipt: { runId: context.runId, requestDigest: identity.requestDigest, details } }, context.assertActive)
+        .catch(error => { throw new AgentFileOutcomeUnknown(error instanceof Error ? error.message : String(error)) })
+      return { data: { ...details, operation, ...(operation.status === 'success' && { path: destination }) } }
+    }
     if (name === 'file.reconcile') return this.reconcileFile(context, raw)
     if (name === 'file.read') {
       const input = agentFileSchemas[name].parse(raw), filename = await this.filename(context, input.path)

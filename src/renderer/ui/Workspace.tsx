@@ -11,14 +11,15 @@ import { containerEditingPath, globalContainerEditingLocation, isOrdinaryEditing
 import { componentDefinitionBuiltinKey, componentIsLocked, componentSurface, isComponentVisibleAtSurface, owningContainer } from '../../shared/contracts/component-platform/project'
 import type { ComponentFrame, CourseProjectV10 } from '../../shared/contracts/component-platform'
 import { useCourseV10Runtime } from '../components/CourseV10RuntimeView'
-import { visibleComponentAuthorHit } from '../components/componentAuthorHit'
+import { requestComponentAuthorHit, visibleComponentAuthorHit } from '../components/componentAuthorHit'
 import { useComponentAuthorInteraction } from './workspaces/useComponentAuthorInteraction'
-import { authorFieldIdentity } from '../documents/interactionSelection'
+import { authorFieldFromSpot, authorFieldIdentity } from '../documents/interactionSelection'
 import { useProgramLocations } from '../course/programLocations'
 import { useContextMenu } from '../editing/commands/CommandMenu'
 import type { ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import { NativeSelectionContext } from '../workbench/NativeSelectionContext'
-import { IDENTITY_MATRIX, invertMatrix, multiplyMatrices, translationMatrix, type AffineMatrix, type GeometryPoint } from '../../core/components/geometry'
+import { frameCorners, IDENTITY_MATRIX, invertMatrix, multiplyMatrices, translationMatrix, type AffineMatrix, type GeometryPoint } from '../../core/components/geometry'
+import { authorSpotEditCapabilities } from '../componentPlatform/surfaces/slide/authorSpots'
 import { FreeTransformGesture, hitFreeGroupEdge, type FreeObjectTarget, type FreeResizeHandle } from '../componentPlatform/surfaces/slide'
 import { selectedRoots } from '../../core/course/courseObjectEdits'
 import { capturedCourseViewIsCurrent, type CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
@@ -29,6 +30,7 @@ import { useSlideNativeTextEditor } from './workspaces/useSlideNativeTextEditor'
 import { componentInstanceDisplayName } from './properties/componentDefinitionPresentation'
 import { CourseNavigationControls } from './workspaces/CourseNavigationControls'
 import { CanvasEditableOutlines } from './workspaces/CanvasEditableOutlines'
+import { authorInlineGraphic } from '../../shared/html/inlineGraphic'
 
 interface WorkspaceProps {
   onAddImage(x?: number, y?: number): void
@@ -133,8 +135,15 @@ function ProgramEditHint({ documentId, rootId, spot }: {
       }}>这段文字由 {shared.length} 个位置共用，修改会同步生效 ▾</button>
     {menu.element}
   </>
+  if (authorInlineGraphic(spot)) return <span role="status" className="program-edit-hint">拖动整图，拉动角点缩放，切到试运行操作图形</span>
   if (spot?.geometry?.textBlock) return <span role="status" className="program-edit-hint">拖动整块，双击只改这一处文字，按 Esc 完成编辑</span>
-  return <span role="status" className="program-edit-hint">单击选中，拖动对象，双击编辑，按 Esc 完成编辑</span>
+  return <span role="status" className="program-edit-hint">从空白处拖动框选，拖动对象移位，双击编辑，按 Esc 完成编辑</span>
+}
+
+function programBox(points: readonly GeometryPoint[]) {
+  const x = points.map(point => point.x), y = points.map(point => point.y)
+  const left = Math.min(...x), top = Math.min(...y)
+  return { left, top, width: Math.max(...x) - left, height: Math.max(...y) - top }
 }
 
 /** A program consumes the actual workspace viewport and the existing component runtime. */
@@ -145,8 +154,10 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
   const root = useRef<HTMLElement>(null), viewport = useRef<HTMLDivElement>(null)
   const contentDraft = useEditorStore(selectActiveSlideContentEdit)
   const [preview, setPreview] = useState<Record<string, ComponentFrame>>({})
+  const [marquee, setMarquee] = useState<ReturnType<typeof programBox> | null>(null)
   const objectPointer = useRef<{ pointerId: number; start: GeometryPoint; latest: GeometryPoint; ended: boolean; cancelled: boolean;
-    target?: CapturedCourseTarget; gesture?: FreeTransformGesture; host?: HTMLElement; moved: boolean; shift?: boolean; alt?: boolean } | null>(null)
+    target?: CapturedCourseTarget; gesture?: FreeTransformGesture; host?: HTMLElement; moved: boolean; shift?: boolean; alt?: boolean;
+    marquee?: 'root' | 'empty' } | null>(null)
   const state = () => useEditorStore.getState()
   const objectId = (id: string) => {
     const current = bridge.read()
@@ -197,9 +208,38 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
     const box = viewport.current?.getBoundingClientRect()
     return box ? nativeText.capture(id, { x: client.x - box.left, y: client.y - box.top }, client) : null
   }
+  // A continuous page is its own surface. Use the painted runs, not their
+  // shared drag geometry, so a box can select two words inside one button.
+  const fieldBoxes = (ids?: Set<string>) => {
+    const content = runtime.world.contentElement?.(rootInstanceId)
+    const matrix = content && flowContentClientMatrix(content)
+    if (!matrix) return []
+    return runtime.world.authorSpots().flatMap(spot => {
+      if (spot.instanceId !== rootInstanceId || spot.readingState === 'hidden'
+        || ids && !ids.has(authorFieldIdentity(rootInstanceId, spot))) return []
+      const points = frameCorners(spot.localBounds, matrix)
+      return [{ spot, points, box: programBox(points) }]
+    })
+  }
+  const selectBox = async (bounds: ReturnType<typeof programBox>, target: CapturedCourseTarget) => {
+    const candidates = fieldBoxes().filter(({ points, spot }) => points.every(point =>
+      point.x >= bounds.left && point.x <= bounds.left + bounds.width && point.y >= bounds.top && point.y <= bounds.top + bounds.height)
+      && authorSpotEditCapabilities(runtime.project, spot, runtime.resources).content).map(({ spot }) => spot)
+    const dom = (spot: ComponentAuthorSpot) => spot.binding?.kind === 'dom' || spot.sourceRegion?.kind === 'data'
+    const local = candidates.filter(dom)
+    const content = runtime.world.contentElement?.(rootInstanceId)
+    const hit = local.length && content ? await requestComponentAuthorHit(content, { x: 0, y: 0 }, local.flatMap(spot => spot.authorKey ?? [])) : undefined
+    if (objectPointer.current || !capturedCourseViewIsCurrent(bridge.read(), target)) return
+    const visible = hit?.paintedKeys && new Set(hit.paintedKeys)
+    const fields = candidates.filter(spot => !visible || !dom(spot) || spot.authorKey && visible.has(spot.authorKey))
+    if (fields.length === 1) bridge.selectAuthorSpot(runtime.documentId, fields[0]!, runtime.surfaceId)
+    else bridge.selectInteraction(runtime.documentId, fields.length ? {
+      kind: 'author-fields', instanceId: rootInstanceId, fields: fields.map(authorFieldFromSpot),
+    } : null, runtime.surfaceId)
+  }
   const cancelObjectPointer = () => {
     const pointer = objectPointer.current
-    objectPointer.current = null; setPreview({})
+    objectPointer.current = null; setPreview({}); setMarquee(null)
     if (!pointer) return
     pointer.cancelled = true
     if (pointer.host?.hasPointerCapture?.(pointer.pointerId)) pointer.host.releasePointerCapture(pointer.pointerId)
@@ -209,8 +249,10 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
     if (!pointer || pointer.cancelled) return
     pointer.latest = point; pointer.shift = modifiers.shift; pointer.alt = modifiers.alt
     pointer.moved ||= Math.hypot(point.x - pointer.start.x, point.y - pointer.start.y) >= 3
-    if (!pointer.gesture || !pointer.moved) return
+    if ((!pointer.gesture && !pointer.marquee) || !pointer.moved) return
     if (!pointer.target || !capturedCourseViewIsCurrent(bridge.read(), pointer.target)) { cancelObjectPointer(); return }
+    if (pointer.marquee) { setMarquee(programBox([pointer.start, point])); return }
+    if (!pointer.gesture) return
     setPreview(Object.fromEntries(pointer.gesture.update(point, modifiers).edits.flatMap(edit => edit.type === 'frame.set' && edit.frame ? [[edit.instanceId, edit.frame]] : [])))
   }
   const finishObjectPointer = (point: GeometryPoint, modifiers: { shift?: boolean; alt?: boolean } = {}) => {
@@ -218,9 +260,14 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
     if (!pointer) return
     moveObjectPointer(point, modifiers); pointer.ended = true
     if (!pointer.target) return
-    objectPointer.current = null; setPreview({})
+    objectPointer.current = null; setPreview({}); setMarquee(null)
     if (pointer.host?.hasPointerCapture?.(pointer.pointerId)) pointer.host.releasePointerCapture(pointer.pointerId)
     if (!capturedCourseViewIsCurrent(bridge.read(), pointer.target)) return
+    if (pointer.marquee) {
+      if (pointer.moved) void selectBox(programBox([pointer.start, point]), pointer.target).catch(error => state().setError(String(error)))
+      else bridge.selectInstances(runtime.documentId, pointer.marquee === 'empty' ? [] : [rootInstanceId], runtime.surfaceId)
+      return
+    }
     if (!pointer.moved || !pointer.gesture) return
     const edits = pointer.gesture.update(point, modifiers).edits.filter(edit => edit.type !== 'frame.set'
       || JSON.stringify(edit.frame) !== JSON.stringify(pointer.target!.editingProject.instances[edit.instanceId]?.frame))
@@ -245,7 +292,8 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
         return
       }
       const ids = fromHandle ? selected : [id]
-      if (!fromHandle) bridge.selectInstances(documentId, ids, runtime.surfaceId)
+      if (id === rootInstanceId && !fromHandle) pointer.marquee ??= 'root'
+      else if (!fromHandle) bridge.selectInstances(documentId, ids, runtime.surfaceId)
       const targets = selectedRoots(project, ids).flatMap(value => {
         const target = !componentIsLocked(project, value) && wholeTarget(value, project)
         return target ? [target] : []
@@ -279,7 +327,14 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
     enabled: canvasMode === 'edit', selectImage: onSelectImageAsset, report: message => state().setError(message), wholeInstanceEditor: false, workspaceOwnsObjectSelection: true,
     resolveObjectTarget: objectId, onObjectDoubleClick: editObject,
     onObjectPointer: (detail, point) => {
-      if (detail.phase === 'start') { const id = objectId(detail.instanceId); if (id) beginObjectPointer(startObjectPointer(detail.pointerId ?? 0, point, detail.released), id, false, 'drag', undefined, detail.shiftKey) }
+      if (detail.phase === 'start') {
+        const id = objectId(detail.instanceId)
+        if (id) {
+          const pointer = startObjectPointer(detail.pointerId ?? 0, point, detail.released)
+          if (detail.empty) pointer.marquee = 'empty'
+          beginObjectPointer(pointer, id, false, 'drag', undefined, detail.shiftKey && !detail.empty)
+        }
+      }
       else if (detail.phase === 'update') moveObjectPointer(point, { shift: detail.shiftKey, alt: detail.altKey })
       else if (detail.phase === 'end') finishObjectPointer(point, { shift: detail.shiftKey, alt: detail.altKey })
       else if (detail.phase === 'cancel') cancelObjectPointer()
@@ -308,6 +363,14 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
     const edit = (event: Event) => { const id = (event as CustomEvent<{ itemId: string }>).detail?.itemId; if (id && runtime.project.instances[id]) { event.preventDefault(); editObject(id) } }
     element.addEventListener(OBJECT_EDIT_EVENT, edit); return () => element.removeEventListener(OBJECT_EDIT_EVENT, edit)
   }, [canvasMode, runtime.project, view.activeGroupId])
+  const fields = view.interactionSelection?.kind === 'author-fields' && view.interactionSelection.instanceId === rootInstanceId
+    ? new Set(view.interactionSelection.fields.map(field => authorFieldIdentity(rootInstanceId, field))) : undefined
+  const selectedBoxes = fields ? fieldBoxes(fields) : []
+  const selectionBounds = () => {
+    if (!fields) return authorInteraction.authorBounds()
+    const corners = fieldBoxes(fields).flatMap(({ points }) => points)
+    return corners.length ? programBox(corners) : null
+  }
   const authorTarget = authorInteraction.authorTarget, authorBounds = authorInteraction.authorBounds()
   const fieldTransformable = Boolean(authorTarget && authorInteraction.selectedSpot && !componentIsLocked(runtime.project, authorInteraction.selectedSpot.instanceId) && !contentDraft)
   const selectedTargets = view.interactionSelection?.kind === 'objects' ? view.interactionSelection.instanceIds.flatMap(id => {
@@ -342,7 +405,7 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
         }, hit)) { objectPointer.current = null; return }
         const id = hit && objectId(hit.instanceId)
         if (id) beginObjectPointer(pointer, id, false, 'drag', undefined, event.shiftKey)
-        else { objectPointer.current = null; void state().navigateCourseView(documentId => bridge.selectInstances(documentId, [], runtime.surfaceId)) }
+        else { pointer.marquee = 'empty'; beginObjectPointer(pointer, rootInstanceId) }
       }).catch(error => { if (objectPointer.current === pointer) cancelObjectPointer(); state().setError(String(error)) })
     }}
     onClickCapture={event => { if (canvasMode === 'edit' && inContent(event.target)) { event.preventDefault(); event.stopPropagation() } }}
@@ -368,7 +431,7 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
     style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', minWidth: 0, minHeight: 0, flex: 1 }}>
     <NativeSelectionContext documentId={runtime.documentId} revision={runtime.project.revision} surfaceId={runtime.surfaceId ?? rootInstanceId}
       itemIds={runtime.selectedInstanceIds} enabled={canvasMode === 'edit'} textEditing={Boolean(contentDraft)}
-      authorSpot={authorInteraction.selectedSpot} authorBounds={authorInteraction.authorBounds} bounds={id => {
+      authorSpot={authorInteraction.selectedSpot} authorBounds={selectionBounds} bounds={id => {
         const rect = targetElement(id)?.getBoundingClientRect(); return rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : null
       }} />
     <CourseNavigationControls canvasMode={canvasMode} navigation={runtime.navigation.editorPort()}
@@ -391,6 +454,11 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
         targets={Object.keys(runtime.project.instances).flatMap(id => { const target = nativeTarget(id); return target ? [target] : [] })}
         selection={view.interactionSelection} />}
       {canvasMode === 'edit' && nativeText.editor}
+      {canvasMode === 'edit' && marquee && <div aria-hidden="true" style={{ position: 'fixed', ...marquee, pointerEvents: 'none',
+        background: '#2563eb22', border: '1px solid var(--accent)' }} />}
+      {canvasMode === 'edit' && !contentDraft && selectedBoxes.map(({ spot, box }) =>
+        <span key={spot.id} aria-hidden="true" data-author-field-identity={authorFieldIdentity(rootInstanceId, spot)}
+          style={{ position: 'fixed', ...box, outline: '1px solid var(--accent)', pointerEvents: 'none' }} />)}
       {/* The field lives in a child realm. Its AI card follows the same
           measured selection as the handles, never the viewport-sized root. */}
       {canvasMode === 'edit' && !contentDraft && authorBounds && authorInteraction.selectedSpot &&

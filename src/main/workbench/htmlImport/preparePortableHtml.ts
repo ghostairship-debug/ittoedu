@@ -6,11 +6,11 @@ import { ToolError } from '../../../core/tools/ToolError'
 import { UserFacingError } from '../../../shared/errors'
 import { HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import { createHtmlSourceLocator } from '../../../shared/html/htmlSourceLocator'
+import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
 import { extractHtmlResources } from './extractHtmlResources'
 import type { ExtractHtmlResourcesResult } from './types'
 
 type OfflineDocument = { filename: string; text: string; closure: ExtractHtmlResourcesResult }
-const utf8 = (html: string) => new TextEncoder().encode(html.startsWith('\uFEFF') ? html : '\uFEFF' + html)
 
 /** The saved consumer matches images by both DOM identity and src. Move only a
  * proven source binding to the same placeholder as its rewritten img. */
@@ -49,7 +49,7 @@ export async function preparePortableHtml(group: ComponentProjectFileInput | Off
   if (offline) for (const resource of closure.remoteReferences) problems.add(resource.url)
   if (problems.size) throw unavailable([...problems].join('、'))
   // Keep the authored bytes, encoding, script text and markup when nothing needs relocation.
-  if (!closure.localReferences.length) return offline ? utf8(group.text) : group.bytes
+  if (!closure.localReferences.length) return offline ? encodePortableHtml(group.text) : group.bytes
   const media = new Map(closure.resources.map(resource =>
     [resource.key, 'data:' + resource.mediaType + ';base64,' + Buffer.from(resource.bytes).toString('base64')]))
   const embed = (text: string) => text.replace(/cw-resource(:|%3A)([a-f0-9]{64})/gi, (raw, colon: string, key: string) => {
@@ -70,6 +70,5 @@ export async function preparePortableHtml(group: ComponentProjectFileInput | Off
     ? authoredDocumentBootstrap(document, { instanceId: group.filename, nonce: 'standalone', resources: {},
       programsOnly: true, bridge: authoredDocumentProgramsSource })
     : document.html
-  // The original may declare a legacy charset. A BOM makes browsers consume the emitted UTF-8.
-  return utf8(html)
+  return encodePortableHtml(html)
 }

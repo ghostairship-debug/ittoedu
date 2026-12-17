@@ -8,7 +8,7 @@ import type { ImageResultEvent, ImageResultView, ImageResultsDesktopAPI } from '
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
-import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
+import { captureCourseAuthorField, workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 it('S14 image result updates preserve edit focus and previews never start image generation or application', async () => {
@@ -40,18 +40,22 @@ it('S14 image result updates preserve edit focus and previews never start image 
   expect(screen.getByRole('button', { name: '替换选中图片' })).toBeDisabled()
 })
 
-it.each(['slide', 'program'] as const)('lets the user inspect and change the %s insertion frame while replacement stays independent', async kind => {
-  const owner = { workspaceId: 'workspace', conversationId: 'conversation', runId: 'run', jobId: 'job' }
-  const model = { kind: 'course-v10' as const, project: kind === 'slide' ? createBlankCourseProjectV10('图片测试') : createBlankProgramProject('图片测试'), resources: { assets: {}, components: {} } }
-  const location = model.project.instances[model.project.rootIds[0]]
-  const snapshot: DocumentSnapshot = { documentId: 'document', epoch: 'epoch', revision: 0, binding: { kind: 'untitled', suggestedName: '图片测试.h5lesson' },
-    model, dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
-  const view: ImageResultView = { ...owner, source: 'builtin', applications: [], job: {
-    version: 1, ...owner, documentId: 'document', requestDigest: 'digest', stopped: false, createdAt: '2026-09-23T00:00:00Z', updatedAt: '2026-09-23T00:00:00Z',
+const owner = { workspaceId: 'workspace', conversationId: 'conversation', runId: 'run', jobId: 'job' }
+function readyView(documentId: string): ImageResultView {
+  return { ...owner, source: 'builtin', applications: [], job: {
+    version: 1, ...owner, documentId, requestDigest: 'digest', stopped: false, createdAt: '2026-09-23T00:00:00Z', updatedAt: '2026-09-23T00:00:00Z',
     operation: 'generate', status: 'ready', resources: [{ resourceId: 'image', digest: 'digest', width: 1536, height: 1024, byteLength: 3, mimeType: 'image/png' }],
     provenance: { executor: 'guoling-direct-chatgpt-images', endpoint: 'https://chatgpt.com/backend-api/codex/images/generations', connectionId: 'connection', connectionRevision: 1,
       accountId: 'account', authKind: 'oauth', billing: { kind: 'subscription' }, references: [], querySupport: 'unavailable', charge: 'unknown', requestedImageModel: 'chosen-image' },
   } }
+}
+
+it.each(['slide', 'program'] as const)('lets the user inspect and change the %s insertion frame while replacement stays independent', async kind => {
+  const model = { kind: 'course-v10' as const, project: kind === 'slide' ? createBlankCourseProjectV10('图片测试') : createBlankProgramProject('图片测试'), resources: { assets: {}, components: {} } }
+  const location = model.project.instances[model.project.rootIds[0]]
+  const snapshot: DocumentSnapshot = { documentId: 'document', epoch: 'epoch', revision: 0, binding: { kind: 'untitled', suggestedName: '图片测试.h5lesson' },
+    model, dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+  const view = readyView(snapshot.documentId)
   const api: ImageResultsDesktopAPI = { read: vi.fn(async () => view), list: vi.fn(async () => [view]), subscribe: () => () => {}, preview: vi.fn(), edit: vi.fn(), stop: vi.fn(),
     apply: vi.fn(async input => ({ status: 'applied' as const, documentId: input.target.documentId, operationId: input.actionId, beforeRevision: 0, revision: 1, persistence: 'recoverable' as const })) }
   const documents = { list: async () => [snapshot], subscribe: () => () => {} } as unknown as DocumentHostAPI
@@ -76,4 +80,34 @@ it.each(['slide', 'program'] as const)('lets the user inspect and change the %s 
     expect(api.apply).toHaveBeenCalledWith(expect.objectContaining({ target: expect.objectContaining({ address: kind === 'slide'
       ? { kind: 'course-surface', surfaceId: location.id } : { kind: 'course-instance', instanceId: location.id } }) }))
   } finally { unregister() }
+})
+
+it('sends the selected HTML image address even when flushing a draft shifts two identical URLs', async () => {
+  const project = createBlankProgramProject('封面'), instanceId = project.rootIds[0]!
+  const initialValue = 'photo.png', html = '<p>春</p><img src="photo.png"><img src="photo.png">'
+  project.instances[instanceId].data = { html }
+  const snapshot: DocumentSnapshot = { documentId: 'program', epoch: 'epoch', revision: 0, binding: { kind: 'untitled', suggestedName: '封面.glx' },
+    model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } }, dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+  const current = structuredClone(snapshot), edited = html.replace('春', '春天的花')
+  if (current.model.kind !== 'course-v10') throw Error('Expected project')
+  current.model.project.instances[instanceId].data = { html: edited }
+  current.revision++
+  const view = readyView(snapshot.documentId)
+  const api: ImageResultsDesktopAPI = { read: vi.fn(async () => view), list: vi.fn(), subscribe: () => () => {},
+    preview: vi.fn(), edit: vi.fn(), stop: vi.fn(), apply: vi.fn().mockResolvedValue({ revision: 2 }) }
+  const documents = { list: async () => [snapshot], subscribe: () => () => {} } as unknown as DocumentHostAPI
+  const unregister = workbenchSelection.setFallback(async () => current)
+  try {
+    render(<ImageResultCard api={api} owner={owner} documents={documents} />)
+    fireEvent.change(await screen.findByLabelText('应用到 果铃工程'), { target: { value: snapshot.documentId } })
+    const start = html.lastIndexOf(initialValue)
+    act(() => workbenchSelection.setManual(snapshot.documentId, captureCourseAuthorField(snapshot, instanceId,
+      { instanceId, kind: 'image', initialValue, sourceRegion: { kind: 'data', path: ['html'], start, end: start + initialValue.length, encoding: 'html-attribute' } })))
+    fireEvent.click(screen.getByRole('button', { name: '替换选中图片' }))
+    await waitFor(() => expect(api.apply).toHaveBeenCalledOnce())
+    const [input] = vi.mocked(api.apply).mock.calls[0]
+    expect(input.frame).toBeUndefined()
+    expect(input.target).toMatchObject({ revision: current.revision, address: { instanceId, authorField: { kind: 'image', initialValue,
+      sourceRegion: { start: edited.lastIndexOf(initialValue) } } } })
+  } finally { act(() => workbenchSelection.closeDocument(snapshot.documentId)); unregister() }
 })

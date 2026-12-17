@@ -16,6 +16,7 @@ export type ToolSupportContext = Partial<Record<'componentContent' | 'images' | 
   scopes?: readonly RunToolScope[]
   htmlElement?: boolean
   standaloneImage?: boolean
+  workspaceImages?: boolean
   projectFilesAccess?: 'read' | 'write'
   fileAccess?: 'read' | 'write'
   courseAuthoring?: boolean

@@ -59,6 +59,27 @@ it('keeps a field inspector precise across A/B changes and refuses an old field 
   await waitFor(() => expect(bridge.read().interactionSelection).toMatchObject({ kind: 'objects', instanceIds: ['component'] }))
 })
 
+it('distinguishes an interactive drawing from a replaceable image in the field inspector', async () => {
+  await fieldFixture()
+  const bridge = store().courseBridge, id = bridge.read().activeDocumentId!
+  const hook = renderHook(() => usePropertiesAuthoringBinding({ onReplaceImage: vi.fn() }))
+  const select = (tag: string) => act(() => bridge.selectAuthorSpot(id, {
+    ...spot(tag, ''), kind: 'image', bindingStatus: 'bound', binding: { kind: 'dom', baseline: '', path: [{ tag, index: 0 }] },
+  }))
+  select('svg')
+  const ui = render(<PropertiesPanelRouter context={hook.result.current} />)
+  expect(screen.getByRole('heading', { name: '所选 SVG 图形' })).toBeVisible()
+  expect(screen.getByText(/试运行.*互动内容/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: '替换这张图片' })).toBeNull()
+  select('canvas')
+  ui.rerender(<PropertiesPanelRouter context={hook.result.current} />)
+  expect(screen.getByRole('heading', { name: '所选 Canvas 图形' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: '替换这张图片' })).toBeNull()
+  select('img')
+  ui.rerender(<PropertiesPanelRouter context={hook.result.current} />)
+  expect(screen.getByRole('button', { name: '替换这张图片' })).toBeEnabled()
+})
+
 it('reuses the property read model for unrelated UI state while retaining professional selection dependencies', async () => {
   await fieldFixture()
   const bridge = store().courseBridge

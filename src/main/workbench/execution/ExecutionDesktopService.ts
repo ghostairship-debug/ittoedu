@@ -17,7 +17,7 @@ import type { EditEvent } from '../../../shared/workbench/editSession'
 import type { ModelChatMessage, ModelSelection } from '../../../shared/workbench/modelProvider'
 import type { InputContext } from '../../../shared/workbench/attachments'
 import { directOutputIssue, parseExecutionCommand, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
-import { collectPageFiles, directHtmlRepresentation } from './directHtml'
+import { collectPageFiles, directHtmlRepresentation, pageImageReader } from './directHtml'
 import { conversationHistoryIndex } from './ConversationHistoryIndex'
 import { PayloadCompiler } from '../../../core/execution/PayloadCompiler'
 import { AttachmentError, AttachmentService, type AttachmentLiveConversation } from '../attachments/AttachmentService'
@@ -219,6 +219,7 @@ export class ExecutionDesktopService {
       artifacts: this.artifacts,
       collaborationPeers: async runId => (await this.delegationOwner()).collaborationPeers(runId),
       readImageTiming: async jobId => (await import('../workbenchToolServices.js')).workbenchImageService().readTiming(jobId),
+      checkProgramLayout: async input => (await import('../workbenchToolServices.js')).checkProgramLayout(input),
       approveBrowserAction: async input => (await import('../workbenchToolServices.js')).approveWorkbenchBrowserAction(input),
       authorizeBrowserActionFromTask: async input => (await import('../workbenchToolServices.js')).authorizeWorkbenchBrowserActionFromTask(input),
       browserApprovalContext: async runId => (await import('../workbenchToolServices.js')).workbenchBrowserApprovalContext(runId),
@@ -1388,7 +1389,7 @@ export class ExecutionDesktopService {
           const run = await this.engine.read(input.runId)
           if (!run || run.input.conversationId !== input.conversationId || run.status !== 'completed')
             throw refused('这条回复已不可用或尚未完成。')
-          const page = await collectPageFiles(input.source, run.input.inputContext?.attachments ?? [], this.attachments, true)
+          const page = await collectPageFiles(input.source, run.input.inputContext?.attachments ?? [], this.attachments, true, pageImageReader(run.input))
           const draft = await this.options.documents.createHtmlDraft(page.source, page.resources, undefined,
             () => !this.closing && (timelineClient?.isCurrent() ?? true))
           return { documentId: draft.documentId, missing: page.missing }

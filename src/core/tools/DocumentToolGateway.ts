@@ -116,6 +116,7 @@ interface Run {
   loadedSkills?: Set<string>
   courseAuthoring?: boolean
   currentCourseDocumentId?: string
+  coeditBasis?: { documentId: string; revision: number }
   currentHtmlDocumentId?: string
   currentObservationCarrier?: 'html' | 'course'
   currentDocumentId?: string
@@ -279,7 +280,12 @@ export class DocumentToolGateway implements ToolGateway {
   constructor(private readonly registry: DocumentRegistry, private readonly drivers: readonly DocumentDriver[], private readonly createId: () => string, private readonly options: DocumentToolGatewayOptions = {}) {
     this.hostServicesConfigured = options.services !== undefined
     this.hostTools = new HostToolCoordinator(options.services ?? {}, registry, {
-      resolveComputeProject: (runId, project) => this.resolveEditTarget(runId, project),
+      resolveComputeProject: async (runId, project, jobId) => {
+        const { snapshot, target } = await this.resolveEditSnapshot(runId, project)
+        return { target, model: snapshot.model, member: path =>
+          target.kind === 'document' && snapshot.model.kind === 'course-v10'
+            ? this.componentProjectFiles.computeMember(runId, jobId, snapshot as ComponentProjectSnapshot, path) : undefined }
+      },
       resolveImage: async (runId, id) => {
         const run = this.run(runId), handle = this.handle(runId, id)
         const snapshot = await this.registry.get(handle.documentId).drain()
@@ -340,6 +346,10 @@ export class DocumentToolGateway implements ToolGateway {
         }
       },
       document: (runId, selector, access) => this.componentProjectDocument(runId, selector, access, true),
+      coeditRevision: (runId, documentId) => {
+        const basis = this.run(runId).coeditBasis
+        return basis?.documentId === documentId ? basis.revision : undefined
+      },
       committedRevision: (basis, revision) => {
         const snapshot = this.registry.get(basis.documentId).readRevision(revision)
         return snapshot?.epoch === basis.epoch && snapshot.model.kind === 'course-v10' ? snapshot as ComponentProjectSnapshot : undefined
@@ -359,6 +369,10 @@ export class DocumentToolGateway implements ToolGateway {
         const current = this.registry.get(snapshot.documentId).readIdentity()
         this.authorizeDocument(run, current)
         if (current.epoch !== snapshot.epoch) throw new ToolError('stale-epoch', '文件观察所属文档会话已改变')
+        // The program's exact source is already captured by the file owner.
+        // A second whole-instance data footprint would block disjoint edits.
+        if (run.coeditBasis?.documentId === snapshot.documentId && file.kind === 'html' && file.target?.kind === 'instance'
+          && file.target.instanceId === snapshot.model.project.entry?.rootInstanceId) return
         if (file.target?.kind === 'instance' && (file.kind === 'data' || file.kind === 'html'))
           this.recordContentRead(runId, snapshot, this.componentAssetPlacement(snapshot, file).target)
       },
@@ -573,9 +587,10 @@ export class DocumentToolGateway implements ToolGateway {
     }
     const command = captureComponentOperation(current.model.project, combined)
     assertComponentCommandWritable(current.model.project, command, target => this.canWrite(run, current, target))
-    command.expected = [...new Map([...command.expected, ...expected.values(), ...this.contentReadExpectations(runId, current,
-      [...command.expected, ...expected.values()].map(item => item.path))]
-      .map(item => [JSON.stringify(item.path), item])).values()]
+    // As in single-file dispatch, both the actual plan and its additional
+    // read dependencies must hold, even when they mention the same path.
+    command.expected = [...new Map([...command.expected, ...expected.values()].map(item => [JSON.stringify(item.path), item])).values()]
+    command.expected.push(...this.contentReadExpectations(runId, current, command.expected.map(item => item.path)))
     model = await driver.apply(current.model, command)
     assertActive()
     const committing = session.read()
@@ -1043,12 +1058,20 @@ export class DocumentToolGateway implements ToolGateway {
       const componentSubtrees = new Map<string, ReadonlySet<string>>()
       const toolScopes: RunToolScope[] = []
       const courses: string[] = [], writableCourses: string[] = []
+      let coeditBasis: Run['coeditBasis']
       for (const doc of grant.documents) {
         if (epochs.has(doc.documentId)) throw new Error('授权文档不能重复')
         const snapshot = await this.registry.get(doc.documentId).drain()
         if (snapshot.model.kind === 'course-v10') {
           courses.push(doc.documentId)
           if (doc.writable.some(target => target.kind === 'document')) writableCourses.push(doc.documentId)
+          if (grant.coeditProgram && grant.documents.length === 1 && !grant.delegatedBy) {
+            const id = snapshot.model.project.entry?.rootInstanceId
+            if (id && doc.writable.some(target => target.kind === 'document')
+              && doc.selection?.some(target => target.kind === 'course-instance' && target.instanceId === id
+                && target.surfaceId === id && !!target.authorField))
+              coeditBasis = { documentId: doc.documentId, revision: snapshot.revision }
+          }
         }
         for (const target of doc.writable) {
           readTarget(snapshot.model, target)
@@ -1068,7 +1091,7 @@ export class DocumentToolGateway implements ToolGateway {
       hostAttempted = true
       await this.hostTools.beginRun(grant)
       const run: Run = { grant, inlineProgramFiles, toolScopes, authorizedTargets: new Map(grant.documents.map(doc => [doc.documentId, structuredClone(doc.writable)])), loadedFamilies: new Set(), loadedNames: new Set(), epochs, sources, rangeFootprints, componentSubtrees,
-        currentDocumentId: grant.documents.length === 1 ? grant.documents[0]!.documentId : undefined,
+        coeditBasis, currentDocumentId: grant.documents.length === 1 ? grant.documents[0]!.documentId : undefined,
         currentCourseDocumentId: courses.length === 1 ? courses[0] : writableCourses.length === 1 ? writableCourses[0] : undefined,
         documentLeases: new Map(grant.documents.map(doc => [doc.documentId, grant.runId])),
         stopped: false, history: new Map(), watches: new Map(), contentReads: new Map() }
@@ -1200,6 +1223,15 @@ export class DocumentToolGateway implements ToolGateway {
       rangeFootprints: new Map(), componentSubtrees: new Map(), documentLeases: new Map(), stopped: true, history: new Map(), watches: new Map(), contentReads: new Map() })
   }
 
+  /** The selection brief and an explicit project.read share the same observation owner. */
+  observeProgramFiles(runId: string, snapshot: DocumentSnapshot, paths: readonly string[]): void {
+    const run = this.run(runId)
+    if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+    this.authorizeDocument(run, snapshot)
+    if (snapshot.model.kind === 'course-v10' && this.canWrite(run, snapshot, { kind: 'document' }))
+      this.componentProjectFiles.observeProgramFiles(runId, snapshot as ComponentProjectSnapshot, paths)
+  }
+
   /** Host-only: never expose arbitrary addresses as model tool input. */
   async issueTarget(runId: string, documentId: string, target: ToolTarget, options?: { readOnly?: boolean; observed?: DocumentSnapshot }): Promise<string> {
     const run = this.run(runId)
@@ -1260,6 +1292,11 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** Host-only source map for provisional projections; never a model capability or a commit receipt. */
   async resolveEditTarget(runId: string, handleId: string): Promise<{ documentId: string; epoch: string; revision: number; target: ToolTarget; model: DocumentModel }> {
+    const { snapshot, target } = await this.resolveEditSnapshot(runId, handleId)
+    return structuredClone({ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, target, model: snapshot.model })
+  }
+
+  private async resolveEditSnapshot(runId: string, handleId: string) {
     const run = this.run(runId)
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
     const handle = this.handle(runId, handleId)
@@ -1267,7 +1304,7 @@ export class DocumentToolGateway implements ToolGateway {
     const snapshot = await this.registry.get(handle.documentId).drain()
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
     const target = this.resolve(handle, snapshot, true)
-    return structuredClone({ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, target, model: snapshot.model })
+    return { snapshot, target }
   }
 
   /** Host-only identity check for streamed argument aliases. Reads issue fresh handles;
@@ -1750,8 +1787,9 @@ export class DocumentToolGateway implements ToolGateway {
       if (!run.grant.holdHumanEditing || run.grant.actor !== 'agent') return false
       const doc = run.grant.documents.find(item => item.documentId === documentId)
       if (!doc?.writable.length) return false
-      // A single selected program field already follows disjoint changes and
-      // rejects overlapping ones. Keep agent ownership and full generation locks.
+      // A field card or ordinary selection can coexist with human edits. The
+      // original agent grant still excludes competing runs and protects saves.
+      if (run.coeditBasis?.documentId === documentId) return false
       const scoped = !run.grant.delegatedBy && doc.writable.length === 1 && isProgramTextField(doc.writable[0])
         && doc.selection?.length === 1 && isProgramTextField(doc.selection[0])
       return !scoped
@@ -1850,6 +1888,7 @@ export class DocumentToolGateway implements ToolGateway {
     ;(run.detachedDocuments ??= new Set()).add(documentId)
     run.grant = { ...run.grant, documents: run.grant.documents.filter(document => document.documentId !== documentId) }
     run.epochs.delete(documentId)
+    if (run.coeditBasis?.documentId === documentId) delete run.coeditBasis
     for (const [key, ranges] of run.creationReviews ?? []) {
       const remaining = ranges.filter(range => range.documentId !== documentId)
       if (remaining.length) run.creationReviews!.set(key, remaining)
@@ -3343,7 +3382,7 @@ export class DocumentToolGateway implements ToolGateway {
           const { file } = this.componentProjectFiles.captureFile(runId, current, parsed.path, false, parsed.project)
           // File-bound assets retain their identity through the existing file owner.
           // Only object/page targets use professional-image insertion or replacement.
-          if (file.kind !== 'asset') return this.applyImageResourceFile(runId, operationId, requestDigest, { ...parsed, intent: parsed.intent })
+          if (file.kind !== 'asset' && !file.programMember) return this.applyImageResourceFile(runId, operationId, requestDigest, { ...parsed, intent: parsed.intent })
         }
       }
       return this.componentProjectFiles.execute(runId, operationId, requestDigest, name, input)
@@ -4662,7 +4701,8 @@ export class DocumentToolGateway implements ToolGateway {
     }
     const changed: ComponentExpectation[] = []
     const rangeChanges:string[]=[]
-    const rangeDependencies: ComponentExpectation[] = []
+    // A marquee selection may refer to the same source through many fields.
+    // Retain that source only once without renewing a previous expectation.
     for(const [key,entry] of basis.ranges ?? []) {
       const path=['instances',entry.target.instanceId,entry.target.fieldScope ?? 'data',...(entry.target.dataPath ?? [])]
       let relevant = [path]
@@ -4671,7 +4711,10 @@ export class DocumentToolGateway implements ToolGateway {
       if (!paths.some(item => relevant.some(read => prefix(item, read) || prefix(read, item)))) continue
       let matches=false;try {matches=!entry.conflicted && targetFootprint(snapshot.model,entry.target)===entry.footprint}catch{}
       if(matches) {
-        if (entry.target.authorField) rangeDependencies.push(...relevant.map(read => ({ path: read, ...componentValueAt(project, read) })))
+        if (entry.target.authorField) for (const read of relevant) {
+          const id = JSON.stringify(read)
+          if (!observed.has(id)) observed.set(id, { path: read, ...componentValueAt(project, read) })
+        }
       } else {
         changed.push({path,...structuredClone(componentValueAt(project,path))});rangeChanges.push(key)
       }
@@ -4687,7 +4730,7 @@ export class DocumentToolGateway implements ToolGateway {
       throw new ToolError('read-basis-changed', '本次生成直接读取的内容已改变，旧结果未提交。请根据当前事实重新判断并继续本任务。',
         { documentId: snapshot.documentId, revision: snapshot.revision, current: changed })
     }
-    return structuredClone([...observed.values(), ...rangeDependencies])
+    return structuredClone([...observed.values()])
   }
 
   /** Main calls only when the changed-facts reply enters a new model request, never to replay a command. */

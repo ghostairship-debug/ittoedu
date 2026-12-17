@@ -10,6 +10,37 @@ const request = (root: HTMLElement, value = 'good', source = 'old'): ComponentRu
   instance: { id: 'example', definitionId: 'example', data: { value } },
   definition: { id: 'example', role: 'content', implementation: { kind: 'source', language: 'javascript', source } } })
 
+it('orders a quick Undo after an in-flight Web text acknowledgement', async () => {
+  const root = document.createElement('div')
+  const title = (html: string) => ({ ...request(root), instance: { ...request(root).instance, data: { html } } })
+  let start!: () => void, acknowledge!: () => void
+  const started = new Promise<void>(done => { start = done }), ready = new Promise<void>(done => { acknowledge = done })
+  const applied: string[] = []
+  const host = new ComponentRuntimeHost({ ports, resolveImplementation: () => ({
+    document: 'web' as const, mount: () => ({
+      async tryUpdateAuthorText(instance: ComponentRuntimeRequest['instance']) {
+        start()
+        await ready
+        applied.push((instance.data as { html: string }).html)
+        return true
+      },
+      update() {}, dispose() {},
+    }),
+  }) })
+  try {
+    const initial = await host.sync(title('A'))
+    const edit = host.sync(title('B'))
+    await started
+    const undo = host.sync(title('A'))
+    acknowledge()
+    await Promise.all([edit, undo])
+    expect(applied).toEqual(['B', 'A'])
+    expect(host.capabilities('input-observation', 'example')).toMatchObject({
+      generation: initial!.scope.generation, html: 'A', projection: { status: 'applied' },
+    })
+  } finally { acknowledge(); await host.disposeScope('input-observation') }
+})
+
 it('reports new preparation failure without claiming the retained ready generation applied that input', async () => {
   const root = document.createElement('div'); document.body.append(root)
   const host = new ComponentRuntimeHost({ ports, resolveImplementation: implementation => {

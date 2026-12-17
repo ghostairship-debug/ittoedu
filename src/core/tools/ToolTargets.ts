@@ -12,7 +12,7 @@ import { equalComponentValue } from '../../shared/componentValue'
 import { HTML_AUTHORING_CONSUMER_ID, HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { decodeHtmlEntities, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { escapeHtmlAttribute, escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
-import { createHtmlSourceLocator, locateHtmlAuthorRecordSource } from '../../shared/html/htmlSourceLocator'
+import { createHtmlSourceLocator, hasHtmlItemAddress, locateHtmlAuthorRecordSource } from '../../shared/html/htmlSourceLocator'
 import { componentAuthorRecordSchema } from '../../shared/contracts/component-platform/schema'
 import { documentTextLength, documentTextContentSchema, documentVisibleTextSlots, walkDocument, normalizeDocumentText, sliceDocumentText, plainDocumentText, type FlowTextContent } from '../../shared/document/content'
 import { replaceDocumentText } from '../../shared/document/textInteraction'
@@ -165,16 +165,26 @@ function mapAuthorSourceRange(before: string, after: string, field: ComponentAut
   const whole = (source: string, span: typeof range) => scanHtmlSource(source).tokens.some(token =>
     token.kind === 'text' && token.span.start === span.from && token.span.end === span.to)
   if (!whole(before, range)) return mapSequenceRange(before, after, range, followInside)
+  // An acknowledged replacement within one text node leaves all markup
+  // intact, even when two controls point at the same details panel.
+  if (followInside) {
+    const to = range.to + after.length - before.length
+    if (to >= range.from && before.slice(0, range.from) === after.slice(0, range.from)
+      && before.slice(range.to) === after.slice(to) && (to === range.from || whole(after, { ...range, to }))) return { ...range, to }
+  }
   const attributes = field.binding?.path.at(-1)?.attributes
   const key = attributes?.['data-cw-author-key'] || field.authorKey
-  if (field.binding && (attributes?.id || attributes?.['data-cw-author-key'])) {
+  const anchored = attributes?.id || attributes?.['data-cw-author-key']
+  if (field.binding && (anchored || hasHtmlItemAddress(field))) {
     const record = { kind: 'text' as const, binding: field.binding, scope: field.scope, overrides: {} }
-    const locate = (source: string) => createHtmlSourceLocator(source).locateRewritten(record, key ?? '', attributes.id)
+    const locate = (source: string) => anchored ? createHtmlSourceLocator(source).locateRewritten(record, key ?? '', attributes?.id)
+      : locateHtmlAuthorRecordSource(source, record, key ?? '', true)
     const prior = locate(before), next = locate(after)
+    // Scoped lookup already verified each item's ancestor facts while
+    // ignoring layout wrappers. Anchor lookup bypasses that comparison.
+    const byAnchor = anchored || next?.path.at(-1)?.attributes?.['data-cw-author-key']
     if (prior?.valueSpan?.start !== range.from || prior.valueSpan.end !== range.to ||
-      !next?.valueSpan || !equalComponentValue(prior.scope, next.scope)) {
-      // An acknowledged deletion leaves no text node to locate.
-      if (followInside && before.slice(0, range.from) + before.slice(range.to) === after) return { ...range, to: range.from }
+      !next?.valueSpan || byAnchor && !equalComponentValue(prior.scope, next.scope)) {
       throw new Error('原文字节点已变化，请重新选择。')
     }
     if (!followInside && prior.value !== next.value) throw new Error('正文目标已发生重叠修改，请重新读取目标')

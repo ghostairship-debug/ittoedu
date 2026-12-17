@@ -42,6 +42,7 @@ import { CourseNavigationControls } from './CourseNavigationControls'
 import { MIXED_GLOBAL_GEOMETRY, mixedGlobalGeometryEdits, type MixedGlobalGeometryRequest } from './mixedGlobalGeometry'
 import { ImageSafeAreaGuides } from './ImageSafeAreaGuides'
 import { CanvasEditableOutlines } from './CanvasEditableOutlines'
+import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { authorFieldIdentity, interactionSelectionIdentity, selectionMatchesSpot, type CourseInteractionSelection } from '../../documents/interactionSelection'
 import { resolveGroupSelectionIntent } from '../../documents/containerEditingContext'
 import type { ComponentAuthorPointerEventDetail } from '../../../shared/contracts/component-platform/runtime'
@@ -663,7 +664,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         return true
       }
       owner.selectAuthorSpot?.(spot)
-      if (edit && spot.kind === 'image' && current.documentId && current.epoch) requestImageEdit({ documentId: current.documentId, epoch: current.epoch, itemId: spot.instanceId, selectionIdentity: authorFieldIdentity(spot.instanceId, spot) })
+      if (edit && spot.kind === 'image' && !authorInlineGraphic(spot) && current.documentId && current.epoch) requestImageEdit({ documentId: current.documentId, epoch: current.epoch, itemId: spot.instanceId, selectionIdentity: authorFieldIdentity(spot.instanceId, spot) })
       if (!edit || spot.kind === 'image') return true
       nativeText.placeCaret(spot.instanceId, client, pending.caretOffset === undefined ? undefined
         : Math.max(0, Math.min(typeof spot.initialValue === 'string' ? spot.initialValue.length : 0, pending.caretOffset)))
@@ -796,7 +797,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       const native = observation?.read ? observation.read() : observation?.spot
       const spot = native && selectionMatchesSpot(current.interactionSelection, native) ? native
         : latest.current.ports.authorSpots?.().find(candidate => selectionMatchesSpot(current.interactionSelection, candidate))
-      if (!spot || request.action === 'replace-image' && spot.kind !== 'image') return
+      if (!spot || request.action === 'replace-image' && (spot.kind !== 'image' || authorInlineGraphic(spot))) return
       event.preventDefault()
       if (request.action === 'nudge') {
         const target = listSlideWorkspaceHitTargets(state()).find(value => value.instanceId === spot.instanceId)
@@ -1303,7 +1304,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         const selectionIdentity = authorFieldIdentity(spot.instanceId, spot)
         const menuIsCurrent = () => inputIntent.current === pending.intent && pointerContext(latest.current.ports.read()) === pending.context
           && interactionSelectionIdentity(latest.current.ports.read().interactionSelection) === selectionIdentity
-        const extra = [{ id: 'spot.' + spot.id, label: spot.kind === 'image' ? '替换此处图片…' : spot.sourceRegion?.kind === 'implementation' ? '编辑此处源码片段' : '编辑此处文字',
+        const extra = authorInlineGraphic(spot) ? [] : [{ id: 'spot.' + spot.id, label: spot.kind === 'image' ? '替换此处图片…' : spot.sourceRegion?.kind === 'implementation' ? '编辑此处源码片段' : '编辑此处文字',
           group: 'edit', disabledReason: locked ? '对象已锁定' : null,
           run: () => {
             if (!menuIsCurrent()) return

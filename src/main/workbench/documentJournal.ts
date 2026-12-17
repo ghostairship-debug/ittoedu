@@ -444,6 +444,10 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       revision: state.revision, savedRevision: state.savedRevision, binding: structuredClone(state.binding),
       disposition: state.disposition ?? 'active', kind: state.model.kind, identity, checkpointOffset, checkpointLength, codec })
   }
+  // Older indexes cannot tell whether a later revision is an Undo back to disk.
+  // Keep their checkpoint offset and the stale binding used for unreadable journals.
+  const needsBindingUpdate = (entry: JournalBindingMetadata | null) => !entry || entry.disposition === 'active'
+    && entry.dirty === undefined && entry.savedRevision !== null && entry.revision !== entry.savedRevision
   const load = async (target: string, documentId?: string): Promise<DurableDocumentState | null> => {
     const known = await bindings.read(target)
     let offset = known?.offset ?? 0
@@ -452,7 +456,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       onCheckpoint: (value, length) => { offset = value; checkpointLength = length }, onCodec: value => { codec = value } })
     if (state) {
       await rememberHead(target, state, offset, checkpointLength, codec)
-      if (!known) await bindings.update(target, state, offset, heads.get(target)?.identity ?? null)
+      if (needsBindingUpdate(known)) await bindings.update(target, state, offset, heads.get(target)?.identity ?? null)
     } else heads.delete(target)
     return state
   }
@@ -702,7 +706,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       try {
       const entry = await serial(fileKey(target), async () => {
         let metadata = await bindings.read(target)
-        if (!metadata) { await load(target); metadata = await bindings.read(target) }
+        if (needsBindingUpdate(metadata)) { await load(target); metadata = await bindings.read(target) }
         if (!metadata || metadata.disposition !== 'active') return null
         const intent = await readIntent(metadata.documentId)
         // A published Save As may not yet have acknowledged its new binding.

@@ -6,7 +6,7 @@ import type {
 import { isSourceDocumentModel } from '../../shared/workbench/document'
 import { documentDigest, documentOperationDigest } from './documentDigest'
 import { documentEqual } from './documentEqual'
-import { applyDocumentAcceptedChange, applyDocumentHistoryEntry, compactDocumentRecovery, createDocumentAcceptedChange, createDocumentModelUpdate, createDocumentStateTransition, documentAcceptedSourceRanges, documentHistorySourceRanges, documentRecoveryModels } from './documentStateEffects'
+import { applyDocumentAcceptedChange, applyDocumentHistoryEntry, compactDocumentRecovery, createDocumentAcceptedChange, createDocumentModelUpdate, createDocumentStateTransition, documentAcceptedSourceRanges, documentHasUnsavedChanges, documentHistorySourceRanges, documentRecoveryModels } from './documentStateEffects'
 import { sourceEditsFromChanges, type SourceEdit, type SourceRangeChange } from '../../shared/document/sourceMerge'
 import { DocumentSaveFailure, type DocumentSaveIdentity, type DocumentSaveProof } from '../../shared/workbench/documentSave'
 import { retainDocumentResourceBytes } from '../drivers/resources'
@@ -143,7 +143,7 @@ export class DocumentSession {
     state.sequence += 1
     await persistence.append(state)
     const session = new DocumentSession(state, driver, persistence)
-    session.recovered = state.savedRevision !== state.revision
+    session.recovered = documentHasUnsavedChanges(state)
     return session
   }
 
@@ -183,7 +183,8 @@ export class DocumentSession {
       : model.kind === 'course-v10' ? { ...model, project: { ...model.project, revision } } : model
     return structuredClone({ ...this.readIdentity(), revision,
       model: revisionModel,
-      dirty: this.state.savedRevision !== revision, saving: false, recoverable: true,
+      dirty: revision === this.state.revision ? documentHasUnsavedChanges(this.state) : this.state.savedRevision !== revision,
+      saving: false, recoverable: true,
       undoDepth: this.state.past.length, redoDepth: this.state.future.length })
   }
 
@@ -196,7 +197,7 @@ export class DocumentSession {
     return structuredClone({
       documentId: this.state.documentId, epoch: this.state.epoch, revision: this.state.revision, sequence: this.state.sequence,
       binding: this.state.binding, model: this.state.model,
-      dirty: this.state.savedRevision !== this.state.revision, saving: this.saving,
+      dirty: documentHasUnsavedChanges(this.state), saving: this.saving,
       humanEditingBlocked: this.humanEditingGuard?.() === true,
       saveError: this.saveError, recovered: this.recovered,
       ...(this.state.recoveryDiagnostics ? { recoveryDiagnostics: this.state.recoveryDiagnostics } : {}),
@@ -227,7 +228,7 @@ export class DocumentSession {
     return { documentId: this.documentId, epoch: this.state.epoch, revision: this.state.revision, sequence: this.state.sequence,
       binding: structuredClone(this.state.binding), kind: this.state.model.kind,
       ...(this.state.model.kind === 'course-v10' || this.state.model.kind === 'course-v9' ? { projectId: this.state.model.project.id } : {}),
-      dirty: this.state.savedRevision !== this.state.revision, saving: this.saving, saveError: this.saveError, recovered: this.recovered,
+      dirty: documentHasUnsavedChanges(this.state), saving: this.saving, saveError: this.saveError, recovered: this.recovered,
       humanEditingBlocked: this.humanEditingGuard?.() === true,
       ...(this.state.recoveryDiagnostics ? { recoveryDiagnostics: [...this.state.recoveryDiagnostics] } : {}),
       recoverable: true, undoDepth: this.state.past.length, redoDepth: this.state.future.length,
@@ -297,7 +298,7 @@ export class DocumentSession {
   readIdentity() {
     return { documentId: this.state.documentId, epoch: this.state.epoch, revision: this.state.revision,
       binding: structuredClone(this.state.binding), kind: this.state.model.kind,
-      dirty: this.state.savedRevision !== this.state.revision }
+      dirty: documentHasUnsavedChanges(this.state) }
   }
 
   /** Internal view validation waits for the canonical operation, then reads the same light facts. */
@@ -644,7 +645,7 @@ export class DocumentSession {
             await this.persist(next)
             const beforeModel = this.state.model
             this.accept(next); this.saveError = null
-            if (next.savedRevision === next.revision) this.recovered = false
+            if (!documentHasUnsavedChanges(next)) this.recovered = false
             if (!documentEqual(beforeModel, next.model)) {
               const effect = createDocumentAcceptedChange(beforeModel, next.model, this.driver.describeChanges?.(beforeModel, next.model))
               this.notify(undefined, effect.kind === 'course-v10' ? effect.forward : undefined, effect, next.revision)
@@ -724,7 +725,7 @@ export class DocumentSession {
           this.accept(next)
           this.saving = false
           this.saveError = null
-          if (next.savedRevision === next.revision) this.recovered = false
+          if (!documentHasUnsavedChanges(next)) this.recovered = false
           if (!documentEqual(beforeModel, next.model)) {
             const effect = createDocumentAcceptedChange(beforeModel, next.model, this.driver.describeChanges?.(beforeModel, next.model))
             this.notify(undefined, effect.kind === 'course-v10' ? effect.forward : undefined, effect, next.revision)
@@ -752,7 +753,7 @@ export class DocumentSession {
       if (this.closed) return true
       if (options.canClose?.() === false) return false
       if (options.expected && (this.state.epoch !== options.expected.epoch || this.state.revision !== options.expected.revision)) throw new Error('确认关闭期间文档又有更改，请检查当前内容后重试')
-      if (!options.discardDirty && this.state.savedRevision !== this.state.revision) throw new Error('文档有未保存更改，请保存或明确放弃')
+      if (!options.discardDirty && documentHasUnsavedChanges(this.state)) throw new Error('文档有未保存更改，请保存或明确放弃')
       const disposition = options.discardDirty ? 'discarded' : 'closed'
       const terminal: DurableDocumentState = { ...this.state, schemaVersion: 3, disposition, sequence: this.state.sequence + 1 }
       if (this.persistence.finalize) await this.persistence.finalize(this.state, disposition)

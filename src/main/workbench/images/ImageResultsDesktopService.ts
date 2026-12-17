@@ -12,6 +12,7 @@ import type { DocumentOperationResult } from '../../../shared/workbench/document
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { committedFact } from '../../../core/tools/modelToolResult'
+import { readTarget } from '../../../core/tools/ToolTargets'
 import { componentDefinitionBuiltinKey } from '../../../shared/contracts/component-platform/project'
 
 type Request = ReturnType<typeof imageResultsRequestSchema.parse>
@@ -308,18 +309,19 @@ export class ImageResultsDesktopService {
     if (current.epoch !== input.target.epoch || current.revision !== input.target.revision) throw new Error('目标文档已改变，请重新选择图片应用位置')
     const requested = input.target.address, project = current.model.project
     const instance = requested.kind === 'course-instance' ? project.instances[requested.instanceId] : undefined
-    const programInsertion = Boolean(instance && project.rootIds.includes(instance.id) && !instance.container
+    const programInsertion = Boolean(requested.kind === 'course-instance' && !requested.authorField && instance && project.rootIds.includes(instance.id) && !instance.container
       && componentDefinitionBuiltinKey(project.definitions[instance.definitionId]) === 'guoling.html-program')
     if (requested.kind === 'course-instance' && input.frame && !programInsertion) throw new Error('替换图片不接受插入位置与尺寸')
     if (requested.kind === 'course-instance' && !requested.surfaceId && !programInsertion) throw new Error('图片替换需要捕获的所属容器或程序根')
     const address = requested.kind === 'course-instance' ? { ...requested, surfaceId: requested.surfaceId ?? requested.instanceId } : requested
+    if (address.kind === 'course-instance' && address.authorField && readTarget(current.model, address) !== address.authorField.initialValue)
+      throw new Error('所选内部图片已改变，请重新选择')
     await this.store(action)
     await gateway.beginRun({ runId: action.runId, actor: 'human', documents: [{ documentId, writable: [address] }] }); this.liveRuns.add(action.runId)
     try {
+      // Bind the click's original selection before asynchronous image preparation.
+      const target = await gateway.issueTarget(action.runId, documentId, address, { observed: current })
       const resource = await gateway.provideImage(action.runId, documentId, { ...image, filename: `${input.resourceId}.${image.mimeType === 'image/jpeg' ? 'jpg' : image.mimeType.split('/')[1]}` })
-      const latest = await this.options.documents.registry.get(documentId).drain()
-      if (latest.epoch !== input.target.epoch || latest.revision !== input.target.revision) throw new Error('准备图片期间目标已改变，请重新选择')
-      const target = await gateway.issueTarget(action.runId, documentId, address)
       action.call = address.kind === 'course-surface' || programInsertion
         ? { name: 'media.insert', input: { target, resource, fit: 'contain', ...(input.frame ? { frame: {
           width: input.frame.width, height: input.frame.height, transform: [1, 0, 0, 1, input.frame.x, input.frame.y],

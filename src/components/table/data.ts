@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import { tableNativeContentObjectSchema } from '../../shared/contracts/native-v1'
 import type { NativeTableContent, NativeTableCell, NativeTableColumn, NativeTableRow } from '../../shared/contracts/native-v1/types'
-import { documentTextContentSchema, plainDocumentText, type FlowTextContent } from '../../shared/document/content'
+import { documentTextContentSchema, documentTextLength, plainDocumentText, type FlowTextContent } from '../../shared/document/content'
 import { nanoid } from 'nanoid'
-export type TableCell = Omit<NativeTableCell,'text'> & ({text:string;content?:never}|{content:FlowTextContent;text?:never})
+export type TableCell = Omit<NativeTableCell,'text'> & { readerFill?: true } & ({text:string;content?:never}|{content:FlowTextContent;text?:never})
 export type TableColumn = NativeTableColumn & {header?:FlowTextContent}
 export type TableRow = Omit<NativeTableRow,'cells'> & {cells:TableCell[]}
 export const TABLE_TRIAL_STATE = 'table.trial:'
@@ -40,7 +40,7 @@ export const tableContentInputSchema = z.object({
 })
 export type TableContentInput = z.infer<typeof tableContentInputSchema>
 const native = tableNativeContentObjectSchema
-const cell = native.shape.rows.element.shape.cells.element
+const cell = native.shape.rows.element.shape.cells.element.extend({ readerFill: z.literal(true).optional() })
 const richCell = cell.omit({text:true}).extend({content:documentTextContentSchema}).strict()
 // Source supplies JavaScript objects: an optional content slot may be explicitly
 // undefined. Normalize only these two slots; real conflicts and unknown keys stay strict.
@@ -56,6 +56,9 @@ const tableCellSchema = z.preprocess(value => {
   return normalized
 }, z.union([cell, richCell]))
 export function tableCellContent(value: TableCell): FlowTextContent { return value.content ?? {inlines:[{type:'text',text:value.text}]} }
+export function canFillTableCell(cell: TableCell, isHeader: boolean, controlled?: ReadonlySet<string>) {
+  return !isHeader && !controlled?.has(cell.id) && (cell.content ? !documentTextLength(cell.content) : !cell.text)
+}
 /** Resolve only this table cell's authored text slot, including its rich-text upgrade. */
 export function tableCellTextField(data: unknown, path: readonly string[]): { path: string[]; cell: TableCell } | null {
   if (path.length !== 5 || path[0] !== 'rows' || path[2] !== 'cells' || !['text', 'content'].includes(path[4])
@@ -80,7 +83,7 @@ export function tableLayoutCellContent(data:TableData,cell:{id:string;columnId:s
 }
 /** Disposable measurement/algorithm input. It is never written as a second author body. */
 export function toNativeTableData(data:TableData, includeHeaders=true):NativeTableContent {
-  const rows=data.rows.map(row=>({...row,cells:row.cells.map(cell=>{const {content,...fields}=cell;return {...fields,text:content ? plainDocumentText(content) : cell.text!}})}))
+  const rows=data.rows.map(row=>({...row,cells:row.cells.map(cell=>{const {content,readerFill:_readerFill,...fields}=cell;return {...fields,text:content ? plainDocumentText(content) : cell.text!}})}))
   const headers=includeHeaders && data.headerEnabled!==false && data.columns.some(column=>column.header)
   if(headers) rows.unshift({id:'flow_table_header',height:40,cells:data.columns.map(column=>({id:`flow_header_${column.id}`,columnId:column.id,text:plainDocumentText(column.header ?? {inlines:[]})}))})
   return {columns:data.columns.map(({header,...column})=>column),rows,headerRowCount:headers ? data.headerRowCount+1 : data.headerRowCount,style:data.style,...(data.merges ? {merges:data.merges}:{})}

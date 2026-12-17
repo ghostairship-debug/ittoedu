@@ -6,7 +6,7 @@ import { LessonPathProperties, type LessonPathContext } from './LessonPathProper
 export interface AuthorFieldPropertiesContext {
   readonly kind: 'author-field'
   readonly draftBindingKey: string
-  readonly fieldKind: 'text' | 'image'
+  readonly fieldKind: 'text' | 'image' | 'graphic'
   readonly label: string
   readonly ownerName: string
   readonly disabledReason: string | null
@@ -36,10 +36,11 @@ export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPr
         </label>
         <p className="property-hint">{context.readout.allStates ? '共用此标签的画面会一起移动。' : '读数变化时保留位置，其余画面不跟随。'}双击只改开头的文字，数值和单位随原程序更新。</p>
       </>}
-      <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)} onClick={context.commands.edit}>
+      {context.fieldKind === 'graphic' ? <p className="property-hint">在画布上拖动整幅图，拖动选框的角点可缩放。切到「试运行」可操作图中的互动内容。</p>
+        : <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)} onClick={context.commands.edit}>
         {context.fieldKind === 'image' ? '替换这张图片' : '在作品中编辑文字'}
-      </button>
-      {!context.readout && <p className="property-hint">当前操作只影响这处内容。调整整体布局或删除整个组件，请先选择整体。</p>}
+      </button>}
+      {!context.readout && context.fieldKind !== 'graphic' && <p className="property-hint">当前操作只影响这处内容。调整整体布局或删除整个组件，请先选择整体。</p>}
       <button type="button" className="secondary-button" onClick={context.commands.selectOwner}><Layers3 size={14} />选择整体：{context.ownerName}</button>
       {context.disabledReason && <p className="property-hint" role="status">{context.disabledReason}</p>}
     </section>

@@ -91,7 +91,10 @@ export async function executeDocumentDeliveryTool(
   const target = await context.resolveHandle(parsed.data.target, 'write')
   if (!target) return { kind: 'error', code: 'target-not-found', message: '目标文档不存在或没有写入授权' }
   const expected = context.expectedDocument
-  if (expected && (target.documentId !== expected.documentId || target.epoch !== expected.epoch || target.revision !== expected.revision))
+  // Saving must still address the current draft. A pinned reader can export
+  // the exact retained revision even after the author continued editing it.
+  if (expected && (target.documentId !== expected.documentId || target.epoch !== expected.epoch
+    || name === 'file.save' && target.revision !== expected.revision))
     return { kind: 'error', code: 'save-version-changed', message: name === 'document.export'
       ? '工程在保存后有改动，未导出其他版本。' : '文档已不是验收时确认的版本，未保存；请重新读取并确认后保存' }
   const delivery: TaskFinishDelivery = parsed.data

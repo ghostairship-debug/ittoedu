@@ -45,13 +45,14 @@ export function splitCssAxes(value: string) {
 }
 
 export interface DomAuthorObservation {
-  node: Text | HTMLImageElement
+  node: Text | HTMLImageElement | HTMLCanvasElement | SVGSVGElement
   authorKey: string
   record: ComponentAuthorRecord
   initialValue: string
   bindingStatus: 'bound' | 'unresolved'
   geometry?: ComponentAuthorGeometryObservation
   textStyle?: ComponentAuthorSpotInput['textStyle']
+  layerPath?: ComponentAuthorBinding['path']
 }
 
 /** Keep the exact live spelling, including its separator, decimal and unit. */
@@ -90,6 +91,7 @@ export function textBlockAddress(binding: ComponentAuthorBinding, scope: Compone
  */
 export function createDomAuthoring(root: HTMLElement, options: {
   records(): Record<string, ComponentAuthorRecord>
+  inlineGraphics?: boolean
   /** Parser document identity, shared by observation and record rebinding. */
   scope?: ComponentAuthorScope
   resolveResource?(reference: string): string | undefined
@@ -103,7 +105,7 @@ export function createDomAuthoring(root: HTMLElement, options: {
   report?(authorKey: string, status: 'bound' | 'unmounted' | 'unresolved'): void
 }, paintStack: typeof componentPaintStack = componentPaintStack, mutationRoots = authoringMutationRoots, cssAxes = splitCssAxes,
 readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
-  type Target = Text | HTMLImageElement
+  type Target = DomAuthorObservation['node']
   type Container = Element | ShadowRoot
   type Path = ComponentAuthorBinding['path']
   type Property = { original: string | null; applied: string | null; priority?: string; computed?: string }
@@ -136,6 +138,9 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
   }
   const descriptions = new WeakMap<Node, { scope: string; observation: DomAuthorObservation }>()
   const observedNodes = new Map<string, Target>()
+  // Keep only the last detached batch, without retaining the detached DOM.
+  // A list may first paint an empty loading state, then rebuild on another tick.
+  const detached = new Map<string, Omit<DomAuthorObservation, 'node'>>()
   const previews = new Map<string, { node: Target; record: ComponentAuthorRecord; geometry: ComponentAuthorGeometry }>()
   const previewOwners = new Map<string, string>()
   const active = new Map<string, Applied>(), statuses = new Map<string, string>()
@@ -149,8 +154,8 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
     for (let current: Node | undefined = node; current; current = hostOf(current.getRootNode())) if (root.contains(current)) return true
     return false
   }
-  const containerOf = (node: Target): Container => node.nodeType === 3 ? node.parentNode as Container : node as HTMLImageElement
-  const elementOf = (node: Target) => node.nodeType === 3 ? node.parentElement ?? hostOf(node.parentNode)! : node as HTMLImageElement
+  const containerOf = (node: Target): Container => node.nodeType === 3 ? node.parentNode as Container : node as Element
+  const elementOf = (node: Target) => node.nodeType === 3 ? node.parentElement ?? hostOf(node.parentNode)! : node as Element
   const nodesWithin = (start: Node) => {
     const result: Node[] = [], stack: Node[] = [...start.childNodes].reverse()
     if (start.nodeType === 1) { const shadow = shadowOf(start as Element); if (shadow) stack.push(shadow) }
@@ -166,7 +171,11 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
     return result
   }
   const contentRoots = (): Array<HTMLElement | ShadowRoot> => [root, ...nodesWithin(root).filter(node => node.nodeType === 11 && 'host' in node) as ShadowRoot[]]
-  const valueOf = (node: Target) => node.nodeType === 3 ? node.nodeValue ?? '' : (node as HTMLImageElement).getAttribute('src') ?? ''
+  const graphic = (node: Node): node is HTMLCanvasElement | SVGSVGElement =>
+    node instanceof win.HTMLCanvasElement || node instanceof win.SVGSVGElement && !node.ownerSVGElement
+  const movableDrawing = (node: Node): node is HTMLCanvasElement | SVGSVGElement => Boolean(options.inlineGraphics)
+    && graphic(node) && !node.closest('[aria-hidden="true"],button,a[href],[contenteditable]') && !node.parentElement?.closest('[role="button"],[role="link"]')
+  const valueOf = (node: Target) => node.nodeType === 3 ? node.nodeValue ?? '' : graphic(node) ? '' : (node as HTMLImageElement).getAttribute('src') ?? ''
   const authorValueOf = (node: Target) => node.nodeType === 3 ? options.originalText?.(node as Text) ?? valueOf(node)
     : options.resourceReference?.(valueOf(node)) ?? valueOf(node)
   const visibleBounds = (node: Node) => {
@@ -280,7 +289,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
       const blockers = new Set<Element>()
       for (const [x, y] of points) {
         const top = paintStack(root, x!, y!, paintIgnore, shadowOf, paintScope)[0]
-        if (top === element) return true
+        if (top === element || top && graphic(node) && node.contains(top)) return true
         if (top) blockers.add(top)
       }
       // Follow the actual occluder's edges rather than dropping a partially
@@ -314,7 +323,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
     }
     return values.join('')
   }
-  const eligible = (node: Node): node is Target => node.nodeType === 1 && (node as Element).localName === 'img'
+  const eligible = (node: Node): node is Target => node.nodeType === 1 && ((node as Element).localName === 'img' || movableDrawing(node))
     || node.nodeType === 3 && Boolean(node.nodeValue?.trim()) && Boolean(node.parentElement ?? hostOf(node.parentNode))
       && !elementOf(node as Text).closest('script,style,noscript,template,textarea,title,option,[contenteditable],[data-html-preview-edit-markers]')
   const targets = () => {
@@ -463,10 +472,16 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
   }
   const attributesOf = (element: Element): Record<string, string> => {
     const attributes: Record<string, string> = {}
-    for (const name of ['id', 'role', 'aria-label', 'name']) {
+    for (const name of ['id', 'role', 'aria-label', 'name', 'aria-controls', 'aria-labelledby']) {
+      // Canvas descriptions often announce the current result after each
+      // click. Keep a stable drawing address and report the label separately.
+      if (name === 'aria-label' && graphic(element) && element.id) continue
       const value = element.getAttribute(name)
       if (value) attributes[name] = value
     }
+    if (element.localName === 'button' && element.getAttribute('value')) attributes.value = element.getAttribute('value')!
+    const href = element.localName === 'a' && element.getAttribute('href')
+    if (href && href.startsWith('#') && href.length > 1) attributes.href = href
     // Structural classes help distinguish local regions, but UI state classes
     // must not retire an address whenever the selected line changes.
     const classes = [...element.classList].filter(value => !/^(?:(?:is|has)-)?(?:active|selected|playing|paused|hidden|open|closed|focused|hovered|disabled)$/.test(value)
@@ -517,7 +532,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
   const sameScope = (element: Container, scope?: ComponentAuthorScope) => ordered(scopeOf(element.nodeType === 11 ? (element as ShadowRoot).host : element as Element)) === ordered(scope ?? {})
   // DOM scope depths refer to the original tree. Attach each fact to its own
   // path step before dropping layout wrappers, keeping the region and item in order.
-  const fieldIdentity = (path: Path, scope: ComponentAuthorScope = {}) => {
+  const fieldIdentity = (path: Path, scope: ComponentAuthorScope = {}, legacy = false) => {
     if (!path.length || path.some(step => step.tag === '#shadow-root' || step.attributes?.['data-cw-author-key'])) return
     const facts = new Map<number, ComponentAuthorScope>(), ambient: ComponentAuthorScope = {}
     let keyed = false
@@ -533,14 +548,23 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
         if (value && name.startsWith('react:key:')) keyed = true
       }
     }
-    if (!keyed && !path.some(step => step.attributes?.id)) return
+    // Controls already expose a submission value, destination or ARIA
+    // relationship in ordinary HTML. Do not require an additional data-id.
+    const control = !legacy && path.some(({ attributes: a }) => a?.value || a?.href || a?.['aria-controls'] || a?.['aria-labelledby'])
+    // ARIA relationships can be shared by many distinct actions, e.g. next
+    // and previous buttons controlling one panel. Use them to narrow the
+    // candidates, without requiring every reference to a panel to be unique.
+    if (control && path.some(({ attributes: a }) => a?.value || a?.href)) keyed = true
+    if (!keyed && !control && !path.some(step => step.attributes?.id)) return
     const identity = path.flatMap(({ tag, attributes }, index) => {
       const depth = path.length - 1 - index, local = facts.get(depth)
       const { id, role, name, 'aria-label': label } = attributes ?? {}
-      if (depth && !local && !id && !role && !name && !label && (tag === 'div' || tag === 'span')) return []
-      return [[tag, id, role, name, label, local && ordered(local), depth ? undefined : attributes?.class]]
+      const values = control && attributes && [attributes.value, attributes.href, attributes['aria-controls'], attributes['aria-labelledby']]
+      const action = values && values.some(Boolean) ? values : undefined
+      if (depth && !local && !id && !role && !name && !label && !action && (tag === 'div' || tag === 'span')) return []
+      return [[tag, id, role, name, label, local && ordered(local), !depth || tag === 'button' || tag === 'a' ? attributes?.class : undefined, action]]
     })
-    return { address: JSON.stringify([ordered(ambient), ordered(facts.get(path.length) ?? {}), identity]), keyed }
+    return { address: JSON.stringify([ordered(ambient), ordered(facts.get(path.length) ?? {}), identity]), keyed, control }
   }
   const keyedFields = (scan: ScanLookup) => {
     if (scan.keyedFields) return scan.keyedFields
@@ -548,11 +572,17 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
     for (const node of nodesWithin(root)) {
       if (node.nodeType !== 1) continue
       const element = node as Element
-      if (element.localName !== 'img' && ![...element.childNodes].some(child => child.nodeType === 3)) continue
-      const identity = fieldIdentity(pathFor(element), scopeOf(element))
+      if (element.localName !== 'img' && !graphic(element) && ![...element.childNodes].some(child => child.nodeType === 3)) continue
+      const path = pathFor(element), scope = scopeOf(element)
+      const identity = fieldIdentity(path, scope)
       if (!identity) continue
-      const bucket = fields.get(identity.address) ?? []
-      bucket.push(element); fields.set(identity.address, bucket)
+      // Existing records without control attributes keep their original
+      // address and ambiguity checks, including peers with different values.
+      for (const entry of [identity, identity.control && fieldIdentity(path, scope, true)]) {
+        if (!entry) continue
+        const bucket = fields.get(entry.address) ?? []
+        bucket.push(element); fields.set(entry.address, bucket)
+      }
     }
     scan.keyedFields = fields
     return fields
@@ -577,7 +607,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
       if (!candidates.length) return { status: 'unmounted' }
       values = new Map()
       for (const element of candidates) {
-        const node = record.kind === 'image' ? (element as Element).localName === 'img' ? element as HTMLImageElement : undefined
+        const node = record.kind === 'image' ? graphic(element) ? element : (element as Element).localName === 'img' ? element as HTMLImageElement : undefined
           : [...element.childNodes].filter(node => node.nodeType === 3)[record.binding.textIndex ?? 0] as Text | undefined
         if (!node) continue
         const value = node.nodeType === 3 ? authorValueOf(node) : valueOf(node)
@@ -618,6 +648,14 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
       for (const [anchor, values] of accepted) if (!values.has(contextValueOf(anchor) ?? '')) return { status: 'unmounted' }
     }
     if (!nodes.size && slot && !slot.allStates) return { status: 'unmounted' }
+    // Vite has identified a shared static JSX literal. A source rename keeps
+    // the local override only on its unique keyed item and single text leaf.
+    if (!nodes.size && !slot && record.kind === 'text' && record.binding.jsxLiteral && values.size === 1
+      && fieldIdentity(record.binding.path, record.scope)?.keyed) {
+      const matches = [...values.values()][0]!
+      const node = matches.length === 1 && matches[0]
+      if (node && node.parentNode?.childNodes.length === 1) return { node, status: 'bound' }
+    }
     // An SVG redraw or a professional chart edit may replace the text node.
     // Only the presentation follows that stable field, never a stale caption.
     if (!nodes.size && record.kind === 'text' && (record.overrides.geometry || record.overrides.style)
@@ -661,7 +699,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
   }
   const apply = (record: ComponentAuthorRecord, state: Applied, contentBound: boolean) => {
     const element = state.element
-    const value = !contentBound ? undefined : record.kind === 'text' ? record.overrides.text : record.overrides.src
+    const value = !contentBound || graphic(state.node) ? undefined : record.kind === 'text' ? record.overrides.text : record.overrides.src
     const original = state.content && valueOf(state.node) === state.content.applied ? state.content.original : authorValueOf(state.node)
     const tail = record.binding.textSlot ? readoutTail(record.binding, original ?? '') : ''
     const content = value === undefined || tail === undefined ? undefined : record.kind === 'image' ? options.resolveResource?.(value) ?? value : value + tail
@@ -791,7 +829,30 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
         const formal = records[key] ?? preview.record
         records[key] = { ...formal, overrides: { ...formal.overrides, geometry: { ...formal.overrides.geometry, ...preview.geometry } } }
       }
-      for (const [key, node] of observedNodes) if (!within(node)) observedNodes.delete(key)
+      const previousBatch = new Set(detached.keys())
+      for (const [key, node] of observedNodes) if (!within(node)) {
+        observedNodes.delete(key)
+        // A keyed list may replace all nodes in a single refresh. Retain
+        // the selected field's live handle only when the existing resolver
+        // proves the same item and value. Saved edits are restored below.
+        const old = descriptions.get(node)?.observation
+        if (records[key] || old?.authorKey !== key || old.bindingStatus !== 'bound'
+          || !fieldIdentity(old.record.binding.path, old.record.scope)?.keyed) continue
+        const { node: _, ...handle } = old
+        detached.set(key, handle)
+        descriptions.delete(node)
+      }
+      let pendingBatch = false
+      for (const [key, old] of detached) {
+        if (records[key]) { detached.delete(key); continue }
+        const rebound = resolve(old.record)
+        if (rebound.status === 'unmounted') { pendingBatch ||= !previousBatch.has(key); continue }
+        detached.delete(key)
+        if (!rebound.node || rebound.status !== 'bound' || descriptions.has(rebound.node)) continue
+        observedNodes.set(key, rebound.node)
+        descriptions.set(rebound.node, { scope: ordered(scopeOf(elementOf(rebound.node))), observation: { ...old, node: rebound.node } })
+      }
+      if (pendingBatch) for (const key of previousBatch) detached.delete(key)
       for (const [key, state] of active) if (!records[key]) { restore(state); active.delete(key); statuses.delete(key) }
       for (const [key, record] of Object.entries(records)) {
         const previous = active.get(key), preview = previews.get(key)
@@ -880,10 +941,10 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
   })
   const multiply = (a: Matrix, b: Matrix): Matrix => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1],
     a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]
-  const linearTransform = (target: HTMLElement): Matrix | undefined => {
+  const linearTransform = (target: Element): Matrix | undefined => {
     if (!win.DOMMatrix) return undefined
     let linear: Matrix = [1, 0, 0, 1, 0, 0]
-    for (let current: HTMLElement | null = target; current; current = parentOf(current) as HTMLElement | null) {
+    for (let current: Element | null = target; current; current = parentOf(current)) {
       const style = win.getComputedStyle(current)
       const transform = new win.DOMMatrix(style.transform === 'none' ? undefined : style.transform)
       if (!transform.is2D) return undefined
@@ -922,13 +983,15 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
         (m[2] * m[5] - m[3] * m[4]) / determinant, (m[1] * m[4] - m[0] * m[5]) / determinant]
     }
     const number = (value: string) => Number.parseFloat(value) || 0
-    const box = (target: HTMLElement) => {
+    const box = (target: HTMLElement | SVGSVGElement) => {
       const computed = win.getComputedStyle(target), rect = target.getBoundingClientRect()
       const horizontal = number(computed.paddingLeft) + number(computed.paddingRight) + number(computed.borderLeftWidth) + number(computed.borderRightWidth)
       const vertical = number(computed.paddingTop) + number(computed.paddingBottom) + number(computed.borderTopWidth) + number(computed.borderBottomWidth)
-      const width = computed.display === 'inline' || !Number.isFinite(parseFloat(computed.width)) ? target.offsetWidth
+      const width = target instanceof win.HTMLElement && computed.display === 'inline' || !Number.isFinite(parseFloat(computed.width))
+        ? target instanceof win.HTMLElement ? target.offsetWidth : target.clientWidth
         : number(computed.width) + (computed.boxSizing === 'border-box' ? 0 : horizontal)
-      const height = computed.display === 'inline' || !Number.isFinite(parseFloat(computed.height)) ? target.offsetHeight
+      const height = target instanceof win.HTMLElement && computed.display === 'inline' || !Number.isFinite(parseFloat(computed.height))
+        ? target instanceof win.HTMLElement ? target.offsetHeight : target.clientHeight
         : number(computed.height) + (computed.boxSizing === 'border-box' ? 0 : vertical)
       if (!(width > 0 && height > 0 && rect.width > 0 && rect.height > 0)) return undefined
       const linear = linearTransform(target)
@@ -943,7 +1006,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
       const rootBox = documentRoot ? undefined : box(root)
       const toInstance: Matrix | undefined = documentRoot ? [1, 0, 0, 1, 0, 0] : rootBox && invert(rootBox.matrix)
       if (!toInstance) return undefined
-      if (!(element instanceof win.HTMLElement)) {
+      if (!(element instanceof win.HTMLElement) && !(element instanceof win.SVGSVGElement)) {
         const label = svgLabelOf(element)
         if (!label || !(label.parentElement instanceof win.SVGGraphicsElement)) return
         const parent = label.parentElement.getScreenCTM(), screen = label.getScreenCTM()
@@ -1027,7 +1090,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
           y: ty.fraction + individual[1] * transformHeight.x + individual[3] * transformHeight.y + (1 - source[3]) * originY.fraction },
       }
       const zoom = parseFloat(style.zoom) || 1
-      const basis = (control || block) && style.position === 'absolute' ? element.offsetParent : null
+      const basis = (control || block) && style.position === 'absolute' && element instanceof win.HTMLElement ? element.offsetParent : null
       const author = observation?.record.overrides.geometry ?? {}
       const follows = (a: string, b: string) => [a, b].some(name => String(typed.get(name)).includes('%'))
       const axes = {
@@ -1133,7 +1196,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
     withReadScope,
     painted(node: Node, region?: PaintRect) { return withReadScope(() => painted(node, region)) },
     /** Discovery enumerates content only; callers request binding and geometry for consumed targets. */
-    targets(scope: Node = root): Array<Text | HTMLImageElement> {
+    targets(scope: Node = root): Target[] {
       if (scope === doc) scope = root
       if (!within(scope)) return []
       return (scope === root ? nodesWithin(root) : [scope, ...nodesWithin(scope)]).filter(eligible)
@@ -1171,7 +1234,11 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
       const value = describe(node)
       if (!value) return []
       const style = textStyle(node)
-      return [{ ...value, geometry: geometry(node), ...(style ? { textStyle: style } : {}) }]
+      // A keyed row can move without changing its original write address.
+      // Only expose a second path when the live layer order actually changed.
+      const path = pathFor(containerOf(node)), original = value.record.binding.path
+      const changed = original.length !== path.length || path.some((step, i) => step.index !== original[i]?.index || step.tag !== original[i]?.tag)
+      return [{ ...value, ...(changed ? { layerPath: path } : {}), geometry: geometry(node), ...(style ? { textStyle: style } : {}) }]
     })) },
     hit(x: number, y: number): DomAuthorObservation | undefined {
       return withReadScope(() => {
@@ -1233,6 +1300,10 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
         }
         const observation = describe(node); if (observation) return observation
       }
+      // A painted SVG path belongs to the outer drawing. A nested text run
+      // already won above and keeps its own direct editing gesture.
+      const drawing = element.closest('svg')
+      if (drawing && movableDrawing(drawing) && within(drawing) && visible(drawing)) return describe(drawing) ?? undefined
       const block = blockAnchor(element)
       if (block && visible(block.anchor.node)) return block.anchor
       const figure = !control && figureOf(element)

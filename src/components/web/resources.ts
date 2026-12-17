@@ -47,7 +47,7 @@ export interface WebNetworkResourceFact {
 }
 
 /** Read current source consumers. Optional import metadata is not an offline proof. */
-export function collectWebNetworkResourceFacts(data: Pick<WebData, 'html' | 'css' | 'modules'>): WebNetworkResourceFact[] {
+export function collectWebNetworkResourceFacts(data: Pick<WebData, 'html' | 'css' | 'modules' | 'resourceBindings'>): WebNetworkResourceFact[] {
   if (!data || typeof data !== 'object') return [] // Existing source diagnostics own unusable data.
   const facts: WebNetworkResourceFact[] = [], seen = new Set<string>()
   const add = (value: string | undefined, usage: string, source: WebNetworkResourceFact['source'], runtimeAddress = false) => {
@@ -124,6 +124,15 @@ export function collectWebNetworkResourceFacts(data: Pick<WebData, 'html' | 'css
       }
       const literal = (value: JsNode | undefined): string | undefined => value?.type === 'Literal' && typeof value.value === 'string' ? value.value
         : value?.type === 'TemplateLiteral' && !(value.expressions as unknown[]).length ? ((value.quasis as JsNode[])[0]?.value as { cooked?: string })?.cooked : undefined
+      const fetchAddress = (argument: JsNode | undefined) => {
+        // The importer keeps new URL(..., import.meta.url) and binds its
+        // first argument. Missing asset bytes have their own export diagnostic.
+        const url = argument?.type === 'MemberExpression' && memberName(argument) === 'href' ? argument.object as JsNode : argument
+        const ctor = url?.callee as JsNode | undefined
+        if (url?.type !== 'NewExpression' || ctor?.type !== 'Identifier' || ctor.name !== 'URL' || bindings.has('URL')) return literal(argument)
+        const value = literal((url.arguments as JsNode[])[0])
+        if (value && (/^https?:\/\//i.test(value) || value.startsWith('cw-resource:') && data.resourceBindings?.[value])) return value
+      }
       const domKind = (value: JsNode | undefined): string | undefined => {
         if (!value) return undefined
         if (value.type === 'Identifier') return domBindings.get(String(value.name))
@@ -181,7 +190,8 @@ export function collectWebNetworkResourceFacts(data: Pick<WebData, 'html' | 'css
             if (owner.type === 'Identifier' && ['window', 'globalThis', 'self'].includes(String(owner.name)) && !bindings.has(String(owner.name))) name = String(property.name)
           }
           if (name && ['fetch', 'WebSocket', 'EventSource', 'Audio'].includes(name)) {
-            const value = literal((item.arguments as JsNode[])[0])
+            const argument = (item.arguments as JsNode[])[0]
+            const value = name === 'fetch' ? fetchAddress(argument) : literal(argument)
             add(value, name === 'Audio' ? '媒体' : '程序网络调用', location, true)
           }
           if (callee.type === 'MemberExpression') {
@@ -303,7 +313,7 @@ export function refreshWebResourceReferences(root: Document | Element, resources
 
 /** URLs are runtime leases; only asset identities remain in the author data. */
 export function resolveWebResourceBindings(instance: ComponentInstance, resolve: (assetId: string) => string | undefined, report?: (message: string) => void,
-  sourceBindings?: Readonly<Record<string, string>>): ComponentInstance {
+  sourceBindings?: Readonly<Record<string, string>>, mode: 'runtime' | 'portable-source' = 'runtime'): ComponentInstance {
   const { moduleGraph, publishedModuleBundle, publishedDocumentBundles, ...source } = instance.data as unknown as import('./moduleGraph').WebRuntimeData
   // Source wrappers may carry business fields alongside the mature Web data.
   const data = webDataSchema.passthrough().parse(source) as WebData
@@ -388,7 +398,8 @@ export function resolveWebResourceBindings(instance: ComponentInstance, resolve:
         if (!script) templates.$text = source
         if (value !== source) edits.push({ start, end, value })
       }
-      const marker = webResourceReferenceMarker(templates, data.resourceBindings ?? {}, resolve)
+      // A returned source file has independent URLs and no runtime asset table.
+      const marker = mode === 'runtime' && webResourceReferenceMarker(templates, data.resourceBindings ?? {}, resolve)
       const opening = node.sourceCodeLocation?.startTag
       if (marker && opening) {
         const existing = node.sourceCodeLocation?.attrs?.['data-component-resource-bindings']

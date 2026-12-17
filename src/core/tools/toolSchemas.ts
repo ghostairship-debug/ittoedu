@@ -107,6 +107,7 @@ export const objectInsertInputSchema = z.union([
 })
 const tableShape = tableNativeContentObjectSchema.shape
 const tableEditSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('reader-fill'), cellId: semanticId, enabled: z.boolean() }).strict(),
   z.object({ kind: z.literal('cell-text'), cellId: semanticId, text: z.string() }).strict(),
   z.object({ kind: z.enum(['cell-content', 'last-cell-append']), cellId: semanticId, content: documentTextContentSchema }).strict(),
   z.object({ kind: z.literal('cell-style'), cellId: semanticId, stylePatch: tableShape.rows.element.shape.cells.element.shape.style.unwrap().partial() }).strict(),

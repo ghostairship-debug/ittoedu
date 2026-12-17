@@ -55,6 +55,55 @@ async function center(page: Page, selector = '#marker') {
 }
 
 type Label = Awaited<ReturnType<typeof mount>>['labels'][number]
+it('reuses the selected time across a keyed redraw and lists the changed row in current DOM order', async () => {
+  const page = await openPage()
+  const row = (key: string, time: string) => `<button style="display:grid;position:static;width:120px;height:70px;transform:none" data-id="${key}"><span>夜读</span><time>${time}</time></button>`
+  const early = row('early','19:30'), late = row('late','20:45')
+  try {
+    const { labels } = await mount(page, html.replace('</main>', `<section>${early}${late}</section></main>`))
+    const selected = labels.find(field => field.initialValue === '20:45')!
+    const updated = await page.evaluate(({ reordered, selected }) => {
+      const w = window as Harness
+      const label = w.adapter.scan().find(item => item.authorKey === selected.geometry!.textBlock!.authorKey)!
+      w.records[label.authorKey] = { ...label.record, overrides: { text: '加场', geometry: { textBlock:true, translateX:10 } } }
+      document.querySelector('section')!.innerHTML = reordered
+      return w.adapter.scan().filter(item => document.querySelector('section')!.contains(item.node)).map(field => ({
+        initialValue: field.initialValue, authorKey: field.authorKey, layerPath: field.layerPath,
+        geometry: field.geometry, binding: field.record.binding, scope: field.record.scope,
+      }))
+    }, { reordered: late + early, selected })
+    const spots = updated.map((field): ComponentAuthorSpot => ({ ...field, instanceId: 'book', mountGeneration: 1,
+      id: field.authorKey, kind: 'text', localBounds: field.geometry!.frame }))
+    expect(spots[1].authorKey).toBe(selected.authorKey)
+    expect(spots[0].binding!.path.at(-2)?.index).toBe(1)
+    expect(spots[0].layerPath!.at(-2)?.index).toBe(0)
+    expect(programLayerTree([...spots].reverse())[0].blocks.map(block => block.text)).toEqual(['加场20:45','夜读19:30'])
+  } finally { await page.close() }
+})
+
+it('keeps a verified keyed JSX literal local after a shared rename and releases a reused element on another branch', async () => {
+  const page = await openPage()
+  try {
+    await mount(page, html.replace('</main>', '<h1 id="a" data-id="book">投票</h1></main>'))
+    const values = await page.evaluate(() => {
+      const w = window as Harness, title = document.querySelector('h1')!
+      const field = w.adapter.describe(title.firstChild!)!
+      w.records[field.authorKey] = { ...field.record, binding: { ...field.record.binding, jsxLiteral:true }, overrides: { text: '现场投票' } }
+      const read = () => { w.adapter.refresh(); return title.textContent }
+      const before = read()
+      title.firstChild!.nodeValue = '支持'
+      const local = read()
+      title.id = 'b'
+      const other = read()
+      title.id = 'a'
+      const returned = read()
+      w.records = {}
+      return [before, local, other, returned, read()]
+    })
+    expect(values).toEqual(['现场投票','现场投票','支持','现场投票','支持'])
+  } finally { await page.close() }
+})
+
 it('moves the shadow lesson heading as a unit while keeping the emphasized word addressable in reading order', async () => {
   const page = await openPage()
   const source = html.replace('</main>', `<section>

@@ -2,7 +2,8 @@ import { useState } from 'react'
 import type { ComponentEdit } from '../../shared/contracts/component-platform'
 import { tableCellSpan } from '../../shared/tableMerge'
 import { tableEdit } from './adapters'
-import { tableCellContent, type TableData } from './data'
+import { canFillTableCell, tableCellContent, tableTrialCellIds, type TableData } from './data'
+import { ReaderFillControl } from './ReaderFillControl'
 import type { TableEdit } from './edit'
 import { layoutTable } from './render'
 import { TextComponentEditor } from '../text/editor'
@@ -67,6 +68,9 @@ export function TableComponentEditor({ instanceId, data, onEdit, onUndo, onRedo 
       </tr>)}</tbody>
     </table>
     {cell && row && column && <div>
+      {formalCell && <ReaderFillControl enabled={!!formalCell.readerFill}
+        available={canFillTableCell(formalCell, cell.isHeader, data.trial && tableTrialCellIds(data.trial))}
+        onChange={enabled => void apply({ kind: 'reader-fill', cellId: formalCell.id, enabled })} />}
       {formalCell && <section aria-label="单元格内容"><TextComponentEditor key={formalCell.id} data={createTextComponentData(tableCellContent(formalCell))} revision={JSON.stringify(tableCellContent(formalCell))}
         onChange={next=>commit({kind:'cell-content',cellId:formalCell.id,content:next.content})} onUndo={onUndo} onRedo={onRedo} onDiagnostic={setError}/></section>
       }

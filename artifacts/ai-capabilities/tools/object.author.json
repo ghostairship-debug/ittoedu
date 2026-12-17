@@ -817,6 +817,27 @@
                       "cellId": {
                         "$ref": "#/$defs/__schema0"
                       },
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "kind": {
+                        "const": "reader-fill",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "cellId",
+                      "enabled"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cellId": {
+                        "$ref": "#/$defs/__schema0"
+                      },
                       "kind": {
                         "const": "cell-text",
                         "type": "string"

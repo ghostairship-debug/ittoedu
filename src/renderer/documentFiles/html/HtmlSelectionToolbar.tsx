@@ -57,7 +57,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
         <QuickBarPopoverButton label="改源文字" text="改源文字" icon={<CodeXml size={14} />}>
           {() => <HtmlJsxTextEditor key={JSON.stringify([lease.loadId, call, tag, target.report.rawText])}
             lease={lease} call={call} tag={tag} original={target.report.rawText} openDocument={onOpenDocument}
-            entry={committed.model.kind === 'text' ? committed.model.source : ''} />}
+            localEditable={target.resolved.status === 'editable'} entry={committed.model.kind === 'text' ? committed.model.source : ''} />}
         </QuickBarPopoverButton>}
       {target.report.kind === 'text' && target.resolved.status === 'editable' && <>
         {target.report.geometry ? <TextFormatActions view={view} patch={patch => { void apply(domTextStylePatch(style, svg, view, patch)) }}

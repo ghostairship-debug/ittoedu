@@ -19,6 +19,7 @@ import type { PublishedActionPreviewPort, PublishedActionTarget } from './HtmlAc
 import type { PublishedActionAutomationContext } from './HtmlActionDesktopPort'
 import type { ObservationViewport } from '../../../shared/workbench/toolPorts'
 import { captureRenderedContent } from './HtmlActionDesktopPort'
+import { measureProgramLayout, type ProgramLayoutInput } from './programLayout'
 type ObservationWorkerResult = Awaited<ReturnType<PublishedActionPreviewPort['readState']>> & { rect?: { x: number; y: number; width: number; height: number } }
 
 export interface ViewObservationDesktopOptions {
@@ -74,6 +75,16 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
 
   captureLive = async (input: { identity: ViewObservationIdentity; signal?: AbortSignal }): Promise<ViewObservationCapture | null> =>
     this.options.liveCapture ? this.options.liveCapture(input) : null
+
+  /** Each revision gets a local-only Player, independent of the user's viewport and live interaction state. */
+  compareProgramLayout(input: ProgramLayoutInput) {
+    return measureProgramLayout(input, ({ project, resources }, target) =>
+      this.openPrepared({ ...target, interactive: true, frozenReview: true }, async resource => {
+        const publication = await buildPublishedCourseV3({ project, assetBytes: resources.assets, componentFiles: resources.components }, {
+          compilation: this.compilation, assetUrl: (asset, content) => resource(content, asset.mimeType ?? 'application/octet-stream').url })
+        return { payload: publication.payload, diagnostics: publication.diagnostics.map(item => item.message) }
+      }))
+  }
 
   captureIsolated = async (input: { identity: ViewObservationIdentity; snapshot: ViewObservationSnapshot;
     viewport?: ObservationViewport; signal?: AbortSignal }): Promise<ViewObservationCapture> => {

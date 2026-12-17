@@ -97,8 +97,9 @@ it('finds live program fields, follows the canvas selection and keeps native lay
   })
   const image: ComponentAuthorSpot = { ...spot('art', 'art.png', 0), kind: 'image', displayText: '雾港',
     binding: { kind: 'dom', path: [area, { tag: 'img', index: 0 }], baseline: 'art.png' } }
-  const label = { ...spot('ship', '客船', 1), displayText: '末班车七点到' }
-  const fields = [label, image, spot('number', '2', 0), { ...spot('unknown', '未绑定', 2), bindingStatus: 'unresolved' as const }]
+  const label = { ...spot('ship', '客船', 1), displayText: '末班车七点到', readingState: 'selected' as const }
+  const fields = [label, image, spot('number', '2', 0), { ...spot('unknown', '未绑定', 2), bindingStatus: 'unresolved' as const },
+    { ...spot('hidden', '隐藏提示', 3), authorKey: undefined, readingState: 'hidden' as const, dataPath: ['html'], initialValue: '', displayText: '隐藏提示' }]
   const reveal = vi.fn(async () => true)
   let changed = () => {}
   const stop = registerRuntimeLightEditDocument(documentId, {
@@ -110,12 +111,14 @@ it('finds live program fields, follows the canvas selection and keeps native lay
   render(<NodesTab />)
   const panel = within(screen.getByTestId('program-layers'))
   expect(panel.queryByText('未绑定')).toBeNull()
+  expect(panel.queryByText('隐藏提示')).toBeNull()
   expect(panel.queryByRole('button', { name: /删除|复制/ })).toBeNull()
   expect(screen.getByTestId('node-item-native')).toBeInTheDocument()
   expect(screen.getByTestId('node-item-overlay')).toBeInTheDocument()
   const search = panel.getByRole('searchbox')
   fireEvent.change(search, { target: { value: '七点' } })
   const group = panel.getByRole('group', { name: '观察客船' })
+  expect(within(group).getByText('试运行已选')).toBeVisible()
   expect(within(group).getAllByRole('button').map(button => button.textContent)).toEqual(['2', '末班车七点到'])
   expect(panel.queryByText('雾港')).toBeNull()
   fireEvent.click(panel.getByRole('button', { name: '末班车七点到' }))

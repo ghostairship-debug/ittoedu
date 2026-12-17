@@ -387,6 +387,68 @@
             "const": "start",
             "type": "string"
           },
+          "delivery": {
+            "additionalProperties": false,
+            "properties": {
+              "continueAfterSave": {
+                "const": true,
+                "description": "交付后还有其他操作或验证时设 true。",
+                "type": "boolean"
+              },
+              "offline": {
+                "anyOf": [
+                  {
+                    "const": true,
+                    "type": "boolean"
+                  },
+                  {
+                    "minLength": 1,
+                    "pattern": "\\.html$",
+                    "type": "string"
+                  }
+                ],
+                "description": "要求断网网页时设 true，或指定 .html 相对路径。"
+              },
+              "saveAs": {
+                "anyOf": [
+                  {
+                    "const": true,
+                    "type": "boolean"
+                  },
+                  {
+                    "minLength": 1,
+                    "pattern": "\\.glx$",
+                    "type": "string"
+                  }
+                ],
+                "description": "要求保留旧工程并另存时设 true，或指定 .glx 相对路径。"
+              },
+              "target": {
+                "description": "file.open/create 返回的 data.target 文档短句柄；不是文件路径、documentId 或正文 writableTarget。",
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "action",
+          "delivery"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "start",
+            "type": "string"
+          },
           "depth": {
             "description": "默认draft使用机械事实、关键画面和必要交互快速检查，已有证据可复用；final按实际终稿要求声明checks或局部review。两者均保留原要求和已知缺陷。",
             "enum": [

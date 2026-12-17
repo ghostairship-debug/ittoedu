@@ -404,7 +404,7 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
           advanceContentDraft(edit, successor, acceptedContentInputTarget({ target: edit.target, command: acceptedCommand }))
         }
         if (edit.implementation || edit.authorSpot?.sourceRegion?.encoding)
-          kernel.setFeedback({ statusMessage: '组件源码已更新并重新加载内容，程序内部运行现场可能重置。' })
+          kernel.setFeedback({ statusMessage: '已更新源码。若需重新加载，互动进度可能重置。' })
       }
       if (!keepOpen && ports.read().slideContentEdit === edit) ports.patch({ slideContentEdit: null })
     })()

@@ -33,7 +33,7 @@ export class ObservationBootstrapService {
     if (method !== 'GET' && method !== 'HEAD') return reply(405, 'Method not allowed')
     const source = this.sources.get(url.pathname)
     return source === undefined ? reply(404, 'Missing bootstrap') : htmlPreviewResponse(source, {
-      contentType: 'text/html; charset=utf-8', method, connectOrigins: [...this.options.connectOrigins()],
+      contentType: 'text/html; charset=utf-8', method, componentBootstrap: true, connectOrigins: [...this.options.connectOrigins()],
     })
   }
 

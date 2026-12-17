@@ -46,5 +46,6 @@ export const prepareEmbeddedProgramFiles: EmbeddedProgramRunner = async ({ insta
   // Removing a tag must not delete the author's only copy of its file.
   const files = [...stored].map(([path, bytes]) => ({ path, bytes }))
   return { version: next.version, paths: next.paths, original: { entry: original.entry, files }, originalAdopted,
-    data: result.data, edits: result.edits, notices: [...new Set([...next.notices ?? [], ...result.notices])] }
+    data: result.data, edits: result.edits, diagnostics: result.diagnostics,
+    notices: [...new Set([...next.notices ?? [], ...result.notices])] }
 }

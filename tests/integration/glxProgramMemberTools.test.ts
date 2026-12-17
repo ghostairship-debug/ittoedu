@@ -10,6 +10,9 @@ import { planProgramAdoption } from '../../src/core/course/embeddedProgram'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
+import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
+import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { prepareWorkspaceProgram } from '../../src/main/workbench/contentApply/workspaceProgram'
 import { captureProgramOriginal } from '../../src/main/workbench/htmlImport/programOriginal'
 import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
@@ -20,8 +23,12 @@ const vote = (n: number) => 'const finish = ' + n + '; document.querySelector("o
 const entry = '入口.html', script = '规则/vote.js'
 const html = '<output></output><script src="规则/vote.js"></script>'
 
-async function programCourse() {
+async function programCourse(withLogo = false) {
   const sources = new Map([[entry, html], [script, vote(3)]])
+  if (withLogo) {
+    sources.set(entry, '<img src="logo.svg">' + html)
+    sources.set('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"><circle r="2"/></svg>')
+  }
   const source = await readVersionProgramFiles({ paths: [...sources.keys()], async read(path) {
     return Buffer.from(sources.get(path)!)
   } }, entry)
@@ -49,6 +56,52 @@ function display(markup: string) {
   runInNewContext(/<script[^>]*>([\s\S]*?)<\/script>/.exec(markup)![1], { document: { querySelector: () => output } })
   return output.textContent
 }
+
+it('merges disjoint edits to the same original JS member and flags a later overlap', async ({ onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), 'glx-js-coedit-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const filename = join(root, '投票.glx')
+  await writeFile(filename, await programCourse())
+  const host = new DocumentHostService(join(root, 'journal'))
+  const { documentId } = await host.open(filename)
+  for (const actor of ['human', 'agent'] as const) {
+    await host.tools.beginRun({ runId: actor, actor, documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+    onTestFinished(() => host.tools.stop(actor))
+  }
+  let seq = 0
+  const run = (actor: string, name: string, input: Record<string, unknown>) =>
+    host.tools.execute(actor, 'call-' + ++seq, { name, input })
+  const read = async (path: string) => {
+    const result = await run('agent', 'project.read', { path })
+    if (result.kind !== 'read') throw new Error(JSON.stringify(result))
+    return (result.data as { content: string }).content
+  }
+  const listed = await run('agent', 'project.list', {})
+  if (listed.kind !== 'read') throw new Error('Expected the project directory')
+  const files = (listed.data as { files: { name: string; path: string; type: string }[] }).files
+  const page = files.find(file => file.name === '路线投票' && file.type === 'html')!.path
+  const path = page.replace(/\.content\.html$/, '.program/' + script)
+  expect(await read(path)).toBe(vote(3))
+  expect(await run('human', 'project.apply', { path, content: vote(4) })).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
+  const applied = await run('agent', 'project.apply', { path, edits: [{ old: '票胜出', new: '票当选' }] })
+  expect(applied, JSON.stringify(applied)).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
+  expect(display(await read(page))).toBe('4 票当选')
+  expect(await read(path)).toBe(vote(4).replace('票胜出', '票当选'))
+  expect(await run('human', 'project.read', { path })).toMatchObject({ kind: 'read' })
+  expect(await run('human', 'project.apply', { path, edits: [{ old: 'finish = 4', new: 'finish = 40' }] }))
+    .toMatchObject({ kind: 'read', data: { commit: 'committed' } })
+  expect(await run('agent', 'project.apply', { path, edits: [{ old: 'finish = 4', new: 'finish = 6' }] }))
+    .toMatchObject({ kind: 'error', code: 'target-conflict', message: expect.stringContaining('finish = 40') })
+  expect(display(await read(page))).toBe('40 票当选')
+  // An ordinary dynamic resource warning must not claim that author source
+  // was lost. Delivery uses these codes to decide whether repair is needed.
+  const before = await read(path)
+  const dynamic = await run('agent', 'project.apply', { path, edits: [{
+    old: before, new: before + '; if (false) document.querySelector("img").src = sourceUrl'
+  }] })
+  expect(dynamic, JSON.stringify(dynamic)).toMatchObject({ kind: 'read', data: { commit: 'committed',
+    diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'unsupported-dynamic-url-sink' })]) } })
+}, 20000)
 
 it('edits a nested script through its GLX virtual path, protects a newer revision and undoes the original and the running page together', async ({ onTestFinished }) => {
   const root = await mkdtemp(join(tmpdir(), 'glx-program-member-'))
@@ -101,3 +154,76 @@ it('edits a nested script through its GLX virtual path, protects a newer revisio
   expect((await read('project.apply', { path, content: vote(4) })).commit).toBe('committed')
   expect(display((await read('project.read', { path: page })).content)).toBe('4 票胜出')
 }, 20000)
+
+it('uses the selected compute output for a single program member, preserving edits elsewhere and rejecting a stale target', async ({ onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), 'glx-program-artifact-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const filename = join(root, '投票.glx')
+  await writeFile(filename, await programCourse(true))
+  const host = new DocumentHostService(join(root, 'journal'))
+  const { documentId } = await host.open(filename)
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="9"/></svg>'
+  const compute = new ComputeJobService({ directory: join(root, 'compute'), backend: {
+    kind: 'native-python', availability: async () => ({ available: true }),
+    start: async request => {
+      expect(request.inputs?.[0]?.name).toBe(script)
+      expect(new TextDecoder().decode(request.inputs?.[0]?.bytes)).toBe(vote(3))
+      return { cancel: async () => true, done: Promise.resolve({
+        exitCode: 0, stdout: '', stderr: '', truncated: false, cancelled: false,
+        outputs: [{ name: 'next.js', bytes: Buffer.from(vote(7)) }, { name: entry, bytes: Buffer.from('unrelated') },
+          { name: 'bad.bin', bytes: new Uint8Array([0xff]) }, { name: 'new-logo.svg', bytes: Buffer.from(svg) }],
+      }) }
+    },
+  } })
+  const images = new ImageGenerationService({ directory: join(root, 'images'), provider: { generate: async () => { throw Error('unused') } } })
+  host.tools.configureHostServices({ compute, jobs: new HostJobService({ compute, images }) })
+  for (const runId of ['editor', 'review']) {
+    await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }],
+      fileAccess: { permission: 'workspace', workspaceRoot: root } })
+    onTestFinished(() => host.tools.stop(runId))
+  }
+  const project = await host.tools.issueTarget('editor', documentId, { kind: 'document' })
+  let serial = 0
+  const run = (name: string, input: Record<string, unknown>, runId = 'editor') =>
+    host.tools.execute(runId, 'call-' + ++serial, { name, input })
+  const call = async (name: string, input: Record<string, unknown>, runId?: string) => {
+    const result = await run(name, input, runId)
+    if (result.kind !== 'read') throw Error(JSON.stringify(result))
+    return result.data as { files: { path: string; name?: string }[]; content: string; commit: string;
+      job: string; snapshot: { artifacts: { name: string; source: string }[] }; programOriginal: { directory: string } }
+  }
+  const { files } = await call('project.list', { project })
+  const page = files.find(file => file.name === '路线投票' && file.path.endsWith('.content.html'))!.path
+  // Inspect just the requested script. Reading the entire running HTML would
+  // deliberately make its contents a generation dependency.
+  const directory = page.slice(0, -'.content.html'.length) + '.program/'
+  const path = directory + script, main = directory + entry
+  await call('project.read', { project, path })
+  const { job } = await call('compute.run', { project, code: 'controlled', projectSources: [path] })
+  const { snapshot } = await call('job.wait', { job, milliseconds: 30000 })
+  const from = snapshot.artifacts.find(art => art.name === 'next.js')!.source
+  const bad = snapshot.artifacts.find(art => art.name === 'bad.bin')!.source
+  expect(await run('project.apply', { project, path, from: bad })).toMatchObject({ kind: 'error', code: 'file-text-required' })
+  const title = '<h1>新标题</h1><img src="logo.svg">' + html
+  await call('project.read', { path: main }, 'review')
+  expect((await call('project.apply', { path: main, content: title }, 'review')).commit).toBe('committed')
+  expect((await call('project.apply', { project, path, from })).commit).toBe('committed')
+  expect((await call('project.read', { project, path: main })).content).toBe(title)
+  expect(display((await call('project.read', { project, path: page })).content)).toBe('7 票胜出')
+  const logo = directory + 'logo.svg'
+  await call('project.read', { project, path: logo })
+  const source = snapshot.artifacts.find(art => art.name === 'new-logo.svg')!.source
+  expect((await call('project.apply', { project, path: logo, from: source })).commit).toBe('committed')
+  expect((await call('project.read', { project, path: logo })).content).toBe(svg)
+  await call('project.read', { project, path })
+  await call('project.read', { path }, 'review')
+  expect((await call('project.apply', { path, content: vote(8) }, 'review')).commit).toBe('committed')
+  const stale = await run('project.apply', { project, path, from })
+  expect(stale.kind === 'error' || stale.kind === 'read' && (stale.data as { commit: string }).commit === 'not_committed').toBe(true)
+  expect((await call('project.read', { project, path })).content).toBe(vote(8))
+  // Even after reading both current files, the old output is still based on
+  // the 3-vote script. A refreshed observation cannot upgrade that result.
+  await call('project.read', { project, path: page })
+  expect(await run('project.apply', { project, path, from })).toMatchObject({ kind: 'error', code: 'program-member-changed' })
+  expect((await call('project.read', { project, path })).content).toBe(vote(8))
+}, 60000)

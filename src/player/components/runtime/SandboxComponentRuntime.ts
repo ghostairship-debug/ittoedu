@@ -48,6 +48,8 @@ export interface ComponentBootstrapTransport {
 }
 type SandboxResourceTable = Record<string, string | Blob>
 export interface SandboxRuntimeSnapshots { state(): Record<string, JsonValue>; targets(profile: RuntimeTargetProfile): RuntimeTargetSnapshot[]; /** Trusted port transport; never decoded or mutated in the host. */ targetTransport?(profile: RuntimeTargetProfile): RuntimeTargetSnapshotTransport; /** World-backed carriers send a small invalidation, then read their own profile. */ targetChanges?: boolean; instance?(value: ComponentInstance): ComponentInstance<JsonValue | WebRuntimeData> | Promise<ComponentInstance<JsonValue | WebRuntimeData>>; webInstance?(value: ComponentInstance): ComponentInstance<JsonValue | WebRuntimeData> | Promise<ComponentInstance<JsonValue | WebRuntimeData>>; teacherController?: TeacherControllerPort; htmlAuthoring?: boolean; authorHtml?(instance: ComponentInstance): string | undefined; nativeDocument?: boolean; builtinKey?: string; connectOrigins?(): readonly string[]; themeCss?(): string; resources?(): Record<string, string>; /** Immutable binary transport for a compiled playback document's initial parser. */ resourceBlobs?(): SandboxResourceTable; resourceBindings?: Readonly<Record<string, string>>; bootstrap?: ComponentBootstrapTransport; hostAdapter?: SandboxRuntimeHostAdapter;
+  /** Only the compiled reader can accept displayed PNG pixels from a Web program. */
+  readerPng?: boolean
   /** Complete authorized table for direct realms. Static child documents keep their parser-time string transport. */
   resourceTransport?(): SandboxResourceTable
   resourceThemeCss?(): string
@@ -60,8 +62,8 @@ export interface SandboxRuntimeHostAdapter {
   locateReadout?(html: string, binding: NonNullable<ComponentAuthorSpotInput['binding']>): ComponentAuthorSpotInput['binding']
   authorHitEvent?: string
 }
-interface ComponentAuthorHitResult { authorKey: string | null; painted: boolean; mountGeneration?: number }
-interface ComponentAuthorHitRequest { point: { x: number; y: number }; resolve(result: ComponentAuthorHitResult): void }
+interface ComponentAuthorHitResult { authorKey: string | null; painted: boolean; paintedKeys?: string[]; mountGeneration?: number }
+interface ComponentAuthorHitRequest { point: { x: number; y: number }; candidates?: readonly string[]; resolve(result: ComponentAuthorHitResult): void }
 
 /** The browser identifies the leaf; transparent document/carrier boxes do not paint by themselves. */
 export function componentAuthorPaintAtPoint(root: Element, x: number, y: number): boolean {
@@ -126,6 +128,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
   let stateWriteSequence = 0
   const pendingStateWrites = new Map<string, { writeId: number; stateNotified: boolean; eventNotified: boolean }>()
   let resourceUrls: Record<string, string> = {}
+  let parserResourcesChanged = false
   let binaryResourceTransport = false
   let binaryResources: SandboxResourceTable = {}
   let resourceBindings: Readonly<Record<string, string>> = {}
@@ -252,6 +255,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
   const interactionListeners = new Map<number, (value?: unknown) => boolean | void | PromiseLike<boolean | void>>()
   let interaction: { surfaceId: string | null; stateId: string | null } | undefined
   let originalHtml: string | undefined, observeHtml = false, collectHtml = () => {}
+  let patchAuthorText: ((handle: string, before: string, encoded: string, html: string) => boolean) | undefined
   const reportedAuthorKeys = new Set<string>()
   let contentAuthoring: ReturnType<typeof createDomAuthoring> | undefined
   let ownedAuthoring: ReturnType<typeof installOwnedDocumentAuthoring> | undefined
@@ -479,6 +483,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
       }
       if (message.type === 'prepare') {
         binaryResourceTransport = message.binaryResourceTransport === true
+        parserResourcesChanged = Boolean(authoredDocument && resourceTable)
         if (resourceTable) resourceUrls = resourceLease.update(resourceTable)
         const artifact = message.artifact as CompiledComponentModule
         sourceStyle = document.createElement('style'); sourceStyle.textContent = resourceLease.project(artifact.css); document.head.append(sourceStyle)
@@ -519,6 +524,10 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
         instance = runtimeInstance(message.instance as ComponentInstance)
         applyFragmentLayout()
         webContent = ['guoling.web', 'guoling.html-program'].includes(String(message.builtinKey))
+        // The observation host can finish loading a resource while its native
+        // parser bootstrap is in flight. Align only still-owned URLs before
+        // binding author edits, preserving any src a page script has changed.
+        if (authoredDocument && (parserResourcesChanged || resourceTable)) refreshCurrentResources()
         fragmentThemeCanvas = Boolean(message.visual && message.documentKind === 'fragment' && message.builtinKey === 'guoling.web' && instance.frame)
         writeCourseTheme(message.themeCss)
         originalHtml = typeof message.authorHtml === 'string' ? message.authorHtml : undefined
@@ -580,6 +589,26 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
           const clicked = (event?: Event) => { if (!event || event !== routeEvent) send({ type: 'interaction.clicked' }) }
           const clickRoot = sourceViewport ? document : root
           clickRoot.addEventListener('click', clicked, true); cleanups.add(() => clickRoot.removeEventListener('click', clicked, true))
+          if (message.readerPng) {
+            // A save button commonly clicks a temporary <a download> synchronously.
+            // Retain the actual dispatch, not a time window in which timers could act.
+            let gesture: Event | undefined
+            const start = (event: Event) => { if (event.isTrusted) gesture = event }
+            const save = (event: MouseEvent) => {
+              if (!gesture?.eventPhase || event.defaultPrevented || !navigator.userActivation.isActive) return
+              const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[download]')
+              if (!link || !link.href.startsWith('data:image/png;base64,') || !/\.png$/i.test(link.download)) return
+              const shown = Array.from(document.images).some(image => image.currentSrc === link.href && image.naturalWidth
+                && image.getClientRects().length && image.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false)
+              if (!shown) return
+              event.preventDefault()
+              gesture = undefined
+              send({ type: 'reader.png', src: link.href, name: link.download })
+            }
+            window.addEventListener('click', start, true)
+            window.addEventListener('click', save)
+            cleanups.add(() => { window.removeEventListener('click', start, true); window.removeEventListener('click', save) })
+          }
           const ownedClick = (event: MessageEvent) => {
             const frame = [...document.querySelectorAll<HTMLIFrameElement>('iframe[srcdoc]'), ...(authoredDocument?.blobCarriers?.frames() ?? [])]
               .find(frame => frame.contentWindow === event.source)
@@ -904,6 +933,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
           }, fragmentBox.frameGeometry)
           cleanups.add(() => { ownedAuthoring?.dispose(); ownedAuthoring = undefined })
           contentAuthoring = fragmentBox.authoring(documentRoot ? document.documentElement : root, {
+            inlineGraphics: true,
             records: () => Object.fromEntries(Object.entries(instance.authoring?.records ?? {}).filter(([, record]) => !record.scope?.['document:path'])),
             originalText: node => (sourcePageText ?? (window as Window & { __cwPageTextOverrides?: DomTextOverrideController }).__cwPageTextOverrides)?.originalText(node),
             claimText: (node, text) => (sourcePageText ?? (window as Window & { __cwPageTextOverrides?: DomTextOverrideController }).__cwPageTextOverrides)?.setLocalText(node, text),
@@ -936,7 +966,23 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
           // A script can redraw exactly the same placeholder in the same
           // position. Only the original node is evidence for a static edit.
           // Its replacement belongs to the live field, including after reset.
-          let initialText = new WeakSet<Node>(), capturedHtml: string | undefined
+          type SourcePosition = { domPath: { name: string; index: number }[]; sectionOrder: number | null }
+          let initialNodes = new WeakMap<Node, SourcePosition>(), capturedHtml: string | undefined
+          const staticTexts = new Map<string, Text>()
+          patchAuthorText = (handle, before, encoded, html) => {
+            const node = staticTexts.get(handle)
+            // A control's label can also be its program value. For example
+            // the vote page reads the route names once when binding buttons.
+            if (!node || !initialNodes.has(node) || !root.contains(node) || node.data !== before
+              || node.parentElement?.closest('button,select,label,[role="button"],[contenteditable]') || /[<\0]/.test(encoded)) return false
+            const value = new DOMParser().parseFromString('<body>' + encoded, 'text/html').body.textContent
+            if (!value?.trim()) return false
+            // Preserve the Text object and its siblings. Advancing this source
+            // must not reclassify a script's redrawn placeholders as static.
+            capturedHtml = html
+            node.data = value
+            return true
+          }
           const pathFor = (element: Element) => {
             const path: { name: string; index: number }[] = []
             for (let current: Element | null = element; current; current = current.parentElement) path.unshift({ name: current.localName,
@@ -987,8 +1033,15 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
             }
             const pageText = sourcePageText ?? (window as Window & { __cwPageTextOverrides?: { samples(): readonly { node: Text; raw: string }[] } }).__cwPageTextOverrides
             const originalText = new Map(pageText?.samples().map(sample => [sample.node, sample.raw]) ?? [])
-            const captureText = originalHtml !== capturedHtml
-            if (captureText) { initialText = new WeakSet(); capturedHtml = originalHtml }
+            const capture = originalHtml !== capturedHtml
+            if (capture) { initialNodes = new WeakMap(); capturedHtml = originalHtml }
+            // A sort can move an existing node into a sibling's old position
+            // without changing either caption. Its source position stays put.
+            const position = (node: Node, original: Element) => {
+              if (capture) initialNodes.set(node, { domPath: pathFor(original), sectionOrder: sectionOrder(original) })
+              return initialNodes.get(node)
+            }
+            staticTexts.clear()
             const rootOrigin = documentRoot ? { x: 0, y: 0 } : root.getBoundingClientRect()
             const origin = { x: rootOrigin.x - measuredPaintOrigin.left, y: rootOrigin.y - measuredPaintOrigin.top }
             const walk = (live: Element, original: Element, bound: Element) => {
@@ -1000,21 +1053,23 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
               for (const node of live.childNodes) {
                 if (node.nodeType !== Node.TEXT_NODE) continue
                 const rawText = originalText.get(node as Text) ?? node.textContent
-                if (boundTexts[liveTexts.indexOf(node)]?.textContent !== rawText) { initialText.delete(node); continue }
-                if (captureText) initialText.add(node)
-                if (!initialText.has(node) || !visible || !node.textContent?.trim() || live.closest('script,style,noscript,template,textarea,title,option,[contenteditable]')) continue
+                if (boundTexts[liveTexts.indexOf(node)]?.textContent !== rawText) { initialNodes.delete(node); continue }
+                const sourcePosition = position(node, original)
+                if (!sourcePosition || !visible || !node.textContent?.trim() || live.closest('script,style,noscript,template,textarea,title,option,[contenteditable]')) continue
                 const range = document.createRange(); range.selectNodeContents(node)
                 const rect = range.getBoundingClientRect()
                 let handle = handles.get(node); if (!handle) { handle = `html:${++sequence}`; handles.set(node, handle) }
+                if (webContent && rawText === node.textContent) staticTexts.set(handle, node as Text)
                 reported.add(node)
-                reports.push({ handle, kind: 'text', domPath: pathFor(original), sectionOrder: sectionOrder(original), rawText, displayText: node.textContent, readingState: readingState(live, rect),
+                reports.push({ handle, kind: 'text', ...sourcePosition, rawText, displayText: node.textContent, readingState: readingState(live, rect),
                   attributeName: null, scriptCreated: false, rect: { x: rect.x - origin.x, y: rect.y - origin.y, width: rect.width, height: rect.height } })
               }
-              if (visible && live.localName === 'img' && live.getAttribute('src') === bound.getAttribute('src')) {
+              const imagePosition = live.localName === 'img' && live.getAttribute('src') === bound.getAttribute('src') && position(live, original)
+              if (visible && imagePosition) {
                 const rect = live.getBoundingClientRect()
                 let handle = handles.get(live); if (!handle) { handle = `html:${++sequence}`; handles.set(live, handle) }
                 reported.add(live)
-                reports.push({ handle, kind: 'image', domPath: pathFor(original), sectionOrder: sectionOrder(original), rawText: original.getAttribute('src') ?? '', displayText: live.getAttribute('alt') ?? '',
+                reports.push({ handle, kind: 'image', ...imagePosition, rawText: original.getAttribute('src') ?? '', displayText: live.getAttribute('alt') ?? '',
                   attributeName: 'src', scriptCreated: false, rect: { x: rect.x - origin.x, y: rect.y - origin.y, width: rect.width, height: rect.height } })
               }
               const originals = Array.from(original.children).filter(element => element.localName !== 'script')
@@ -1033,6 +1088,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
               if (reported.has(node) && instance.authoring?.records?.[authorKey]?.overrides[record.kind === 'text' ? 'text' : 'src'] === undefined) {
                 const report = reports.find(report => (report as { handle: string }).handle === handles.get(node)) as Record<string, unknown> | undefined
                 if (report) { report.authoring = { authorKey, record }; report.bindingStatus = bindingStatus; if (geometry) report.geometry = geometry; if (textStyle) report.textStyle = textStyle }
+                if (report && observed.layerPath) report.layerPath = observed.layerPath
                 continue
               }
               const element = node.nodeType === Node.TEXT_NODE ? node.parentElement! : node as HTMLImageElement
@@ -1044,8 +1100,9 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
                 if (index !== -1) reports.splice(index, 1)
               }
               reports.push({ handle, kind: record.kind, domPath: pathFor(element), sectionOrder: sectionOrder(element), rawText: initialValue,
-                displayText: node.nodeType === 3 ? node.textContent ?? '' : element.getAttribute('alt') ?? '', readingState: readingState(element, rect),
-                attributeName: record.kind === 'image' ? 'src' : null, scriptCreated: !reported.has(node),
+                displayText: node.nodeType === 3 ? node.textContent ?? '' : element.getAttribute('alt') ?? element.getAttribute('aria-label') ?? '', readingState: readingState(element, rect),
+                ...(observed.layerPath ? { layerPath: observed.layerPath } : {}),
+                attributeName: record.kind === 'image' && element.localName === 'img' ? 'src' : null, scriptCreated: !reported.has(node),
                 authoring: { authorKey, record }, bindingStatus, ...(geometry ? { geometry } : {}), ...(textStyle ? { textStyle } : {}), rect: { x: rect.x - origin.x, y: rect.y - origin.y, width: rect.width, height: rect.height } })
             }
             for (const report of ownedAuthoring?.reports() ?? []) reports.push({ ...report,
@@ -1110,6 +1167,22 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
         }
         reply(message.id, undefined, { revealed }); return
       } else if (message.type === 'authoring.hit-test') {
+        // A marquee asks once, on release. Do not sample the whole page's
+        // paint stack on every DOM change, scroll or pointer move.
+        if (Array.isArray(message.candidates) && contentAuthoring) {
+          const adapter = contentAuthoring, candidates = new Set(message.candidates)
+          const paintedKeys = adapter.withReadScope(() => adapter.scan().flatMap(({ node, authorKey }) =>
+            candidates.has(authorKey) && adapter.painted(node) ? [authorKey] : []))
+          // A nested document owns both its CSS paint order and its fields.
+          // Its ordinary hit walks the frame chain, including parent overlays.
+          const nested = ownedAuthoring?.reports().filter(report => candidates.has(report.authoring.authorKey)) ?? []
+          await Promise.all(nested.map(async ({ rect, authoring }) => {
+            const key = await ownedAuthoring?.hit(rect.x + rect.width / 2, rect.y + rect.height / 2)
+            if (key === authoring.authorKey) paintedKeys.push(key)
+          }))
+          send({ type: 'authoring.hit-result', requestId: message.requestId, paintedKeys })
+          return
+        }
         const x = Number(message.x) - measuredPaintOrigin.left, y = Number(message.y) - measuredPaintOrigin.top
         const authorKey = await ownedAuthoring?.hit(x, y) ?? hitAuthor(x, y)
         // Publish the new binding on the same port before resolving the hit.
@@ -1119,6 +1192,10 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
           painted: Boolean(authorKey) || fragmentBox.paintAt(document.documentElement, x, y) })
       } else if (message.type === 'update') {
         if (!active) return
+        const edit = message.authorText as { handle: string; before: string; encoded: string } | undefined
+        if (edit && (typeof message.authorHtml !== 'string' || !patchAuthorText?.(edit.handle, edit.before, edit.encoded, message.authorHtml))) {
+          reply(message.id, undefined, { accepted: false }); return
+        }
         if (resourceTable) resourceUrls = resourceLease.update(resourceTable)
         writeCourseTheme(message.themeCss)
         instance = runtimeInstance(message.instance as ComponentInstance)
@@ -1140,6 +1217,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
         contentAuthoring?.refresh()
         ownedAuthoring?.update()
         collectHtml()
+        if (edit) { reply(message.id, undefined, { accepted: true }); return }
       } else if (message.type === 'authoring.input') {
         if (!active || message.generation !== generation) return
         const authorKey = typeof message.authorKey === 'string' && message.active === true ? message.authorKey : undefined
@@ -1319,6 +1397,28 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
   parent.postMessage({ type: 'component.ready', nonce }, '*')
 }
 
+/** Only transfer rendered pixels. The host never navigates to an author URL or saves author-supplied bytes. */
+async function saveReaderPng(src: string, name: string, current: () => boolean) {
+  const image = new Image()
+  image.src = src
+  await image.decode()
+  if (!current()) return
+  const canvas = document.createElement('canvas')
+  canvas.width = image.naturalWidth
+  canvas.height = image.naturalHeight
+  const context = canvas.getContext('2d')
+  if (!context) return
+  context.drawImage(image, 0, 0)
+  canvas.toBlob(blob => {
+    if (!blob || !current()) return
+    const link = document.createElement('a')
+    link.download = name.replace(/[\\/:*?"<>|\p{Cc}\p{Cf}]/gu, '_')
+    link.href = URL.createObjectURL(blob)
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 0)
+  }, 'image/png')
+}
+
 /** One source lease/generation. No author module is imported by the workbench realm. */
 export async function preparePublishedNativeComponent(artifact: CompiledComponentModule, signal: AbortSignal, snapshots: SandboxRuntimeSnapshots): Promise<PreparedComponentRuntime> {
   const leaseId = `component-${nanoid()}`
@@ -1329,6 +1429,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   const nonce = nanoid(), iframe = document.createElement('iframe')
   iframe.name = leaseId
   iframe.setAttribute('sandbox', 'allow-scripts')
+  let readerPng = false
   iframe.setAttribute('title', '组件内容')
   // A realm fills its owned box. Inline replaced elements reserve a text
   // baseline below a 100%-height frame, creating a second host scrollbar.
@@ -1441,7 +1542,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   const subscriptions = new Map<string, () => void>()
   const navigationControls=new Map<number,{visible:boolean;off():void}>()
   const authorSpots = new Map<number, () => void>()
-  const observedSpots = new Map<string, { signature: string; off(): void }>()
+  const observedSpots = new Map<string, { signature: string; off(): void; text?: { start: number; end: number; before: string } }>()
   const authorPreviews = new Set<string>()
   const authorHits = new Map<number, (result: ComponentAuthorHitResult) => void>()
   const authorInput = (event: Event) => {
@@ -1457,7 +1558,8 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
     event.preventDefault()
     const requestId = ++authorHitSequence
     authorHits.set(requestId, request.resolve)
-    port.postMessage({ type: 'authoring.hit-test', generation: scope.generation, requestId, x: request.point.x - (sourceViewport?.left ?? 0), y: request.point.y - (sourceViewport?.top ?? 0) })
+    port.postMessage({ type: 'authoring.hit-test', generation: scope.generation, requestId, candidates: request.candidates,
+      x: request.point.x - (sourceViewport?.left ?? 0), y: request.point.y - (sourceViewport?.top ?? 0) })
   }
   const remoteMotions = new Map<number, { context?: ComponentMotionContext; task: ComponentMotionTask; finish(error?: string): void }>()
   let mediaPort: ComponentMediaPort | undefined, interactionPort: ComponentInteractionPort | undefined, mediaRequestSequence = 0
@@ -1585,6 +1687,16 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
       return
     }
     if (!scope?.isActive() || message?.generation !== scope.generation) return
+    if (message.type === 'reader.png') {
+      const currentScope = scope
+      const current = () => !disposed && currentScope.isActive() && scope === currentScope
+        && !!activity?.active && activity.visible && activity.playing
+      if (readerPng && current() && navigator.userActivation.isActive
+        && typeof message.src === 'string' && message.src.startsWith('data:image/png;base64,')
+        && typeof message.name === 'string' && /\.png$/i.test(message.name))
+        void saveReaderPng(message.src, message.name, current).catch(() => undefined)
+      return
+    }
     if (message.type === 'presenter.key') {
       if (activity?.active && activity.visible && activity.playing) presenterKeys?.receive(message)
       return
@@ -1763,6 +1875,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
       const resolve = authorHits.get(message.requestId)
       authorHits.delete(message.requestId)
       resolve?.({ authorKey: typeof message.authorKey === 'string' ? message.authorKey : null, painted: message.painted !== false,
+        ...(Array.isArray(message.paintedKeys) ? { paintedKeys: message.paintedKeys } : {}),
         mountGeneration: scope.generation })
       return
     }
@@ -1900,6 +2013,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
         const input: ComponentAuthorSpotInput = { kind, initialValue: readout?.baseline ?? rawText,
           ...(parsed.data.displayText !== undefined ? { displayText: parsed.data.displayText } : {}),
           ...(parsed.data.readingState && { readingState: parsed.data.readingState }),
+          ...(parsed.data.layerPath && { layerPath: parsed.data.layerPath }),
           ...(parsed.data.textStyle ? { textStyle: parsed.data.textStyle } : {}),
           ...(observed && record ? { authorKey: observed.authorKey, scope: record.scope, binding: readout ?? record.binding, bindingStatus: parsed.data.bindingStatus ?? 'bound' as const } : {}),
           ...(parsed.data.geometry ? { geometry: parsed.data.geometry } : {}),
@@ -1909,7 +2023,9 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
         const signature = JSON.stringify(input), previous = observedSpots.get(handle)
         present.add(handle)
         if (previous?.signature === signature || previous && input.authorKey && authorPreviews.has(input.authorKey)) continue
-        previous?.off(); observedSpots.set(handle, { signature, off: authoring.register(input, input.authorKey ? {
+        previous?.off(); observedSpots.set(handle, { signature,
+          text: source && kind === 'text' && !parsed.data.scriptCreated ? { ...source, before: rawText } : undefined,
+          off: authoring.register(input, input.authorKey ? {
           previewGeometry: geometry => {
             if (!scope?.isActive() || disposed) return
             if (geometry === null) authorPreviews.delete(input.authorKey!)
@@ -2165,9 +2281,10 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
         }
         if (signal.aborted || !scope.isActive()) throw new Error('组件挂载已取消')
         const lessonPages = runtimeBuiltinKey === 'guoling.html-program' ? data?.lessonPages : undefined
+        readerPng = snapshots.readerPng === true && location.protocol === 'file:' && web && !!authorHtml
         const mount = request('mount', { instance: projected, generation: scope.generation, runScopeId: scope.runScopeId, lessonPages,
           activity,
-          visual: Boolean(context.root), state: snapshots.state(), ...targetMessageFor(projected), teacher: teacherSnapshot(), htmlAuthoring: snapshots.htmlAuthoring,
+          visual: Boolean(context.root), readerPng, state: snapshots.state(), ...targetMessageFor(projected), teacher: teacherSnapshot(), htmlAuthoring: snapshots.htmlAuthoring,
           media: Boolean(mediaPort), interaction: interactionSnapshot(),
           inline: Boolean(inlinePort && context.root),
           measure: Boolean(scope.measure), progress: Boolean(scope.progress),
@@ -2192,18 +2309,42 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
             restore: destination => { if (!disposed) port.postMessage({ type: 'lesson.restore', destination }) },
           }))
         }
-        return { update: async instance => {
+        const update = async (instance: ComponentInstance, authorText?: { handle: string; before: string; encoded: string }) => {
           const previousData = authorInstance?.data, nextData = instance.data
-          const preserveHtml = (sourceWebDocument || ['guoling.web', 'guoling.html-program'].includes(runtimeBuiltinKey ?? ''))
+          const preserveHtml = !!authorText || (sourceWebDocument || ['guoling.web', 'guoling.html-program'].includes(runtimeBuiltinKey ?? ''))
             && (authorInstance?.authoring?.workbookProgram?.values ?? authorInstance?.authoring?.workbookSnapshot) ===
               (instance.authoring?.workbookProgram?.values ?? instance.authoring?.workbookSnapshot)
             && hasWebContentData(previousData) && hasWebContentData(nextData)
             && ownedDocumentExecutionSource(previousData.html) === ownedDocumentExecutionSource(nextData.html)
+          const previousInstance = authorInstance
+          const projected = await projectInstance(instance)
           authorInstance = instance
           for (const [id, slot] of inlineSlots) if (!instance.childIds?.includes(slot.childId)) releaseInlineSlot(id)
-          updateFramePointer(instance); const projected = await projectInstance(instance); return request('update', { instance: projected, preserveHtml, state: snapshots.state(), ...targetMessageFor(projected), themeCss: readThemeCss(), ...resourceMessage(), interaction: interactionSnapshot(),
+          updateFramePointer(instance)
+          const result = await request('update', { instance: projected, preserveHtml, authorText, state: snapshots.state(), ...targetMessageFor(projected), themeCss: readThemeCss(), ...resourceMessage(), interaction: interactionSnapshot(),
             resourceCss: instance.data && typeof instance.data === 'object' && !Array.isArray(instance.data) && typeof instance.data.css === 'string' ? instance.data.css : undefined,
-            authorHtml: readAuthorHtml(instance) }).then(() => undefined) },
+            authorHtml: readAuthorHtml(instance) })
+          if (authorText && !result?.accepted) { authorInstance = previousInstance; return false }
+          return true
+        }
+        return {
+          update: async instance => { await update(instance) },
+          tryUpdateAuthorText: web && authoring && snapshots.htmlAuthoring && snapshots.hostAdapter?.locateTarget
+            ? async (instance: ComponentInstance) => {
+              const before = readAuthorHtml(authorInstance), after = readAuthorHtml(instance)
+              if (!before || !after || activity?.playing || instance.authoring?.workbookProgram || instance.authoring?.workbookSnapshot) return false
+              // The same source locator used for editing proves the exact
+              // interval. Anything outside it still takes the parser path.
+              let first = 0
+              while (first < before.length && before[first] === after[first]) first++
+              for (const [handle, { text }] of observedSpots) {
+                if (!text || first < text.start || first > text.end) continue
+                const end = text.end + after.length - before.length
+                if (end <= text.start || !after.endsWith(before.slice(text.end))) continue
+                return update(instance, { handle, before: text.before, encoded: after.slice(text.start, end) })
+              }
+              return false
+            } : undefined,
           async revealAuthorLocation(location) {
             if (location.route && sourceWebDocument && !await snapshots.authorRouteSource?.()) return false
             if (!scope?.isActive() || !authoring || !snapshots.htmlAuthoring || !activity?.active || activity.playing) return false

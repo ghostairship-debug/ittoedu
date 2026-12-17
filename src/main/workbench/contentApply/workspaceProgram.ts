@@ -3,7 +3,7 @@ import { equalComponentValue } from '../../../shared/componentValue'
 import type { ComponentEdit, ComponentInstance, JsonObject, JsonValue } from '../../../shared/contracts/component-platform'
 import { readHtmlAuthoringRecords, type HtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import { decodeHtmlSource } from '../../../shared/html/sourceEncoding'
-import { extractHtmlResources } from '../htmlImport/extractHtmlResources'
+import { extractHtmlResources, type ImportDiagnostic } from '../htmlImport/extractHtmlResources'
 import { dataBindings, includeLocalCssSources, mergeHtmlAuthoringRecords, prepareHtmlAuthoring,
   reconcileSourceAuthoring, resourceEdits } from './applyService'
 
@@ -49,12 +49,13 @@ export async function prepareWorkspaceProgram({ html, siblingFiles, instance, as
   assetVersions: Record<string, string>
   priorEntry?: Uint8Array
   overwrite?: boolean
-}): Promise<{ edits: ComponentEdit[]; notices: string[]; data: ComponentInstance['data'] }> {
+}): Promise<{ edits: ComponentEdit[]; notices: string[]; diagnostics: ImportDiagnostic[]; data: ComponentInstance['data'] }> {
   if (!instance.data || typeof instance.data !== 'object' || Array.isArray(instance.data)) throw new Error('当前对象没有可编辑的 HTML 数据。')
   const previous = instance.data, data: JsonObject = { ...previous }
   const { prepared, records: incoming } = await prepareHtmlAuthoring(html, siblingFiles, randomUUID, undefined, true)
   includeLocalCssSources(prepared, previous.css)
-  const notices = [...new Set(prepared.diagnostics.filter(issue => issue.level !== 'info').map(issue => issue.message))]
+  const diagnostics = prepared.diagnostics.filter(issue => issue.level !== 'info')
+  const notices = [...new Set(diagnostics.map(issue => issue.message))]
   const priorBindings = dataBindings(previous)
   const byContent = new Map(Object.entries(assetVersions).map(([id, version]) => [version, id]))
   for (const [token, id] of Object.entries(priorBindings)) {
@@ -100,5 +101,5 @@ export async function prepareWorkspaceProgram({ html, siblingFiles, instance, as
   if (prepared.modules || previous.modules) set('modules', prepared.modules ?? {})
   if (Object.keys(bindings).length || previous.resourceBindings) set('resourceBindings', bindings)
   if (prepared.resourceSources.length || previous.resourceSources) set('resourceSources', prepared.resourceSources.map(({ url, usage }) => ({ url, usage })))
-  return { edits, notices, data }
+  return { edits, notices, diagnostics, data }
 }

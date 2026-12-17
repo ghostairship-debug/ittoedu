@@ -2,10 +2,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { fireEvent, waitFor } from '@testing-library/dom'
 import { chartRuntimeImplementation } from '../../src/components/chart/runtime'
 import { parseTableData } from '../../src/components/table/data'
+import { editTableData } from '../../src/components/table/edit'
 import { tableRuntimeImplementation } from '../../src/components/table/runtime'
 import { textRuntimeImplementation } from '../../src/components/text/runtime'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { planCourseElementInsertion } from '../../src/core/course/courseElementInsertPlan'
+import { componentTableDataEdits } from '../../src/core/course/componentDataEdits'
+import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
 import { planTableLinkInsertion } from '../../src/core/course/insertTableLink'
 import { applyValidatedComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
@@ -102,6 +105,54 @@ it('keeps unshared trial scenarios private and publishes only opted-in visible c
     else expect(trial).toBeUndefined()
     expect(JSON.stringify(payload)).not.toMatch(/未选中|外部内容/)
   }
+})
+
+it('keeps an opted-in blank with its cell identity and reader response with this playback only', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  const { project, tableId } = trialProject('乙班报名人数')
+  const surfaceId = project.rootIds[0], target = { surfaceId, instanceId: tableId }
+  let current = project
+  const table = () => parseTableData(current.instances[tableId].data)
+  const change = (edit: Parameters<typeof editTableData>[1]) => {
+    const edits = componentTableDataEdits(current, target, edit)
+    current = applyValidatedComponentOperation(current, captureComponentOperation(current, edits))
+  }
+  expect(() => change({ kind: 'reader-fill', cellId: table().rows[1].cells[1].id, enabled: true })).toThrow('空白正文格')
+  change({ kind: 'insert-row', referenceRowId: table().rows[3].id, position: 'after' })
+  const cellId = table().rows[4].cells[1].id
+  const merged = editTableData(table(), { kind: 'merge', region: {
+    rowIds: [table().rows[4].id], columnIds: table().columns.map(column => column.id),
+  } })
+  expect(() => editTableData(merged, { kind: 'reader-fill', cellId, enabled: true })).toThrow('左上角')
+  change({ kind: 'reader-fill', cellId, enabled: true })
+  change({ kind: 'insert-row', referenceRowId: table().rows[4].id, position: 'before' })
+  expect(table().rows[5].cells[1]).toMatchObject({ id: cellId, readerFill: true })
+  const reopened = openCourseProjectV10Archive(createCourseProjectV10Archive({
+    project: current, resources: { assets: {}, components: {} },
+  }))
+  change({ kind: 'reader-fill', cellId, enabled: false })
+  expect(table().rows[5].cells[1].readerFill).toBeUndefined()
+  const root = document.createElement('main')
+  document.body.append(root)
+  const world = new ComponentRuntimeWorld('fill', { mode: 'edit', authoring: false, builtins: new Map([
+    ['guoling.table', tableRuntimeImplementation], ['guoling.chart', chartRuntimeImplementation], ['guoling.text', textRuntimeImplementation],
+  ]) })
+  const input = () => root.querySelector('textarea')!
+  try {
+    world.bind(tableId, root)
+    await world.sync(reopened.project, reopened.resources)
+    expect(root.querySelectorAll('textarea')).toHaveLength(1)
+    expect(input()).not.toBeVisible()
+    world.setPlaying(true)
+    expect(input()).toBeVisible()
+    fireEvent.input(input(), { target: { value: '可以成行\n说明原因' } })
+    fireEvent.change(root.querySelector('select')!, { target: { value: '24' } })
+    await waitFor(() => expect(root).toHaveTextContent('70.0%'))
+    expect(input()).toHaveValue('可以成行\n说明原因')
+    expect(JSON.stringify(reopened.project)).not.toContain('可以成行')
+    await world.resetPlayback(true)
+    expect(input()).toHaveValue('')
+  } finally { await world.dispose(); root.remove() }
 })
 
 it('retains live linked text and chart in a compiled player with reader reset', async () => {

@@ -190,7 +190,8 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
   })
   function actions(source: WorkspaceEmbeddedSource) {
     const original = source.format !== 'html' && source.format !== 'image'
-    const folder = source.format === 'html' && project?.instances[source.id]?.authoring?.programOriginal
+    const program = source.format === 'html' && project?.instances[source.id]
+    const folder = program && program.authoring?.programOriginal
     const panel = panels.get(source.id)
     const disabled = !!pending || stale
     return <div className="workspace-links__actions">
@@ -205,14 +206,14 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
           onClick={() => void act(source, 'place')}>放到当前页</button>}
         <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出原件</button>
       </div>}
-      {folder && <div>
-        <span>入口 {folder.entry}，共 {folder.files.length} 个文件</span>
-        {!source.origin && window.desktopAPI?.embeddedProgram && <button type="button" disabled={disabled}
+      {program && project && (folder || isLinkableProgram(project, program)) && <div>
+        {folder ? <span>入口 {folder.entry}，共 {folder.files.length} 个文件</span> : <span>当前网页程序，入口 index.html</span>}
+        {folder && !source.origin && window.desktopAPI?.embeddedProgram && <button type="button" disabled={disabled}
           onClick={() => void act(source, 'edit')}>编辑内嵌源码</button>}
-        <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出采用时源码</button>
+        {folder && <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出采用时源码</button>}
         <button type="button" disabled={disabled} onClick={() => void act(source, 'canvas')}
           title="取出独立副本，包含网页内部改字、拖动等修改。工作簿联动请交付 GLX 或读者网页。">取出含画布修改的源码</button>
-        {panel?.workspaceId && !panel.link && <button type="button" disabled={disabled}
+        {folder && panel?.workspaceId && !panel.link && <button type="button" disabled={disabled}
           title="在工作空间新建源码目录。保存源码会重载网页，互动进度可能重置。撤销关联不会删除目录。"
           onClick={() => void act(source, 'expand')}>展开并实时关联</button>}
       </div>}

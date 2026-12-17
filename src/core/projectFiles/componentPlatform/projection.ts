@@ -1,7 +1,7 @@
 import { componentContainers, componentSurfaces } from '../../../shared/contracts/component-platform/project'
 import { defaultTreeAdapter, parse, serializeOuter, type DefaultTreeAdapterTypes } from 'parse5'
 import type { ComponentImplementation, ComponentInstance, CourseProjectV10 } from '../../../shared/contracts/component-platform'
-import type { DocumentResources } from '../../../shared/workbench/document'
+import type { DocumentModel, DocumentResources } from '../../../shared/workbench/document'
 import type { ContentApplyTarget, HtmlContentProjection } from '../../contentApply/planning/types'
 import { prepareComponentAuthorSource, componentAuthorSourceModules, componentAuthorSourceRuntimeNote, type ComponentAuthorSource } from '../../components/source/componentAuthorSource'
 import { componentSourceFileText } from '../../components/compilation/componentCompilationInput'
@@ -23,7 +23,7 @@ import { projectCssSourceResources, projectHtmlSourceResources } from './sourceR
 import { builtinComponentSourceKeys, hasBuiltinComponentSource, loadBuiltinComponentSource } from '../../components/source/builtinSources'
 import { isProjectPythonScript } from '../../tools/projectPythonScript'
 import { isLinkableProgram } from '../../course/embeddedProgram'
-import { currentProgramMemberText, programMemberPath } from '../../course/embeddedProgramFiles'
+import { programCanvasEntry, programMemberPath, programMemberText } from '../../course/embeddedProgramFiles'
 
 export type ComponentProjectFileState = { surfaceId: string; stateId: string }
 export type ComponentProjectFileScope = ({ kind: 'document' } | { kind: 'surface'; surfaceId: string }
@@ -354,6 +354,22 @@ export function componentProjectLayoutViewports(project: CourseProjectV10) {
   return { fallback, surfaces, instances }
 }
 
+/** Only an explicit view or program binding identifies a workbook. The
+ * displayed number is not an address. Keep trial rows and source bytes out
+ * of the initial request; project.read can inspect the linked sheet. */
+export function selectedWorkbookSource(model: DocumentModel, instanceId: string) {
+  if (model.kind !== 'course-v10') return
+  const owner = model.project.instances[instanceId]?.authoring
+  const source = owner?.workbook ?? owner?.workbookProgram
+  const path = source && model.project.assets[source.assetId]?.path
+  if (!source || !path) return
+  if (!('read' in source)) return { path, sheet: source.sheet, range: source.range }
+  const program = componentProjectFiles(model.project, model.resources, path).find(file =>
+    file.kind === 'html' && file.target?.kind === 'instance' && file.target.instanceId === instanceId)?.path
+  const { sheet, read, input, range, aliases, sheetAlias } = source
+  return { path, sheet, read, program, input, range, aliases, sheetAlias }
+}
+
 export function componentProjectFiles(project: CourseProjectV10, resources: DocumentResources,
   requested?: string | ComponentProjectFile): ComponentProjectFile[] {
   const includeProjection = (path: string, target: ContentApplyTarget) => requested === undefined || (typeof requested === 'string' ? requested === path
@@ -492,12 +508,13 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
       }
       const original = instance.authoring?.programOriginal
       if (original && !instance.authoring?.programLink && isLinkableProgram(project, instance)) {
+        const changed = once(() => programCanvasEntry(instance, resources.assets)?.changed)
         for (const { path, assetId } of original.files) {
           const bytes = resources.assets[assetId]
           if (!bytes || !project.assets[assetId]?.programFileVersion || !programMemberPath(path)) continue
           files.push(deferredFile({ path: `${base}.program/${path}`, kind: 'source', target, programMember: { path },
             summary: `网页原稿，${bytes.byteLength} 字节` },
-          { content: () => currentProgramMemberText(instance, resources.assets, path, bytes) }))
+          { content: () => changed()?.get(path) ?? programMemberText(path, bytes) }))
         }
       }
     } else files.push(deferredFile({ path: `${base}.data.json`, kind: 'data', target },

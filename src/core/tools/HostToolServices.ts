@@ -176,6 +176,8 @@ export interface HostToolServices {
     read(jobId: string): Promise<ImageJobSnapshot>
     stop(jobId: string): Promise<ImageJobSnapshot>
     readResource(resourceId: string): Promise<HostImageInput>
+    list?(filter: 'completed'): Promise<ImageJobSnapshot[]>
+    listWorkspaceResources?(scope: string): Promise<{ resourceId: string; source: AssetSource; width: number; height: number; time: number }[]>
     registerWorkspaceResource?(scope: string, image: HostImageInput, source: AssetSource): Promise<string>
     readWorkspaceResource?(scope: string, resource: string): Promise<HostImageInput>
     readReadyResourceFromJob?(input: { jobId: string; sourceRunId: string; sourceDocumentId: string; resourceId: string }): Promise<HostImageInput>
@@ -266,7 +268,8 @@ function logicalTaskTargetContext(context: unknown, original: z.infer<typeof hos
 }
 
 interface HostAuthority {
-  resolveComputeProject?(runId: string, project: string): Promise<{ target: ToolTarget; model: DocumentSnapshot['model'] }>
+  resolveComputeProject?(runId: string, project: string, jobId: string): Promise<{ target: ToolTarget; model: DocumentSnapshot['model']
+    member(path: string): { name: string; bytes: Uint8Array } | undefined }>
   prepareNativeDocument?(runId: string, target: DelegationTarget, hostTaskTargets?: readonly unknown[]): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant>
   /** Only the Gateway may project current project facts through this run's actual readable scope. */
   projectDiscovery?(runId: string): Promise<readonly ComponentDiscoveryEntry[]>
@@ -466,6 +469,7 @@ export class HostToolCoordinator {
   supportContext(): ToolSupportContext {
     return { pptxImport: !!this.services.pptxImport, htmlActions: !!this.services.htmlActions, office: !!this.services.office, materials: !!this.services.materials, artifacts: !!this.services.artifacts,
       images: !!this.services.images, skills: !!this.services.skills, deliveries: !!this.services.deliveries,
+      workspaceImages: !!this.services.images?.listWorkspaceResources && !!this.services.images.list,
       observations: !!this.services.observations,
       viewActions: !!(this.services.observations?.actionIdentity && this.services.observations.click && this.services.observations.input),
       projectFiles: !!this.services.projectFiles, jobs: !!this.services.jobs,
@@ -779,7 +783,7 @@ export class HostToolCoordinator {
     let scriptBytes: Uint8Array | undefined
     if (project) {
       // One authorized current revision supplies both the program and all its workbook inputs.
-      const resolved = await this.authority.resolveComputeProject?.(runId, project)
+      const resolved = await this.authority.resolveComputeProject?.(runId, project, jobId)
       if (resolved?.target.kind !== 'document' || resolved.model.kind !== 'course-v10')
         throw new Error('使用工程内工具需要本次任务的整件可编辑工程句柄。')
       const { project: course, resources } = resolved.model
@@ -793,7 +797,12 @@ export class HostToolCoordinator {
         if (!isProjectPythonScript(script)) throw new Error('工程脚本路径应为 tools/ 下的 .py 文件。')
         scriptBytes = asset(script).bytes
       }
-      for (const path of projectSources) inputs.push(asset(path))
+      for (const path of projectSources) {
+        // The caller sees virtual member paths, not private asset identities
+        // or compiled HTML. Use the same current text as project.read.
+        const member = path.includes('.program/') ? resolved.member(path) : undefined
+        inputs.push(member ?? asset(path))
+      }
     } else if (script) {
       const file = inputs.shift()
       if (!file || !/\.py$/i.test(file.name) || file.name.includes('/')) throw new Error('script 需要一个已授权的 Python 文件。')
@@ -1231,8 +1240,36 @@ export class HostToolCoordinator {
     return this.services.media ? { kind: 'read', data: await this.services.media.start(runId, input, { signal }) }
       : this.serviceUnavailable('媒体生成服务尚未配置')
   }
-  async imageSearch(runId: string, input: { query?: string; source?: string; limit?: number; page?: number; allowShareAlike?: boolean }, signal?: AbortSignal): Promise<ToolResult> {
+  /** Only workspace-owned results are discoverable. The normal readers still check scope and bytes on use. */
+  private async searchWorkspaceImages(runId: string, { query, limit = 5, page = 1 }: { query?: string; limit?: number; page?: number }): Promise<ToolResult> {
+    const scope = this.workspaceImageScope(runId), images = this.services.images
+    if (!images?.listWorkspaceResources || !images.list) return this.serviceUnavailable('工作空间图片目录尚未配置')
+    const [stored, jobs] = await Promise.all([images.listWorkspaceResources(scope), images.list('completed')])
     this.builtInRun(runId)
+    const labels = { agent: '原生 Agent', generate: '生成', edit: '编辑', search: '下载 图库' }
+    const entries: { resource: string; kind: keyof typeof labels; updatedAt: string; width: number; height: number; source?: AssetSource }[] = []
+    for (const { resourceId, source, width, height, time } of stored)
+      entries.push({ resource: resourceId, kind: source.kind === 'agent-result' ? 'agent' : 'search', updatedAt: new Date(time).toISOString(), width, height, source })
+    for (const job of jobs) {
+      // The desktop picker also includes late results, which require an explicit owner action.
+      if (job.documentId !== scope || job.status !== 'ready' || job.stopped) continue
+      for (const { resourceId, width, height } of job.resources)
+        entries.push({ resource: this.standaloneReference(job.jobId, resourceId), kind: job.operation, updatedAt: job.updatedAt, width, height })
+    }
+    const term = query?.trim().toLowerCase(), start = (page - 1) * limit
+    const matches = entries.filter(({ kind, source }) => !term || [kind, labels[kind], source?.title, source?.author]
+      .some(field => field?.toLowerCase().includes(term)))
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.resource.localeCompare(b.resource))
+    const results = matches.slice(start, start + limit).map(({ source, ...item }) => ({
+      ...item, htmlSource: `cw-result:${encodeURIComponent(item.resource)}`,
+      ...(source && { title: source.title, author: source.author, license: source.license?.id }),
+    }))
+    return { kind: 'read', data: { status: 'results', scope: 'workspace', results, total: matches.length,
+      ...(start + limit < matches.length && { nextPage: page + 1 }) } }
+  }
+  async imageSearch(runId: string, input: { scope?: 'workspace'; query?: string; source?: string; limit?: number; page?: number; allowShareAlike?: boolean }, signal?: AbortSignal): Promise<ToolResult> {
+    this.builtInRun(runId)
+    if (input.scope === 'workspace') return this.searchWorkspaceImages(runId, input)
     return this.services.openImages ? { kind: 'read', data: await this.services.openImages.search({ runId, ...input, signal }) }
       : this.serviceUnavailable('开放图库服务尚未配置')
   }

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { testContainerInstance } from '../helpers/glxWorkFixture'
 import { afterEach, expect, it } from 'vitest'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
@@ -80,6 +80,30 @@ it('admits a single module file with a new dependency and local media in one und
   if (undone.model.kind !== 'course-v10') throw new Error('Expected undone V10')
   expect(undone.model.project.instances.web!.data).toEqual(before.data)
   expect(undone.model.resources.assets).toEqual({})
+})
+
+it('adopts a result in a web module as an editable GLX asset without changing the entry or sibling modules', async () => {
+  const project = fixture(), model = { kind: 'course-v10' as const, project, resources: { assets: {}, components: {} } }
+  const file = componentProjectFiles(project, model.resources).find(file => file.webModule?.path === 'helper.js')!
+  const bytes = await readFile('tests/fixtures/g20M17/local-media.png')
+  const text = "import './poster.js'; export const step = 2; const hero = new Image(); hero.src='cw-result:local%3Ahero'; // cw-result:note"
+  const siblingFiles = new Map([['poster.js', new TextEncoder().encode("document.querySelector('img').src = 'cw-result:local%3Ahero';")]])
+  let reads = 0
+  const source = await prepareComponentProjectFileSource({ filename: 'helper.js', bytes: new TextEncoder().encode(text), text, siblingFiles }, file, 'content',
+    { async readImage(id) { reads++; expect(id).toBe('local:hero'); return { filename: 'hero.png', bytes, mimeType: 'image/png' } } })
+  expect(reads).toBe(1)
+  const plan = planContentApply({ project, request: { intent: 'content', target: file.target!, source }, createId: () => 'unexpected-object' })
+  const driver = new CourseV10Driver(), reopened = driver.load(driver.serialize(driver.apply(model, plan.command)))
+  if (reopened.kind !== 'course-v10') throw new Error('Expected GLX')
+  const data = reopened.project.instances.web!.data as { modules: Record<string, string>; resourceBindings: Record<string, string> }
+  expect(data.modules['helper.js']).toContain('cw-resource:')
+  expect(data.modules['helper.js']).toContain('// cw-result:note')
+  expect(data.modules['helper.js']).not.toContain('base64')
+  const [token] = Object.keys(data.resourceBindings)
+  expect(data.modules['helper.js']).toContain(token)
+  expect(data.modules['poster.js']).toContain(token)
+  expect(Buffer.from(reopened.resources.assets[data.resourceBindings[token]])).toEqual(bytes)
+  expect(data.modules['main.js']).toEqual((project.instances.web.data as { modules: Record<string, string> }).modules['main.js'])
 })
 
 it('keeps unfinished and unused author modules through local HTML apply and archive reopen', async () => {

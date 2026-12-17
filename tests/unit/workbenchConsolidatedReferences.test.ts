@@ -8,6 +8,31 @@ import { mergeAutomaticReferences, pinReferences, referenceIdentity, splitCompos
 const reference = (surfaceId: string, instanceIds: string[] = []): ExecutionDocumentReference => ({ documentId: 'project', epoch: 'epoch', revision: 2,
   writable: [{ kind: 'document' }], selection: instanceIds.length ? instanceIds.map(instanceId => ({ kind: 'course-instance', surfaceId, instanceId })) : [{ kind: 'course-surface', surfaceId }] })
 describe('current automatic context and independent pins', () => {
+  it('names separate program fields and keeps one copy of their document grant when pinned', () => {
+    const selected = reference('root')
+    selected.selection = ['夜读', '20:45'].map((initialValue, index) => ({
+      kind: 'course-instance', surfaceId: 'root', instanceId: 'root',
+      authorField: { kind: 'text', initialValue, authorKey: 'field-' + index,
+        binding: { kind: 'dom', baseline: initialValue, path: [{ tag: 'button', index: 1, attributes: { value: 'late' } }] } },
+    }))
+    const automatic = splitComposerReferences([selected])
+    const pinned = pinReferences(automatic, automatic.slice(1))
+    expect(pinned.map(item => item.displayLabel)).toEqual(['所选文字「夜读」', '所选文字「20:45」'])
+    expect(pinned.every(item => item.writable[0]?.kind === 'document')).toBe(true)
+    expect(mergeAutomaticReferences(pinned, automatic)).toEqual(pinned)
+    expect(pinReferences(pinned, [automatic[0]!])).toHaveLength(3)
+  })
+  it('keeps a source range narrow on tab focus and still accepts an explicit whole-file pin', () => {
+    const selected = { kind: 'markdown-range' as const, from: 13, to: 18 }
+    const source: ExecutionDocumentReference = { documentId: 'data.ts', epoch: 'e', revision: 3, selection: [selected], writable: [selected] }
+    const automatic = splitComposerReferences([{ ...source, selection: [{ ...selected, from: 9 }], writable: [{ kind: 'document' }] }])
+    const range = splitComposerReferences([source])[1]!
+    const pinned = pinReferences(automatic, [range])
+    expect(pinned).toEqual([{ ...range, pinned: true }])
+    const other = splitComposerReferences([reference('A')])
+    expect(mergeAutomaticReferences(pinned, [...automatic, ...other])).toEqual([...pinned, ...other])
+    expect(pinReferences(pinned, [automatic[0]!])).toEqual([...pinned, { ...automatic[0]!, pinned: true }])
+  })
   it('keeps A1/A2 and B fixed while the automatic page follows C, without losing the submitted snapshot', () => {
     let draft = splitComposerReferences([reference('A', ['A1', 'A2'])])
     draft = pinReferences(draft, draft.filter(item => item.displayLabel === '所选对象'))

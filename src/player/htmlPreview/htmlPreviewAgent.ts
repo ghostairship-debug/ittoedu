@@ -2,6 +2,7 @@ import { indexHtmlElements } from '../../shared/html/htmlSourceScanner'
 import { mountPagination, type HtmlPreviewPagination } from './htmlPreviewPagination'
 import { mountPlaceholders } from './htmlPreviewPlaceholders'
 import { watchHtmlPreviewDiagnostics } from './htmlPreviewDiagnostics'
+import { vueCallSite } from './vueCallSite'
 import { HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema } from '../../shared/workbench/htmlPreview'
 import type { z } from 'zod'
 import type { HtmlPointProbeRequest } from '../../shared/workbench/htmlPreview'
@@ -21,7 +22,7 @@ type HtmlPreviewTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
 function jsxCallSite(element: Element, text: Text): HtmlPreviewTargetReport['jsxCall'] {
   try {
     const key = Object.keys(element).find(name => name.startsWith('__reactFiber$'))
-    if (!key) return
+    if (!key) return vueCallSite(element, text)
     const fiber = Reflect.get(element, key)
     // React may retain a host node across two branches with identical text.
     // The mounted fiber keeps its first stack; use the current element for an update.
@@ -29,12 +30,16 @@ function jsxCallSite(element: Element, text: Text): HtmlPreviewTargetReport['jsx
     const props = Reflect.get(element, propsKey)
     const children = element.parentElement && Reflect.get(element.parentElement, propsKey)?.children
     const current = props && [children].flat(Infinity).find(child => child?.props === props)
-    const stack = (current ?? (!fiber?.alternate && fiber))?._debugStack?.stack
-    if (typeof stack !== 'string') return
-    const match = /([a-z][\w+.-]*:\/\/[^\s]*?\.[jt]sx(?:\?[^\s]*)?):(\d+):(\d+)\)?$/im.exec(stack)
-    if (match && new URL(match[1]!).host === element.ownerDocument.location.host)
-      return { url: match[1]!, line: Number(match[2]), column: Number(match[3]),
-        child: Array.prototype.indexOf.call(element.childNodes, text), count: element.childNodes.length }
+    const point = (stack: unknown) => {
+      if (typeof stack !== 'string') return
+      const match = /([a-z][\w+.-]*:\/\/[^\s]*?\.[jt]sx(?:\?[^\s]*)?):(\d+):(\d+)\)?$/im.exec(stack)
+      if (match && new URL(match[1]!).host === element.ownerDocument.location.host)
+        return { url: match[1]!, line: Number(match[2]), column: Number(match[3]) }
+    }
+    const live = current ?? (!fiber?.alternate && fiber)
+    const call = point(live?._debugStack?.stack)
+    if (call) return { ...call, owner: point((current ? current._owner : fiber._debugOwner)?._debugStack?.stack),
+      child: Array.prototype.indexOf.call(element.childNodes, text), count: element.childNodes.length }
   } catch { /* A component without dev metadata keeps the ordinary visual editor. */ }
 }
 
@@ -262,6 +267,11 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const textStyle = authoring.textStyle(node)
     const jsxCall = selectedText && node.ownerDocument === doc && isText(node)
       && observation?.record.overrides.text === undefined && jsxCallSite(element, node)
+    if (jsxCall && observation?.record.scope) {
+      const scope = observation.record.scope
+      for (let depth = 0; scope['react:key:' + depth] !== undefined; depth++)
+        jsxCall.reactKey = scope['react:key:' + depth]
+    }
     return { handle: handleOf(node), kind: isImage(node) ? 'image' : 'text',
       ...(jsxCall && { jsxCall }),
       domPath: pathFor(element), sectionOrder: sectionOrder(element),
@@ -413,7 +423,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       } else for (const root of dirtyRoots) {
         const latest = new Set(owner.targets(root))
         for (const node of discoveredNodes) if ((node === root || root.contains(node)) && !latest.has(node)) forgetDiscovered(node)
-        for (const node of latest) rememberDiscovered(node)
+        for (const node of latest) if (isImage(node) || isText(node)) rememberDiscovered(node)
       }
       for (const node of discoveredNodes) if (!node.isConnected) forgetDiscovered(node)
       dirtyRoots.clear(); discoveryFull = false; discoveryDirty = false

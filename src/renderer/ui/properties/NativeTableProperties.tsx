@@ -20,6 +20,8 @@ import {
 import type { PropertiesItemBase } from './SlideNativePropertiesPanel'
 import { tableCellSpan, type TableMergeRegion } from '../../../shared/tableMerge'
 import { TableMergeControls } from './TableMergeControls'
+import { canFillTableCell } from '../../../components/table/data'
+import { ReaderFillControl } from '../../../components/table/ReaderFillControl'
 import type { planTableLinkInsertion } from '../../../core/course/insertTableLink'
 
 export type NativeTablePropertiesView = PropertiesItemBase & {
@@ -27,6 +29,7 @@ export type NativeTablePropertiesView = PropertiesItemBase & {
 } & NativeTableContent
 
 export interface NativeTablePropertiesCommands {
+  readonly readerFill?: { cellIds: ReadonlySet<string>; set(cellId: string, enabled: boolean): void }
   readonly trial?: { input: string; minimum: number; maximum: number; original: number; value: number
     cellIds: ReadonlySet<string>; change(value: number | null): void
     readerLabel?: string; setReaderLabel(label: string | null): void }
@@ -117,6 +120,7 @@ function TableCellInput({
   return (
     <textarea
       className="form-input table-cell-input"
+      placeholder={commands.readerFill?.cellIds.has(cellId) ? '读者填写' : undefined}
       readOnly={commands.trial?.cellIds.has(cellId)}
       title={commands.trial?.cellIds.has(cellId) ? '请修改上方试算输入，或解除试算后编辑。' : undefined}
       rows={draft.includes('\n') ? 2 : 1}
@@ -305,6 +309,7 @@ export function NativeTableProperties({
     : null
   const values = columns.slice(1)
   const trial = commands.trial
+  const readerFill = commands.readerFill
   const valueColumn = values.find(column => column.id === valueColumnId) ?? values[0]
 
   return (
@@ -383,6 +388,9 @@ export function NativeTableProperties({
         点击其它位置会保存修改；Enter/Tab 提交并前进，Shift+Tab 后退，Esc 取消修改；最后一个单元格再按 Tab 会在表格末尾追加一行。
       </p>
 
+      {activeRow && activeCellData && readerFill && <ReaderFillControl enabled={readerFill.cellIds.has(activeCellData.id)}
+        available={canFillTableCell(activeCellData, rows.indexOf(activeRow) < node.headerRowCount, trial?.cellIds)}
+        onChange={enabled => readerFill.set(activeCellData.id, enabled)} />}
       {activeRow && activeColumn && (
         <div className="table-structure-editor" data-testid="table-structure-editor">
           <div className="property-subsection-header">

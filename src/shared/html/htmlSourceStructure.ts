@@ -32,8 +32,8 @@ export interface HtmlSourceStructure {
 }
 
 /** Locate actual inline CSS rule bodies, including nested media/container rules, without changing selector scope. */
-function styleRules(css: string, offset: number, context: string[] = []): HtmlSourceStyleRule[] {
-  const result: HtmlSourceStyleRule[] = []
+export function styleRules(css: string, offset = 0, context: string[] = []): (HtmlSourceStyleRule & { selectorFrom: number })[] {
+  const result: (HtmlSourceStyleRule & { selectorFrom: number })[] = []
   let start = 0, open = -1, depth = 0, quote = '', comment = false, parens = 0
   for (let i = 0; i < css.length; i++) {
     const char = css[i]!, next = css[i + 1]
@@ -55,7 +55,8 @@ function styleRules(css: string, offset: number, context: string[] = []): HtmlSo
     if (/^@(?:media|supports|layer|container|document|scope|(?:-\w+-)?keyframes)\b/i.test(selector)) {
       result.push(...styleRules(body, offset + open + 1, [...context, selector]))
     } else if (selector) {
-      result.push({ address: { kind: 'stylesheet', from: offset + open + 1, to: offset + i },
+      result.push({ selectorFrom: offset + start + css.slice(start, open).search(/\S/),
+        address: { kind: 'stylesheet', from: offset + open + 1, to: offset + i },
         selector, context, declarations: body })
     }
     start = i + 1; open = -1

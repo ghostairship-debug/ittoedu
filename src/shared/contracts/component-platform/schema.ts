@@ -20,6 +20,7 @@ const authorBindingStepSchema = z.object({ tag: z.string().min(1), index: z.numb
 export const componentAuthorRecordSchema = z.object({ kind: z.enum(['text', 'image']),
   scope: ownRecordSchema(z.string(), z.string()).optional(),
   binding: z.object({ kind: z.literal('dom'), path: z.array(authorBindingStepSchema), textIndex: z.number().int().nonnegative().optional(),
+    jsxLiteral: z.literal(true).optional(),
     textSlot: z.object({ separator: z.string(), suffix: z.string(), allStates: z.boolean().optional() }).strict().optional(),
     baseline: z.string(), context: z.array(z.object({ path: z.array(authorBindingStepSchema), value: z.string() }).strict()).optional() }).strict(),
   overrides: z.object({ text: z.string().optional(), src: z.string().optional(), style: ownRecordSchema(z.string(), z.string()).optional(),

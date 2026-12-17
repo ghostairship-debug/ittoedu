@@ -5,6 +5,7 @@ import type { DocumentSelection } from '../../shared/document/ports'
 export type CourseInteractionSelection =
   | { readonly kind: 'objects'; readonly instanceIds: readonly string[] }
   | { readonly kind: 'author-field'; readonly instanceId: string; readonly field: ComponentAuthorField }
+  | { readonly kind: 'author-fields'; readonly instanceId: string; readonly fields: readonly ComponentAuthorField[] }
   | { readonly kind: 'document'; readonly selection: DocumentSelection }
 
 const derivedIds = new WeakMap<CourseInteractionSelection, readonly string[]>()
@@ -14,10 +15,9 @@ export function interactionInstanceIds(selection: CourseInteractionSelection | n
   if (selection.kind === 'objects') return selection.instanceIds
   const cached = derivedIds.get(selection)
   if (cached) return cached
-  const value = selection.kind === 'document' ? selection.selection : null
-  const ids = selection.kind === 'author-field' ? [selection.instanceId] : value!.kind === 'text'
-    ? [...new Set([value!.anchor.blockId, value!.head.blockId])]
-    : [value!.kind === 'object' ? value!.blockId : value!.tableId]
+  const ids = selection.kind !== 'document' ? [selection.instanceId] : selection.selection.kind === 'text'
+    ? [...new Set([selection.selection.anchor.blockId, selection.selection.head.blockId])]
+    : [selection.selection.kind === 'object' ? selection.selection.blockId : selection.selection.tableId]
   derivedIds.set(selection, ids)
   return ids
 }
@@ -34,6 +34,7 @@ export function authorFieldIdentity(instanceId: string, field: ComponentAuthorFi
 
 export function interactionSelectionIdentity(selection: CourseInteractionSelection | null | undefined): string {
   return !selection ? '' : selection.kind === 'author-field' ? authorFieldIdentity(selection.instanceId, selection.field)
+    : selection.kind === 'author-fields' ? JSON.stringify(['author-fields', selection.fields.map(field => authorFieldIdentity(selection.instanceId, field))])
     : selection.kind === 'objects' ? JSON.stringify(['objects', selection.instanceIds])
       : JSON.stringify(['document', selection.selection])
 }

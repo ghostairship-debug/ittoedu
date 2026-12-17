@@ -1,7 +1,7 @@
 import { createContext, createRef, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FileCode2, FileLock2, Redo2, Undo2, X } from 'lucide-react'
-import { currentProgramMemberText } from '../../core/course/embeddedProgramFiles'
+import { programCanvasEntry, programMemberText } from '../../core/course/embeddedProgramFiles'
 import { documentSourceReplacement, type SourceEdit } from '../../shared/document/sourceMerge'
 import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle } from '../documentFiles/PlainTextDocumentEditor'
 import type { CapturedCourseTarget } from './CourseV10DocumentBridge'
@@ -18,9 +18,10 @@ export const ProgramDraftSaveContext = createContext<((draft: ProgramDraftSave |
 
 function openFiles(target: CapturedCourseTarget, instanceId: string) {
   const instance = target.project.instances[instanceId], original = instance.authoring!.programOriginal!
+  const changed = programCanvasEntry(instance, target.resources.assets)?.changed
   return original.files.map(({ path, assetId }) => {
     const bytes = target.resources.assets[assetId]
-    const source = bytes && currentProgramMemberText(instance, target.resources.assets, path, bytes)
+    const source = bytes && (changed?.get(path) ?? programMemberText(path, bytes))
     return {
       path, entry: original.entry === path, visited: original.entry === path, missing: !bytes,
       initial: source, source, revision: 0, undo: undefined as Step | undefined, redo: undefined as Step | undefined,

@@ -5,6 +5,7 @@ import { componentContainers, componentSurfaces, embeddedSourceVersion } from '.
 import { SourceLinkConflict, WorkspaceViewConflict } from '../../course/embeddedSourceLink'
 import { z } from 'zod'
 import { literalTextMatches } from '../../tools/literalTextSearch'
+import { mapSequenceRange } from '../../tools/ToolTargets'
 import { taskTargetRegion, type TaskTargetMetadata } from '../../../shared/workbench/taskTargetContext'
 import { compactToolInputError } from '../../tools/ToolInputDiagnostic'
 import { ToolError } from '../../tools/ToolError'
@@ -48,7 +49,7 @@ import { TaskSourceBindingError } from '../../../shared/workbench/taskSourceBind
 import { pagePlaybackChecks } from './pagePlaybackChecks'
 import { webAuthorChanges } from '../../course/webAuthorContent'
 import { planEmbeddedWorkbookEdit, planWorkbookBinding, planWorkbookInsertion, planWorkbookUnbinding, type WorkbookRunner } from '../../course/embeddedWorkbook'
-import { planProgramMemberEdit } from '../../course/embeddedProgramFiles'
+import { planProgramMemberEdit, programMemberText } from '../../course/embeddedProgramFiles'
 import type { EmbeddedProgramRunner } from '../../../shared/workbench/embeddedProgramFiles'
 import type { OfficeRunner, OfficeRenderer } from '../../course/embeddedOffice'
 import type { EmbeddedOfficeSnapshot } from '../../../shared/workbench/embeddedOffice'
@@ -58,6 +59,7 @@ import { originalTarget, prepareWorkspaceLink, projectWorkspaceLink, workspaceLi
 import { xlsxTrialInputs, xlsxTrialSeriesRequest } from '../../../shared/workbench/xlsxTrialSeries'
 import { officeEditContentSchema, type OfficeAgentEditContent, type OfficeEditContent } from '../../../shared/workbench/officeFiles'
 import { isProjectPythonScript } from '../../tools/projectPythonScript'
+import { resolveJobArtifactSource } from '../../tools/HostArtifactTools'
 
 export type ComponentProjectSnapshot = DocumentSnapshot & { model: Extract<DocumentSnapshot['model'], { kind: 'course-v10' }> }
 export interface ComponentProjectFileInput {
@@ -90,6 +92,7 @@ export interface ComponentProjectFileHost {
   savedWorkspaceReader?(runId: string, current: ComponentProjectSnapshot): SavedWorkspaceReader
   resolveEmbeddedOfficeEdit?(runId: string, input: OfficeAgentEditContent, snapshot: EmbeddedOfficeSnapshot): Promise<OfficeEditContent>
   document(runId: string, selector: string | undefined, access: 'read' | 'write'): Promise<ComponentProjectSnapshot>
+  coeditRevision?(runId: string, documentId: string): number | undefined
   committedRevision?(snapshot: ComponentProjectSnapshot, revision: number): ComponentProjectSnapshot | undefined
   currentTarget?(runId: string): string | undefined
   /** Fresh run authorization and a new scoped selector for a prior task's formal destination. */
@@ -197,7 +200,7 @@ export const componentProjectFileSchemas = {
         '至少提供一个模块连接').describe('局部连接：键为源码中 import 的原始名称，值为已读取的 components 共享 Source 主入口路径；null 解除该名称的显式连接，恢复原工作区解析。由软件维护身份，不接收 definitionId/ownerId。'),
     }).strict(),
     z.object({ ...common, content: z.string() }).strict(), z.object({ ...common, from: z.string().min(1), content: z.string().optional() }).strict(),
-    z.object({ project: selector, path, region, intent: textEditIntent, edits: textEdits }).strict(),
+    z.object({ project: selector, path, region, intent: textEditIntent, edits: textEdits, finish: z.boolean().optional() }).strict(),
     z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add').describe('总是新增页面，不替换同名页；续改使用回执中的现有内容路径。'),
       kind: z.enum(['slide', 'flow', 'spatial']), title: z.string().optional(), before: path.optional(), content: z.string().optional(), from: z.string().min(1).optional(), region, reveals }).strict(),
     z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add').describe('按数组顺序准备正式页面及各页首稿，在同一次事务交回页面和内容目标。'),
@@ -216,12 +219,33 @@ export const componentProjectFileSchemas = {
 } as const
 export type ComponentProjectFileToolName = keyof typeof componentProjectFileSchemas
 const failure = (code: string, message: string, data?: unknown): ToolResult => ({ kind: 'error', code, message, ...(data !== undefined ? { data } : {}) })
+/** The patch names one exact span of its observed source. Never find a
+ * substitute occurrence elsewhere in a version that changed in the meantime. */
+function rebaseProgramEdit(before: string, current: string, from: number, edit: { old: string; new: string }) {
+  const span = { from, to: from + edit.old.length }
+  if (before === current) return { text: before.slice(0, from) + edit.new + before.slice(span.to) }
+  const first = current.indexOf(edit.old)
+  if (first >= 0 && current.indexOf(edit.old, first + 1) < 0) try {
+    const next = mapSequenceRange(before, current, span)
+    // A prefix/suffix inserted into the same text node or literal is not
+    // disjoint just because the old substring can still be found.
+    if (next.from === first && next.to === first + edit.old.length
+      && before[from - 1] === current[next.from - 1] && before[span.to] === current[next.to])
+      return { text: current.slice(0, next.from) + edit.new + current.slice(next.to) }
+  } catch { /* Show the conflict without picking a different occurrence. */ }
+  let start = from
+  try { start = mapSequenceRange(before, current, span, true).from } catch { /* Context only, never a new address. */ }
+  const excerpt = current.slice(Math.max(0, start - 32), start + 128)
+  return { conflict: '当前稿附近「' + excerpt + '」，未采用的建议「' + edit.new.slice(0, 160) + '」。' }
+}
+
 const projectDirectoryRepair = (project?: string) => ({
   read: [{ tool: 'project.list', input: { ...(project ? { project } : {}) } }],
   next: '该路径当前不存在；先从当前工程目录取得实际路径，再读取所需文件，不刷新或猜测原路径。',
 })
 const key = (documentId: string, path: string) => `${documentId}\u0000${path}`
 const fileKey = (documentId: string, path: string, scope: ComponentProjectFileScope = { kind: 'document' }) => key(documentId, `${JSON.stringify(scope)}\u0000${path}`)
+const computedMemberKey = (job: string, document: string, instance: string, path: string) => JSON.stringify([job, document, instance, path])
 const surfaceIdOf = (file: ComponentProjectFile | undefined): string | undefined => file?.target?.kind === 'container'
   ? file.target.container.kind === 'surface' ? file.target.container.surfaceId
     : file.target.container.kind === 'instance' ? file.target.container.instanceId : undefined : undefined
@@ -259,7 +283,35 @@ function programOriginalInfo(instance: CourseProjectV10['instances'][string], fi
   const directory = members[0]!.path.slice(0, -paths[0]!.length)
   return { entry: original.entry, directory,
     ...(modelJsonBytes(paths) <= MODEL_DELIVERY_BYTES / 4 ? { files: paths } : { fileCount: paths.length }),
-    note: '在 directory 后接原稿相对路径，用 project.read 和 project.apply 的 content 或 edits 修改原件并更新此网页。完整路径见 project.list。' }
+    note: '在 directory 后接原稿相对路径。project.apply 用 content、edits 或 from（如计算产物的 source）修改此文件并更新网页。完整路径见 project.list。' }
+}
+
+/** For a single web work, expose the same paths as project.read without reading
+ * the page, capturing an edit basis or expanding the source into the prompt. */
+export function projectEntryDirectory(model: DocumentSnapshot['model']) {
+  if (model.kind !== 'course-v10') return
+  const { project, resources } = model
+  const id = project.entry?.rootInstanceId, instance = id && project.instances[id]
+  if (!instance || project.rootIds.length !== 1 || instance.authoring?.programLink) return
+  const files = componentProjectFiles(project, resources, 'entry.html')
+  const entry = files.find(file => file.path === 'entry.html')
+  if (!entry) return
+  const original = programOriginalInfo(instance, files)
+  const modules = original ? [] : files.filter(file => file.webModule &&
+    file.target?.kind === 'instance' && file.target.instanceId === instance.id).map(file => file.path)
+  const records = Object.values(instance.authoring?.records ?? {})
+  const authorPath = records.length && files.find(file => file.binding?.kind === 'instance-authoring' &&
+    file.binding.instanceId === instance.id)?.path
+  // Drawings can move without changing the source or the script that paints
+  // them. Report the saved overrides, not an inferred CSS transform.
+  const placement = records.flatMap(record => {
+    if (record.kind !== 'image' || !record.overrides.geometry) return []
+    const last = record.binding.path.at(-1)
+    return [{ tag: last?.tag, id: last?.attributes?.id, geometry: record.overrides.geometry }]
+  })
+  return { path: entry.path, ...(original && { original }),
+    ...(authorPath && { authorPath, ...(placement.length && { imageOverrides: placement.slice(0, 8) }) }),
+    ...(modules.length && { modules: modules.slice(0, 8), ...(modules.length > 8 && { moreModules: modules.length - 8 }) }) }
 }
 
 const fileCaptures = new WeakMap<ComponentProjectSnapshot, Map<string, ComponentProjectFile[]>>()
@@ -494,9 +546,36 @@ export function componentFileContentSource(file: ComponentProjectFile, content: 
 export class ComponentProjectFileCoordinator {
   private readonly focusedTargets = new Map<string, { path: string; project?: string }>()
   private readonly reads = new Map<string, Map<string, ObservedFile>>()
+  // Reading the file again can advance the editor's observation, never the
+  // input of an already running tool. Retain just those exact input texts.
+  private readonly computedMembers = new Map<string, Map<string, string>>()
   private readonly listings = new Map<string, Map<string, { snapshot: ComponentProjectSnapshot; files: ComponentProjectFile[] }>>()
   constructor(private readonly host: ComponentProjectFileHost) {}
-  stopRun(runId: string): void { this.reads.delete(runId); this.listings.delete(runId); this.focusedTargets.delete(runId) }
+  stopRun(runId: string): void {
+    this.reads.delete(runId); this.listings.delete(runId); this.focusedTargets.delete(runId); this.computedMembers.delete(runId)
+  }
+
+  /** Only paths actually included in the initial selection brief become edit bases. */
+  observeProgramFiles(runId: string, snapshot: ComponentProjectSnapshot, paths: readonly string[]) {
+    if (!paths.length) return
+    this.remember(runId, snapshot, authoringFiles(snapshot, undefined, 'entry.html').filter(file => paths.includes(file.path)))
+  }
+
+  computeMember(runId: string, jobId: string, snapshot: ComponentProjectSnapshot, path: string) {
+    const seen = this.reads.get(runId)?.get(fileKey(snapshot.documentId, path))
+    const sameRevision = seen?.captured && !seen.unavailable && seen.snapshot.epoch === snapshot.epoch && seen.snapshot.revision === snapshot.revision
+    const file = sameRevision ? seen.file : this.explicitTaskFile(runId, snapshot, path, undefined, { kind: 'document' },
+      authoringFiles(snapshot, undefined, path)).file
+    if (!file.programMember || file.target?.kind !== 'instance') return
+    const text = file.content
+    if (text === undefined) throw new Error(`网页原稿「${path}」无法按 UTF-8 文本读取。`)
+    if (!sameRevision) this.remember(runId, snapshot, [copyComponentProjectFile(file, { path })])
+    const inputs = this.computedMembers.get(runId) ?? new Map<string, string>()
+    const id = computedMemberKey(jobId, snapshot.documentId, file.target.instanceId, file.programMember.path)
+    if (!inputs.has(id)) inputs.set(id, text)
+    this.computedMembers.set(runId, inputs)
+    return { name: file.programMember.path, bytes: new TextEncoder().encode(text) }
+  }
 
   /** Real current file entrances accompany a repairable failure; no synthetic Source API. */
   private repairDetails(runId: string, snapshot: ComponentProjectSnapshot, original: ComponentProjectFile, inputPath: string, selector?: string) {
@@ -537,7 +616,7 @@ export class ComponentProjectFileCoordinator {
   /** Ordinary target reads and project.list introduce paths through this existing observation owner. */
   listScope(runId: string, current: ComponentProjectSnapshot, scope: ComponentProjectFileScope, offset = 0, limit = 100, selector?: string) {
     const listingKey = key(current.documentId, JSON.stringify(scope))
-    const listings = this.listings.get(runId) ?? new Map()
+    const listings = this.listings.get(runId) ?? new Map<string, { snapshot: ComponentProjectSnapshot; files: ComponentProjectFile[] }>()
     let captured = offset ? listings.get(listingKey) : undefined
     if (captured && captured.snapshot.epoch !== current.epoch) throw new Error('工程身份已变化，请从目录开头重新读取。')
     if (offset && !captured) throw new Error('目录续页尚未读取，请从目录开头重新读取。')
@@ -569,7 +648,22 @@ export class ComponentProjectFileCoordinator {
       if (target) publishTargets.push(target.publish)
     }
     const result = { files, ...metadata, ...(end < captured.files.length ? { nextOffset: end } : {}) }
-    this.remember(runId, captured.snapshot, captured.files.slice(offset, end), true, scope)
+    const delivered = captured.files.slice(offset, end)
+    const start = this.host.coeditRevision?.(runId, current.documentId)
+    if (start === undefined || start === captured.snapshot.revision) this.remember(runId, captured.snapshot, delivered, true, scope)
+    else {
+      // A directory conveys names, not the author's latest source. Keep
+      // explicit reads and introduce new aliases only on the send-time basis.
+      const initial = this.host.committedRevision?.(current, start)
+      if (initial) {
+        const prior = new Map(authoringFiles(initial, scope.state, scopeFileRequest(scope)).map(file => [file.path, file]))
+        const reads = this.reads.get(runId)
+        this.remember(runId, initial, delivered.flatMap(file => {
+          const original = prior.get(file.path)
+          return original && sameFile(file, original) && !reads?.has(fileKey(current.documentId, file.path, scope)) ? [original] : []
+        }), true, scope)
+      }
+    }
     publishTargets.forEach(publish => publish())
     return result
   }
@@ -1082,6 +1176,8 @@ export class ComponentProjectFileCoordinator {
     // Project only this batch's successful edits onto old observations; current unread human values stay unread.
     const planning = new ComponentProjectFileCoordinator(this.host)
     planning.reads.set(runId, new Map(this.reads.get(runId)))
+    const inputs = this.computedMembers.get(runId)
+    if (inputs) planning.computedMembers.set(runId, inputs)
     const items: ComponentProjectFileBatchItem[] = prepared.map((item, index) => ({ ...item,
       acknowledge: command => planning.acknowledge(runId, item.baseline.documentId, item.baseline.epoch, item.baseline.revision, command),
       ...(item.file.authorSource || item.file.sourceFile || item.file.programMember ? { reprepare: async (candidate: ComponentProjectSnapshot) => {
@@ -1421,7 +1517,15 @@ export class ComponentProjectFileCoordinator {
       let input = parsedInput
       const projectionEdit = 'edits' in input
       let baseline = seen?.snapshot ?? current
-      let file = seen?.file ?? componentProjectScopeFiles(current.model.project, authoringFiles(current, scope?.state, input.path), scope ?? { kind: 'document' }).find(file => file.path === input.path)
+      // A fresh alias (or a dynamic selection without a static source hit)
+      // is not an observation of changes made while the assistant was waiting.
+      const start = !seen && !projectionEdit ? this.host.coeditRevision?.(runId, current.documentId) : undefined
+      if (start !== undefined && start !== current.revision) {
+        const initial = this.host.committedRevision?.(current, start)
+        if (!initial) return failure('target-conflict', '已保留当前稿。原修订已不可用，请读取当前文件再改。')
+        baseline = initial
+      }
+      let file = seen?.file ?? componentProjectScopeFiles(baseline.model.project, authoringFiles(baseline, scope?.state, input.path), scope ?? { kind: 'document' }).find(file => file.path === input.path)
       await prepareComponentProjectFileSource(file)
       if (input.intent === 'program.set') return this.setProgramEntry(runId, operationId, requestDigest, baseline, input, scope, preparedDocument !== undefined)
       if (input.path === 'pages' && input.intent === 'surface.title') {
@@ -1553,12 +1657,29 @@ export class ComponentProjectFileCoordinator {
         if (!seen) return failure('file-not-observed', '局部替换需要已观察的工程文件；请先用 project.list 或 project.read 读取该路径。')
         if (seen.file.content === undefined) return failure('file-text-required', '该工程文件不是文本；请沿用 content 或授权工作区 from 修改原格式内容。')
         let content = seen.file.content
+        const programSource = seen.file.programMember || seen.file.webModule || seen.file.kind === 'html'
+          && seen.file.target?.kind === 'instance' && seen.file.target.instanceId === baseline.model.project.entry?.rootInstanceId
+        const latest = programSource && baseline.revision !== current.revision
+          ? authoringFiles(current, scope?.state, seen.file).find(candidate => sameFile(seen.file, candidate)) : undefined
+        let rebased = latest?.content
         for (const [index, edit] of input.edits.entries()) {
           const start = content.indexOf(edit.old)
           if (start < 0) return failure('edit-mismatch', `第 ${index + 1} 处原文未出现在已观察的文件中；请重新读取并提供准确原文。`)
           if (content.indexOf(edit.old, start + 1) >= 0)
             return failure('edit-ambiguous', `第 ${index + 1} 处原文出现多次；请提供更长且唯一的原文。`)
+          if (rebased !== undefined) {
+            const next = rebaseProgramEdit(content, rebased, start, edit)
+            if (next.text === undefined)
+              return failure('target-conflict', `「${input.path}」第 ${index + 1} 处原文已改变或无法唯一定位，已保留当前稿。${next.conflict}`,
+                { commit: 'not_committed', path: input.path, currentRevision: current.revision })
+            rebased = next.text
+          }
           content = content.slice(0, start) + edit.new + content.slice(start + edit.old.length)
+        }
+        if (latest && rebased !== undefined) {
+          baseline = current
+          file = latest
+          content = rebased
         }
         // Only the candidate changes: keep the captured file/baseline and the original request digest.
         input = { project: input.project, path: input.path, intent: input.intent, region: input.region, content }
@@ -1730,13 +1851,33 @@ export class ComponentProjectFileCoordinator {
       }
       if (file?.programMember) {
         if (scope?.state || file.target?.kind !== 'instance') return failure('program-original-required', memberHelp)
-        if ('from' in input || input.intent && input.intent !== 'content' || input.region || typeof input.content !== 'string')
-          return failure('program-content-required', '网页原稿请用 content 提交全文或 edits 局部替换。')
+        if (input.intent && input.intent !== 'content' || input.region || 'from' in input && input.content !== undefined)
+          return failure('program-content-required', '网页原稿请用 content 提交全文、edits 局部替换，或用 from 指定一份文件或成果。')
         if (!this.host.embeddedProgram) return failure('service-unavailable', '当前宿主无法更新工程内的网页原稿。')
-        const { edits, readPaths, notices } = await planProgramMemberEdit(baseline.model, file.target.instanceId,
-          { [file.programMember.path]: input.content }, this.host.embeddedProgram)
+        const content = 'from' in input
+          ? programMemberText(file.programMember.path, (await this.host.source(runId, input.from, baseline)).bytes)
+          : input.content
+        if (content === undefined) return failure('file-text-required', '来源无法按 UTF-8 文本读取，已保留网页原稿。')
+        // Changes to other members (including a new canvas title) belong to
+        // the next build. Only advance when this exact member is unchanged.
+        const source = 'from' in input ? resolveJobArtifactSource(input.from) : null
+        const frozen = source?.kind === 'compute' ? this.computedMembers.get(runId)?.get(
+          computedMemberKey(source.job, current.documentId, file.target.instanceId, file.programMember.path)) : undefined
+        if (baseline.revision !== current.revision || frozen !== undefined) {
+          const observed = file
+          const latest = baseline.revision === current.revision ? observed
+            : authoringFiles(current, undefined, observed).find(candidate => sameFile(observed, candidate))
+          if (!latest || latest.content !== (frozen ?? observed.content) && latest.content !== content)
+            return failure('program-member-changed', '网页原稿已被修改或移除，已保留当前稿。请重新读取该文件并核对改动。',
+              { commit: 'not_committed', ...this.repairDetails(runId, current, observed, input.path, input.project) })
+          baseline = current
+        }
+        const { edits, readPaths, notices, diagnostics = [] } = await planProgramMemberEdit(baseline.model, file.target.instanceId,
+          { [file.programMember.path]: content }, this.host.embeddedProgram)
+        const reported = new Set(diagnostics.map(item => item.message))
         const result = await apply(runId, operationId, requestDigest, baseline, { intent: 'canonical', target: file.target, edits, readPaths,
-          diagnostics: notices.map(message => ({ level: 'warning', code: 'program-original', message })) })
+          diagnostics: [...diagnostics, ...notices.filter(message => !reported.has(message))
+            .map(message => ({ level: 'warning' as const, code: 'program-original', message }))] })
         return captureApply ? { kind: 'read', data: publicContentApplyReceipt(result) }
           : this.contentReceipt(runId, input.project, input.path, baseline, file, result, scope)
       }

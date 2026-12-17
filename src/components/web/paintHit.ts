@@ -45,13 +45,18 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
   const frameInterior = (element: Element) => {
     if (!(element instanceof win.HTMLElement)) return false
     const box = element.getBoundingClientRect()
-    if (!element.offsetWidth || !element.offsetHeight || win.getComputedStyle(element).position === 'static') return false
+    if (!element.offsetWidth || !element.offsetHeight) return false
     const px = (x - box.left) * element.offsetWidth / box.width - element.clientLeft
     const py = (y - box.top) * element.offsetHeight / box.height - element.clientTop
     let frame = false
     for (const pseudo of ['::before', '::after']) {
       const css = win.getComputedStyle(element, pseudo)
       if (css.content === 'none' || css.content === 'normal' || css.display === 'none') continue
+      // A translucent texture blended over the parent's entire drawing is
+      // part of the treatment, not an independent opaque foreground target.
+      if (css.content === '""' && css.inset === '0px' && /^(absolute|fixed)$/.test(css.position)
+        && css.mixBlendMode !== 'normal' && Number(css.opacity) < 1) { frame = true; continue }
+      if (win.getComputedStyle(element).position === 'static') return false
       if (css.content !== '""' || css.position !== 'absolute' || css.inset !== '0px' || css.margin !== '0px'
         || color(css.backgroundColor) || css.backgroundImage !== 'none' || css.borderImageSource !== 'none'
         || css.transform !== 'none' || css.translate !== 'none' || css.rotate !== 'none' || css.scale !== 'none'

@@ -1,0 +1,35 @@
+{
+  "description": "把已明确选定的本地历史文件另存为新 ZIP。commit 和 paths 取自 file.versions，仅收录用户要交付的完整文件，destination 用工作空间相对路径。保留当前文件，不对外发送。",
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "commit": {
+        "pattern": "^[0-9a-f]{40}$",
+        "type": "string"
+      },
+      "destination": {
+        "minLength": 1,
+        "pattern": "\\.zip$",
+        "type": "string"
+      },
+      "paths": {
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      }
+    },
+    "required": [
+      "commit",
+      "paths",
+      "destination"
+    ],
+    "type": "object"
+  },
+  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "name": "file.archive",
+  "version": 1
+}

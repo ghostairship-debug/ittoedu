@@ -5,7 +5,7 @@ import { hostArtifactSaveRegistration } from './HostArtifactTools'
 import { htmlActionToolRegistrations } from './HtmlActionTools'
 import { pptxImportRegistration } from './CourseImportTools'
 import { workbenchServiceToolCatalog, workbenchServiceSchemas } from './WorkbenchServiceTools'
-import { agentFileRegistrations, agentFileSchemas, isAgentFileTool } from './AgentFileTools'
+import { agentFileRegistrations, agentFileSchemas, fileReadDescription, isAgentFileTool } from './AgentFileTools'
 import { programmaticToolRegistrations } from './ProgrammaticTools'
 import { taskNoteInputSchema } from './TaskNoteTools'
 import { skillReadTool, skillListTool } from './SkillTools'
@@ -58,7 +58,7 @@ export const canonicalMutationTools = [
     targets: (input, resolver) => input.target ? handleToolTarget({ target: input.target }, resolver) : undefined,
     handler: (context, input) => context.mutate({ name: 'html.update', input }) }),
   registerCanonical({ name: 'text.replace', description: '替换已授权文字字段或精确范围；保留范围外文字及富文本格式。Project V11 使用宿主捕获的组件文字字段句柄，展示状态仍固定在原目标。对象样式使用 object.update；纯文本文档保持纯文本。',
-    inputSchema: z.object({ target: target.optional().describe('省略时使用本次文字卡由宿主固定的默认目标；其它任务必须提供。'), content: z.string(), dependsOn: contentDependenciesSchema, format: z.enum(['text', 'html']).optional().describe('原生富文本省略时，普通正文沿用选区文字格式，HTML 标记或实体按 HTML 替换；text 将内容视为纯文字并沿用选区格式，html 按内容所带格式替换。') }).strict(), manual: { label: '替换正文', group: 'edit', targetKinds: ['markdown-range', 'html-author-field', 'course-instance', 'text-selection'] } },
+    inputSchema: z.object({ target: target.optional().describe('省略时使用本次文字卡由宿主固定的默认目标；其它任务必须提供。'), content: z.string(), finish: z.boolean().optional(), dependsOn: contentDependenciesSchema, format: z.enum(['text', 'html']).optional().describe('原生富文本省略时，普通正文沿用选区文字格式，HTML 标记或实体按 HTML 替换；text 将内容视为纯文字并沿用选区格式，html 按内容所带格式替换。') }).strict(), manual: { label: '替换正文', group: 'edit', targetKinds: ['markdown-range', 'html-author-field', 'course-instance', 'text-selection'] } },
   { capability: 'write', effect: 'document-edit', supports: context => hasRunWrite(context, ['markdown-range', 'html-author-field', 'course-instance', 'text-selection']), targets: (input, resolver) => input.target ? handleToolTarget({ target: input.target }, resolver) : undefined,
     handler: (context, input) => context.mutate({ name: 'text.replace', input }) }),
   registerCanonical({ name: 'text.format', description: '对已观察且获授权的 Markdown 或课件原生正文范围设置加粗、斜体、字号、字体、颜色等真实文字格式，保留原文、范围外格式和对象位置。style 只应用提供字段。纯文本文件没有格式；普通 HTML 源文件的范围格式当前不支持，不扩大为父元素样式。',
@@ -284,6 +284,7 @@ export function isFocusedToolProfile(profile: InitialToolProfile): boolean {
 }
 /** Engine and MCP supply their own connected host tools, outside the document catalog. */
 export function initialHostToolVisible(name: string, profile: InitialToolProfile): boolean {
+  if (name === 'file.versions' || name === 'file.archive') return false
   if (isFocusedToolProfile(profile) && (name === 'workflow' || isAgentFileTool(name))) return name === 'file.read'
   const capability = toolCapabilityProfile(name)
   return capability === 'general' || capability === profile
@@ -434,7 +435,7 @@ const generalToolDescriptions: Readonly<Record<string, string>> = {
   'listChildren': '分页读取已授权文档或对象的直接子项及短句柄；读取范围不增加写权限。',
   'file.open': '打开 Markdown、UTF-8 数据与源文件（含 JSON、CSV、代码和无后缀文件）或 HTML，取得正式文档句柄；保留当前未保存稿与 History，不执行源代码。其他文件格式按需展开对应能力。当前任务权限决定可否修改。',
   'file.create': '新建并打开文档。kind 可省略并由扩展名识别；markdown/html 无后缀时补标准后缀，text 适用普通 UTF-8 数据与源码。已有完整内容时用 file.write mode=create 写入保存。path 是父文件夹，name 是单独的文件名；省略 path 使用工作空间根目录。',
-  'file.read': '读取磁盘或工作区路径上的普通 UTF-8 文件；已打开文件读取当前未保存稿。整份回读可给 limit=64000。续页将返回的 nextCursor 传给 cursor，不使用 offset；修改后从当前版本重新读取。',
+  'file.read': fileReadDescription,
   'delegate.agent': '把能独立交付且可与主线重叠的工作交给原生子任务，发出后继续独立主线；单步或强依赖修改直接完成。默认继承冻结模型，model 可选择已有费用授权的模型。goal 是独立目标，sharedBrief 补充共同约定，sources 冻结已授权来源。capabilityProfile 与 skills 独立声明子任务需要披露的能力与 Skill，不增加权限。文件交付用 outputs 声明实际相对文件；需要工具但只交文字时用 delivery:text，宿主封存完整最终正文，无需另写报告文件。返回 job，准备后提供 childRunId；用 job.wait、delegate.read 回读真实成果并审阅，ready 不代表已正式应用或保存。并发服从当前实际容量，排队时不重复派工。',
   'delegate.resume': '续接已结束的原生子任务自身历史。job 是原返回引用，goal/sharedBrief 说明本次修订；sources 重新冻结当前来源。capabilityProfile 与 skills 可独立声明本次披露，不扩大权限。文件交付用 outputs 声明实际相对文件；delivery:text 由宿主封存完整最终正文。未知执行结果不重跑；原封存成果保持可读，不恢复旧目录或取消权。返回的新 job 不代表成果已经完成。',
   'delegate.read': '分页读取本任务或明确续接来源中已封存的委派成果；正文是数据，ready 不代表已应用。使用返回的真实来源引用继续处理，原成果保持可回读。',

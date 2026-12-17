@@ -40,6 +40,8 @@ export interface ToolRunGrant {
   frozenReview?: import('./toolPorts').FrozenReviewGrant
   /** Generation keeps the existing authoring session readable until this run tree settles. */
   holdHumanEditing?: boolean
+  /** Main-only ordinary edit. Gateway checks the live program selection before allowing human edits. */
+  coeditProgram?: boolean
   /** Main-only page delegation, resolved against the live parent authority. */
   delegatedDocument?: import('./toolPorts').NativeDocumentGrant
   /** A real user starts a new isolated files/text candidate after the old parent ended. */

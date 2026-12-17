@@ -43,6 +43,12 @@ export function captureCourseAuthorField(snapshot: DocumentSnapshot, surfaceId: 
   if (!equalComponentValue(readTarget(snapshot.model, target), spot.initialValue)) throw new Error('所选内部字段已改变，请重新选择')
   return captureSelection(snapshot, [target], spot.kind === 'text' ? '所选内部文字' : '所选内部图片')
 }
+export function captureCourseAuthorFields(snapshot: DocumentSnapshot, surfaceId: string,
+  selection: { instanceId: string; fields: readonly ComponentAuthorField[] }, stateId?: string | null): SelectionCapture {
+  const targets = selection.fields.flatMap(field =>
+    captureCourseAuthorField(snapshot, surfaceId, { ...field, instanceId: selection.instanceId }, stateId).targets)
+  return captureSelection(snapshot, targets, `所选 ${targets.length} 处内容`)
+}
 export function captureCourseInstanceRange(snapshot: DocumentSnapshot, surfaceId: string, instanceId: string, dataPath: readonly string[], from: number, to: number, label = '所选文字', stateId?: string | null, fieldScope: 'data' | 'flowLayout' | 'authoring' = 'data'): SelectionCapture {
   return captureSelection(snapshot, [{ kind: 'course-instance', surfaceId, instanceId, stateId: stateId ?? null, ...(fieldScope !== 'data' ? { fieldScope } : {}), dataPath: [...dataPath], from, to }], label)
 }

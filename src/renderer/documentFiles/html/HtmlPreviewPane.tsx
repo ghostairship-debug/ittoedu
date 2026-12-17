@@ -687,7 +687,10 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
       源码已从其他编辑入口变化。<button type="button" onClick={refreshPreservingView}>刷新预览</button>
     </div>}
     {frameReady && !stale && diagnostics.length > 0 && <div className="html-preview-pane__notice html-preview-pane__diagnostics">
-      <span role="status">预览提示　{diagnostics.join(' · ')}</span>
+      <span role="status" title={diagnostics.join(' · ')}>预览提示　{diagnostics.map(message =>
+        lease.development && !lease.development.running && message.includes('Failed to resolve module specifier')
+          ? '此网页依赖项目模块。确认工程可信后，点“预览当前稿”用 Vite 加载。'
+          : message).join(' · ')}</span>
       <button type="button" aria-label="关闭预览提示" onClick={() => setDiagnostics([])}>关闭</button>
     </div>}
     <div className="html-preview-pane__workspace">

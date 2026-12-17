@@ -199,6 +199,7 @@ interface OwnedAuthorReport {
   sectionOrder: null
   rawText: string
   displayText?: string
+  layerPath?: ComponentAuthorSpotInput['layerPath']
   attributeName: 'src' | null
   scriptCreated: true
   authoring: { authorKey: string; record: ComponentAuthorRecord }
@@ -318,9 +319,10 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
       const rect = node.nodeType === 3 ? (() => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect() })() : (node as Element).getBoundingClientRect()
       if (!rect.width || !rect.height) continue
       result.push({ handle: `owned:${documentPath}:${authorKey}`, kind: record.kind, domPath: [], sectionOrder: null,
-        rawText: initialValue, displayText: node.nodeType === 3 ? node.textContent ?? '' : (node as HTMLImageElement).alt,
-        attributeName: record.kind === 'image' ? 'src' : null, scriptCreated: true,
+        rawText: initialValue, displayText: node.nodeType === 3 ? node.textContent ?? '' : (node as Element).getAttribute('alt') ?? (node as Element).getAttribute('aria-label') ?? '',
+        attributeName: record.kind === 'image' && (node as Element).localName === 'img' ? 'src' : null, scriptCreated: true,
         authoring: { authorKey, record }, bindingStatus: documentPath.split('/').some(part => part.startsWith('ambiguous:')) ? 'unresolved' : bindingStatus,
+        ...(observed.layerPath ? { layerPath: observed.layerPath } : {}),
         ...(geometry ? { geometry } : {}), ...(textStyle ? { textStyle } : {}),
         rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } })
     }
@@ -491,7 +493,7 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
   let releaseCarriers: (() => void) | undefined
   const ready = () => {
     if (ended) return
-    if (documentPath) consumer = factory(document.documentElement, { records: localRecords, scope,
+    if (documentPath) consumer = factory(document.documentElement, { records: localRecords, scope, inlineGraphics: true,
       originalText: node => pageText()?.originalText(node), claimText: (node, text) => pageText()?.setLocalText(node, text),
       resolveResource: reference => options.resolveResource?.(reference, state.bindings) ?? resourceUrls()[state.bindings[reference] ?? reference] ?? reference,
       matchesResource: (reference, liveUrl) => options.matchesResource?.(reference, liveUrl, state.bindings) ?? false,

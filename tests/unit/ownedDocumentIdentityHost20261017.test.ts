@@ -31,7 +31,8 @@ it('keeps the real Host and Source fragment realms across first-edit identity pr
   const bundle = await build({ stdin: { contents: `
     export { ComponentRuntimeHost } from './src/player/components/runtime/ComponentRuntimeHost';
     export { preparePublishedNativeComponent } from './src/player/components/runtime/SandboxComponentRuntime';
-    export { webContentRealmSource } from './src/components/web/contentRealmImplementation';`,
+    export { webContentRealmSource } from './src/components/web/contentRealmImplementation';
+    export { locateHtmlSourceTarget } from './src/shared/html/htmlSourceLocator';`,
     resolveDir: process.cwd(), loader: 'ts' }, bundle: true, write: false, platform: 'browser',
     format: 'iife', globalName: 'IdentityHostProbe', target: 'es2022',
     plugins: [{ name: 'existing-raw-import', setup(plugin) {
@@ -82,7 +83,8 @@ it('keeps the real Host and Source fragment realms across first-edit identity pr
           // Each real Host preparation gets its own Sandbox lease. In particular,
           // no builtinKey/nativeDocument hint bypasses imported Source selection.
           return probe.preparePublishedNativeComponent({ format: 'esm', code, css: '', diagnostics: [] }, signal,
-            { state: () => ({}), targets: () => [], htmlAuthoring: true })
+            { state: () => ({}), targets: () => [], htmlAuthoring: true,
+              hostAdapter: { locateTarget: probe.locateHtmlSourceTarget } })
         },
         ports: () => ports,
         authoring: (_run: string, _instance: string, generation: number) => ({ register(input: any) {
@@ -188,6 +190,39 @@ it('keeps the real Host and Source fragment realms across first-edit identity pr
       await expect.poll(() => counter.textContent()).toBe(index === 0 ? 'Changed 1' : 'Markup 1')
     }
     expect(await child.locator('#new-content').textContent()).toBe('New markup')
+
+    // A static source title and a scripted seat picker share the same live
+    // parser. Editing and undoing the former must leave the latter interactive.
+    const book = (title: string, increment = 1) => `<h1 id="heading">${title}</h1><button id="choice">晚场</button>
+      <script>let count=0; document.querySelector('#choice').onclick=e=>e.target.textContent='加场 '+(count+=${increment})</script>`
+    const show = (source: string) => page.evaluate((input: unknown) => {
+      const { instance, definition } = input as any
+      return (window as any).__identityHost.sync(instance, definition)
+    }, { instance: { ...project.instances.web, data: { html: source } }, definition: project.definitions.web } as unknown)
+    const outer = page.frameLocator('#source iframe'), heading = outer.locator('#heading'), choice = outer.locator('#choice')
+    const initialBook = await show(book('城市的声音'))
+    const choose = () => choice.evaluate((node: HTMLButtonElement) => node.click())
+    await choose()
+    expect(await choice.textContent()).toBe('加场 1')
+    expect(await show(book('听见 &lt;城&gt; &amp; 人'))).toBe(initialBook)
+    expect(await heading.textContent()).toBe('听见 <城> & 人')
+    expect(await show(book('城市的声音'))).toBe(initialBook)
+    expect(await heading.textContent()).toBe('城市的声音')
+    await choose()
+    expect(await choice.textContent()).toBe('加场 2')
+    const newProgram = await show(book('新场次', 3))
+    expect(newProgram).toBeGreaterThan(initialBook)
+    await choose()
+    expect(await choice.textContent()).toBe('加场 3')
+    // Even an identical replacement string is now owned by the script.
+    await heading.evaluate(element => { element.textContent = element.textContent })
+    const redrawn = await show(book('本周场次', 3))
+    expect(redrawn).toBeGreaterThan(newProgram)
+    expect(await heading.textContent()).toBe('本周场次')
+    expect(await choice.textContent()).toBe('晚场')
+    // Button labels may also be program data cached during initialization.
+    expect(await show(book('本周场次', 3).replace('晚场', '周末场'))).toBeGreaterThan(redrawn)
+    expect(await choice.textContent()).toBe('周末场')
     expect(errors).toEqual([])
     expect(await page.evaluate(() => (window as any).__identityHost.errors)).toEqual([])
     await page.evaluate(() => (window as any).__identityHost.host.disposeScope('identity-host'))

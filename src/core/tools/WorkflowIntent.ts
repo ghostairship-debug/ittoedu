@@ -28,6 +28,15 @@ export const inlineProgramSchema = z.object({
   offline: relativePath.regex(/\.html$/i).optional().describe('用户同时要离线网页时，填写要另存的 .html 相对路径。'),
   finish: z.literal(true).optional().describe('只需交付工程和已选的离线网页时设 true，软件按实际回执结束。仍需其他操作或验证时省略。'),
 }).strict().refine(hasOneManuscript, '请提交 html 或 from 之一。')
+export const existingDeliverySchema = z.object({
+  target: fileSaveInputSchema.shape.target,
+  saveAs: z.union([z.literal(true), relativePath.regex(/\.glx$/i)]).optional()
+    .describe('要求保留旧工程并另存时设 true，或指定 .glx 相对路径。'),
+  offline: z.union([z.literal(true), relativePath.regex(/\.html$/i)]).optional()
+    .describe('要求断网网页时设 true，或指定 .html 相对路径。'),
+  continueAfterSave: z.literal(true).optional().describe('交付后还有其他操作或验证时设 true。'),
+}).strict().refine(value => value.saveAs || value.offline, '请选择另存工程或导出离线网页。')
+export type ExistingDelivery = z.infer<typeof existingDeliverySchema>
 export const workflowProductSchema = z.object({
   file: relativePath,
   format: z.enum(['json', 'text']).optional(),
@@ -118,6 +127,17 @@ export function compileInlineProgram({ create, html, from, offline }: z.infer<ty
         format: 'html-offline', destination: offline } } })
   }
   return { schemaVersion: 2, name: create, nodes }
+}
+
+/** Existing works are already editable. The only steps left are the requested outputs. */
+export function compileExistingDelivery(target: string, saveAs?: string, offline?: string): WorkflowDefinition {
+  const nodes: WorkflowNode[] = []
+  if (saveAs) nodes.push({ id: 'existing:save', label: '另存工程 ' + saveAs, kind: 'tool',
+    call: { name: 'file.save', input: { target, destination: saveAs } } })
+  if (offline) nodes.push({ id: 'existing:export', label: '导出离线网页 ' + offline, kind: 'tool',
+    ...(saveAs && { needs: ['existing:save'] }),
+    call: { name: 'document.export', input: { target, format: 'html-offline', destination: offline } } })
+  return { schemaVersion: 2, name: '交付当前工程', nodes }
 }
 
 /** Compile once into the existing graph. This owns no execution state or permissions. */

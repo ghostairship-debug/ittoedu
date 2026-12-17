@@ -26,6 +26,26 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+it('finds older originals locally and retires their buttons immediately on a workspace switch', async () => {
+  const items = Array.from({ length: 9 }, (_, i) => ({ ...choice, ref: { ...choice.ref, resourceId: String(i) },
+    source: { ...choice.source!, title: i === 8 ? '旧图' : `封面${i}`, author: i === 8 ? '木子' : '小林' } }))
+  const choices = vi.fn().mockResolvedValueOnce(items).mockResolvedValueOnce([])
+  const readChoice = vi.fn(async () => preview), choose = vi.fn()
+  vi.stubGlobal('desktopAPI', { imageResults: { choices, readChoice } })
+  const view = render(<HtmlImageResults workspaceId="ws" busy={false} choose={choose} />)
+  const filter = await screen.findByRole('searchbox', { name: '筛选图片成果' })
+  expect(readChoice).toHaveBeenCalledTimes(4)
+  fireEvent.change(filter, { target: { value: '木子' } })
+  fireEvent.click(screen.getByRole('button', { name: /旧图/ }))
+  expect(choose).toHaveBeenCalledWith(items[8])
+  expect(readChoice).toHaveBeenCalledTimes(5)
+  expect(readChoice).toHaveBeenLastCalledWith(items[8].ref, true)
+  expect(choices).toHaveBeenCalledTimes(1)
+  view.rerender(<HtmlImageResults workspaceId="other" busy={false} choose={choose} />)
+  expect(screen.queryByRole('button', { name: /旧图/ })).toBeNull()
+  await screen.findByText(/还没有生成/)
+})
+
 it('shows a newly available result from this workspace without replacing the current image', async () => {
   const choices = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...choice, kind: 'edit' }])
   const stop = vi.fn(), subscribe = vi.fn().mockReturnValue(stop)

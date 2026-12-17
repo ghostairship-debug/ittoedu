@@ -1,6 +1,7 @@
 import type { ComponentAuthorBindingStep, ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import { documentTextContentSchema, plainDocumentText } from '../../shared/document/content'
 import { authorFieldIdentity } from '../documents/interactionSelection'
+import { authorInlineGraphic } from '../../shared/html/inlineGraphic'
 
 export type ProgramLayerField = { id: string; label: string; spot: ComponentAuthorSpot }
 type LayerBlock = { key: string; control?: string; text?: string; fields: ProgramLayerField[] }
@@ -18,6 +19,8 @@ const clean = (value?: string) => value?.replace(/\s+/gu, ' ').trim() ?? ''
 const name = (step?: ComponentAuthorBindingStep) => clean(step?.attributes?.['aria-label'])
 
 function labelOf(spot: ComponentAuthorSpot) {
+  const graphic = authorInlineGraphic(spot)
+  if (graphic) return [graphic, clean(spot.displayText) || spot.binding?.path.at(-1)?.attributes?.id].filter(Boolean).join(' · ')
   if (spot.kind === 'image') return clean(spot.displayText) || name(spot.binding?.path.at(-1)) || '图片'
   if (typeof spot.displayText === 'string') return clean(spot.displayText) || '空文字'
   if (typeof spot.initialValue === 'string') return clean(spot.initialValue) || '空文字'
@@ -28,7 +31,7 @@ function labelOf(spot: ComponentAuthorSpot) {
 // Registrations can change order after a drag or an edit. Use DOM order only for
 // display within the current document. Selection and writes use real field addresses.
 function compareFields(a: ComponentAuthorSpot, b: ComponentAuthorSpot) {
-  const left = a.binding?.path ?? [], right = b.binding?.path ?? []
+  const left = a.layerPath ?? a.binding?.path ?? [], right = b.layerPath ?? b.binding?.path ?? []
   for (let i = 0; i < Math.min(left.length, right.length); ++i) {
     if (left[i].index !== right[i].index) return left[i].index - right[i].index
   }
@@ -40,7 +43,7 @@ export function programLayerTree(spots: readonly ComponentAuthorSpot[]): LayerRe
   const regions = new Map<string, LayerRegion & { fallback: string; heading?: LayerBlock }>()
   const blocks = new Map<string, LayerBlock>()
   for (const spot of [...spots].sort(compareFields)) {
-    const path = spot.binding?.path ?? []
+    const path = spot.layerPath ?? spot.binding?.path ?? []
     let control = -1, region = -1
     for (let i = path.length - 1; i >= 0; i--) {
       if (controls.has(tag(path[i]))) { control = i; continue }

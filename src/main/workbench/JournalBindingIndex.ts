@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { documentHasUnsavedChanges } from '../../core/documents/documentStateEffects'
 import type { DocumentBinding, DocumentDisposition, DocumentKind, DurableDocumentState } from '../../shared/workbench/document'
 
 export interface JournalBindingMetadata {
@@ -11,6 +12,7 @@ export interface JournalBindingMetadata {
   projectId?: string
   undoDepth?: number
   redoDepth?: number
+  dirty?: boolean
   /** Reservation only when the underlying journal is unreadable; never a recovery snapshot. */
   unavailable?: boolean
 }
@@ -65,7 +67,7 @@ export class JournalBindingIndex {
       title: state.model.kind === 'course-v9' || state.model.kind === 'course-v10' ? state.model.project.title
         : state.binding.kind === 'untitled' ? state.binding.suggestedName : path.basename(state.binding.path),
       ...(state.model.kind === 'course-v9' || state.model.kind === 'course-v10' ? { projectId: state.model.project.id } : {}),
-      undoDepth: state.past.length, redoDepth: state.future.length }
+      undoDepth: state.past.length, redoDepth: state.future.length, dirty: documentHasUnsavedChanges(state) }
     this.memory.set(filename, entry)
     // The journal and its captured identity are already durable. Only the small,
     // rebuildable metadata is retained while optional disk maintenance catches up.

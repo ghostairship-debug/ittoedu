@@ -28,12 +28,12 @@ const isImage = (part: unknown): part is ImagePart => !!part && typeof part === 
  * Keeping the journal intact is what makes context.read restore exact originals
  * after a stop/restart, when a live observation resource may no longer exist. */
 export class ExecutionModelImageProjection {
-  private readonly cache = new WeakMap<object, { url: string; value: Promise<ProjectedImage | null> }>()
+  private readonly cache = new WeakMap<object, { url: string; edge: number; value: Promise<ProjectedImage | null> }>()
   private positions = new WeakMap<object, OriginalPosition>()
   private originals?: readonly ModelChatMessage[]
   private indexed = 0
   constructor(private readonly options: {
-    prepare?(bytes: Uint8Array, mimeType: string, signal?: AbortSignal): Promise<ProjectedImage | null>
+    prepare?(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, edge?: number): Promise<ProjectedImage | null>
     onFailure?(error: unknown): void | Promise<void>
   } = {}) {}
 
@@ -69,9 +69,12 @@ export class ExecutionModelImageProjection {
         if (!isImage(part) || part.image_url.detail === 'high') { content.push(part as ModelJsonObject); continue }
         const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\r\n]+)$/.exec(part.image_url.url)
         if (!match) { content.push(part as ModelJsonObject); continue }
+        // A low-detail preview is for the overall layout. Preserve the original
+        // viewport and handles, and keep the full-resolution read address.
+        const edge = part.image_url.detail === 'low' ? 768 : 2048
         let cached = this.cache.get(part.image_url)
-        if (!cached || cached.url !== part.image_url.url) {
-          const value = (this.options.prepare ?? prepareModelImage)(Buffer.from(match[2]!, 'base64'), match[1]!, input.signal).catch(async error => {
+        if (!cached || cached.url !== part.image_url.url || cached.edge !== edge) {
+          const value = (this.options.prepare ?? prepareModelImage)(Buffer.from(match[2]!, 'base64'), match[1]!, input.signal, edge).catch(async error => {
             input.signal?.throwIfAborted()
             if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') throw error
             // This is optional transport preparation, not a new image-admission
@@ -84,7 +87,7 @@ export class ExecutionModelImageProjection {
             input.signal?.throwIfAborted()
             return null
           })
-          cached = { url: part.image_url.url, value }
+          cached = { url: part.image_url.url, edge, value }
           this.cache.set(part.image_url, cached)
           void value.catch(() => { if (this.cache.get(part.image_url)?.value === value) this.cache.delete(part.image_url) })
         }
@@ -115,7 +118,7 @@ export class ExecutionModelImageProjection {
 /** Uses the app's existing lazy native decoder and derivative sizing rule.
  * Unclassified text/diagrams retain a lossless carrier; no photo classifier or
  * paid request is involved. Animated/vector originals keep their semantics. */
-async function prepareModelImage(bytes: Uint8Array, mimeType: string, signal?: AbortSignal): Promise<ProjectedImage | null> {
+async function prepareModelImage(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, edge = 2048): Promise<ProjectedImage | null> {
   signal?.throwIfAborted()
   const traits = imageDerivativeTraits(bytes, mimeType)
   if (traits.animated || mimeType === 'image/svg+xml') return null
@@ -129,7 +132,7 @@ async function prepareModelImage(bytes: Uint8Array, mimeType: string, signal?: A
   if ((metadata.pages ?? 1) > 1) return null
   const swapped = metadata.orientation !== undefined && metadata.orientation >= 5 && metadata.orientation <= 8
   const size = { width: swapped ? metadata.height : metadata.width, height: swapped ? metadata.width : metadata.height }
-  const plan = imageDerivativePlan(size, mimeType, traits, { width: 2048, height: 2048, dpr: 1, fit: 'contain', quality: 'detail' })
+  const plan = imageDerivativePlan(size, mimeType, traits, { width: edge, height: edge, dpr: 1, fit: 'contain', quality: 'detail' })
   const output = await decoder(original, { failOn: 'error' }).rotate()
     .resize({ width: plan.width, height: plan.height, fit: 'inside', withoutEnlargement: true })
     .png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer({ resolveWithObject: true })

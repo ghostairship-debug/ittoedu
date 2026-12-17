@@ -295,8 +295,14 @@ it('serves a resident session in the current workspace with the built-in tool se
   const names = listed.map(tool => tool.name)
   await f.host.tools.beginRun({ runId: 'builtin-like', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: f.root } })
   const builtin = await f.host.tools.describeRun('builtin-like')
-  expect(names).toEqual(expect.arrayContaining([...builtin.map(tool => tool.name), ...agentFileTools.map(tool => tool.name),
+  const localOnly = ['file.versions', 'file.archive']
+  expect(names).toEqual(expect.arrayContaining([...builtin.map(tool => tool.name), ...agentFileTools.map(tool => tool.name).filter(name => !localOnly.includes(name)),
     'tools.load', 'tools.call', 'workspace.list', 'workspace.switch', 'workbench.state', 'operation.recent']))
+  for (const name of localOnly) {
+    expect(names).not.toContain(name)
+    expect((await callTool(client, name, {})).structuredContent.result).toMatchObject({ code: 'unknown-tool' })
+  }
+  expect(data(await callTool(client, 'tools.load', { names: localOnly })).tools).toEqual([])
   expect(names).not.toContain('course.createFromHtml')
   const htmlImport = await callTool(client, 'tools.load', { names: ['course.createFromHtml'] })
   expect(data(htmlImport)).toMatchObject({ unavailable: [], tools: [{ name: 'course.createFromHtml',

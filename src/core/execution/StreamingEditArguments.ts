@@ -12,7 +12,7 @@ export interface StreamingEditArgumentsIdentity {
   /** Frozen by the host for content-only calls; never accepted from model metadata. */
   readonly defaultTarget?: string
 }
-export interface TextReplaceArguments { target?: string; content: string; format?: 'text' | 'html' }
+export interface TextReplaceArguments { target?: string; content: string; format?: 'text' | 'html'; finish?: boolean }
 
 export class StreamingEditArgumentsError extends Error {
   constructor(readonly toolCallId: string, readonly code: string, message: string) {
@@ -84,13 +84,14 @@ class JsonString {
   }
 }
 
-/** Incremental grammar follows the canonical text.replace string fields. */
+/** The optional completion flag can straddle transport chunks just like the text. */
 class ArgumentParser {
   target: string | undefined
   private contentValue: string | undefined
   private formatValue: string | undefined
   private phase: 'root' | 'first-key' | 'key' | 'colon' | 'value' | 'separator' | 'done' = 'root'
-  private field: 'target' | 'content' | 'format' | undefined
+  private field: 'target' | 'content' | 'format' | 'finish' | undefined
+  private flag = ''
   private string: JsonString | undefined
   private purpose: 'key' | 'target' | 'content' | 'format' | undefined
   private seen = new Set<string>()
@@ -108,7 +109,7 @@ class ArgumentParser {
         this.string = undefined; this.purpose = undefined
         if (purpose === 'key') {
           if (this.seen.has(value)) return invalid('duplicate-key', `编辑参数重复定义 ${value}`)
-          if (value !== 'target' && value !== 'content' && value !== 'format') return invalid('unexpected-field', '编辑参数只允许 target、content 与 format')
+          if (value !== 'target' && value !== 'content' && value !== 'format' && value !== 'finish') return invalid('unexpected-field', '不支持的文字编辑参数')
           this.seen.add(value); this.field = value; this.phase = 'colon'
         } else {
           if (purpose === 'target') {
@@ -120,7 +121,8 @@ class ArgumentParser {
         }
         continue
       }
-      if (character === ' ' || character === '\t' || character === '\r' || character === '\n') continue
+      const whitespace = character === ' ' || character === '\t' || character === '\r' || character === '\n'
+      if (whitespace && !(this.phase === 'value' && this.field === 'finish' && this.flag)) continue
       if (this.phase === 'root') {
         if (character !== '{') return invalid('invalid-root', '编辑参数必须是 JSON 对象')
         this.phase = 'first-key'
@@ -131,6 +133,12 @@ class ArgumentParser {
         if (character !== ':') return invalid('invalid-json', '编辑参数字段缺少冒号')
         this.phase = 'value'
       } else if (this.phase === 'value') {
+        if (this.field === 'finish') {
+          this.flag += character
+          if (this.flag === 'true' || this.flag === 'false') this.phase = 'separator'
+          else if (!'true'.startsWith(this.flag) && !'false'.startsWith(this.flag)) return invalid('invalid-type', 'finish 需要布尔值')
+          continue
+        }
         if (character !== '"') return invalid('invalid-type', 'target 与 content 必须是字符串')
         this.string = new JsonString(); this.purpose = this.field
       } else if (this.phase === 'separator') {
@@ -147,6 +155,7 @@ class ArgumentParser {
     if (this.string) return this.string.unfinished()
     if (!this.complete) return invalid('incomplete-json', '编辑参数 JSON 尚未完整结束')
     return validateInput({ ...(this.target !== undefined ? { target: this.target } : {}), content: this.contentValue,
+      ...(this.flag && { finish: this.flag === 'true' }),
       ...(this.formatValue !== undefined ? { format: this.formatValue } : {}) })
   }
 }
@@ -267,7 +276,8 @@ export class StreamingEditArguments {
       const input = validateInput(JSON.parse(completeArguments))
       if (!completeArguments.startsWith(this.buffer) || input.target !== parsed.target || input.content !== parsed.content) this.reject('final-mismatch', '完整工具参数与已接收的编辑分片不一致')
       this.fixedTarget(parser)
-      if (this.final && (this.final.target !== input.target || this.final.content !== input.content)) this.reject('final-mismatch', '工具调用重复结束时参数改变')
+      if (this.final && (this.final.target !== input.target || this.final.content !== input.content
+        || this.final.finish !== input.finish || this.final.format !== input.format)) this.reject('final-mismatch', '工具调用重复结束时参数改变')
       this.final = input; this.parser = parser; this.buffer = completeArguments
       return { ...input }
     })

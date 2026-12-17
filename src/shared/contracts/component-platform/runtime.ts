@@ -117,6 +117,8 @@ export interface ComponentAuthorBinding {
   path: ComponentAuthorBindingStep[]
   textIndex?: number
   baseline: string
+  /** Vite resolved the sole label of a keyed React field to static JSX. */
+  jsxLiteral?: true
   /** Only the fixed prefix belongs to the author. The program still supplies the number and unit. */
   textSlot?: { separator: string; suffix: string; allStates?: boolean }
   context?: { path: ComponentAuthorBindingStep[]; value: string }[]
@@ -161,6 +163,8 @@ export interface ComponentAuthorSpotInput {
   displayText?: string
   /** Transient context only. Never part of a persistent selector or the author's default state. */
   readingState?: 'hidden' | 'selected' | 'current'
+  /** Current DOM order after a reflow or list reorder, independent of the saved binding. */
+  layerPath?: ComponentAuthorBindingStep[]
   /** Current computed CSS for the local text tools; never persisted as author data. */
   textStyle?: Partial<Record<'font-family' | 'font-size' | 'color' | 'fill' | 'font-weight' | 'font-style'
     | 'font-stretch' | 'font-variant' | 'font-kerning' | 'font-feature-settings' | 'font-variation-settings'

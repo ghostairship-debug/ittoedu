@@ -1,7 +1,7 @@
 import * as commands from '../../renderer/course/tableContentOperations'
 import type { NativeTableCellStyle, NativeTableStyle } from '../../shared/contracts/native-v1/types'
-import type { TableMergeRegion } from '../../shared/tableMerge'
-import { parseTableData, toNativeTableData, tableCellContent, type TableData } from './data'
+import { tableCellSpan, type TableMergeRegion } from '../../shared/tableMerge'
+import { canFillTableCell, parseTableData, toNativeTableData, tableCellContent, tableTrialCellIds, type TableData } from './data'
 import type { NativeTableContent } from '../../shared/contracts/native-v1/types'
 import type { FlowTextContent } from '../../shared/document/content'
 import { documentTextLength, normalizeDocumentText, plainDocumentText, sliceDocumentText } from '../../shared/document/content'
@@ -31,6 +31,7 @@ export function editTableCellText(content: FlowTextContent, text: string): FlowT
 }
 
 export type TableEdit =
+  | { kind: 'reader-fill'; cellId: string; enabled: boolean }
   | { kind: 'cell-text'; cellId: string; text: string }
   | { kind: 'cell-content'; cellId: string; content: FlowTextContent }
   | { kind: 'last-cell-append'; cellId:string; content:FlowTextContent }
@@ -52,6 +53,20 @@ export type TableEdit =
 /** A pure data proposal; the host submits it through its existing transaction/history. */
 export function editTableData(source: TableData, edit: TableEdit): TableData {
   const data = parseTableData(source)
+  if (edit.kind === 'reader-fill') {
+    const row = data.rows.findIndex(row => row.cells.some(cell => cell.id === edit.cellId))
+    const cell = data.rows[row]?.cells.find(cell => cell.id === edit.cellId)
+    if (!cell) throw new Error('表格单元格已不存在')
+    if (!edit.enabled) delete cell.readerFill
+    else {
+      if (tableCellSpan(data, data.rows[row].id, cell.columnId).covered)
+        throw new Error('此格已被合并，请选择合并区域左上角的可见单元格。')
+      if (!canFillTableCell(cell, row < data.headerRowCount, data.trial && tableTrialCellIds(data.trial)))
+        throw new Error('请在试算范围外选择空白正文格。')
+      cell.readerFill = true
+    }
+    return data
+  }
   if(edit.kind==='table-style')return parseTableData({...data,style:{...data.style,...edit.stylePatch}})
   if(edit.kind==='column-width')return parseTableData({...data,columns:data.columns.map(column=>column.id===edit.columnId ? {...column,width:edit.width}:column)})
   if(edit.kind==='cell-text' || edit.kind==='cell-content') {
@@ -113,5 +128,11 @@ function movedIds(items: readonly { id: string }[], id: string, direction: -1 | 
 function restoreRich(source:TableData,native:NativeTableContent):TableData {
   const cells=new Map(source.rows.flatMap(row=>row.cells).map(cell=>[cell.id,cell]))
   return {...native,...(source.trial ? {trial:source.trial}:{}),...(source.caption ? {caption:source.caption}:{}),...(source.headerEnabled!==undefined ? {headerEnabled:source.headerEnabled}:{}),columns:native.columns.map(column=>({...column,...(source.columns.find(value=>value.id===column.id)?.header ? {header:source.columns.find(value=>value.id===column.id)!.header}:{})})),
-    rows:native.rows.map(row=>({...row,cells:row.cells.map(cell=>{const original=cells.get(cell.id);if(!original?.content)return cell;const {text:_text,...fields}=cell;return {...fields,content:original.content}})}))}
+    rows:native.rows.map(row=>({...row,cells:row.cells.map(cell=>{
+      const original=cells.get(cell.id)
+      const restored=original?.readerFill ? {...cell,readerFill:true as const} : cell
+      if (!original?.content) return restored
+      const {text:_text,...fields}=restored
+      return {...fields,content:original.content}
+    })}))}
 }

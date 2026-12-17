@@ -1,5 +1,6 @@
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import { parseHtmlSourceDocument } from './htmlSourceParser'
+import { authorInlineGraphic } from './inlineGraphic'
 import {
   decodeHtmlEntities, indexHtmlElements, scanHtmlSource,
   type HtmlElementIndexEntry, type HtmlSourceToken,
@@ -9,7 +10,7 @@ import type {
 } from '../workbench/htmlPreview'
 import { htmlPreviewTargetReportSchema } from '../workbench/htmlPreview'
 import type { z } from 'zod'
-import type { ComponentAuthorRecord } from '../contracts/component-platform/runtime'
+import type { ComponentAuthorField, ComponentAuthorRecord } from '../contracts/component-platform/runtime'
 
 type HtmlPreviewTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
 
@@ -24,13 +25,10 @@ type Failure = Extract<HtmlPreviewResolvedTarget, { status: 'not-editable' }>['r
 
 type RenderedElement = {
   name: string
+  attributes: Record<string, string>
   sourceIndex: number | null
   children: RenderedElement[]
   parent: RenderedElement | null
-}
-
-function rendered(name: string, sourceIndex: number | null, parent: RenderedElement | null): RenderedElement {
-  return { name, sourceIndex, children: [], parent }
 }
 
 /** Reuse the HTML parser's tree and exact source locations. Unsupported siblings
@@ -46,7 +44,10 @@ function renderedSourceTree(
     const lexical = at === undefined ? undefined : elements[at]
     const proven = lexical && location && lexical.name.toLowerCase() === element.tagName.toLowerCase()
       && lexical.full.start === location.startOffset && lexical.full.end === location.endOffset
-    const node = rendered(element.tagName.toLowerCase(), proven ? at! : null, parent)
+    const node: RenderedElement = {
+      name: element.tagName.toLowerCase(), sourceIndex: proven ? at! : null, children: [], parent,
+      attributes: Object.fromEntries(element.attrs.map(attribute => [attribute.name, attribute.value])),
+    }
     // template.content is a separate DocumentFragment, not Element.children.
     for (const child of element.childNodes) if ('tagName' in child) node.children.push(build(child, node))
     return node
@@ -64,6 +65,10 @@ function pathToSource(root: RenderedElement, path: readonly { name: string; inde
     current = next
   }
   return current.sourceIndex === null ? null : current
+}
+
+function sourceElements(root: RenderedElement): RenderedElement[] {
+  return [root, ...root.children.flatMap(sourceElements)]
 }
 
 function renderedSectionOrder(node: RenderedElement): number | null {
@@ -91,9 +96,8 @@ function directTextTokens(
 function prepareSource(source: string) {
   const scan = scanHtmlSource(source)
   const index = indexHtmlElements(source, scan.tokens)
-  const tags = new Map(scan.tokens.filter(token => token.kind === 'start-tag').map(token => [token.span.start, token]))
   let tree: RenderedElement | null | undefined
-  return { scan, index, tags, tree: () => {
+  return { scan, index, tree: () => {
     if (tree === undefined) tree = renderedSourceTree(source, scan.tokens, index.elements)
     return tree
   } }
@@ -123,7 +127,15 @@ function locateTarget(source: string, report: HtmlPreviewTargetReport, identity:
   if (report.scriptCreated) return rejection(report.handle, 'script-created')
   const parsed = read(), { scan, index } = parsed
   const tree = parsed.tree()
-  const target = tree && pathToSource(tree, report.domPath)
+  let target = tree && pathToSource(tree, report.domPath)
+  // A startup script can reorder parsed controls before the first observation.
+  // A contradictory item key or action rules out the old sibling position.
+  const matches = report.authoring && scopedAddress(report.authoring.record)
+  if (tree && target && matches && !matches(target)) {
+    const candidates = sourceElements(tree).filter(matches)
+    if (candidates.length !== 1) return rejection(report.handle, 'not-unique')
+    target = candidates[0]!
+  }
   if (!target || target.sourceIndex === null) return rejection(report.handle, 'not-unique')
   const selected = target.sourceIndex
   const element = index.elements[selected]!
@@ -174,6 +186,66 @@ export function locateHtmlAuthorRecordSource(source: string, record: ComponentAu
   return createHtmlSourceLocator(source).locateAuthorRecord(record, authorKey, afterEdit)
 }
 
+const dataIdentity = /^data-(?:(?:item|record|entity|author|state|scene|view)-)?(?:id|key|state)$/
+const controlIdentity = (tag: string, name: string, value: string) => Boolean(value) && (
+  name === 'aria-controls' || name === 'aria-labelledby' || tag === 'button' && name === 'value'
+  || tag === 'a' && name === 'href' && value.startsWith('#') && value.length > 1)
+
+/** A group label alone does not identify a repeated child in that group. */
+export function hasHtmlItemAddress(field: Pick<ComponentAuthorField, 'binding' | 'scope'>) {
+  return Object.keys(field.scope ?? {}).some(name => /^dom:\d+:data-.*(?:id|key)$/.test(name))
+    || field.binding?.path.some(({ tag, attributes }) => (tag === 'button' || tag === 'a' || attributes?.role === 'button')
+      && Object.entries(attributes ?? {}).some(([name, value]) => name === 'id' || controlIdentity(tag, name, value)))
+}
+
+function pathAttributes(tag: string, raw: Record<string, string>) {
+  const attributes = Object.fromEntries(Object.entries(raw).filter(([name, value]) =>
+    ['id', 'role', 'aria-label', 'name', 'class', 'data-cw-author-key'].includes(name) || controlIdentity(tag, name, value)))
+  if (attributes.class !== undefined) {
+    attributes.class = attributes.class.split(/\s+/).filter(value => value &&
+      !/^(?:(?:is|has)-)?(?:active|selected|playing|paused|hidden|open|closed|focused|hovered|disabled)$/.test(value)
+      && !(tag === 'button' && /^(?:is-)?(?:current|done)$/.test(value))).join(' ')
+    if (!attributes.class) delete attributes.class
+  }
+  return attributes
+}
+
+function matchesAttributes(node: RenderedElement, attributes: Record<string, string> = {}) {
+  return Object.entries(attributes).every(([name, value]) => name === 'class'
+    ? value.split(/\s+/).every(token => (node.attributes.class ?? '').split(/\s+/).includes(token))
+    : node.attributes[name] === value)
+}
+
+/** Attach each DOM key to its original ancestor before ignoring layout wrappers.
+ * No sibling index or caption is allowed to break a tie between keyed items. */
+function scopedAddress(record: ComponentAuthorRecord) {
+  const path = record.binding.path
+  const facts = Object.entries(record.scope ?? {}).filter(([name]) => name.startsWith('dom:'))
+  if (!facts.length && !hasHtmlItemAddress(record) && !path.some(step => Object.entries(step.attributes ?? {}).some(([name, value]) =>
+    controlIdentity(step.tag, name, value)))) return
+  const steps = path.map(({ tag, attributes }) => ({ tag, attributes: { ...attributes } })).reverse()
+  if (!['body', 'head'].includes(path[0]?.tag ?? '')) steps.push({ tag: 'body', attributes: {} })
+  steps.push({ tag: 'html', attributes: {} })
+  for (const [name, value] of facts) {
+    const [, depth, attribute] = /^dom:(\d+):(.+)$/.exec(name) ?? []
+    const step = steps[Number(depth)]
+    if (!step || !attribute) return () => false
+    step.attributes[attribute] = value
+  }
+  const wrapper = (tag: string, attributes: Record<string, string>) => (tag === 'div' || tag === 'span')
+    && !Object.keys(attributes).some(name => dataIdentity.test(name)) && !Object.keys(pathAttributes(tag, attributes)).length
+  const expected = steps.filter((step, depth) => !depth || !wrapper(step.tag, step.attributes))
+  return (candidate: RenderedElement) => {
+    let index = 0
+    for (let node: RenderedElement | null = candidate; node; node = node.parent) {
+      if (node !== candidate && wrapper(node.name, node.attributes)) continue
+      const step = expected[index++]
+      if (!step || step.tag !== node.name || !matchesAttributes(node, step.attributes)) return false
+    }
+    return index === expected.length
+  }
+}
+
 function locateAuthorRecord(source: string, record: ComponentAuthorRecord, authorKey: string, afterEdit: boolean,
   read: () => ReturnType<typeof prepareSource>, rewrite?: { id?: string }) {
   // A nested document's path describes its own DOM, never an equal-looking
@@ -181,38 +253,29 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
   if (record.scope?.['html:frame']) return null
   const parsed = read(), { scan, index } = parsed, root = parsed.tree()
   if (!root) return null
-  const attrs = (node: RenderedElement) => node.sourceIndex === null ? {} : Object.fromEntries((parsed.tags.get(index.elements[node.sourceIndex]!.startTag.start)?.attributes ?? [])
-    .map(attribute => [attribute.name, attribute.decodedValue ?? '']))
-  const all = (node: RenderedElement): RenderedElement[] => [node, ...node.children.flatMap(all)]
+  const nodes = sourceElements(root)
   let target: RenderedElement | null = null
   {
     const last = record.binding.path.at(-1), id = last?.attributes?.id
     const anchor = last?.attributes?.['data-cw-author-key'] || authorKey
-    const anchored = all(root).filter(node => attrs(node)['data-cw-author-key'] === anchor)
+    const anchored = nodes.filter(node => node.attributes['data-cw-author-key'] === anchor)
+    if (anchored.length > 1) return null
     if (anchored.length === 1) target = anchored[0]!
     else if (rewrite) {
       // An AI rewrite can drop a software anchor. A unique original HTML id is
       // still usable. Position, order and matching content are not identities.
-      if (anchored.length || !rewrite.id) return null
-      const sameId = all(root).filter(node => attrs(node).id === rewrite.id)
-      if (sameId.length !== 1 || attrs(sameId[0]!)['data-cw-author-key']) return null
+      if (!rewrite.id) return null
+      const sameId = nodes.filter(node => node.attributes.id === rewrite.id)
+      if (sameId.length !== 1 || sameId[0]!.attributes['data-cw-author-key']) return null
       target = sameId[0]!
     }
     else if (last?.attributes?.['data-cw-author-key']) return null
-    else if (id) {
-      const identified = all(root).filter(node => node.name === last!.tag && attrs(node).id === id)
-      if (identified.length === 1) target = identified[0]!
-    }
-    if (!target) {
-      const domScope = Object.entries(record.scope ?? {}).filter(([name]) => name.startsWith('dom:'))
-      if (domScope.length) {
-        const scoped = all(root).filter(node => node.name === last?.tag && domScope.every(([name, value]) => {
-          const [, depth, attribute] = name.split(':')
-          let owner: RenderedElement | null = node
-          for (let index = 0; index < Number(depth) && owner; index++) owner = owner.parent
-          return owner && attrs(owner)[attribute!] === value
-        }))
-        if (scoped.length === 1) target = scoped[0]!
+    else {
+      const matches = scopedAddress(record)
+      if (matches || id) {
+        const candidates = nodes.filter(node => node.name === last?.tag && (matches ? matches(node) : node.attributes.id === id))
+        if (candidates.length !== 1) return null
+        target = candidates[0]!
       }
     }
   }
@@ -220,8 +283,7 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
     target = pathToSource(root, [{ name: 'html', index: 0 }, ...record.binding.path.map(step => ({ name: step.tag, index: step.index }))])
     let node: RenderedElement | null = target
     for (const step of [...record.binding.path].reverse()) {
-      if (!node || Object.entries(step.attributes ?? {}).some(([name, value]) => name === 'class'
-        ? !value.split(/\s+/).every(token => (attrs(node!).class ?? '').split(/\s+/).includes(token)) : attrs(node!)[name] !== value)) return null
+      if (!node || !matchesAttributes(node, step.attributes)) return null
       node = node.parent
     }
   }
@@ -229,7 +291,12 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
   const element = index.elements[target.sourceIndex]!
   let valueSpan: { start: number; end: number } | null = null
   let value = ''
-  if (record.kind === 'image') {
+  const graphic = authorInlineGraphic(record)
+  if (graphic) {
+    // Inline artwork has an element address but no replaceable image URL.
+    // An old anchor on a different kind of element cannot carry its pose.
+    if (target.name !== record.binding.path.at(-1)?.tag || record.binding.baseline || record.overrides.src !== undefined) return null
+  } else if (record.kind === 'image') {
     if (target.name !== 'img') return null
     const attribute = scan.tokens.find(token => token.kind === 'start-tag' && token.span.start === element.startTag.start)
       ?.attributes?.find(attribute => attribute.name === 'src')
@@ -243,18 +310,15 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
   if (!afterEdit && value !== record.binding.baseline) return null
   const path: ComponentAuthorRecord['binding']['path'] = []
   for (let node: RenderedElement | null = target; node && node !== root; node = node.parent) {
-    const attributes = Object.fromEntries(Object.entries(attrs(node)).filter(([name]) =>
-      ['id', 'role', 'aria-label', 'name', 'class', 'data-cw-author-key'].includes(name)))
-    if (attributes.class) {
-      attributes.class = attributes.class.split(/\s+/).filter(value => !/^(?:(?:is|has)-)?(?:active|selected|playing|paused|hidden|open|closed|focused|hovered|disabled)$/.test(value)).join(' ')
-      if (!attributes.class) delete attributes.class
-    }
+    const attributes = pathAttributes(node.name, node.attributes)
+    // Match the DOM binding: a drawing's label may change on every redraw.
+    if (graphic && node === target && attributes.id) delete attributes['aria-label']
     path.unshift({ tag: node.name, index: node.parent!.children.indexOf(node), ...(Object.keys(attributes).length ? { attributes } : {}) })
   }
   const scope = Object.fromEntries(Object.entries(record.scope ?? {}).filter(([name]) => !name.startsWith('dom:')))
   let depth = 0
   for (let node: RenderedElement | null = target; node; node = node.parent) {
-    for (const [name, value] of Object.entries(attrs(node))) if (/^data-(?:(?:item|record|entity|author|state|scene|view)-)?(?:id|key|state)$/.test(name))
+    for (const [name, value] of Object.entries(node.attributes)) if (dataIdentity.test(name))
       scope[`dom:${depth}:${name}`] = value
     depth++
   }

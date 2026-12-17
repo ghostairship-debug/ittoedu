@@ -415,7 +415,7 @@ export function NodesTab() {
   }
   return <div className="nodes-tree" data-testid="nodes-tab">
     <div className="tree-root" onClick={()=>selectNode(null)}><ChevronDown size={14}/><Layers3 size={15}/><span>{scope==='global'?'全局元素':title}</span>
-      {view.selectedInstanceIds.length>0&&<span className="tree-selection-count">已选 {view.selectedInstanceIds.length}</span>}</div>
+      {view.selectedInstanceIds.length>0&&<span className="tree-selection-count">已选 {view.interactionSelection?.kind === 'author-fields' ? view.interactionSelection.fields.length : view.selectedInstanceIds.length}</span>}</div>
     {!allIds.length&&!flowPage&&!showProgram?<div className="empty-state">当前还没有对象<br/>从“元素”面板加入内容</div>:<DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
       <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
         <div className="nodes-list">{groups.map(group => {

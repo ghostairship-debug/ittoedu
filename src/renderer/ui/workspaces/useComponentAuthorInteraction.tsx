@@ -19,12 +19,13 @@ import { nativeTextClientRect, nativeTextSpotFromElement } from '../../authoring
 import { authorSpotValue } from '../../../core/components/authoring/componentAuthorEdits'
 import type { PlainTextSelectionIntent } from '../CanvasPlainTextEditor'
 import { authorSpotIsWholeNative } from './CanvasEditableOutlines'
+import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { freeSurfaceTargets } from '../../componentPlatform/surfaces/slide/targets'
 
 type AuthorPointer = ComponentAuthorPointerEventDetail
 interface NativeFieldObservation { rootInstanceId?: string | null; editingContainerId?: string | null; activeStateId: string | null; contextKey?: string; documentId: string; epoch: string | undefined; spot: ComponentAuthorSpot; activate?: () => boolean; read?: () => ComponentAuthorSpot | undefined }
 interface FieldCaretIntent { documentId: string; epoch?: string; surfaceId: string | null; rootInstanceId?: string | null; editingContainerId?: string | null; activeStateId: string | null; contextKey?: string; fieldIdentity: string; offset: number }
-interface AuthorHit { spot?: ComponentAuthorSpot; object: boolean }
+interface AuthorHit { spot?: ComponentAuthorSpot; object: boolean; empty?: boolean }
 interface AuthorPointerPoint extends GeometryPoint { shift?: boolean; alt?: boolean }
 interface AuthorDragPointer {
   pointerId: number; start: GeometryPoint; latest: AuthorPointerPoint; released: boolean; cancelled: boolean; moved?: boolean
@@ -32,7 +33,7 @@ interface AuthorDragPointer {
   gesture?: AuthorSpotTransformGesture; captured?: CapturedCourseTarget; contextKey?: string
   objectStarted?: boolean; request?: ComponentAuthorPointerEventDetail
 }
-export type ComponentAuthorObjectPointer = ComponentAuthorPointerEventDetail & { released?: boolean }
+export type ComponentAuthorObjectPointer = ComponentAuthorPointerEventDetail & { released?: boolean; empty?: boolean }
 export type AuthorElementPointer = React.PointerEvent<HTMLElement> & {
   released?: boolean; cancelled?: boolean
   finalPointer?: { clientX: number; clientY: number; shiftKey?: boolean; altKey?: boolean }
@@ -246,7 +247,7 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
         ? { documentId: owner.documentId, epoch, surfaceId: owner.surfaceId, rootInstanceId: rootId, editingContainerId: containerId,
           activeStateId: initial.activeStateId, contextKey: owner.contextKey, fieldIdentity: authorFieldIdentity(spot.instanceId, spot), offset: caretOffset }
         : undefined
-      if (edit && spot.kind === 'image' && epoch) requestImageEdit({ documentId: owner.documentId, epoch, itemId: spot.instanceId, selectionIdentity: authorFieldIdentity(spot.instanceId, spot) })
+      if (edit && spot.kind === 'image' && !authorInlineGraphic(spot) && epoch) requestImageEdit({ documentId: owner.documentId, epoch, itemId: spot.instanceId, selectionIdentity: authorFieldIdentity(spot.instanceId, spot) })
       if (!edit || spot.kind === 'image') return true
       const captured = bridge.captureOwnedTarget(owner.documentId)
       return Boolean(await state.beginSlideSpotEdit(spot, captured, () => currentSpot(spot)))
@@ -442,7 +443,7 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     const content = owner.runtime.world.contentElement?.(request.instanceId), matrix = content && flowContentClientMatrix(content)
     if (confirmed || matrix) {
       const visible = confirmed ?? (matrix && await visibleComponentAuthorHit(root.current, transformPoint(matrix, request.localPoint), id => owner.runtime.world.contentElement?.(id)))
-      if (visible?.instanceId !== request.instanceId) return { object: false }
+      if (visible?.instanceId !== request.instanceId) return { object: false, empty: !visible && !request.authorKey }
       if (visible.authorKey === null || owner.runtime.project.instances[request.instanceId]?.authoring?.workbook) return { object: true }
       if (request.mountGeneration !== undefined && visible.mountGeneration !== undefined && request.mountGeneration !== visible.mountGeneration) return { object: false }
       if (visible.authorKey !== undefined) request = { ...request, authorKey: visible.authorKey, mountGeneration: request.mountGeneration ?? visible.mountGeneration }
@@ -571,11 +572,13 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
           || interactionSelectionIdentity(current.interactionSelection) !== interactionSelectionIdentity(initial.interactionSelection)) return
         if (hit.spot) await prepareAuthorPointer(pending, hit.spot)
         else {
-          const accepted = hit.object && (owner.workspaceOwnsObjectSelection && owner.onObjectPointer ? true : await selectPaintedObject(request.instanceId, initial, ticket))
+          const emptyProgram = hit.empty && owner.workspaceOwnsObjectSelection && request.instanceId === initial.rootInstanceId
+            && !owner.runtime.project.instances[request.instanceId]?.container
+          const accepted = emptyProgram || hit.object && (owner.workspaceOwnsObjectSelection && owner.onObjectPointer ? true : await selectPaintedObject(request.instanceId, initial, ticket))
           if (authorPointer.current !== pending || pending.cancelled) return
           if (accepted && latest.current.onObjectPointer) {
             pending.objectStarted = true
-            latest.current.onObjectPointer({ ...request, phase: 'start', released: pending.released }, pending.start)
+            latest.current.onObjectPointer({ ...request, phase: 'start', released: pending.released, ...(emptyProgram ? { empty: true } : {}) }, pending.start)
             if (pending.released) await finishAuthorPointer(pending, pending.latest)
             else if (pending.latest.x !== pending.start.x || pending.latest.y !== pending.start.y) updateAuthorPointer(pending, pending.latest)
           } else authorPointer.current = null
@@ -594,7 +597,7 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
       const spot = latest.current.runtime.world.authorSpots().find(value => selectionMatchesSpot(view.interactionSelection, value))
         ?? (nativeSpot && selectionMatchesSpot(view.interactionSelection, nativeSpot) ? nativeSpot : undefined)
         ?? (recovered && selectionMatchesSpot(view.interactionSelection, recovered) ? recovered : undefined)
-      if (!spot || request.action === 'replace-image' && (!latest.current.selectImage || spot.kind !== 'image')) return
+      if (!spot || request.action === 'replace-image' && (!latest.current.selectImage || spot.kind !== 'image' || authorInlineGraphic(spot))) return
       event.preventDefault()
       if (request.action === 'nudge') { void nudge(spot, request.dx, request.dy); return }
       if (request.action === 'edit' && !useEditorStore.getState().slideContentEdit) setRealmSelection(null)

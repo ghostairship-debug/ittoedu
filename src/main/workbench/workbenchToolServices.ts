@@ -23,6 +23,7 @@ import bundledSkills from '../../shared/generated/bundledSkills.json'
 import { createProjectFileServices } from './projectFiles/projectFileServices'
 import { ViewObservationService } from './observation/ViewObservationService'
 import { ViewObservationDesktopService } from './observation/ViewObservationDesktopService'
+import type { ProgramLayoutInput, ProgramLayoutReport } from './observation/programLayout'
 import type { PublishedActionPreviewPort } from './observation/HtmlActionService'
 import { ObservationImageStore } from './observation/ObservationImageStore'
 import { DocumentDeliveryService } from './delivery/DocumentDeliveryService'
@@ -85,6 +86,7 @@ let headlessExportWorker: HeadlessDocumentExportWorker | undefined
 let isolatedExportBuild: ((request: ExportBuildRequest, signal?: AbortSignal) => Promise<ExportBuildReply>) | undefined
 let htmlActionServices: ReturnType<typeof createHtmlActionServices> | undefined
 let publishedViewService: ViewObservationDesktopService | undefined
+let layoutObserver: ((input: ProgramLayoutInput) => Promise<ProgramLayoutReport>) | undefined
 let htmlActionOptions: Parameters<typeof createHtmlActionServices>[0] | undefined
 let pptxImportProducer: PptxCourseImportProducer | undefined
 /** Manual and tool conversion share the existing isolated PPTX producer. */
@@ -112,6 +114,10 @@ export function workbenchHtmlActions() {
   if (!htmlActionServices) throw new Error('HTML 页面操作服务尚未安装')
   return htmlActionServices.actions
 }
+export async function checkProgramLayout(input: ProgramLayoutInput): Promise<ProgramLayoutReport> {
+  if (!layoutObserver) return { status: 'unavailable', viewports: [], issues: [], note: '页面观察服务未安装' }
+  return layoutObserver(input)
+}
 export function releaseWorkbenchHtmlDocument(documentId: string): void {
   htmlActionServices?.preview.releaseDocument(documentId)
   publishedViewService?.releaseDocument(documentId)
@@ -134,6 +140,7 @@ export function disposeHeadlessWorkbenchWorkers(): void {
   headlessExportWorker?.dispose(); headlessExportWorker = undefined
   htmlActionServices?.dispose(); htmlActionServices = undefined; htmlActionOptions = undefined
   publishedViewService?.dispose(); publishedViewService = undefined
+  layoutObserver = undefined
   pptxImportProducer?.dispose(); pptxImportProducer = undefined
   computeBackend?.dispose(); computeBackend = undefined
 }
@@ -220,6 +227,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     }
     return publishedViewService
   }
+  layoutObserver = input => publishedOwner().compareProgramLayout(input)
   const published: PublishedActionPreviewPort = {
     contextForTarget: input => publishedOwner().contextForTarget(input),
     currentContext: input => publishedOwner().currentContext(input),
@@ -361,6 +369,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
   }
   const deliveries = new DocumentDeliveryService({
     documents: { read: documentId => host.registry.get(documentId).drain(),
+      readRevision: (documentId, revision) => host.registry.get(documentId).readRevision(revision),
       prepareDrafts: async (documentId, epoch) => {
         const snapshot = await host.registry.get(documentId).drain()
         if (snapshot.epoch !== epoch || snapshot.model.kind !== 'course-v10') throw new Error('导出目标已关闭或重开')
@@ -662,6 +671,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       selection: (runId, _documentId, operation) => roles.selection(runId, operation),
       run: (request, options) => images.start(request, options), read: id => images.read(id),
       stop: id => images.stop(id), readResource: id => images.readResource(id),
+      list: filter => images.list(filter), listWorkspaceResources: scope => images.listWorkspaceResources(scope),
       registerWorkspaceResource: (scope, image, source) => images.registerWorkspaceResource(scope, image, source),
       readWorkspaceResource: (scope, resource) => images.readWorkspaceResource(scope, resource),
       readReadyResourceFromJob: input => images.readReadyResourceFromJob(input) },

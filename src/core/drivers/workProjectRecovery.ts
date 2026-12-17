@@ -1,20 +1,9 @@
 import type { DocumentAcceptedChange, DocumentHistoryEntry, DocumentModel, DurableDocumentState } from '../../shared/workbench/document'
 import { createWorkProjectMigrationMap, normalizeWorkProject, type WorkProjectMigrationMap } from '../../shared/contracts/component-platform/workProjectMigration'
 import { hasLegacyFlowBackgrounds } from '../../shared/contracts/component-platform/legacyFlowBackground'
-import { applyDocumentAcceptedChange, applyDocumentHistoryEntry, createDocumentAcceptedChange, documentRecoveryModels } from '../documents/documentStateEffects'
+import { applyDocumentAcceptedChange, applyDocumentHistoryEntry, createDocumentAcceptedChange, documentRecoveryModels, sameHistoryModel } from '../documents/documentStateEffects'
 import { describeComponentChanges } from './courseV10Operations'
 import { isSourceDocumentModel } from '../../shared/workbench/document'
-import { documentEqual } from '../documents/documentEqual'
-
-// Undo/Redo stamp the restored project with a new Session revision. Content and
-// resources must still join; the old effect's revision is not that identity.
-function sameHistoryModel(left: DocumentModel, right: DocumentModel): boolean {
-  if (left.kind === right.kind && (left.kind === 'course-v10' || left.kind === 'course-v9')
-    && (right.kind === 'course-v10' || right.kind === 'course-v9')) {
-    return documentEqual(left, { ...right, project: { ...right.project, revision: left.project.revision } })
-  }
-  return documentEqual(left, right)
-}
 
 /** Keep executable history adjacent to current. Receipts remain authoritative even
  * when their optional reconstruction payload cannot be used. The caller preserves

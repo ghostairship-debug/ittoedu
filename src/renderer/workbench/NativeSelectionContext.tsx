@@ -1,6 +1,7 @@
 import { AlignHorizontalJustifyStart, Baseline, ChevronsDownUp, ChevronsUpDown, Crop, Eye, EyeOff, Film, ImageIcon, Lock, MessageSquarePlus, PaintBucket, Play, Repeat, Scan, Sigma, SlidersHorizontal, Square, Type, Unlock, VolumeX } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { isStrokeOnlyShapeType } from '../../shared/contracts/native-v1'
+import { authorInlineGraphic } from '../../shared/html/inlineGraphic'
 import { useCourseEditorActions } from '../documents/CourseEditorActionsContext'
 import { selectionObjectCommands } from '../composition/selection/selectionObjectCommands'
 import { useContextMenu, type MenuCommand } from '../editing/commands/CommandMenu'
@@ -20,7 +21,7 @@ import { usePropertiesContext } from '../ui/properties/PropertiesContextAdapter'
 import type { PropertiesContext } from '../ui/properties/PropertiesContext'
 import type { FlowPropertiesContext } from '../ui/properties/FlowPropertiesPanel'
 import type { PropertiesItemView, PropertiesPatch } from '../ui/properties/SlideNativePropertiesPanel'
-import { captureCourseInstanceSelection, captureCourseAuthorField, usePinnedSelection, workbenchSelection } from './SelectionContextController'
+import { captureCourseInstanceSelection, captureCourseAuthorField, captureCourseAuthorFields, usePinnedSelection, workbenchSelection } from './SelectionContextController'
 import type { ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import { authorFieldIdentity, interactionSelectionIdentity, selectionMatchesSpot } from '../documents/interactionSelection'
 import { courseAuthorFieldTarget } from '../../core/tools/ToolTargets'
@@ -142,9 +143,12 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
   const courseView = useEditorStore(state => state.courseView)
   const interaction = courseView.activeDocumentId === documentId ? courseView.interactionSelection : null
   const selectedField = interaction?.kind === 'author-field' ? { ...interaction.field, instanceId: interaction.instanceId } : undefined
+  const selectedFields = interaction?.kind === 'author-fields' ? interaction : undefined
   const selectedAuthor = authorSpot && selectionMatchesSpot(interaction, authorSpot) ? authorSpot : undefined
-  const authorIdentity = selectedField ? authorFieldIdentity(selectedField.instanceId, selectedField) : ''
+  const authorIdentity = selectedField || selectedFields ? interactionSelectionIdentity(interaction) : ''
   const selectedFieldValue = selectedAuthor ?? selectedField
+  const graphic = authorInlineGraphic(selectedFieldValue)
+  const fieldLabel = graphic ? `所选 ${graphic} 图形` : selectedField?.kind === 'text' ? '所选内部文字' : '所选内部图片'
   const marker = useRef<HTMLSpanElement>(null)
   const [root, setRoot] = useState<HTMLElement | null>(null)
   const actions = useCourseEditorActions()
@@ -222,6 +226,18 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
     return workbenchSelection.registerSelectionClearer(documentId, targets => {
       const owner = useEditorStore.getState(), current = owner.courseView.interactionSelection
       if (owner.courseView.activeDocumentId !== documentId) return
+      if (current?.kind === 'author-fields') {
+        const rootId = owner.courseView.surfaceId ?? owner.courseView.rootInstanceId
+        if (!rootId) return
+        const remaining = targets ? current.fields.filter(field => {
+          const target = courseAuthorFieldTarget(rootId, { ...field, instanceId: current.instanceId }, owner.courseView.activeStateId)
+          return !targets.some(value => JSON.stringify(value) === JSON.stringify(target))
+        }) : []
+        if (remaining.length !== current.fields.length) owner.courseBridge.selectInteraction(documentId,
+          remaining.length > 1 ? { ...current, fields: remaining } : remaining.length
+            ? { kind: 'author-field', field: remaining[0]!, instanceId: current.instanceId } : null)
+        return
+      }
       if (current?.kind === 'author-field') {
         let target: ReturnType<typeof courseAuthorFieldTarget> | undefined
         const rootId = owner.courseView.surfaceId ?? owner.courseView.rootInstanceId
@@ -236,7 +252,8 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
   useEffect(() => {
     if (!documentId || !ownsDocumentSelection) return
     workbenchSelection.observeSnapshot(documentId, revision, courseView.snapshot, snapshot => enabled && locationId && itemIds.length
-      ? selectedFieldValue ? captureCourseAuthorField(snapshot, locationId, selectedFieldValue, stateId) : captureCourseInstanceSelection(snapshot, locationId, itemIds, undefined, stateId) : null)
+      ? selectedFields ? captureCourseAuthorFields(snapshot, locationId, selectedFields, stateId)
+        : selectedFieldValue ? captureCourseAuthorField(snapshot, locationId, selectedFieldValue, stateId) : captureCourseInstanceSelection(snapshot, locationId, itemIds, undefined, stateId) : null)
   }, [documentId, revision, locationId, ids, stateId, enabled, ownsDocumentSelection, authorIdentity, interaction, courseView.snapshot])
   useLayoutEffect(() => {
     if (!root) return
@@ -269,8 +286,8 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
         return box ? [box] : []
       })
       setPinnedBoxes(previous => JSON.stringify(previous) === JSON.stringify(nextPinned) ? previous : nextPinned)
-      const fieldBox = selectedField ? authorBounds?.() ?? locateField(authorIdentity) : null
-      const nextAnchor = selectedField ? fieldBox ? rotatedBoundingBox(fieldBox) : null : unionBoxes(itemIds.flatMap(id => { const box = locate(id); return box ? [rotatedBoundingBox(box)] : [] }))
+      const fieldBox = authorIdentity ? authorBounds?.() ?? locateField(authorIdentity) : null
+      const nextAnchor = authorIdentity ? fieldBox ? rotatedBoundingBox(fieldBox) : null : unionBoxes(itemIds.flatMap(id => { const box = locate(id); return box ? [rotatedBoundingBox(box)] : [] }))
       // Read the rendered handles alongside the selection only when the bar will flip below it.
       const rotationHandles: QuickBarRect[] = []
       if (nextAnchor && showBar && placeQuickBar(nextAnchor, nextView, OBJECT_BAR_ROW, 8, ROTATION_HANDLE_CLEARANCE).placement === 'below') {
@@ -289,9 +306,9 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
     resized?.observe(root)
     return () => { observer.disconnect(); resized?.disconnect(); window.removeEventListener('resize', paint); window.removeEventListener('scroll', paint, true); root.removeEventListener('playback-view-change', paint) }
   }, [root, pinned, locationId, stateId, sceneIds, ids, bounds, authorBounds, authorIdentity, showBar])
-  const selection = enabled && !selectedField && itemIds.length && matchesObjectProperties(context, itemIds) ? context : null
-  const overlay = enabled && !selectedField && matchesFlowOverlay(context, itemIds) ? context : null
-  const global = enabled && !selectedField && !overlay && matchesGlobalObject(context, itemIds) ? context : null
+  const selection = enabled && !authorIdentity && itemIds.length && matchesObjectProperties(context, itemIds) ? context : null
+  const overlay = enabled && !authorIdentity && matchesFlowOverlay(context, itemIds) ? context : null
+  const global = enabled && !authorIdentity && !overlay && matchesGlobalObject(context, itemIds) ? context : null
   const report = (message: string) => setNotice(message)
   let single: SingleObject | null = null
   if (selection?.kind === 'slide-native') single = { view: selection.view, disabledReason: selection.disabledReason,
@@ -314,7 +331,7 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
   }
   useEffect(() => {
     if (!enabled || textEditing) return
-    const available = selectedField?.kind === 'image' ? Boolean(selectedAuthor) && !(project && componentIsLocked(project, selectedField.instanceId))
+    const available = selectedField?.kind === 'image' ? !graphic && Boolean(selectedAuthor) && !(project && componentIsLocked(project, selectedField.instanceId))
       : single?.view.type === 'image' && !single.disabledReason && !single.view.locked && single.view.visible
     if (!available) return
     const edit = (event: Event) => {
@@ -330,7 +347,7 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
     }
     root?.addEventListener(OBJECT_EDIT_EVENT, edit); window.addEventListener(IMAGE_EDIT_EVENT, imageEdit)
     return () => { root?.removeEventListener(OBJECT_EDIT_EVENT, edit); window.removeEventListener(IMAGE_EDIT_EVENT, imageEdit) }
-  }, [root, enabled, documentId, courseView.snapshot?.epoch, ids, authorIdentity, selectedAuthor, textEditing, single?.view, single?.disabledReason, project])
+  }, [root, enabled, documentId, courseView.snapshot?.epoch, ids, authorIdentity, selectedAuthor, textEditing, single?.view, single?.disabledReason, project, graphic])
   // Commands report a failure next to the bar instead of throwing into React.
   const guarded = (items: MenuCommand[]): MenuCommand[] => items.map(item => ({ ...item, run: () => run(item.run, report) }))
   // This render's document and scope stay fixed while preparation drains its pending input.
@@ -338,6 +355,7 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
     if (!documentId || !locationId) throw new Error('文档尚未就绪，请重新选择。')
     const selectedIds = [...itemIds]
     const snapshot = await workbenchSelection.prepare(documentId)
+    if (selectedFields) return captureCourseAuthorFields(snapshot, locationId, selectedFields, stateId)
     if (!selectedFieldValue) return captureCourseInstanceSelection(snapshot, locationId, selectedIds, undefined, stateId)
     const capture = captureCourseAuthorField(snapshot, locationId, selectedFieldValue, stateId)
     if (selectedFieldValue.kind === 'text' && locationId === selectedFieldValue.instanceId) {
@@ -365,16 +383,17 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
   let authorTarget: ReturnType<typeof courseAuthorFieldTarget> | undefined
   try { if (selectedFieldValue && locationId) authorTarget = courseAuthorFieldTarget(locationId, selectedFieldValue, stateId) } catch { /* Report the unavailable local address without widening to the object. */ }
   const localAi = selectedField && !authorTarget ? <QuickBarButton label="此处没有可编辑的精确作者地址" text="AI" disabled onClick={() => {}} /> : (selectedField || single) && documentId && locationId && itemIds.length === 1
-    ? <ElementAiButton documentId={documentId} target={authorTarget ?? { kind: 'course-instance', surfaceId: locationId, instanceId: itemIds[0]!, stateId: stateId ?? null }} label={selectedField ? selectedField.kind === 'text' ? '所选内部文字' : '所选内部图片' : office ?? elementLabel(single!.view)} capture={captureSelected} />
-    : <QuickBarAiButton targetLabel={itemIds.length > 1 ? `所选 ${itemIds.length} 个对象` : '所选对象'}
+    ? <ElementAiButton documentId={documentId} target={authorTarget ?? { kind: 'course-instance', surfaceId: locationId, instanceId: itemIds[0]!, stateId: stateId ?? null }} label={selectedField ? fieldLabel : office ?? elementLabel(single!.view)} capture={captureSelected} />
+    : <QuickBarAiButton targetLabel={selectedFields ? `所选 ${selectedFields.fields.length} 处内容` : itemIds.length > 1 ? `所选 ${itemIds.length} 个对象` : '所选对象'}
       onSubmit={async instruction => { await workbenchSelection.request(await captureSelected(), instruction) }} />
   const { snapshot, recentAdjustment } = courseView
   const canReference = snapshot && snapshot.documentId === documentId && locationId && (!selectedField || authorTarget)
-  const sample = recentAdjustment && !courseView.pending && !courseView.error && !stateId && !selectedField
+  const sample = recentAdjustment && !courseView.pending && !courseView.error && !stateId && !authorIdentity
     && recentAdjustment.surfaceId === locationId && itemIds.length === 1 && recentAdjustment.instanceId === itemIds[0] ? recentAdjustment : null
   const addToDraft = (demonstrate = false) => run(() => {
     if (!snapshot || !locationId) return
-    const capture = selectedFieldValue ? captureCourseAuthorField(snapshot, locationId, selectedFieldValue, stateId)
+    const capture = selectedFields ? captureCourseAuthorFields(snapshot, locationId, selectedFields, stateId)
+      : selectedFieldValue ? captureCourseAuthorField(snapshot, locationId, selectedFieldValue, stateId)
       : captureCourseInstanceSelection(snapshot, locationId, itemIds, undefined, stateId)
     const page = project?.rootIds.indexOf(locationId) ?? -1
     const name = single ? project?.instances[single.view.id]?.name || elementLabel(single.view) : capture.label
@@ -388,7 +407,9 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
   let content: ReactNode = null
   // The selection's right-click menu: the whole list, from the same definitions as the bar's "⋯".
   let contextItems: MenuCommand[] = []
-  if (selectedField) {
+  if (selectedFields) {
+    content = <><QuickBarLabel>所选 {selectedFields.fields.length} 处内容</QuickBarLabel>{ai}</>
+  } else if (selectedField) {
     const fieldProject = editingProject ?? project
     const locked = Boolean(fieldProject && componentIsLocked(fieldProject, selectedField.instanceId))
     const disabledReason = locked ? '对象已锁定' : !selectedAuthor ? '此处字段尚未显示，请定位到原位置后编辑' : null
@@ -401,7 +422,7 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
       if (documentId) useEditorStore.getState().courseBridge.selectInstances(documentId, [selectedField.instanceId], locationId)
     }
     contextItems = guarded([
-      { id: 'author-field.edit', label: selectedField.kind === 'text' ? '编辑此处文字' : '编辑此处图片', group: 'content', run: fieldAction, disabledReason },
+      ...(graphic ? [] : [{ id: 'author-field.edit', label: selectedField.kind === 'text' ? '编辑此处文字' : '编辑此处图片', group: 'content', run: fieldAction, disabledReason }]),
       { id: 'author-field.select-owner', label: '选择整个组件', group: 'selection', run: selectWhole },
     ])
     const localView = selectedAuthor?.kind === 'text' && fieldProject ? authorSpotFormatView(fieldProject, selectedAuthor) : null
@@ -440,8 +461,8 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
         <SlideLightActions commands={localCommands} fontFamily={localView.style.fontFamily} lineSpacing={localView.style.lineSpacing}
           backgroundColor={null} onRun={command => patchLocal({ style: command.kind === 'font' ? { fontFamily: String(command.value) } : { lineSpacing: Number(command.value) } })} onError={report} />
       </> : <>
-        <QuickBarLabel>{disabledReason ?? (selectedField.kind === 'text' ? '所选内部文字' : '所选内部图片')}</QuickBarLabel>
-        <QuickBarButton label={selectedField.kind === 'text' ? '编辑此处文字' : '编辑此处图片'} text="编辑" disabled={Boolean(disabledReason)} onClick={fieldAction} />
+        <QuickBarLabel>{disabledReason ?? fieldLabel}</QuickBarLabel>
+        {!graphic && <QuickBarButton label={selectedField.kind === 'text' ? '编辑此处文字' : '编辑此处图片'} text="编辑" disabled={Boolean(disabledReason)} onClick={fieldAction} />}
       </>}
       <QuickBarSeparator />{ai}<QuickBarMenu items={contextItems} />
     </>
@@ -569,7 +590,7 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
       content = <>{content}<QuickBarButton label={reason ? label+'：'+reason : label} text={label} disabled={Boolean(reason)} onClick={()=>run(command.run,report)} /></>
     }
   }
-  if (enabled && !textEditing && editingProject && documentId && itemIds.length === 1) {
+  if (enabled && !textEditing && !selectedFields && editingProject && documentId && itemIds.length === 1) {
     const member = itemIds[0]!
     const group = parentEditingGroup(editingProject, locationId ?? courseView.rootInstanceId ?? null, member)
     if (group) contextItems.push(...guarded([{ id: 'object.select-group', label: '选择整组', group: 'selection', run: async () => {
@@ -614,14 +635,14 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
       {globalNotice && <><QuickBarLabel>{globalNotice}</QuickBarLabel><QuickBarSeparator /></>}
       {content}
       {children}
-      <QuickBarButton label="属性" icon={<SlidersHorizontal size={14} />} onClick={() => {
+      {!selectedFields && <QuickBarButton label="属性" icon={<SlidersHorizontal size={14} />} onClick={() => {
         proEditorRailController.open('properties')
-      }} />
+      }} />}
       {notice && <span role="alert" className="selection-quick-bar__notice" title={notice}>{notice}</span>}
     </SelectionQuickBar>}
     {contextMenu.element}
     {cropElement}
-    {imageEditing && !cropping && <ImageEditPanel anchor={anchor} bounds={view} close={() => setImageEditing(false)}>
+    {imageEditing && !cropping && !graphic && <ImageEditPanel anchor={anchor} bounds={view} close={() => setImageEditing(false)}>
       {single?.view.type === 'image' ? <ImageEditControls image={single.view} patch={single.patch} replace={single.replaceImage}
         canRotate={Boolean((editingProject ?? project)?.instances[single.view.id]?.frame) && overlay?.native?.frameEditingEnabled !== false}
         crop={onCropImage ? () => { setImageEditing(false); onCropImage() } : (bounds || anchor) && (editingProject ?? project)?.instances[single.view.id]?.frame ? () => setCropping(single.view.id) : undefined}

@@ -10,6 +10,7 @@ import { DocumentDeliveryOperationStore, type DeliveryOperationRecord } from './
 export interface DocumentDeliveryServiceOptions {
   documents: {
     read(documentId: string): Promise<DocumentSnapshot>
+    readRevision?(documentId: string, revision: number): DocumentSnapshot | undefined
     prepareDrafts?(documentId: string, epoch: string): Promise<void>
     saveWithFact(documentId: string, filename?: string, identity?: DocumentSaveIdentity): Promise<{ snapshot: DocumentSnapshot; savedRevision: number; warnings?: string[] }>
     lookupSave?(documentId: string, identity: DocumentSaveIdentity): Promise<SaveReceipt | null>
@@ -157,11 +158,15 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       await this.options.authorize({ runId: input.runId, documentId: input.documentId, operation: 'export' })
       await this.options.documents.prepareDrafts?.(input.documentId, input.epoch)
       signal?.throwIfAborted()
-      const snapshot = await this.options.documents.read(input.documentId)
-      if (snapshot.epoch !== input.epoch || snapshot.model.kind !== 'course-v10')
+      const currentDraft = await this.options.documents.read(input.documentId)
+      if (currentDraft.epoch !== input.epoch || currentDraft.model.kind !== 'course-v10')
         throw new Error('此工具只导出当前正式 V10 文档；目标文档已关闭或重开时请重新选择')
-      if (input.expectedRevision !== undefined && snapshot.revision !== input.expectedRevision)
-        throw new Error('工程在保存后有改动，未导出其他版本。')
+      const snapshot = input.expectedRevision === undefined || currentDraft.revision === input.expectedRevision
+        ? currentDraft : this.options.documents.readRevision?.(input.documentId, input.expectedRevision)
+      if (!snapshot || snapshot.epoch !== input.epoch || snapshot.documentId !== input.documentId
+        || snapshot.model.kind !== 'course-v10' || snapshot.model.project.id !== currentDraft.model.project.id
+        || input.expectedRevision !== undefined && snapshot.revision !== input.expectedRevision)
+        throw new Error('未能取得已选的工程修订，未导出其他版本。')
       const request: ExportBuildRequest = { requestId: randomUUID(),
         identity: { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, projectId: snapshot.model.project.id },
         format: input.format, snapshot: structuredClone(snapshot), ...(input.options ? { options: structuredClone(input.options) } : {}) }

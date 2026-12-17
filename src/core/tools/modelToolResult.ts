@@ -5,7 +5,7 @@ import { agentFileMutationNames } from './AgentFileTools'
 import { publicOperationReceipt as projectReceipt, publicWriteToolResult } from './publicWriteReceipt'
 import { boundedToolResult } from './modelDeliveryBudget'
 import { officeModelResult } from './officeModelResult'
-import type { ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentObjectDraft } from '../contentApply/planning/types'
+import type { ContentApplyDiagnostic, ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentObjectDraft } from '../contentApply/planning/types'
 import type { ComponentDefinition, ComponentEdit, ComponentImplementation } from '../../shared/contracts/component-platform'
 import type { ViewCheckReceipt } from './ViewActionTools'
 
@@ -214,11 +214,43 @@ function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult
   return result
 }
 
+export function isDynamicResourceNotice(item: { level: string; code: string }) {
+  return item.level === 'warning' && (item.code === 'unsupported-dynamic-url-sink' || item.code === 'dynamic-html-preserved')
+}
+
+/** Several dynamic resource sinks often produce the same static-analysis
+ * limitation. Collapse only unlocated notices in the model copy. Keep source
+ * addresses, actionable diagnostics and the original journal intact. */
+function compactResourceNotices(diagnostics: ContentApplyDiagnostic[]) {
+  const counts = new Map<string, number>()
+  const plain = (item: ContentApplyDiagnostic) => item && isDynamicResourceNotice(item)
+    && Object.keys(item).every(key => ['level', 'code', 'message'].includes(key))
+  for (const item of diagnostics) if (plain(item)) counts.set(item.code, (counts.get(item.code) ?? 0) + 1)
+  if (![...counts.values()].some(count => count > 1)) return diagnostics
+  return diagnostics.flatMap(item => {
+    if (!plain(item)) return [item]
+    const count = counts.get(item.code)
+    if (!count) return []
+    counts.delete(item.code)
+    if (count === 1) return [item]
+    const what = item.code === 'dynamic-html-preserved' ? '动态生成的 HTML' : '动态资源引用'
+    return [{ ...item, count, message: what + '已保留，静态分析无法确认全部资源，运行情况另验。' }]
+  })
+}
+
 /** Legacy journal projection and all current public consumers share one delivery ceiling. */
 export function modelToolResult(toolName: string, result: ToolResult, origin?: Parameters<typeof boundedToolResult>[2]): ToolResult {
   let value = legacyModelToolResult(toolName, result)
   let data = value.kind === 'read' && record(value.data) ? value.data : undefined
   if (toolName === 'project.apply' && data) {
+    const apply = contentApplyFact(toolName, value)
+    if (apply && (apply.commit === 'committed' || apply.commit === 'unchanged')) {
+      const diagnostics = compactResourceNotices(apply.diagnostics)
+      if (diagnostics !== apply.diagnostics) {
+        data = { ...data, diagnostics }
+        value = { ...value, data } as ToolResult
+      }
+    }
     // Build from the original operations before their individual bounds can
     // erase later files. Preserve this same index on subsequent projections.
     const navigation = Array.isArray(data.fileNavigation) ? data.fileNavigation : contentApplyFileNavigation(result)
@@ -279,6 +311,8 @@ export function applicationEventFacts(name: string, result?: ToolResult) {
   const receipt = operationFact(name, result), apply = contentApplyFact(name, result)
   if (receipt) return { applicationStatus: receipt.status, operationId: receipt.operationId, documentId: receipt.documentId,
     ...('revision' in receipt ? { revision: receipt.revision } : { error: receipt.message }) }
+  if (result?.kind === 'error' && result.code === 'target-conflict' && (name === 'text.replace' || name === 'project.apply'))
+    return { applicationStatus: 'conflict' as const }
   if (apply?.commit === 'unchanged') return { applicationStatus: 'unchanged' as const }
   return {}
 }

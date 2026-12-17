@@ -1,5 +1,5 @@
 {
-  "description": "读取磁盘/工作区路径上的普通 UTF-8 文件，不读取 project.list 返回的工程虚拟路径；已打开时读取未保存稿。整份回读可给 limit=64000。续页将回执的 nextCursor 传给 cursor，不使用 offset；修改后旧游标失效，应省略 cursor 从当前版本重新读取。",
+  "description": "读取工作空间普通 UTF-8 文件，打开时取未保存稿。正文在 data.text，整份可给 limit=64000。将 nextCursor 传给 cursor 续页，修改后重新读取。工程内虚拟路径用 project.read。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,

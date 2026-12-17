@@ -47,6 +47,7 @@ import { inspectComponentInputRules, configureComponentInputRules } from '../../
 import { chartDataSchema } from '../../../components/chart/data'
 import { useCourseEditorActions } from '../../documents/CourseEditorActionsContext'
 import { componentClickNavigationEdits, componentClickNavigationView } from '../../../shared/componentInteractionData'
+import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { componentWorkNavigationScenes } from '../../interactions/componentInteractionAuthoring'
 import { componentEntranceMotionEdits, componentExitMotionEdits, componentMotionPropertiesView } from '../../../shared/componentMotionAuthoring'
 import { previewComponentMotion } from '../../interactions/componentMotionPreview'
@@ -304,7 +305,8 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     const disabledReason = read.error ?? (instance && read.project && componentIsLocked(read.project, instance.id) ? '所选内容已锁定，请先选择整体解锁。' : null)
     const authorKey = selected.field.authorKey
     const binding = (authorKey ? instance?.authoring?.records?.[authorKey]?.binding : undefined) ?? selected.field.binding
-    return { kind: 'author-field', draftBindingKey: key, fieldKind: selected.field.kind, trialFigure, lessonPath,
+    const graphic = authorInlineGraphic(selected.field)
+    return { kind: 'author-field', draftBindingKey: key, fieldKind: graphic ? 'graphic' : selected.field.kind, trialFigure, lessonPath,
       readout: binding?.textSlot && selected.field.bindingStatus === 'bound' ? {
         allStates: Boolean(binding.textSlot.allStates),
         change: allStates => run(() => {
@@ -313,13 +315,14 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
           return submit(prepareWebReadoutScopeEdits(target.editingProject, { ...selected.field, binding, instanceId }, allStates), target)
         }),
       } : undefined,
-      label: selected.field.kind === 'image' ? '所选内部图片' : '所选内部文字',
+      label: graphic ? `所选 ${graphic} 图形` : selected.field.kind === 'image' ? '所选内部图片' : '所选内部文字',
       ownerName: instance?.name ?? (instance ? read.project?.definitions[instance.definitionId]?.title : undefined) ?? '包含它的组件',
       disabledReason,
       commands: {
         edit: () => run(() => {
           requireLiveSelection()
           if (disabledReason) throw new Error(disabledReason)
+          if (graphic) throw new Error('请在画布上拖动或缩放图形。')
           if (!read.documentId || !read.epoch || !requestAuthorFieldAction({ documentId: read.documentId, epoch: read.epoch,
             selectionIdentity: interactionSelectionIdentity(selected), action: selected.field.kind === 'image' ? 'replace-image' : 'edit' }))
             throw new Error('当前画面无法定位所选内部内容，请回到作品中重新选择。')
@@ -473,9 +476,13 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   }
   const origin = node?.type === 'table' && read.documentId && read.epoch
     ? sources?.get(read.documentId, read.epoch, node.id) : undefined
-  const trial = node?.type === 'table' && selected?.data && typeof selected.data === 'object' && 'trial' in selected.data
-    ? parseTableData(selected.data).trial : undefined
+  const tableData = node?.type === 'table' && selected ? parseTableData(selected.data) : undefined
+  const trial = tableData?.trial
   const table: SlideNativePropertiesContext['commands']['table'] = node?.type === 'table' ? {
+    readerFill: {
+      cellIds: new Set(tableData?.rows.flatMap(row => row.cells.filter(cell => cell.readerFill).map(cell => cell.id))),
+      set: (cellId, enabled) => tableChange({ kind: 'reader-fill', cellId, enabled }),
+    },
     trial: trial && {
       input: trial.input, minimum: trial.minimum, maximum: trial.maximum, original: trial.original, value: trial.value,
       cellIds: tableTrialCellIds(trial),

@@ -70,9 +70,14 @@ export type HtmlPointProbeRequest = {
 const targetHandle = id
 
 /** A generated call site observed inside the preview. Only Main can map it to an actual project file. */
-const jsxCallSite = z.object({
+const generatedPoint = z.object({
   url: id, line: z.number().int().positive(), column: z.number().int().positive(),
+}).strict()
+const jsxCallSite = generatedPoint.extend({
   child: z.number().int().nonnegative(), count: z.number().int().positive(),
+  reactKey: z.string().optional(),
+  owner: generatedPoint.optional(),
+  vueKey: z.union([z.string(), z.number()]).optional(),
 }).strict()
 export interface HtmlJsxText {
   name: string
@@ -82,6 +87,9 @@ export interface HtmlJsxText {
   from: number
   to: number
   expression: boolean
+  jsxAttribute?: boolean
+  vueTemplate?: boolean
+  declaration?: string
 }
 
 /**
@@ -99,6 +107,7 @@ export const htmlPreviewTargetReportSchema = z.object({
   rawText: text,
   displayText: z.string().optional(),
   readingState: z.enum(['hidden', 'selected', 'current']).optional(),
+  layerPath: componentAuthorRecordSchema.shape.binding.shape.path.optional(),
   attributeName: z.string().nullable(),
   rect,
   /** True when the page created this node at runtime rather than parsing it. */

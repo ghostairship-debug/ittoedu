@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "a470ac9b615d4dac67c6281044f98bfce3c7d8db6c90481ba40df70db4cb89ff",
+  "semanticVersion": "76e15950df982ff56f0659ad7193db671a7b53397887470e4cb92b0505df9ab9",
   "entries": [
     {
       "id": "artifact.save",
@@ -261,7 +261,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传整件 project 句柄时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或用脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程内路径）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]。命令行脚本可设 inputArgs:true 将两组文件路径依次传入 sys.argv[1:]。当前目录即 GUOLING_OUTPUT_DIR，outputNames 可省略。ready 后用 artifact.save 另存。"
+      "summary": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传整件 project 句柄时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程内素材或 .program/ 原稿路径）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]，inputArgs:true 依次传入 sys.argv[1:]。当前目录即 GUOLING_OUTPUT_DIR。ready 成果的 source 可直接传给 project.apply 的 from，或用 artifact.save 另存。"
     },
     {
       "id": "course-project-v11",
@@ -655,6 +655,29 @@
       "summary": "将已授权课件的当前内容导出；省略 format 默认离线单 HTML，保留互动并可直接运行。也可明确选择 html-online、web-package、pptx、pdf 或 Flow 讲义 docx；PPTX/PDF/DOCX 是静态格式，不承载自编程序互动。相对 destination 使用任务工作空间根目录。消费与人工导出相同的 V10 格式生产器。返回 generated 或 written 的真实状态。同任务同文档的既有导出未被修改时可原位更新；新一轮修改也可通过明确 destination 更新当前仍打开文档的原导出，软件核实文件归属与版本。其他同名文件或已外改文件不覆盖。"
     },
     {
+      "id": "file.archive",
+      "kind": "tool",
+      "label": "file.archive",
+      "path": "tools/file.archive.json",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "把已明确选定的本地历史文件另存为新 ZIP。commit 和 paths 取自 file.versions，仅收录用户要交付的完整文件，destination 用工作空间相对路径。保留当前文件，不对外发送。"
+    },
+    {
       "id": "file.copy",
       "kind": "tool",
       "label": "file.copy",
@@ -882,7 +905,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "读取磁盘/工作区路径上的普通 UTF-8 文件，不读取 project.list 返回的工程虚拟路径；已打开时读取未保存稿。整份回读可给 limit=64000。续页将回执的 nextCursor 传给 cursor，不使用 offset；修改后旧游标失效，应省略 cursor 从当前版本重新读取。"
+      "summary": "读取工作空间普通 UTF-8 文件，打开时取未保存稿。正文在 data.text，整份可给 limit=64000。将 nextCursor 传给 cursor 续页，修改后重新读取。工程内虚拟路径用 project.read。"
     },
     {
       "id": "file.reconcile",
@@ -998,6 +1021,29 @@
         "component"
       ],
       "summary": "把指定文件或文件夹移入系统回收站；逐项返回结果，不永久删除。"
+    },
+    {
+      "id": "file.versions",
+      "kind": "tool",
+      "label": "file.versions",
+      "path": "tools/file.versions.json",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "按工作空间相对路径查这份文件保存过的本地版本。按版本名称和实际日期核对，无法唯一确认请用户选择。路径用 / 分隔。"
     },
     {
       "id": "file.write",
@@ -1273,7 +1319,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "query 在已配置图库检索图片、插画和已有图示；source 使用 web.search 来源页 URL 或 web.open 的 sourceId，读取该页图片事实并按现许可政策生成候选。两种输入选一种。返回候选短句柄、来源页、标题、作者、已有授权和尺寸，图注及图片创建日期有则提供；网页发布日期不是拍摄日期。未知或不符政策的许可保留来源与排除原因，不下载。默认使用 CC0、公有领域、CC BY及已配置图库自身许可；仅用户已明确同意 CC BY-SA 后才设 allowShareAlike。limit 为每图库/来源页本次候选数，page 续页；不代表全互联网覆盖。"
+      "summary": "scope:workspace 离线列出本工作空间的原生 Agent、生成、编辑、下载图片，按最近时间排序。可用 query 筛标题、作者或类型。resource 直接用于 image.preview、image.edit 或 project.apply，HTML 用 htmlSource，无需 image.fetch。省略 scope 时，query 搜已配置图库，或 source 指定 web.search 来源页 URL / web.open 的 sourceId。返回候选句柄、来源、标题、作者、授权和尺寸；图注及图片创建日期有则提供，网页发布日期不是拍摄日期。许可未知或不符时保留排除原因，不下载。默认允许 CC0、公有领域、CC BY 及已配置图库自身许可；仅用户明确同意 CC BY-SA 后才设 allowShareAlike。limit 为每来源候选数，page 续页。"
     },
     {
       "id": "image.status",
@@ -3794,6 +3840,7 @@
     "tools/delegate.resume.json",
     "tools/delegate.start.json",
     "tools/document.export.json",
+    "tools/file.archive.json",
     "tools/file.copy.json",
     "tools/file.create.json",
     "tools/file.grep.json",
@@ -3809,6 +3856,7 @@
     "tools/file.save.json",
     "tools/file.search.json",
     "tools/file.trash.json",
+    "tools/file.versions.json",
     "tools/file.write.json",
     "tools/html.click.json",
     "tools/html.errors.json",

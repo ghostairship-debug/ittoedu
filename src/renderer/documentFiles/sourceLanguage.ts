@@ -12,6 +12,9 @@ export async function loadSourceLanguage(filename: string): Promise<Extension> {
       return (await import('@codemirror/lang-javascript')).javascript({ typescript: true, jsx: extension === 'tsx' })
     case 'html': case 'htm':
       return (await import('@codemirror/lang-html')).html()
+    case 'vue':
+      // Color template, script and style without changing the text editor's input behavior.
+      return (await import('@codemirror/lang-html')).html({ selfClosingTags: true, autoCloseTags: false })
     case 'css':
       return (await import('@codemirror/lang-css')).css()
     default:

@@ -1,5 +1,5 @@
 {
-  "description": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传整件 project 句柄时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或用脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程内路径）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]。命令行脚本可设 inputArgs:true 将两组文件路径依次传入 sys.argv[1:]。当前目录即 GUOLING_OUTPUT_DIR，outputNames 可省略。ready 后用 artifact.save 另存。",
+  "description": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传整件 project 句柄时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程内素材或 .program/ 原稿路径）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]，inputArgs:true 依次传入 sys.argv[1:]。当前目录即 GUOLING_OUTPUT_DIR。ready 成果的 source 可直接传给 project.apply 的 from，或用 artifact.save 另存。",
   "inputSchema": {
     "$defs": {
       "__schema0": {

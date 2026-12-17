@@ -1,13 +1,22 @@
 import { zip } from 'fflate'
 import type { WebData } from '../../components/web/data'
-import { programCanvasEntry } from '../../core/course/embeddedProgramFiles'
+import { capturedClassicScript } from '../../components/web/authoredDocumentBootstrap'
+import { localModulePath } from '../../components/web/moduleGraph'
+import { resolveWebJavaScriptResources, resolveWebResourceBindings } from '../../components/web/resources'
+import { isLinkableProgram } from '../../core/course/embeddedProgram'
+import { programCanvasEntry, programMemberWithBom } from '../../core/course/embeddedProgramFiles'
+import { domTextOverrideRealmSource } from '../../player/lightEdit/domTextOverrides'
 import { documentRelativePathSchema } from '../../shared/document/resources'
 import { equalComponentValue } from '../../shared/componentValue'
 import { HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, type HtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { createHtmlSourceLocator } from '../../shared/html/htmlSourceLocator'
+import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { encodePortableHtml } from '../../shared/html/sourceEncoding'
+import { applyPageDraftStyle } from '../../shared/html/pageDraftStyle'
 import type { HtmlSourceEditLeafCommand } from '../../shared/html/sourceEditCommands'
 import { resourceContentSha256Async } from '../../shared/resourceContent'
+import { portableWorkbookHtml } from '../../shared/workbench/workbookRuntime'
 import type { RegisteredWorkspaceRoot, WorkspaceFilesAPI } from '../../shared/workbench/workspaceFiles'
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { bytesToDataUrl } from '../export/base64'
@@ -45,23 +54,73 @@ export async function packProgramOriginal(target: ProgramTarget, id: string) {
   return { suggestedName: name + '（采用时源码）.zip', bytes: await archive(files) }
 }
 
+/** No source folder survived this import. Keep scripts editable, with
+ * ordinary external script loading instead of a player-specific wrapper. */
+function unpackClassicScripts(html: string, files: Record<string, Uint8Array>) {
+  if (!/data-cw-(?:defer|async)|data-guoling-classic-source/i.test(html)) return html
+  const { tokens } = scanHtmlSource(html), encoder = new TextEncoder()
+  const used = new Set(Object.keys(files).map(path => path.toLowerCase()))
+  let index = 0, cursor = 0, output = ''
+  for (const [i, tag] of tokens.entries()) {
+    if (tag.kind !== 'start-tag' || tag.name !== 'script') continue
+    const close = tokens[i + (tokens[i + 1]?.kind === 'raw-text' ? 2 : 1)]
+    if (close?.kind !== 'end-tag' || close.name !== 'script') continue
+    const attrs = Object.fromEntries((tag.attributes ?? []).map(attr => [attr.name, attr.decodedValue ?? '']))
+    const script = capturedClassicScript(attrs, html.slice(tag.span.end, close.span.start))
+    if (!script) continue
+    let path: string
+    do { path = 'classic-' + ++index + '.js' } while (used.has(path))
+    files[path] = encoder.encode(script.source)
+    output += html.slice(cursor, tag.span.start) + script.opening + path + '"></script>'
+    cursor = close.span.end
+  }
+  return output + html.slice(cursor)
+}
+
 /** Export a derived directory. Keep the retained source and the GLX history
  * intact. Use ordinary HTML where there is an exact field, and the existing
  * portable HTML consumer where a change depends on layout or program state. */
 export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
-  const { files, name, entry } = await readProgramOriginal(target, id)
-  const instance = target.project.instances[id], data = instance.data as WebData
-  const canvas = programCanvasEntry(instance, target.resources.assets)
-  if (!canvas) throw new Error('无法把当前程序的修改对应到网页原稿。可以单独取出采用时源码，或交付当前 GLX。')
-  let html = canvas.text
+  const instance = target.project.instances[id]
+  if (!instance || !instance.authoring?.programOriginal && !isLinkableProgram(target.project, instance))
+    throw new Error('请从当前工程选择网页程序。')
+  const data = instance.data as WebData, encoder = new TextEncoder()
+  const original = instance.authoring?.programOriginal && await readProgramOriginal(target, id)
+  const canvas = original && programCanvasEntry(instance, target.resources.assets, 'materialize')
+  if (original && !canvas) throw new Error('无法把当前程序的修改对应到网页原稿。可以单独取出采用时源码，或交付当前 GLX。')
+  const files: Record<string, Uint8Array> = original?.files ?? Object.create(null)
+  const name = original?.name ?? '网页源码', entry = original?.entry ?? 'index.html'
   const records: HtmlAuthoringRecords = structuredClone(instance.authoring?.records ?? {})
   const notices: string[] = []
-  const imageUrl = (reference: string) => {
+  const urls = new Map<string, string>()
+  const assetUrl = (id: string) => {
+    const bytes = target.resources.assets[id], mime = target.project.assets[id]?.mimeType
+    if (!bytes || !mime) return
+    if (!urls.has(id)) urls.set(id, bytesToDataUrl(bytes, mime))
+    return urls.get(id)
+  }
+  const resourceUrl = (reference: string, image = false) => {
     if (!reference.startsWith('cw-resource:')) return reference
     const asset = instance.authoring?.resourceBindings?.[reference] ?? data.resourceBindings?.[reference]
-    const bytes = asset && target.resources.assets[asset], mime = asset && target.project.assets[asset]?.mimeType
-    if (!bytes || !mime?.startsWith('image/')) throw new Error('网页引用的图片不可用，请在工程中检查图片。')
-    return bytesToDataUrl(bytes, mime)
+    const url = asset && assetUrl(asset)
+    if (!url || image && !url.startsWith('data:image/')) throw new Error('网页引用的资源不可用，请在工程中检查图片及样式。')
+    return url
+  }
+  // Programs created directly in a GLX have current author HTML but no
+  // imported folder. Resolve only this instance's actual source references.
+  let html = canvas?.text ?? data.html
+  if (!original) {
+    const projected = resolveWebResourceBindings(instance, assetUrl, message => notices.push(message), undefined, 'portable-source')
+    html = (projected.data as WebData).html
+    for (const [key, source] of Object.entries(data.modules ?? {})) {
+      const path = localModulePath(key.split(/[?#]/, 1)[0], entry, true)
+      if (!path || path === entry || !documentRelativePathSchema.safeParse(path).success || Object.hasOwn(files, path))
+        throw new Error('无法为「' + key + '」确定唯一的网页模块路径。请核对当前程序。')
+      const module = /\.css$/i.test(path) ? source.replace(/cw-resource:[a-zA-Z0-9_.-]+/g, reference => resourceUrl(reference))
+        : resolveWebJavaScriptResources(source, reference => resourceUrl(reference), true)
+      files[path] = encoder.encode(module)
+    }
+    if (data.modules && Object.keys(data.modules).length) notices.push('网页含模块，请从本地网页服务打开 index.html。')
   }
   // Translation is an increment on top of computed CSS, not a replacement
   // for a pre-existing translate declaration or a percentage anchor.
@@ -77,8 +136,8 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
     const located = location && original && equalComponentValue(location.path, original.path) &&
       equalComponentValue(original.scope, record.scope ?? {}) ? original : undefined
     if (record.kind === 'image') {
-      binding.baseline = located ? located.value : imageUrl(binding.baseline)
-      if (overrides.src) overrides.src = imageUrl(overrides.src)
+      binding.baseline = located ? located.value : resourceUrl(binding.baseline, true)
+      if (overrides.src) overrides.src = resourceUrl(overrides.src, true)
     }
     if (!located) continue
     const { style, geometry, text, src } = overrides
@@ -105,11 +164,27 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
     html = patchHtmlAuthoringRecords(html, records)
     if (remaining) notices.push(remaining + ' 处修改随网页编辑记录运行，请在浏览器核对。')
   }
-  if (instance.authoring?.workbookProgram || instance.authoring?.workbookSnapshot)
-    notices.push('此源码不含工程内工作簿服务，联动请使用 GLX 或导出读者网页。')
-  if (data.css || data.textOverrides?.length) notices.push('工程另设的附加样式和页面文字替换不在源码中。')
-  const bytes = files[entry], bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
-  files[entry] = new TextEncoder().encode((bom ? '\uFEFF' : '') + html)
+  const readings = instance.authoring?.workbookProgram?.values ?? instance.authoring?.workbookSnapshot
+  if (readings) {
+    const exported = portableWorkbookHtml(html, readings)
+    html = exported.html
+    notices.push(exported.notice)
+  }
+  // Match the authored document's cascade: project CSS precedes its own
+  // stylesheets. The original relative links and their media stay editable.
+  if (data.css) html = applyPageDraftStyle(html, data.css.replace(/cw-resource:[a-zA-Z0-9_.-]+/g, reference => resourceUrl(reference)))
+  if (data.textOverrides?.length) {
+    // The rules can refer to text the author's script has not produced yet.
+    // Keep that script editable and use the same live text consumer as GLX.
+    const at = scanHtmlSource(html).tokens.find(token => token.kind === 'end-tag' && token.name === 'body')?.span.start ?? html.length
+    const rules = JSON.stringify(data.textOverrides, null, 2).replace(/</g, '\\u003c')
+    const code = `(()=>{const rules=${rules};\nif(window.__cwPageTextOverrides){window.__cwPageTextOverrides.setRules(rules);return}\n` +
+      domTextOverrideRealmSource() + 'createPageTextOverrides([document.documentElement],rules).applyAll()})();'
+    html = html.slice(0, at) + '<script>' + code.replace(/<\/script/gi, '<\\/script') + '</script>' + html.slice(at)
+    notices.push('页面文字替换规则保留在入口文件末尾，脚本生成文字后仍会应用。')
+  }
+  for (const [path, text] of canvas?.changed ?? []) if (path !== entry) files[path] = encoder.encode(programMemberWithBom(files[path], text))
+  files[entry] = original ? encoder.encode(programMemberWithBom(files[entry], html)) : encodePortableHtml(unpackClassicScripts(html, files))
   return { suggestedName: name + '（含画布修改）.zip', bytes: await archive(files), notices }
 }
 

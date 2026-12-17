@@ -6,6 +6,7 @@ import path from 'node:path'
 import sharp from 'sharp'
 import { ImageResultsDesktopService, type ImageResultsDesktopOptions } from '../../src/main/workbench/images/ImageResultsDesktopService'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
+import { receiveAcpImage } from '../../src/main/workbench/external/acp/AcpImageResult'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import type { ImageProviderPort } from '../../src/main/workbench/images/ImageProviderPort'
 import { imageProvenance } from '../../src/main/workbench/images/imageRoute'
@@ -58,6 +59,49 @@ it('reads an existing ready workspace image through generic jobs in a new run wh
   expect(await gateway.execute('new-run', 'read-stopped', { name: 'job.status', input: { job: job.jobId } }))
     .toMatchObject({ kind: 'error' })
   expect(generate).not.toHaveBeenCalled()
+})
+
+it('finds local Agent and downloaded images in a new read-only run without a network or image provider', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'workspace-images-'))
+  const scope = `workspace:${documentDigest({ root })}`
+  const generate = vi.fn(() => { throw new Error('No provider calls during lookup') })
+  const images = new ImageGenerationService({ directory: path.join(root, 'images'), provider: { generate } })
+  const registry = new DocumentRegistry({ drivers: [], createId: () => crypto.randomUUID(), bindingKey: binding => binding.path,
+    persistence: { async append() { throw new Error('No document write') }, async save() { throw new Error('No document save') } } })
+  const gateway = new DocumentToolGateway(registry, [], () => crypto.randomUUID(), { services: { images: {
+    selection() { throw new Error('No model selection') }, run: images.run.bind(images), read: images.read.bind(images),
+    stop: images.stop.bind(images), readResource: images.readResource.bind(images), list: images.list.bind(images),
+    listWorkspaceResources: images.listWorkspaceResources.bind(images), readWorkspaceResource: images.readWorkspaceResource.bind(images),
+  } } })
+  const lookup = (run: string, input = {}) => gateway.execute(run, crypto.randomUUID(), { name: 'image.search', input: { scope: 'workspace', ...input } })
+  try {
+    const [left, right] = await Promise.all(['left', 'right'].map(name => fs.readFile(`tests/fixtures/backgroundComplexPaint20261017/${name}.png`)))
+    const agent = await receiveAcpImage({ data: left.toString('base64'), mimeType: 'image/png' }, {
+      root, cwd: root, images, assertActive() {}, async readFile() { throw new Error('Inline image') },
+    })
+    const download = await images.registerWorkspaceResource(scope, { bytes: right, filename: 'maple.png', mimeType: 'image/png' },
+      { kind: 'open-library', title: 'Maple', author: 'Teacher', license: { id: 'CC BY' } })
+    await gateway.beginRun({ runId: 'reader', actor: 'agent', documents: [], fileAccess: { permission: 'read-only', workspaceRoot: root } })
+    const first = await lookup('reader', { limit: 1 }), second = await lookup('reader', { limit: 1, page: 2 })
+    expect(first).toMatchObject({ kind: 'read', data: { total: 2, nextPage: 2, results: [expect.any(Object)] } })
+    expect(second).toMatchObject({ kind: 'read', data: { total: 2, results: [expect.any(Object)] } })
+    const resources = [first, second].flatMap(page => page.kind === 'read'
+      ? (page.data as { results: { resource: string }[] }).results.map(item => item.resource) : [])
+    expect(resources.sort()).toEqual([agent, download].sort())
+    expect(await lookup('reader', { query: 'maple' })).toMatchObject({ data: { total: 1,
+      results: [{ kind: 'search', resource: download, author: 'Teacher', license: 'CC BY' }] } })
+    expect(await lookup('reader', { query: '原生' })).toMatchObject({ data: { total: 1,
+      results: [{ kind: 'agent', resource: agent, htmlSource: 'cw-result:' + encodeURIComponent(agent) }] } })
+    const preview = await gateway.execute('reader', 'see', { name: 'image.preview', input: { images: [agent, download] } })
+    const views = await gateway.prepareResultImages('reader', preview)
+    expect(views.map(view => view.source)).toEqual([agent, download])
+    await gateway.beginRun({ runId: 'foreign', actor: 'agent', documents: [], fileAccess: { permission: 'read-only', workspaceRoot: root + '-other' } })
+    expect(await lookup('foreign')).toMatchObject({ data: { results: [], total: 0 } })
+    expect(generate).not.toHaveBeenCalled()
+  } finally {
+    await gateway.stop('reader'); await gateway.stop('foreign')
+    await fs.rm(root, { recursive: true, force: true })
+  }
 })
 
 it('shows an existing ready workspace image from its owning built-in conversation without a document or another generation', async () => {
@@ -119,6 +163,8 @@ it('edits an owned workspace result through the existing image service without r
   const gateway = new DocumentToolGateway(registry, [], () => crypto.randomUUID(),
     { services: { beginRun: grant => roles.beginRun(grant.runId, grant.disclosedSettings), images: {
       selection: () => selection, run: images.run.bind(images), read: images.read.bind(images), stop: images.stop.bind(images),
+      list: async filter => [...await images.list(filter), { ...generated, jobId: 'late', status: 'unapplied' as const }],
+      listWorkspaceResources: images.listWorkspaceResources.bind(images),
       readResource: images.readResource.bind(images), readReadyResourceFromJob: images.readReadyResourceFromJob.bind(images),
     } } })
   const options = { directory: path.join(directory, 'actions'), images, selection: roles.selection,
@@ -147,11 +193,19 @@ it('edits an owned workspace result through the existing image service without r
     // A result-card edit has an opaque image-edit job identity; the next authorized tool run can consume it.
     const reference = `${result.job.jobId}@${result.job.resources[0].resourceId}`
     await gateway.beginRun({ runId: 'consumer', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: root } })
+    const lookup = await gateway.execute('consumer', 'find-images', { name: 'image.search', input: { scope: 'workspace' } })
+    expect(lookup).toMatchObject({ kind: 'read', data: { total: 2, results: expect.arrayContaining([
+      expect.objectContaining({ kind: 'generate', resource: `${owner.jobId}@${input.resourceId}` }),
+      expect.objectContaining({ kind: 'edit', resource: reference, htmlSource: 'cw-result:' + encodeURIComponent(reference) }),
+    ]) } })
+    expect(JSON.stringify(lookup)).not.toContain('provenance')
     const previewResult = await gateway.execute('consumer', 'preview-child', { name: 'image.preview', input: { images: [reference] } })
     expect(previewResult).toMatchObject({ kind: 'read', images: [{ source: 'preview', resourceId: reference }] })
     const pixels = await gateway.prepareResultImages('consumer', previewResult)
     expect(await sharp(pixels[0].bytes).raw().toBuffer()).toEqual(await sharp(edited).raw().toBuffer())
     await gateway.beginRun({ runId: 'foreign', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: `${root}-other` } })
+    expect(await gateway.execute('foreign', 'find-others', { name: 'image.search', input: { scope: 'workspace' } }))
+      .toMatchObject({ kind: 'read', data: { total: 0, results: [] } })
     await expect(gateway.prepareResultImages('foreign', previewResult)).rejects.toThrow('工作空间')
     await gateway.stop('consumer')
     await expect(async () => gateway.prepareResultImages('consumer', previewResult)).rejects.toThrow('停止')

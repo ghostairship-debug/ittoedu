@@ -193,7 +193,7 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
   refresh()
   return{refresh,dispose(){author.dispose();pageText?.destroy()}}
  }
- const nativeSnapshots=():SandboxRuntimeSnapshots=>({state:()=>world.stateSnapshot(),targetChanges:true,targets:profile=>world.targetSnapshots(profile),targetTransport: profile => world.targetSnapshotTransport(profile),teacherController:teacher,authorHtml:sourceAuthorHtml,themeCss:()=>world.themeCss(id=>(assetSources[id]??world.assetUrl(id))?webRuntimeResourceAddress(id):undefined),resources:nativeResourceUrls,resourceBlobs:nativeResourceBlobs,resourceTransport:nativeResourceBlobs,connectOrigins:()=>original.logic?.network?.connectOrigins??[]})
+ const nativeSnapshots=():SandboxRuntimeSnapshots=>({readerPng:true,state:()=>world.stateSnapshot(),targetChanges:true,targets:profile=>world.targetSnapshots(profile),targetTransport: profile => world.targetSnapshotTransport(profile),teacherController:teacher,authorHtml:sourceAuthorHtml,themeCss:()=>world.themeCss(id=>(assetSources[id]??world.assetUrl(id))?webRuntimeResourceAddress(id):undefined),resources:nativeResourceUrls,resourceBlobs:nativeResourceBlobs,resourceTransport:nativeResourceBlobs,connectOrigins:()=>original.logic?.network?.connectOrigins??[]})
  const connectFragments=(context:import('../../shared/contracts/component-platform').ComponentRuntimeContext,root:HTMLElement)=>{
   const key=componentFragmentStateKey(context.instance.id),projection=createComponentFragmentProjection(root,()=>context.scope.state.get(key),()=>context.layout?.read().mode==='flow-content',context.teacherController?.bindControl)
   context.scope.cleanup(context.scope.state.subscribe(key,projection.apply));context.scope.cleanup(projection.dispose)

@@ -517,6 +517,9 @@
           "edits": {
             "$ref": "#/$defs/__schema9"
           },
+          "finish": {
+            "type": "boolean"
+          },
           "intent": {
             "$ref": "#/$defs/__schema7"
           },

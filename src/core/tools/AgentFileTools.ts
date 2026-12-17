@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { documentRelativePathSchema } from '../../shared/document/resources'
 import type { ConversationHome } from '../../shared/workbench/conversations'
 import type { ExecutionPermissionMode } from '../../shared/workbench/executionPermission'
 import type { DocumentKind } from '../../shared/workbench/document'
@@ -8,6 +9,7 @@ import type { ToolResult } from '../../shared/workbench/tools'
 import type { ExecutionFileContext } from '../../shared/workbench/fileContext'
 import { toolRegistrationFor } from './ToolRegistration'
 
+export const fileReadDescription = '读取工作空间普通 UTF-8 文件，打开时取未保存稿。正文在 data.text，整份可给 limit=64000。将 nextCursor 传给 cursor 续页，修改后重新读取。工程内虚拟路径用 project.read。'
 const path = z.string().min(1).max(32767)
 const version = z.string().min(1)
 const content = z.string()
@@ -17,6 +19,9 @@ export const agentFileSchemas = {
   'file.search': z.object({ path: path.optional(), cursor: z.string().uuid().optional(), query: z.string().min(1), limit: z.number().int().min(1).optional() }).strict(),
   'file.open': z.object({ path }).strict(),
   'file.observe': z.object({ path, limit: z.number().int().min(1).optional() }).strict(),
+  'file.versions': z.object({ path: documentRelativePathSchema }).strict(),
+  'file.archive': z.object({ commit: z.string().regex(/^[0-9a-f]{40}$/), paths: z.array(documentRelativePathSchema).min(1),
+    destination: documentRelativePathSchema.regex(/\.zip$/i) }).strict(),
   'file.reconcile': z.object({ path, choice: z.enum(['disk', 'local']), expectedVersion: version.nullable().optional() }).strict(),
   'file.create': z.object({ path: path.optional(), name: z.string().min(1), kind: z.enum(['markdown', 'text', 'html', 'course-v10']).optional(),
     prepareParent: z.literal(true).optional().describe('在工作区内按需创建目标父目录。') }).strict(),
@@ -37,6 +42,7 @@ export const agentFileSchemas = {
 } as const
 export type AgentFileToolName = keyof typeof agentFileSchemas
 const fileCapabilities = {
+  'file.versions': 'read', 'file.archive': 'write',
   'file.list': 'read', 'file.search': 'read', 'file.open': 'read', 'file.observe': 'read', 'file.reconcile': 'write', 'file.create': 'write', 'file.read': 'read', 'file.grep': 'read',
   'file.write': 'write', 'file.patch': 'write', 'file.mkdir': 'write', 'file.copy': 'write', 'file.move': 'write', 'file.rename': 'write', 'file.trash': 'write',
 } as const satisfies Record<AgentFileToolName, 'read' | 'write'>
@@ -51,7 +57,9 @@ const fileDescriptors = (Object.keys(agentFileSchemas) as AgentFileToolName[]).m
     'file.observe': '比较正式文档当前稿与磁盘版本，返回真实版本差异、可选处理及正文片段；软件固定本次比较的文档、当前位置与版本。limit 可扩大文本显示范围，不执行源文件。file.read 仍读当前稿。外部修改造成保存冲突时，先查看此比较，再用 file.reconcile 采纳磁盘或保留当前稿。',
     'file.reconcile': '处理 file.observe 已比较的文件变化。choice=disk 采纳磁盘内容，保留正式撤回历史；choice=local 保留当前稿，并允许后续 file.save 保存覆盖刚比较的磁盘版本。软件沿用同任务最近比较的版本，无需抄文档 ID；expectedVersion 可省略，提供时必须与该比较一致。只协调当前文档，未执行保存。正文、文件位置或磁盘再次变化时重新比较；只读权限不能执行。',
     'file.create': '新建并打开正式文档。kind 可省略，按扩展名自动识别；显式 kind=markdown/html/course-v10 且 name 无后缀时，软件补对应标准后缀。kind=text 适用任意 UTF-8 数据/源文件（.json/.csv/.svg/.xml/.yaml/代码/无后缀），.md、.glx 和二进制扩展名不可用此 kind。已有完整内容用 file.write mode=create 写入保存。path 指定父文件夹，name 只填写单独的文件名称；path 省略时放在工作空间根目录。新课件回执 course.surfaces[] 给出已建页面的 surfaceId、正式 path 和可直接使用的整页 target。',
-    'file.read': '读取磁盘/工作区路径上的普通 UTF-8 文件，不读取 project.list 返回的工程虚拟路径；已打开时读取未保存稿。整份回读可给 limit=64000。续页将回执的 nextCursor 传给 cursor，不使用 offset；修改后旧游标失效，应省略 cursor 从当前版本重新读取。',
+    'file.read': fileReadDescription,
+    'file.versions': '按工作空间相对路径查这份文件保存过的本地版本。按版本名称和实际日期核对，无法唯一确认请用户选择。路径用 / 分隔。',
+    'file.archive': '把已明确选定的本地历史文件另存为新 ZIP。commit 和 paths 取自 file.versions，仅收录用户要交付的完整文件，destination 用工作空间相对路径。保留当前文件，不对外发送。',
     'file.grep': '按字面量搜索文件或目录内的 UTF-8 正文，返回行、列、上下文及实际扫描/排除/失败范围；截断时用 cursor 续读。',
     'file.write': '直接写入完整普通 UTF-8 内容（含 Markdown、HTML 和代码）。mode=create 新建并保存文件，要求路径不存在，无需先 file.create。mode=replace 覆盖文件当前内容，无需先 file.read；如携带 expectedVersion 则校验版本一致后再写入，不一致时报版本冲突。替换已打开文件只提交文档事务，不自动保存。以返回的 saved 确认落盘。',
     'file.patch': '按唯一 oldText 或明确 range 局部修改 UTF-8 文件，expectedVersion 可省略；提供时仍校验版本。原文不存在、匹配不唯一或版本冲突时，先读当前内容修正，勿重复旧补丁。已打开文件只提交文档事务。',

@@ -20,6 +20,7 @@ import type { CanonicalContentApplyRequest, ContentApplyDiagnostic, ContentApply
 import type { DocumentResources } from '../../../shared/workbench/document'
 import { extractHtmlAuthoringRecords, type HtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import { createHtmlSourceLocator } from '../../../shared/html/htmlSourceLocator'
+import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { decodeHtmlEntities } from '../../../shared/html/htmlSourceScanner'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import { textComponentDataSchema } from '../../../components/text/data'
@@ -121,6 +122,8 @@ export function reconcileSourceAuthoring(before: string, after: string, records:
     }))
     if (elements.length !== 1) return undefined
     const element = elements[0]!
+    // An inline drawing has a position, but no image URL to reconcile.
+    if (authorInlineGraphic(record)) return !record.binding.baseline && record.overrides.src === undefined ? '' : undefined
     if (record.kind === 'image') return element.tagName === 'img' ? element.attrs.find(attribute => attribute.name === 'src')?.value : undefined
     const text = element.childNodes.filter((node): node is DefaultTreeAdapterTypes.TextNode => node.nodeName === '#text')
     return text[record.binding.textIndex ?? 0]?.value

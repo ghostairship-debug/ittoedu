@@ -12,4 +12,7 @@ export const embeddedProgramFilesSchema = z.strictObject({
   changes: z.record(documentRelativePathSchema, z.string()),
 })
 export type EmbeddedProgramRequest = z.infer<typeof embeddedProgramFilesSchema>
-export type EmbeddedProgramRunner = (input: EmbeddedProgramRequest) => Promise<WorkspaceProgramSource>
+/** Keep importer diagnostics machine-readable through the same assembly used by the editor. */
+export type EmbeddedProgramRunner = (input: EmbeddedProgramRequest) => Promise<WorkspaceProgramSource & {
+  diagnostics?: { level: 'info' | 'warning' | 'error'; code: string; message: string; reference?: string }[]
+}>

@@ -1,11 +1,14 @@
 import { posix, win32 } from 'node:path'
-import { readdir } from 'node:fs/promises'
+import { availableProgramNames } from '../delivery/programNames'
 import { z } from 'zod'
 import { decodeHtmlEntities, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { manuscriptSource, hasOneManuscript } from '../../../core/tools/WorkflowIntent'
 import { xlsxTrialDataName, xlsxTrialDataScript } from '../../../shared/workbench/xlsxTrialData'
 import type { AttachmentSnapshot, InputAttachmentReference, InputContext } from '../../../shared/workbench/attachments'
-import { isDirectHtmlPageReference } from '../../../shared/workbench/execution'
+import { isDirectHtmlPageReference, type ExecutionStart } from '../../../shared/workbench/execution'
+import { documentDigest } from '../../../core/documents/documentDigest'
+import { parseGeneratedImageReference } from '../../../shared/workbench/images'
+import { imageResultRewriter, type ResultImageReader } from '../images/imageResultSources'
 import type { DocumentResources } from '../../../shared/workbench/document'
 import type { AttachmentService } from '../attachments/AttachmentService'
 import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
@@ -27,13 +30,8 @@ export async function prepareWebManuscript(input: unknown, workspace: string) {
   const head = typeof html === 'string' ? html : html?.[0] ?? ''
   const label = title?.trim() || (from ? win32.parse(from).name : decodeHtmlEntities(/<title\b[^>]*>([^<]+)<\/title\s*>/i.exec(head)?.[1] ?? ''))
   const stem = assetName((label.replace(/\s+/g, ' ').trim().slice(0, 80) || '互动作品') + '.glx').slice(0, -4)
-  // Name selection is advisory. The existing create operation still owns exclusive creation.
-  const existing = new Set((await readdir(workspace)).map(file => file.toLowerCase()))
-  let create = stem + '.glx'
-  const reader = () => create.slice(0, -4) + '.html'
-  for (let n = 2; existing.has(create.toLowerCase()) || offline && existing.has(reader().toLowerCase()); n++)
-    create = stem + '-' + n + '.glx'
-  return { action: 'start', program: { create, ...(from ? { from } : { html }), ...(offline && { offline: reader() }),
+  const names = await availableProgramNames(workspace, stem + '.glx', offline ? stem + '.html' : undefined)
+  return { action: 'start', program: { create: names.saveAs!, ...(from ? { from } : { html }), ...(offline && { offline: names.offline! }),
     ...(!continueAfterSave && { finish: true }) } }
 }
 
@@ -145,13 +143,28 @@ function pageSource(reply: string): string {
   return pages[0]!
 }
 
-export async function prepareDirectHtml(reply: string, attachments: InputContext['attachments'], materials?: AttachmentService) {
-  return collectPageFiles(pageSource(reply), attachments, materials, false)
+/** Opening an old reply must use its frozen workspace, never the current tab or
+ * a resumed tool run. This reader cannot start a job or adopt late results. */
+export function pageImageReader(input: Pick<ExecutionStart, 'workspaceRoot' | 'documents'>): ResultImageReader {
+  return async resource => {
+    const reference = parseGeneratedImageReference(resource)
+    if (!reference && !resource.startsWith('workspace-image:')) return null
+    const images = (await import('../workbenchToolServices.js')).workbenchImageService()
+    const scope = input.workspaceRoot ? `workspace:${documentDigest({ root: input.workspaceRoot })}` : null
+    if (!reference) return scope ? images.readWorkspaceResource(scope, resource) : null
+    const job = await images.read(reference.jobId)
+    if (job.documentId !== scope && !input.documents.some(doc => doc.documentId === job.documentId)) return null
+    return images.readReadyResourceFromJob({ ...reference, sourceRunId: job.runId, sourceDocumentId: job.documentId })
+  }
+}
+
+export async function prepareDirectHtml(reply: string, attachments: InputContext['attachments'], materials?: AttachmentService, readImage?: ResultImageReader) {
+  return collectPageFiles(pageSource(reply), attachments, materials, false, readImage)
 }
 
 /** Chat and GLX resolve unambiguous original names beside the document or under assets/. */
 export async function collectPageFiles(source: string, attachments: InputContext['attachments'],
-  materials: AttachmentService | undefined, fromChat: boolean) {
+  materials: AttachmentService | undefined, fromChat: boolean, readImage?: ResultImageReader) {
   const assets = await selectedAssets(attachments, materials, fromChat)
   const files = new Map<string, InputAttachmentReference>()
   if (fromChat) {
@@ -168,7 +181,25 @@ export async function collectPageFiles(source: string, attachments: InputContext
     dataFiles.set(js, dataFiles.has(js) ? null : ref)
   }
   const missing = new Set<string>()
+  const results = new Map<string, Uint8Array>()
+  if (readImage) {
+    let next = 1
+    const rewrite = imageResultRewriter(async resource => {
+      const image = await readImage(resource).catch(error => {
+        if (error instanceof Error && error.name === 'AbortError') throw error
+        return null
+      })
+      const extension = image?.mimeType.match(/^image\/(png|jpeg|webp)$/)?.[1]
+      if (!image || !extension) { missing.add(resource); return }
+      let path: string
+      do { path = `assets/result-${next++}.${extension}` } while (files.has(path) || source.includes(path))
+      results.set(path, Uint8Array.from(image.bytes))
+      return path
+    })
+    source = await rewrite(source, 'html')
+  }
   const readRelative = async (path: string) => {
+    if (results.has(path)) return results.get(path)
     const selected = files.get(path) ?? dataFiles.get(path)
     if (!selected || !materials) return
     try {
@@ -193,7 +224,7 @@ export async function collectPageFiles(source: string, attachments: InputContext
     } })
   for (const item of closure.diagnostics) if (item.reference &&
     (item.code === 'missing-relative-resource' || item.code === 'missing-relative-directory')) missing.add(item.reference)
-  const resources: DocumentResources = { assets: Object.fromEntries(closure.siblingFiles), components: {} }
+  const resources: DocumentResources = { assets: Object.fromEntries([...closure.siblingFiles, ...results]), components: {} }
   const pages = fromChat ? [] : assets.filter(file => isDirectHtmlPageReference(file.reference))
   const pageReceipt = pages.map(file => (Object.hasOwn(resources.assets, file.path)
     ? '草稿已收录网页附件 ' : '草稿未收录网页附件 ') + posix.basename(file.path)).join('。')

@@ -12,6 +12,7 @@ async function fixture() {
   bundled ??= build({ stdin: { contents: `
     export {preparePublishedNativeComponent} from './src/player/components/runtime/SandboxComponentRuntime';
     export {prepareSandboxComponent} from './src/renderer/components/SandboxComponentImplementation';
+    export {requestComponentAuthorHit} from './src/renderer/components/componentAuthorHit';
     export {resolveWebResourceBindings} from './src/components/web/resources';
     export {webRuntimeResourceAddress} from './src/components/web/resourceUrlLease';
     export {webContentRealmSource} from './src/components/web/contentRealmImplementation';`, resolveDir: process.cwd(), loader: 'ts' },
@@ -92,6 +93,109 @@ it('does not mistake a redrawn same-value placeholder for static source or updat
     })
     await frame.getByRole('button').click()
     await expect.poll(() => frame.locator('strong').allTextContents()).toEqual(['先看左侧', '未完成'])
+    expect(f.errors).toEqual([])
+  } finally { await f.close() }
+}, 20000)
+
+it.each([true, false])('keeps each parsed same-caption button at its own author span when the script moves the existing nodes before inspection: %s', async movedAtStart => {
+  const f = await fixture()
+  try {
+    const html = '<!doctype html><html><body><main>'
+      + '<button value="early"><span>预约</span></button><button value="late"><span>预约</span></button>'
+      + '</main><button onclick="const m=document.querySelector(\'main\');m.prepend(m.lastChild)">换序</button>'
+      + (movedAtStart ? '<script>document.querySelector("main").prepend(document.querySelector("main").lastChild)</script>' : '')
+      + '</body></html>'
+    await f.page.evaluate(async html => {
+      const q = (window as any).__offscreenSandbox, api = (window as any).OffscreenSandbox
+      q.instance = { id: 'source', definitionId: 'web', data: { html } }
+      q.spots = new Map()
+      q.prepared = await api.prepareSandboxComponent({ format: 'esm', code: api.webContentRealmSource(), css: '', diagnostics: [] }, q.abort.signal,
+        { builtinKey: 'guoling.html-program', nativeDocument: true, htmlAuthoring: true, state: () => ({}), targets: () => [] })
+      q.mounted = await q.prepared.implementation.mount({ root: document.getElementById('source'), instance: q.instance, scope: q.scope,
+        authoring: { register(spot: any) {
+          const value = spot.binding?.path.find((step: any) => step.tag === 'button')?.attributes?.value
+          q.spots.set(value, spot)
+          return () => { if (q.spots.get(value) === spot) q.spots.delete(value) }
+        } } })
+    }, html)
+    const read = () => f.page.evaluate(() => (window as any).__offscreenSandbox.spots.get('late'))
+    const frame = f.page.frameLocator('#source iframe')
+    await expect.poll(async () => (await read())?.sourceRegion?.start).toBeDefined()
+    if (!movedAtStart) {
+      expect((await read()).sourceRegion.start).toBe(html.lastIndexOf('预约'))
+      await frame.getByText('换序').click()
+      await expect.poll(async () => (await read())?.layerPath?.at(-2).index).toBe(0)
+    }
+    expect(await frame.locator('main button').first().getAttribute('value')).toBe('late')
+    expect((await read()).sourceRegion?.start).toBe(html.lastIndexOf('预约'))
+    expect(f.errors).toEqual([])
+  } finally { await f.close() }
+}, 20000)
+
+it('filters a marquee against foreground paint rather than including the old page behind it', async () => {
+  const f = await fixture()
+  try {
+    await f.page.evaluate(async () => {
+      const q = (window as any).__offscreenSandbox, api = (window as any).OffscreenSandbox
+      q.instance = { id: 'source', definitionId: 'web', data: { html: '<!doctype html><body>'
+        + '<span style="position:absolute;left:18px;top:20px">旧标</span>'
+        + '<iframe id="old" style="position:absolute;top:80px" srcdoc="<p>旧页面</p>"></iframe>'
+        + '<section style="position:absolute;inset:0;background:white"><button value="late"><span>夜读</span><time>20:45</time></button></section>'
+        + '<iframe id="now" style="position:absolute;top:80px;left:320px" srcdoc="<p>当前页面</p>"></iframe></body>' } }
+      q.spots = new Map()
+      q.prepared = await api.prepareSandboxComponent({ format: 'esm', code: api.webContentRealmSource(), css: '', diagnostics: [] }, q.abort.signal,
+        { builtinKey: 'guoling.html-program', nativeDocument: true, htmlAuthoring: true, state: () => ({}), targets: () => [] })
+      q.mounted = await q.prepared.implementation.mount({ root: document.getElementById('source'), instance: q.instance, scope: q.scope,
+        authoring: { register(spot: any) {
+          q.spots.set(spot.initialValue, spot.authorKey)
+          return () => q.spots.delete(spot.initialValue)
+        } } })
+    })
+    await expect.poll(() => f.page.evaluate(() => (window as any).__offscreenSandbox.spots.size)).toBe(5)
+    const selected = await f.page.evaluate(async () => {
+      const q = (window as any).__offscreenSandbox, api = (window as any).OffscreenSandbox
+      const hit = await api.requestComponentAuthorHit(document.getElementById('source'), { x: 0, y: 0 }, [...q.spots.values()])
+      return [...q.spots.entries()].filter(([, key]) => hit.paintedKeys.includes(key)).map(([name]) => name)
+    })
+    expect(selected).toEqual(['夜读', '20:45', '当前页面'])
+    expect(f.errors).toEqual([])
+  } finally { await f.close() }
+}, 20000)
+
+it('keeps the author position when an observation asset resolves between native parsing and mount', async () => {
+  const f = await fixture()
+  try {
+    await f.page.evaluate(async () => {
+      const q = (window as any).__offscreenSandbox, api = (window as any).OffscreenSandbox
+      const ref = 'cw-resource:scene', svg = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="70" height="30"></svg>')
+      let resources = { cover: location.origin + '/pending-image' }
+      q.instance = { id: 'source', definitionId: 'web', data: {
+        html: '<!doctype html><body><header><img class="scene" src="cw-resource:scene"></header><img id="replacement" src="cw-resource:scene">'
+          + '<script>document.getElementById("replacement").src="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E"</script></body>',
+        resourceBindings: { [ref]: 'cover' },
+      }, authoring: { records: { moved: { kind: 'image', binding: { kind: 'dom', baseline: ref,
+        path: [{ tag: 'body', index: 1 }, { tag: 'header', index: 0 }, { tag: 'img', index: 0, attributes: { class: 'scene' } }] },
+        overrides: { geometry: { translateY: -12 } } } } } }
+      q.prepared = await api.prepareSandboxComponent({ format: 'esm', code: api.webContentRealmSource(), css: '', diagnostics: [] }, q.abort.signal,
+        { builtinKey: 'guoling.html-program', nativeDocument: true, htmlAuthoring: true, state: () => ({}), targets: () => [],
+          resources: () => resources, instance: (value: any) => api.resolveWebResourceBindings(value, api.webRuntimeResourceAddress),
+          bootstrap: { async createComponentBootstrap({ leaseId, html }: { leaseId: string; html: string }) {
+            // The parser already holds the observation URL. The resource table
+            // used for the first author binding now has bytes for the same ID.
+            resources = { cover: svg }
+            return { leaseId, url: URL.createObjectURL(new Blob([html], { type: 'text/html' })) }
+          }, async releaseComponentBootstrap() {} } })
+      q.mounted = await q.prepared.implementation.mount({ root: document.getElementById('source'), instance: q.instance, scope: q.scope })
+    })
+    const image = f.page.frameLocator('#source iframe').locator('img.scene')
+    expect(await image.evaluate(node => getComputedStyle(node).translate)).toBe('0px -12px')
+    expect(await f.page.frameLocator('#source iframe').locator('#replacement').getAttribute('src')).toMatch(/^data:image\/svg\+xml,%3Csvg/)
+    await expect.poll(() => image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBe(70)
+    const warnings = () => f.page.evaluate(() => (window as any).__offscreenSandbox.diagnostics.filter((item: any) => item.message.includes('无法唯一重绑定')))
+    expect(await warnings()).toEqual([])
+    await image.evaluate(node => node.setAttribute('src', 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'))
+    await expect.poll(warnings).toEqual([expect.objectContaining({ authorKey: 'moved' })])
+    expect(await image.evaluate(node => getComputedStyle(node).translate)).toBe('none')
     expect(f.errors).toEqual([])
   } finally { await f.close() }
 }, 20000)

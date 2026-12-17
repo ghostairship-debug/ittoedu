@@ -1,4 +1,5 @@
 import { RECOMMENDED_PROJECT_SCENES, RECOMMENDED_SCENE_NODES } from '../../shared/constants'
+import { authorInlineGraphic } from '../../shared/html/inlineGraphic'
 import { componentSurface, componentSurfaces, type ComponentInstance } from '../../shared/contracts/component-platform/project'
 import { useRuntimeAuthorSpots } from '../composition/runtime/runtimeLightEditCommands'
 import { officeViewLabel } from '../composition/officeViewLabel'
@@ -48,7 +49,10 @@ function ProgramStatus({ view, root, large }: { view: StatusView; root: Componen
     const spot = spots.find(value => selectionMatchesSpot(target, value))
     const label = spot?.displayText ?? (spot?.kind === 'text' && typeof spot.initialValue === 'string' ? spot.initialValue : '')
     const preview = label.replace(/\s+/gu, ' ').trim()
-    selected = (target.field.kind === 'image' ? '已选图片' : '已选文字') + (preview ? `「${preview}」` : '')
+    const graphic = authorInlineGraphic(target.field)
+    selected = (graphic ? `已选 ${graphic} 图形` : target.field.kind === 'image' ? '已选图片' : '已选文字') + (preview ? `「${preview}」` : '')
+  } else if (target?.kind === 'author-fields') {
+    selected = `已选 ${target.fields.length} 处内容`
   } else if (view.selectedInstanceId === root.id && view.selectedInstanceIds.length === 1) {
     selected = '已选整个程序'
   }

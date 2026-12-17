@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, ImageIcon, Lock, MousePointer2, Pencil, Search, Settings2, Type } from 'lucide-react'
 import { componentIsLocked } from '../../shared/contracts/component-platform/project'
+import { authorInlineGraphic } from '../../shared/html/inlineGraphic'
 import { authorSpotEditCapabilities } from '../componentPlatform/surfaces/slide/authorSpots'
 import { readRuntimeAuthorSpots, useRuntimeAuthorSpots } from '../composition/runtime/runtimeLightEditCommands'
 import { scrollToProgramSpot } from '../course/programLocations'
@@ -25,11 +26,15 @@ export function ProgramLayers({ itemId, nested }: {
   const { activeDocumentId, editingProject, interactionSelection } = view
   const selectedId = interactionSelection?.kind === 'author-field' && interactionSelection.instanceId === itemId
     ? interactionSelectionIdentity(interactionSelection) : ''
+  const selectedIds = interactionSelection?.kind === 'author-fields' && interactionSelection.instanceId === itemId
+    ? new Set(interactionSelection.fields.map(field => authorFieldIdentity(itemId, field))) : undefined
   const resources = view.views.find(entry => entry.documentId === activeDocumentId)?.model.resources
   const spots = useRuntimeAuthorSpots(activeDocumentId, itemId)
   const { tree, count } = useMemo(() => {
     const fields = editingProject && resources ? spots.filter(spot =>
-      authorSpotEditCapabilities(editingProject, spot, resources).content) : []
+      // A hidden branch may still expose a static source span. There is no
+      // painted target to select. Keep genuinely visible decorative fields.
+      (spot.readingState !== 'hidden' || spot.authorKey) && authorSpotEditCapabilities(editingProject, spot, resources).content) : []
     return { tree: programLayerTree(fields), count: fields.length }
   }, [spots, editingProject, resources])
   const regions = filterProgramLayers(tree, query)
@@ -71,20 +76,20 @@ export function ProgramLayers({ itemId, nested }: {
   function renderField(field: ProgramLayerField, control?: string) {
     const isImage = field.spot.kind === 'image'
     const Icon = isImage ? ImageIcon : control ? MousePointer2 : Type
-    const selected = selectedId === field.id
+    const selected = selectedId === field.id || Boolean(selectedIds?.has(field.id))
     const action = isImage ? '替换图片' : '编辑文字'
     return <div key={field.id} className={'program-layer-row' + (selected ? ' is-selected' : '')}>
       <button type="button" className="program-layer-field" aria-label={field.label} aria-pressed={selected}
-        ref={selected ? selectedButton : undefined} onClick={() => select(field)}
+        ref={selectedId === field.id ? selectedButton : undefined} onClick={() => select(field)}
         title={control ? control + ' · ' + field.label : field.label}>
         <Icon size={14} aria-hidden="true" />
         <span>{field.label}</span>
       </button>
-      {selected && <>
-        <button type="button" className="icon-button" disabled={locked || !editing} aria-label={action}
+      {selectedId === field.id && <>
+        {!authorInlineGraphic(field.spot) && <button type="button" className="icon-button" disabled={locked || !editing} aria-label={action}
           title={locked ? '程序已锁定' : !editing ? '请切回编辑模式' : action} onClick={() => edit(field)}>
           {locked ? <Lock size={14} /> : <Pencil size={14} />}
-        </button>
+        </button>}
         <button type="button" className="icon-button" title="查看属性" aria-label="查看属性"
           onClick={() => useEditorStore.getState().setActiveTab('properties')}><Settings2 size={14} /></button>
       </>}
@@ -107,6 +112,8 @@ export function ProgramLayers({ itemId, nested }: {
             <div title={block.control || `${block.text}（在画布上拖动整块，双击改一处）`}>
               {block.control ? <MousePointer2 size={14} aria-hidden="true" /> : <Type size={14} aria-hidden="true" />}
               <span>{block.control || block.text}</span>
+              {block.control && block.fields.some(({ spot }) => spot.readingState === 'selected') &&
+                <small className="program-layer-live-choice">试运行已选</small>}
             </div>
             {block.fields.map(field => renderField(field))}
           </div>

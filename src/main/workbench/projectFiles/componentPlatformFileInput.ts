@@ -12,10 +12,10 @@ import { captureHtmlDirectoryClosure, readHtmlClosure, resolveSourceInputPath } 
 import { captureProgramOriginal, programVersion } from '../htmlImport/programOriginal'
 import { readComponentSourceClosure } from './componentSourceClosure'
 import { prepareContentResources, prepareImageResource, type PreparedContentResource } from '../contentApply/resources/contentResources'
-import { assetReferencePath, cssUrlReferences, projectReferencePath } from '../../../shared/composition/projectReferences'
-import { parse, serialize, type DefaultTreeAdapterTypes } from 'parse5'
+import { assetReferencePath, projectReferencePath } from '../../../shared/composition/projectReferences'
+import { parse } from 'parse5'
 import type { HostImageInput } from '../../../core/tools/imageResource'
-import { parseGeneratedImageReference } from '../../../shared/workbench/images'
+import { imageResultReference, imageResultRewriter } from '../images/imageResultSources'
 import { decodeHtmlSource as decodeComponentHtmlSource } from '../../../shared/html/sourceEncoding'
 import { applyPageDraftStyle } from '../../../shared/html/pageDraftStyle'
 export { decodeComponentHtmlSource }
@@ -209,55 +209,41 @@ export async function prepareComponentProjectFileSource(input: ComponentProjectF
     const asset = input.assetContext?.assets[id!], bytes = input.assetContext?.bytes[id!]
     if (asset && bytes) projectReferences.set(reference!, { bytes, mediaType: asset.mimeType ?? 'application/octet-stream' })
   }
+  if (input.text !== undefined && (file.webModule || ['.html', '.htm'].includes(extension) || cssSource
+    || ['page', 'html', 'structure'].includes(file.kind) && ['insert', 'redo'].includes(_intent))) {
+    const resolved = new Set<string>()
+    const rewrite = imageResultRewriter(async resource => {
+      if (!resources) throw new Error('当前源文没有授权图片资源读取能力')
+      const source = await resources.readImage(resource)
+      if (!source || !source.mimeType.startsWith('image/')) throw new Error('HTML 图片引用不属于本任务的可用图片资源')
+      resolved.add(resource)
+      return `data:${source.mimeType};base64,${Buffer.from(source.bytes).toString('base64')}`
+    })
+    const text = await rewrite(input.text, file.webModule ? 'module' : cssSource ? 'css' : 'html')
+    if (text !== input.text) {
+      input.text = text
+      input.bytes = new TextEncoder().encode(text)
+    }
+    // A file submission may keep its actual image URLs in a linked stylesheet
+    // or helper module. Only inspect the already admitted dependency closure.
+    let siblings: Map<string, Uint8Array> | undefined
+    for (const [name, bytes] of input.siblingFiles ?? []) {
+      const ext = path.extname(name).toLowerCase()
+      const kind = ext === '.css' ? 'css' : ['.js', '.mjs', '.cjs'].includes(ext) ? 'module' : ['.html', '.htm'].includes(ext) ? 'html' : undefined
+      if (!kind) continue
+      const original = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
+      const updated = await rewrite(original, kind)
+      if (original === updated) continue
+      siblings ??= new Map(input.siblingFiles)
+      siblings.set(name, new TextEncoder().encode(updated))
+    }
+    if (siblings) input.siblingFiles = siblings
+    if (resolved.size && input.diagnostics) input.diagnostics = input.diagnostics.filter(issue =>
+      issue.code !== 'unsupported-url-scheme' || !issue.reference || !resolved.has(imageResultReference(issue.reference) ?? ''))
+  }
   if (file.webModule) {
     if (_intent !== 'content' || input.text === undefined) throw new Error('作者模块需要文本内容；修改只作用当前模块。')
     return prepareWebModuleSource(input, file, projectReferences)
-  }
-  const resourceReference = (reference: string) => reference.startsWith('cw-result:')
-    ? decodeURIComponent(reference.slice('cw-result:'.length))
-    : parseGeneratedImageReference(reference) ? reference : null
-  if (input.text !== undefined && (['.html', '.htm'].includes(extension) || cssSource
-    || ['page', 'html', 'structure'].includes(file.kind) && ['insert', 'redo'].includes(_intent))) {
-    const document = parse(cssSource ? `<style>${input.text.replace(/<\/style/gi, '<\\/style')}</style>` : input.text), admitted = new Map<string, Promise<string>>()
-    const imageUrl = (reference: string): Promise<string> => {
-      const resource = resourceReference(reference)
-      if (resource === null) return Promise.resolve(reference)
-      let result = admitted.get(reference)
-      if (!result) {
-        result = (async () => {
-          if (!resources) throw new Error('当前源文没有授权图片资源读取能力')
-          const source = await resources.readImage(resource)
-          if (!source || !source.mimeType.startsWith('image/')) throw new Error('HTML 图片引用不属于本任务的可用图片资源')
-          return `data:${source.mimeType};base64,${Buffer.from(source.bytes).toString('base64')}`
-        })()
-        admitted.set(reference, result)
-      }
-      return result
-    }
-    const css = async (value: string) => {
-      const references = cssUrlReferences(value)
-      let result = value
-      for (const reference of [...references].reverse()) if (resourceReference(reference.reference) !== null)
-        result = result.slice(0, reference.start) + `url("${await imageUrl(reference.reference)}")` + result.slice(reference.end)
-      return result
-    }
-    const visit = async (node: DefaultTreeAdapterTypes.Node): Promise<void> => {
-      if ('tagName' in node) {
-        if (node.tagName === 'img') for (const attr of node.attrs) if (attr.name === 'src') attr.value = await imageUrl(attr.value)
-        for (const attr of node.attrs) if (attr.name === 'style') attr.value = await css(attr.value)
-        if (node.tagName === 'style') for (const child of node.childNodes) if (child.nodeName === '#text')
-          (child as DefaultTreeAdapterTypes.TextNode).value = await css((child as DefaultTreeAdapterTypes.TextNode).value)
-      }
-      if ('childNodes' in node) for (const child of node.childNodes) await visit(child)
-    }
-    await visit(document)
-    if (admitted.size) {
-      const style = document.childNodes.find(node => 'tagName' in node)?.childNodes
-        .find(node => 'tagName' in node && node.tagName === 'head')
-      input.text = cssSource && style && 'childNodes' in style ? style.childNodes.flatMap(node => 'childNodes' in node
-        ? node.childNodes.map(child => child.nodeName === '#text' ? (child as DefaultTreeAdapterTypes.TextNode).value : '') : []).join('') : serialize(document)
-      input.bytes = new TextEncoder().encode(input.text)
-    }
   }
   if (file.binding?.kind === 'asset' && file.mimeType?.startsWith('image/')) {
     const mediaTypes: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' }

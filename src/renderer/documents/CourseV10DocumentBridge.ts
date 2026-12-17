@@ -619,7 +619,8 @@ export class CourseV10DocumentBridge {
     if (old && old.surfaceId === context.surfaceId && old.editingContainerId === context.editingContainerId
       && old.rootInstanceId === context.rootInstanceId && interactionSelectionIdentity(old.target) === interactionSelectionIdentity(target)
       && old.activeGroupId === activeGroupId
-      && (old.target?.kind !== 'author-field' || target?.kind !== 'author-field' || equalComponentValue(old.target.field, target.field))) return
+      && (old.target?.kind !== 'author-field' || target?.kind !== 'author-field' || equalComponentValue(old.target.field, target.field))
+      && (old.target?.kind !== 'author-fields' || target?.kind !== 'author-fields' || equalComponentValue(old.target.fields, target.fields))) return
     this.selections.set(documentId, { ...context, activeGroupId, target, presentationStates: old?.presentationStates ?? {} })
     this.publishSelection(documentId)
   }

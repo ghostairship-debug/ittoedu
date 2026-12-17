@@ -11,6 +11,7 @@ it('removes unavailable local execution from discovery without hiding native del
   const services: HostToolServices = { delegation: {
     availability: () => ({ ready: false, reason: 'No external model configured' }),
     localAvailability: async () => ({ available }), prepareLocal,
+    startNative: async () => { throw new Error('Discovery cannot start a child') },
     startManaged: async () => { throw new Error('Not invoked') },
     readArtifact: async () => { throw new Error('Not invoked') },
     cancel: async () => { throw new Error('Not invoked') }, cancelRun: async () => undefined,

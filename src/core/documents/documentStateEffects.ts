@@ -6,6 +6,32 @@ import { isSourceDocumentModel } from '../../shared/workbench/document'
 import { documentSourceReplacement, sourceEditsFromChanges, type SourceEdit, type SourceRangeChange } from '../../shared/document/sourceMerge'
 import { documentEqual } from './documentEqual'
 
+// Undo/Redo stamp the restored project with a new Session revision. Content and
+// resources must still join; the old effect's revision is not that identity.
+export function sameHistoryModel(left: DocumentModel, right: DocumentModel): boolean {
+  if (left.kind === right.kind && (left.kind === 'course-v10' || left.kind === 'course-v9')
+    && (right.kind === 'course-v10' || right.kind === 'course-v9')) {
+    return documentEqual(left, { ...right, project: { ...right.project, revision: left.project.revision } })
+  }
+  return documentEqual(left, right)
+}
+
+// Revisions order accepted operations, including Undo and Redo. A newer command
+// on top of History always represents an edit after the last acknowledged save.
+const savedContentChecks = new WeakMap<DurableDocumentState, boolean>()
+export function documentHasUnsavedChanges(state: DurableDocumentState): boolean {
+  const { model, savedModel, savedRevision } = state
+  if (savedRevision === state.revision) return false
+  if (savedRevision === null || !savedModel || (state.past.at(-1)?.revision ?? 0) > savedRevision) return true
+  // History may have returned to the saved content. Check this immutable state
+  // once across journal, UI and close reads. Only the session revision is incidental.
+  const known = savedContentChecks.get(state)
+  if (known !== undefined) return !known
+  const matches = sameHistoryModel(model, savedModel)
+  savedContentChecks.set(state, matches)
+  return !matches
+}
+
 function valueAt(value: unknown, path: readonly string[]): { exists: boolean; value?: unknown } {
   let current = value
   for (const key of path) {

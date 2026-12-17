@@ -2,7 +2,8 @@
 import { expect, it, vi } from 'vitest'
 import { strFromU8, unzipSync } from 'fflate'
 import { HTML_PROGRAM_DEFINITION, type WebData } from '../../src/components/web/data'
-import { authorSpotEdits, authorSpotGeometryEdits, authorSpotImageEdits } from '../../src/core/components/authoring/componentAuthorEdits'
+import { collectWebNetworkResourceFacts } from '../../src/components/web/resources'
+import { authorSpotEdits, authorSpotGeometryEdits, authorSpotImageEdits, authorSpotStyleEdits } from '../../src/core/components/authoring/componentAuthorEdits'
 import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform/projection'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { localProgramVersion, planProgramAdoption } from '../../src/core/course/embeddedProgram'
@@ -15,6 +16,8 @@ import { captureProgramOriginal } from '../../src/main/workbench/htmlImport/prog
 import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
 import { createXlsx } from '../../src/main/workbench/office/xlsxContent'
 import { packProgramOriginal, packProgramWithCanvas } from '../../src/renderer/composition/programOriginal'
+import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { decodeHtmlSource } from '../../src/shared/html/sourceEncoding'
 import { resourceContentSha256 } from '../../src/shared/resourceContent'
 import type { DocumentModel } from '../../src/shared/workbench/document'
 import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform'
@@ -32,8 +35,9 @@ function apply(model: Course, { edits, readPaths = [] }: { edits: ReturnType<typ
   return driver.load(driver.serialize(driver.apply(model, command))) as Course
 }
 
-async function sample(markup = html) {
+async function sample(markup = html, extra: Record<string, string> = {}) {
   const source = new Map([[entry, markup], [code, '\uFEFF' + vote(3)], [map, svg('red')], ['活动/site.css', 'p { color: blue }']])
+  for (const [name, text] of Object.entries(extra)) source.set(name, text)
   const read = await readVersionProgramFiles({ paths: [...source.keys()], async read(path) {
     if (!source.has(path)) throw new Error(path)
     return Buffer.from(source.get(path)!)
@@ -160,6 +164,23 @@ it('retains a moved and replaced image on the GLX and in external HTML after cha
   expect(strFromU8(files[code])).toContain('finish=9')
 })
 
+it('exports inline SVG and Canvas positions as editable CSS without injecting an image source or runtime', async () => {
+  const markup = '<svg id="seat"><text>窗边读席</text></svg><canvas id="lamp" aria-label="灯下单座">灯</canvas>' +
+    '<script src="vote.js"></script>'
+  const model = await sample(markup)
+  card(model).authoring!.records = {
+    window: { kind: 'image', binding: { kind: 'dom', path: [{ tag: 'svg', attributes: { id: 'seat' }, index: 0 }], baseline: '' },
+      overrides: { geometry: { translateX: 20 } } },
+    light: { kind: 'image', binding: { kind: 'dom', path: [{ tag: 'canvas', attributes: { id: 'lamp' }, index: 1 }], baseline: '' },
+      overrides: { geometry: { translateX: -16 } } },
+  }
+  const next = apply(model, await planProgramMemberEdit(model, 'card', { 'vote.js': vote(2) }, prepareEmbeddedProgramFiles))
+  const pack = await packProgramWithCanvas(next, 'card')
+  expect(pack.notices).toEqual([])
+  expect(strFromU8(unzipSync(pack.bytes)['路线.html'])).toBe(markup.replace('id="seat"', 'id="seat" style="translate: 20px 0px;"')
+    .replace('aria-label="灯下单座"', 'aria-label="灯下单座" style="translate: -16px 0px;"'))
+})
+
 it('does not prepare unchanged or absent files, rejects linked sources and protects divergent local code', async () => {
   const model = await sample()
   const run = vi.fn(prepareEmbeddedProgramFiles)
@@ -187,4 +208,178 @@ it('offers source editing only for UTF-8 text members', () => {
   expect(programMemberText('图片.png', Buffer.from('not writable'))).toBeUndefined()
   expect(programMemberText('vote.js', Uint8Array.of(0xff))).toBeUndefined()
   expect(programMemberText('vote.js', Uint8Array.of(0))).toBeUndefined()
+})
+
+it('hands off a changed ES module and extra style before two linked stylesheets, then rebuilds the same revision on the next CSS edit', async () => {
+  const entryHtml = '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="site.css">' +
+    '<link rel="stylesheet" href="print.css" media="print"></head><body><p>路线</p><script type="module" src="app.js"></script></body></html>'
+  const module = 'export const limit=12', next = 'export const limit=9'
+  const model = await sample(entryHtml, { '活动/print.css': 'p{color:black}', '活动/app.js': 'import {limit} from "../data/cap.js";document.querySelector("p").textContent=limit',
+    'data/cap.js': '\uFEFF' + module })
+  const key = '../data/cap.js'
+  expect((card(model).data as WebData).modules?.[key]).toBe(module)
+  const styled = apply(model, { edits: [{ type: 'data.set', instanceId: 'card', path: ['css'], value: 'p{color:green;letter-spacing:3px}' }] })
+  const styledHtml = strFromU8(unzipSync((await packProgramWithCanvas(styled, 'card')).bytes)[entry])
+  expect(styledHtml).toContain('<style>p{color:green;letter-spacing:3px}</style><link')
+  const edited = apply(styled, { edits: [{ type: 'data.set', instanceId: 'card', path: ['modules', key], value: next }] })
+  const editableFile = componentProjectFiles(edited.project, edited.resources).find(file => file.programMember?.path === 'data/cap.js')
+  expect(editableFile?.content).toBe(next)
+  expect(Buffer.from(unzipSync((await packProgramWithCanvas(edited, 'card')).bytes)['data/cap.js']).toString()).toBe('\uFEFF' + next)
+  const result = apply(edited, await planProgramMemberEdit(edited, 'card', { '活动/site.css': 'p{color:purple}' }, prepareEmbeddedProgramFiles))
+  expect((card(result).data as WebData).modules?.[key]).toBe(next)
+  expect((card(result).data as WebData).html).toContain('color:purple')
+  const files = unzipSync((await packProgramWithCanvas(result, 'card')).bytes)
+  expect(strFromU8(files['活动/site.css'])).toBe('p{color:purple}')
+  expect(strFromU8(files['活动/print.css'])).toBe('p{color:black}')
+  expect(strFromU8(files[entry])).toBe(styledHtml)
+})
+
+it('keeps a styled run inside a mixed caption when a colleague changes the standalone script', async () => {
+  const markup = '<h1>报名<strong>人数</strong>待定</h1><img src="../图/地图.svg"><script src="vote.js"></script>'
+  const model = await sample(markup)
+  const spot: ComponentAuthorSpot = { id: 'i', mountGeneration: 1, instanceId: 'card', authorKey: 'intro', kind: 'text',
+    bindingStatus: 'bound', initialValue: '报名', binding: { kind: 'dom', path: [{ tag: 'h1', index: 0 }], baseline: '报名' },
+    sourceRegion: { kind: 'data', path: ['html'], start: 4, end: 6, encoding: 'html-text' },
+    localBounds: { width: 28, height: 16, transform: [1, 0, 0, 1, 0, 0] } }
+  const styled = apply(model, { edits: authorSpotStyleEdits(model.project, spot, { color: 'green' }) })
+  const result = apply(styled, await planProgramMemberEdit(styled, 'card', { [code]: vote(8) }, prepareEmbeddedProgramFiles))
+  const files = unzipSync((await packProgramWithCanvas(result, 'card')).bytes)
+  expect(strFromU8(files[entry])).toContain('style="color: green;">报名</span><strong>人数</strong>待定')
+  expect(strFromU8(files[code])).toContain('finish=8')
+})
+
+it('returns local styles, classic scripts and asset-bearing modules to their actual files after edits in the page and module views', async () => {
+  const markup = '<link rel="stylesheet" href="site.css?v=4"><h1>夜航</h1><script src="vote.js"></script><script type="module" src="app.js"></script>'
+  const css = "h1 { color: teal; background-image:url('../图/地图.svg') }"
+  const script = "const cover=new URL('../图/地图.svg', import.meta.url);export const seats=4"
+  const model = await sample(markup, { '活动/app.js': script, '活动/site.css': css })
+  const data = card(model).data as WebData
+  expect(data.modules?.['app.js']).toContain('cw-resource:')
+  const edited = apply(model, { edits: [
+    { type: 'data.set', instanceId: 'card', path: ['html'], value: data.html.replace('夜航', '启程').replace('teal', 'orange').replace('finish=3', 'finish=8') },
+    { type: 'data.set', instanceId: 'card', path: ['modules', 'app.js'], value: data.modules!['app.js'].replace('seats=4', 'seats=5') },
+  ] })
+  const exported = unzipSync((await packProgramWithCanvas(edited, 'card')).bytes)
+  expect(strFromU8(exported[entry])).toBe(markup.replace('夜航', '启程'))
+  expect(strFromU8(exported['活动/site.css'])).toBe(css.replace('teal', 'orange'))
+  expect(strFromU8(exported['活动/app.js'])).toBe(script.replace('seats=4', 'seats=5'))
+  expect(Buffer.from(exported[code]).toString()).toBe('\uFEFF' + vote(8))
+  const next = apply(edited, await planProgramMemberEdit(edited, 'card', { [map]: svg('blue') }, prepareEmbeddedProgramFiles))
+  const refreshed = card(next).data as WebData, asset = 'cw-resource:' + resourceContentSha256(raw(next, map))
+  expect(refreshed.html).toContain('orange')
+  expect(refreshed.html).toContain('finish=8')
+  expect(refreshed.html).toContain(asset)
+  expect(refreshed.modules!['app.js']).toContain(asset)
+  expect(refreshed.modules!['app.js']).toContain('seats=5')
+})
+
+it('keeps inherited author records editable after changing an unrelated caption on a previously exported page', async () => {
+  const original = patchHtmlAuthoringRecords('<!doctype html><html><head></head><body>' + html + '<p>北岸</p></body></html>', {
+    headline: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'h1', index: 0, attributes: { id: 'title' } }], baseline: '路线投票' },
+      overrides: { text: '东线', geometry: { translateX: 15 } } },
+  })
+  const model = await sample(original)
+  const data = card(model).data as WebData
+  const edited = apply(model, { edits: [
+    { type: 'data.set', instanceId: 'card', path: ['html'], value: data.html.replace('北岸', '南岸') },
+  ] })
+  const next = apply(edited, await planProgramMemberEdit(edited, 'card', { [code]: vote(9) }, prepareEmbeddedProgramFiles))
+  const markup = programMemberText(entry, raw(next, entry))!
+  expect(markup).toContain('<p>南岸</p>')
+  expect(readHtmlAuthoringRecords(markup)).toEqual(readHtmlAuthoringRecords(original))
+  expect(card(next).authoring?.records?.headline.overrides.text).toBe('东线')
+  expect((card(next).data as WebData).html).toContain('finish=9')
+})
+
+it('projects a local class and style onto only the chosen caption without expanding the shared CSS', async () => {
+  const markup = '<link rel="stylesheet" href="site.css"><p class="open">余位</p><p class="open">余位</p>' + html
+  const model = await sample(markup, { '活动/site.css': '@import "./badge.css";', '活动/badge.css': '.open { color: teal }' })
+  const data = card(model).data as WebData
+  const focus = '<p class="open focus" style="font-weight: bold;">余位</p>'
+  const edited = apply(model, { edits: [
+    { type: 'data.set', instanceId: 'card', path: ['html'], value: data.html.replace('<p class="open">余位</p>', focus).replace('finish=3', 'finish=4') },
+  ] })
+  const next = apply(edited, await planProgramMemberEdit(edited, 'card', { '活动/badge.css': '.open { color: red }' }, prepareEmbeddedProgramFiles))
+  const exported = unzipSync((await packProgramWithCanvas(next, 'card')).bytes)
+  expect(strFromU8(exported[entry])).toContain(focus + '<p class="open">余位</p>')
+  expect(strFromU8(exported['活动/site.css'])).toBe('@import "./badge.css";')
+  expect(strFromU8(exported['活动/badge.css'])).toContain('red')
+  expect(strFromU8(exported[code])).toContain('finish=4')
+})
+
+it('refuses to silently change both copies of a shared script after just one inlined copy was edited', async () => {
+  const model = await sample('<script src="vote.js"></script>' + html)
+  const data = card(model).data as WebData
+  const edited = apply(model, { edits: [
+    { type: 'data.set', instanceId: 'card', path: ['html'], value: data.html.replace('finish=3', 'finish=4') },
+  ] })
+  await expect(packProgramWithCanvas(edited, 'card')).rejects.toThrow('活动/vote.js')
+  await expect(planProgramMemberEdit(edited, 'card', { [map]: svg('blue') }, prepareEmbeddedProgramFiles)).rejects.toThrow('活动/vote.js')
+})
+
+it('returns a changed nested module to source with both document-relative fetch and module-relative data URLs', async () => {
+  const script = [
+    `const schedule=await fetch('./schedule.json').then(r=>r.json())`,
+    `const group=await fetch(new URL('./party.json',import.meta.url)).then(r=>r.json())`,
+    `document.querySelector('p').textContent = schedule.free > group.size ? '上船' : '等下一班'`,
+  ].join('\n')
+  const model = await sample('<p>核算中</p><script type="module" src="js/main.js"></script>', {
+    '活动/js/main.js': script, '活动/js/party.json': '{"size":3}', '活动/schedule.json': '{"free":2}',
+  })
+  const data = card(model).data as WebData
+  const active = data.modules!['js/main.js']
+  expect(active.match(/cw-resource:/g)).toHaveLength(2)
+  expect(collectWebNetworkResourceFacts(data)).toEqual([])
+  expect(collectWebNetworkResourceFacts({ ...data, resourceBindings: {} })).toContainEqual({ usage: '程序网络调用', source: 'modules' })
+  expect(collectWebNetworkResourceFacts({ html: '', modules: { 'app.js': 'fetch(new URL("https://data.example/a", import.meta.url).href)' } }))
+    .toEqual([{ url: 'https://data.example/a', usage: '程序网络调用', source: 'modules' }])
+  const edited = apply(model, { edits: [
+    { type: 'data.set', instanceId: 'card', path: ['modules', 'js/main.js'], value: active.replace('free >', 'free >=') },
+  ] })
+  const updated = apply(edited, await planProgramMemberEdit(edited, 'card', { 'schedule.json': '{"free":3}' }, prepareEmbeddedProgramFiles))
+  const exported = unzipSync((await packProgramWithCanvas(updated, 'card')).bytes)
+  expect(strFromU8(exported['js/main.js'])).toBe(script.replace('free >', 'free >='))
+  expect(strFromU8(exported['schedule.json'])).toBe('{"free":3}')
+  expect(strFromU8(exported['js/party.json'])).toBe('{"size":3}')
+})
+
+it('takes current author HTML without an imported folder, materializing bound media and a dynamic scoped edit', async () => {
+  const model = await sample()
+  const page = card(model), data = page.data as WebData
+  const reference = Object.keys(data.resourceBindings!)[0]
+  const image = 'data:image/svg+xml;base64,' + Buffer.from(raw(model, map)).toString('base64')
+  delete page.authoring!.programOriginal
+  data.html += '<section id="cards"></section><script type="module" src="./js/program.js"></script>'
+  data.css = '.hero { background-image:url("' + reference + '") }'
+  data.modules = { 'js/program.js': 'const pic = "' + reference + '";' }
+  page.authoring!.records = {
+    label: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'button', index: 1 }], baseline: '夜读' },
+      scope: { 'dom:0:data-id': 'late' }, overrides: { text: '赴约' } },
+  }
+  const exported = unzipSync((await packProgramWithCanvas(model, 'card')).bytes)
+  const source = strFromU8(exported['index.html'])
+  expect(source).toContain('src="' + image + '"')
+  expect(source).toContain('url("' + image + '")')
+  expect(source).not.toContain('data-component-resource-bindings=')
+  expect(strFromU8(exported['js/program.js'])).toContain(image)
+  expect(readHtmlAuthoringRecords(source).label).toMatchObject({ scope: { 'dom:0:data-id': 'late' }, overrides: { text: '赴约' } })
+  expect(data.html).toContain(reference)
+  await expect(packProgramOriginal(model, 'card')).rejects.toThrow('未保留采用时的原文件')
+})
+
+it('reopens UTF-8 from a legacy current page and returns its captured classic scripts as editable files', async () => {
+  const model = await sample('<meta charset="utf-8"><script src="vote.js"></script><script defer src="next.js"></script><p>夜读会</p>', {
+    [code]: 'window.saved="</script>";', '活动/next.js': 'window.ready=document.body !== null;',
+  })
+  const instance = card(model), data = instance.data as WebData
+  delete instance.authoring!.programOriginal
+  data.html = data.html.replace('utf-8', 'gbk')
+  const exported = unzipSync((await packProgramWithCanvas(model, 'card')).bytes)
+  const { text } = decodeHtmlSource(exported['index.html'])
+  expect(text).toContain('夜读会')
+  expect(text).not.toMatch(/data-guoling-classic-source|data-cw-defer/)
+  expect(text).toContain('<script src="classic-1.js"></script>')
+  expect(text).toContain('<script defer="" src="classic-2.js"></script>')
+  expect(strFromU8(exported['classic-1.js'])).toBe('window.saved="</script>";')
+  expect(strFromU8(exported['classic-2.js'])).toBe('window.ready=document.body !== null;')
 })

@@ -119,6 +119,22 @@ blobFactory?: typeof installOwnedDocumentBlobCarriers, captureFactory?: typeof i
   } }
 }
 
+const quote = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+
+/** Import keeps some external scripts inline. Restore the same classic
+ * script and parser timing for both Blob playback and editable files. */
+export function capturedClassicScript(attrs: Record<string, string>, body: string) {
+  if (!['data-cw-defer', 'data-cw-async', 'data-guoling-classic-source'].some(key => Object.hasOwn(attrs, key))) return
+  const type = (attrs.type ?? (attrs.language ? `text/${attrs.language}` : 'text/javascript')).trim().toLowerCase()
+  if (type && !/^(?:(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/.test(type)) return
+  const source: string = Object.hasOwn(attrs, 'data-guoling-classic-source') ? JSON.parse(attrs['data-guoling-classic-source']) : body
+  const retained = Object.entries(attrs).filter(([name]) => !['src', 'data-cw-defer', 'data-cw-async', 'data-guoling-classic-source'].includes(name))
+    .map(([name, value]) => ` ${name}="${quote(value)}"`).join('')
+  const defer = Object.hasOwn(attrs, 'data-cw-defer') && !Object.hasOwn(attrs, 'defer') ? ' defer' : ''
+  const async = Object.hasOwn(attrs, 'data-cw-async') && !Object.hasOwn(attrs, 'async') ? ' async' : ''
+  return { source, opening: `<script${retained}${defer}${async} src="` }
+}
+
 /** Source edits only wrap existing programs. The browser still parses and loads the document. */
 export function authoredDocumentBootstrap(data: WebRuntimeData, options: {
   nonce: string
@@ -170,7 +186,6 @@ export function authoredDocumentBootstrap(data: WebRuntimeData, options: {
   }
   countOwnedKeys(parsed)
   let index = 0, iframeIndex = 0
-  const quote = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
   const visit = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node && node.tagName === 'iframe') {
       const current = iframeIndex++, srcdoc = node.attrs.find(attribute => attribute.name === 'srcdoc')
@@ -217,22 +232,18 @@ export function authoredDocumentBootstrap(data: WebRuntimeData, options: {
           edits.push({ start: location.startOffset, end: location.endOffset, value: '' })
           return
         }
-        const classic = type === '' || /^(?:(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/.test(type)
         const entry = data.moduleGraph?.entries[documentPath ? `${documentPath}:${current}` : String(current)]
         const start = location.startTag.endOffset, end = location.endTag?.startOffset ?? location.endOffset
+        const classic = capturedClassicScript(attrs, source.slice(start, end))
         if (entry && attrs.type?.trim().toLowerCase() === 'module') {
           if (location.attrs?.src) edits.push({ start: location.attrs.src.startOffset, end: location.attrs.src.endOffset, value: '' })
           const activation = programs.published
             ? `import {${publishedWebInitializationExport} as program} from ${JSON.stringify(prefix + '__published__')};program.entries.find(entry=>entry.index===${current})?.start(()=>{${programs.published.helper}.assertActive();return true});`
             : `import ${JSON.stringify(prefix + entry)};`
           edits.push({ start, end, value: activation })
-        } else if (classic && (Object.hasOwn(attrs, 'data-cw-defer') || Object.hasOwn(attrs, 'data-cw-async') || Object.hasOwn(attrs, 'data-guoling-classic-source'))) {
-          // Resource closure retained external classic source inline. Recreate a
-          // parser-inserted external script so native defer/async and DCL apply.
-          programs.classic[String(current)] = Object.hasOwn(attrs, 'data-guoling-classic-source') ? JSON.parse(attrs['data-guoling-classic-source']) : source.slice(start, end)
-          const retained = node.attrs.filter(attribute => !['src', 'data-cw-defer', 'data-cw-async', 'data-guoling-classic-source'].includes(attribute.name))
-            .map(attribute => ` ${attribute.name}="${quote(attribute.value)}"`).join('')
-          const opening = `<script${retained}${Object.hasOwn(attrs, 'data-cw-defer') && !Object.hasOwn(attrs, 'defer') ? ' defer' : ''}${Object.hasOwn(attrs, 'data-cw-async') && !Object.hasOwn(attrs, 'async') ? ' async' : ''} src="`
+        } else if (classic) {
+          const { opening } = classic
+          programs.classic[String(current)] = classic.source
           const writer = `document.write(${JSON.stringify(opening)}+window[${JSON.stringify(property)}][${JSON.stringify(String(current))}]+${JSON.stringify('"></script>')})`
           edits.push({ start: location.startOffset, end: location.endOffset, value: `<script>${writer.replace(/<\/script/gi, '<\\/script')}</script>` })
         }

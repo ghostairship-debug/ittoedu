@@ -1,6 +1,11 @@
+import { tokenizer } from 'acorn'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
 import type { ComponentInstance, CourseProjectV10 } from '../../shared/contracts/component-platform/project'
+import { localModulePath } from '../../components/web/moduleGraph'
+import { cssUrlReferences } from '../../shared/composition/projectReferences'
+import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { resourceContentSha256 } from '../../shared/resourceContent'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import type { DocumentResources } from '../../shared/workbench/document'
 import type { EmbeddedProgramRunner } from '../../shared/workbench/embeddedProgramFiles'
@@ -18,15 +23,28 @@ export function programMemberText(path: string, bytes: Uint8Array): string | und
   const text = componentSourceFileText(bytes)
   if (text !== null && !text.includes('\0')) return text
 }
+export function programMemberWithBom(bytes: Uint8Array, text: string) {
+  return bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf && !text.startsWith('\uFEFF') ? '\uFEFF' + text : text
+}
 
-/** The importer rewrites URLs and inlines styles and scripts. Keep source
- * positions for ordinary text (including deleted text) and software anchors.
- * Never copy compiled tags, script bodies or resource references. */
-function canvasFields(html: string) {
-  const fields: { start: number; end: number; anchor?: string }[] = []
+/** Keep source positions for ordinary text (including deleted text),
+ * local presentation and software anchors. The importer owns other markup. */
+function canvasFields(html: string, styled?: ReadonlySet<string>) {
+  const fields: { start: number; end: number; tag?: string; attribute?: string }[] = []
   let start = 0
-  for (const token of scanHtmlSource(html).tokens) {
+  const { tokens } = scanHtmlSource(html)
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!
     if (token.kind === 'text') continue
+    // Formatting one run in a mixed paragraph wraps only the exact text.
+    // Project that software span with the run, keeping its neighbours intact.
+    if (styled && token.kind === 'start-tag' && (token.name === 'span' || token.name === 'tspan')
+      && token.attributes?.length === 1 && token.attributes[0]!.name === 'data-cw-author-key'
+      && styled.has(token.attributes[0]!.decodedValue ?? '') && tokens[i + 1]?.kind === 'text'
+      && tokens[i + 2]?.kind === 'end-tag' && tokens[i + 2]?.name === token.name) {
+      i += 2
+      continue
+    }
     // An external stylesheet can become one style element. Raw text between
     // its tags is owned by that file, not an editable caption.
     if (token.kind === 'raw-text' || token.kind === 'end-tag' && (token.name === 'style' || token.name === 'script')) {
@@ -35,9 +53,12 @@ function canvasFields(html: string) {
     }
     fields.push({ start, end: token.span.start })
     if (token.kind === 'start-tag' && token.name !== 'script' && token.name !== 'style' && token.name !== 'link') {
-      const key = token.attributes?.find(item => item.name === 'data-cw-author-key')
-      const end = key?.valueSpan ? key.valueSpan.end + (key.quote ? 1 : 0) : token.span.end - (token.selfClosing ? 2 : 1)
-      fields.push({ start: key ? key.span.start - 1 : end, end, anchor: token.name })
+      const at = token.span.end - (token.selfClosing ? 2 : 1)
+      for (const attribute of ['style', 'class', 'data-cw-author-key']) {
+        const attr = token.attributes?.find(item => item.name === attribute)
+        const end = attr?.valueSpan ? attr.valueSpan.end + (attr.quote ? 1 : 0) : attr?.span.end ?? at
+        fields.push({ start: attr ? attr.span.start - 1 : at, end, tag: token.name, attribute })
+      }
     }
     start = token.span.end
   }
@@ -45,49 +66,191 @@ function canvasFields(html: string) {
   return fields
 }
 
+type Replacement = { start: number; end: number; value: string }
+function replaceFields(text: string, edits: Replacement[]) {
+  for (const edit of edits.sort((a, b) => b.start - a.start || b.end - a.end))
+    text = text.slice(0, edit.start) + edit.value + text.slice(edit.end)
+  return text
+}
+
+/** A link becomes a style element and a classic script loses its src. Match
+ * these slots in document order, keeping paths on the original side only. */
+function codeSlots(html: string) {
+  const { tokens } = scanHtmlSource(html)
+  return tokens.flatMap((tag, index) => {
+    if (tag.kind !== 'start-tag') return []
+    const attribute = (key: string) => tag.attributes?.find(item => item.name === key)?.decodedValue
+    const linked = tag.name === 'link' && attribute('rel')?.toLowerCase().split(/\s+/).includes('stylesheet')
+    if (!linked && tag.name !== 'style' && tag.name !== 'script') return []
+    const reference = linked ? attribute('href') : tag.name === 'script' ? attribute('src') : undefined
+    const start = tag.span.end, next = tokens[index + 1]
+    return [{ css: tag.name !== 'script', reference, start, end: next?.kind === 'raw-text' ? next.span.end : start }]
+  })
+}
+
+type CodeReference = ReturnType<typeof cssUrlReferences>[number] & { documentRelative?: boolean }
+function codeReferences(text: string, css: boolean): CodeReference[] {
+  if (css) return cssUrlReferences(text)
+  const refs: CodeReference[] = []
+  let fetch = false, argument = false
+  try {
+    for (const token of tokenizer(text, { ecmaVersion: 'latest', sourceType: 'module' })) {
+      const value = 'value' in token ? token.value : undefined
+      if (token.type.label === 'string' && typeof value === 'string')
+        refs.push({ start: token.start, end: token.end, reference: value, documentRelative: argument })
+      // fetch("data.json") starts at the document. The literal inside
+      // fetch(new URL("data.json", import.meta.url)) starts at the module.
+      argument = token.type.label === '(' && (fetch || argument)
+      fetch = token.type.label === 'name' && value === 'fetch'
+    }
+  } catch { return [] }
+  return refs
+}
+
+/** Reverse literal substitutions only when the captured path identifies
+ * the very same resource. Preserve authored quotes, queries and fragments.
+ * The caller verifies the reconstructed baseline against the adopted page. */
+function projectCode(prior: string, current: string, path: string, css: boolean,
+  resource: (ref: CodeReference, path: string) => string | undefined) {
+  if (current.includes('guoling-module-url:')) return
+  // An expanded @import can belong to several files. Keep its existing
+  // projection and edit the actual imported member in the source folder.
+  if (css && /@import\b/i.test(prior)) return
+  if (!current.includes('cw-resource:')) return { baseline: prior, text: current }
+  const live = codeReferences(current, css).filter(ref => ref.reference.startsWith('cw-resource:'))
+  if (!live.length) return
+  const byResource = new Map(live.map(ref => [ref.reference, current.slice(ref.start, ref.end)]))
+  const originals = new Map<string, string>()
+  let baseline = prior, text = current
+  for (const ref of codeReferences(prior, css).reverse()) {
+    const url = resource(ref, path)
+    if (!url) continue
+    const replacement = byResource.get(url)
+    if (!replacement) continue
+    const original = prior.slice(ref.start, ref.end)
+    if (originals.has(url) && originals.get(url) !== original) return
+    originals.set(url, original)
+    baseline = baseline.slice(0, ref.start) + replacement + baseline.slice(ref.end)
+  }
+  for (const ref of live.reverse()) {
+    const original = originals.get(ref.reference)
+    if (!original) return
+    text = text.slice(0, ref.start) + original + text.slice(ref.end)
+  }
+  if (!text.includes('cw-resource:')) return { baseline, text }
+}
+
 /** Only accept the inverse projection if it recovers the complete adopted
  * revision, including its modules, resource identities and untouched markup. */
-export function programCanvasEntry(instance: ComponentInstance, assets: DocumentResources['assets']) {
+export function programCanvasEntry(instance: ComponentInstance, assets: DocumentResources['assets'], intent: 'inspect' | 'materialize' = 'inspect') {
   const folder = instance.authoring?.programOriginal
   const file = folder?.files.find(item => item.path === folder.entry)
   const adopted = programAdoptedVersion(instance)
-  if (!file || !assets[file.assetId] || !adopted) return
-  const source = programMemberText(file.path, assets[file.assetId])
-  if (source === undefined) return
+  if (!folder || !file || !assets[file.assetId] || !adopted) return
+  const entry = programMemberText(file.path, assets[file.assetId])
+  if (entry === undefined) return
   const data = instance.data
   if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.html !== 'string') return
   const versions = boundAssets(instance, assets)
-  if (programContentVersion(data, versions) === adopted) return { text: source, changed: false }
+  const changed = new Map<string, string>()
+  if (programContentVersion(data, versions) === adopted) return { text: entry, changed }
 
-  const raw = canvasFields(source), live = canvasFields(data.html)
+  // Software-owned records are removed before import, not ordinary script slots.
+  const original = analyzeHtmlAuthoringRecords(entry), source = original.source
+  const raw = canvasFields(source)
+  let live = canvasFields(data.html)
+  if (raw.length !== live.length) {
+    const styled = Object.entries(instance.authoring?.records ?? {}).flatMap(([key, record]) =>
+      record.kind === 'text' && record.overrides.style && !source.includes('data-cw-author-key="' + key + '"') ? [key] : [])
+    if (styled.length) live = canvasFields(data.html, new Set(styled))
+  }
   if (raw.length !== live.length) return
-  let text = source, baseline = data.html
+  const apply: Replacement[] = [], undo: Replacement[] = []
   for (let index = raw.length - 1; index >= 0; index--) {
     const from = raw[index]!, to = live[index]!
-    if (from.anchor !== to.anchor) return
+    if (from.tag !== to.tag || from.attribute !== to.attribute) return
     if (from.start === from.end && to.start === to.end) continue
     const before = source.slice(from.start, from.end), current = data.html.slice(to.start, to.end)
     if (before === current) continue
     // The canvas only appends its own key to a previously unkeyed element.
-    if (from.anchor && (before || !/^ data-cw-author-key="[^"]+"$/.test(current))) return
-    baseline = baseline.slice(0, to.start) + before + baseline.slice(to.end)
-    text = text.slice(0, from.start) + current + text.slice(from.end)
+    if (from.attribute === 'data-cw-author-key' && (before || !/^ data-cw-author-key="[^"]+"$/.test(current))) return
+    if (from.attribute === 'style' && current.includes('cw-resource:')) continue
+    undo.push({ ...to, value: before })
+    apply.push({ ...from, value: current })
   }
-  if (programContentVersion({ ...data, html: baseline }, versions) === adopted) return { text, changed: true }
-}
+  let text = replaceFields(source, apply), baseline = replaceFields(data.html, undo)
+  const result = () => {
+    if (text === source) return { text: entry, changed }
+    const edited = entry === source ? text : patchHtmlAuthoringRecords(text, original.authoringRecords, { sources: original.frameSources })
+    changed.set(folder.entry, edited)
+    return { text: edited, changed }
+  }
+  if (programContentVersion({ ...data, html: baseline }, versions) === adopted) return result()
 
-export function currentProgramMemberText(instance: ComponentInstance, assets: DocumentResources['assets'], path: string, bytes: Uint8Array) {
-  if (instance.authoring?.programOriginal?.entry === path) {
-    const entry = programCanvasEntry(instance, assets)
-    if (entry) return entry.text
+  const files = new Map(folder.files.map(item => [item.path, assets[item.assetId]]))
+  const urls = new Map<string, string>()
+  const resource = ({ reference, documentRelative }: CodeReference, path: string) => {
+    const name = reference.split(/[?#]/, 1)[0]
+    const local = documentRelative ? localModulePath(name.replace(/^\/(?!\/)/, ''), folder.entry, true)
+      : localModulePath(name, path, true)
+    const bytes = local && files.get(local)
+    if (!local || !bytes) return
+    if (!urls.has(local)) urls.set(local, 'cw-resource:' + resourceContentSha256(bytes))
+    return urls.get(local)! + (reference.match(/#.*$/)?.[0] ?? '')
   }
-  return programMemberText(path, bytes)
+  const seen = new Map<string, string | undefined>()
+  const project = (path: string, current: string, css: boolean) => {
+    const bytes = files.get(path), prior = bytes && programMemberText(path, bytes)
+    if (prior === undefined || path === folder.entry) return
+    const edit = projectCode(prior, current, path, css, resource)
+    // Two consumers of one file cannot be made different by changing that file.
+    if (seen.has(path) && seen.get(path) !== edit?.text) {
+      if (intent === 'materialize') throw new Error('「' + path + '」在同一网页的多处引用有不同修改。请先在当前网页源码中核对这些引用。已保留当前稿。')
+      return false
+    }
+    seen.set(path, edit?.text)
+    if (edit && edit.text !== prior) changed.set(path, edit.text)
+    return edit?.baseline
+  }
+  const bodies = codeSlots(text), inlined = codeSlots(baseline)
+  if (bodies.length !== inlined.length) return
+  for (let i = bodies.length - 1; i >= 0; i--) {
+    const from = bodies[i]!, to = inlined[i]!
+    if (from.css !== to.css) return
+    if (to.reference !== undefined) continue
+    const current = baseline.slice(to.start, to.end)
+    if (from.reference !== undefined) {
+      const path = localModulePath(from.reference.split(/[?#]/, 1)[0], folder.entry, true)
+      if (!path) continue
+      const prior = project(path, current, from.css)
+      if (prior === false) return
+      if (prior !== undefined) baseline = baseline.slice(0, to.start) + prior + baseline.slice(to.end)
+    } else {
+      const prior = text.slice(from.start, from.end)
+      if (prior === current) continue
+      const edit = projectCode(prior, current, folder.entry, from.css, resource)
+      if (!edit) continue
+      text = text.slice(0, from.start) + edit.text + text.slice(from.end)
+      baseline = baseline.slice(0, to.start) + edit.baseline + baseline.slice(to.end)
+    }
+  }
+  const modules = data.modules && typeof data.modules === 'object' && !Array.isArray(data.modules) ? { ...data.modules } : {}
+  for (const [name, current] of Object.entries(modules)) {
+    if (typeof current !== 'string') continue
+    const path = localModulePath(name, folder.entry, true)
+    if (!path) continue
+    const prior = project(path, current, /\.css$/i.test(path))
+    if (prior === false) return
+    if (prior !== undefined) modules[name] = prior
+  }
+  if (programContentVersion({ ...data, html: baseline, modules }, versions) === adopted) return result()
 }
 
 /** One program revision supplies both the editable folder and the running page. */
 export async function planProgramMemberEdit(target: { project: CourseProjectV10; resources: DocumentResources },
   instanceId: string, changes: Record<string, string>, run: EmbeddedProgramRunner):
-  Promise<{ edits: ComponentEdit[]; readPaths: string[][]; notices: string[] }> {
+  Promise<{ edits: ComponentEdit[]; readPaths: string[][]; notices: string[]
+    diagnostics?: Awaited<ReturnType<EmbeddedProgramRunner>>['diagnostics'] }> {
   const { project, resources } = target
   const instance = project.instances[instanceId]
   if (!instance || !isLinkableProgram(project, instance)) throw new Error('当前网页程序已移除。')
@@ -103,21 +266,18 @@ export async function planProgramMemberEdit(target: { project: CourseProjectV10;
     priorFiles[assetId] = bytes
   }
   const updates: Record<string, string> = Object.create(null)
-  const canvas = programCanvasEntry(instance, resources.assets)
-  const encodedText = (bytes: Uint8Array, text: string) => bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf && !text.startsWith('\uFEFF')
-    ? '\uFEFF' + text : text
+  const canvas = programCanvasEntry(instance, resources.assets, 'materialize')
   for (const [path, text] of Object.entries(changes)) {
     const assetId = files.get(path)
     if (!assetId) throw new Error(`网页原稿中没有「${path}」，只能编辑已有文件。`)
-    const bytes = priorFiles[assetId], before = path === original.entry && canvas ? canvas.text : programMemberText(path, bytes)
+    const bytes = priorFiles[assetId], before = canvas?.changed.get(path) ?? programMemberText(path, bytes)
     if (before === undefined) throw new Error(`「${path}」不能按 UTF-8 文本编辑，可取出网页原稿后处理。`)
     if (text.includes('\0') || /[\uD800-\uDFFF]/u.test(text)) throw new Error(`「${path}」需要有效的 UTF-8 文本。`)
-    if (text === before || text === encodedText(bytes, before)) continue
-    updates[path] = encodedText(bytes, text)
+    if (text === before || text === programMemberWithBom(bytes, before)) continue
+    updates[path] = programMemberWithBom(bytes, text)
   }
   if (!Object.keys(updates).length) return { edits: [], readPaths: [], notices: [] }
-  // A script-only change must compile with the title already visible on canvas.
-  if (canvas?.changed) updates[original.entry] ??= encodedText(priorFiles[files.get(original.entry)!], canvas.text)
+  for (const [path, text] of canvas?.changed ?? []) updates[path] ??= programMemberWithBom(priorFiles[files.get(path)!], text)
   const assetVersions = boundAssets(instance, resources.assets)
   const source = await run({ instance, assetVersions, priorFiles, changes: updates })
   if (source.unavailable) throw new Error(source.unavailable)
@@ -125,8 +285,8 @@ export async function planProgramMemberEdit(target: { project: CourseProjectV10;
   const readPaths = ['data', 'authoring', 'implementationOverride'].map(field => ['instances', instanceId, field])
   for (const id of new Set([...Object.keys(priorFiles), ...Object.keys(assetVersions)])) readPaths.push(['assets', id])
   try {
-    const { edits } = planProgramAdoption(target, instance, { source, overwrite: canvas?.changed })
-    return { edits, readPaths, notices: source.notices }
+    const { edits } = planProgramAdoption(target, instance, { source, overwrite: !!canvas?.changed.size })
+    return { edits, readPaths, notices: source.notices, diagnostics: source.diagnostics }
   } catch (error) {
     if (error instanceof SourceLinkConflict)
       error.message = '工程内的网页源码与采用时的原稿不一致。请直接修改当前网页源码，或先核对两份内容。已保留当前稿。'

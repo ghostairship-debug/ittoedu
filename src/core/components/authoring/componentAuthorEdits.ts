@@ -4,6 +4,7 @@ import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource, type HtmlSourceS
 import { componentSourceOwnerIsShared } from '../source/sourceAuthoringEdits'
 import { assertAuthorRecordBinding, prepareWebAuthoringRecordEdits } from '../../../components/web/authoringRecords'
 import { textBlockAddress } from '../../../components/web/authoringDom'
+import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { encodeAuthorSourceText, readAuthorSourceText } from './sourceAuthorText'
 import { equalComponentValue } from '../../../shared/componentValue'
 import { locateHtmlAuthorRecordSource } from '../../../shared/html/htmlSourceLocator'
@@ -240,6 +241,10 @@ export function authorSpotEdits(project: CourseProjectV10, spot: ComponentAuthor
     }
   }
   if (usesRecordOwner(project, spot)) {
+    if (authorInlineGraphic(spot)) {
+      if (value !== spot.initialValue) throw new Error('内联图形由网页程序绘制，请在源码中修改。')
+      return prepareWebAuthoringRecordEdits(project, spot, {})
+    }
     if (typeof value !== 'string') throw new Error('此处需要文字或图片地址')
     return prepareWebAuthoringRecordEdits(project, spot, spot.kind === 'text' ? { text: value } : { src: value })
   }
