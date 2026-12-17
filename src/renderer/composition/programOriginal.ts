@@ -8,6 +8,7 @@ import { programCanvasEntry, programMemberWithBom } from '../../core/course/embe
 import { domTextOverrideRealmSource } from '../../player/lightEdit/domTextOverrides'
 import { documentRelativePathSchema } from '../../shared/document/resources'
 import { equalComponentValue } from '../../shared/componentValue'
+import { authorImageSources } from '../../shared/html/authorImageSources'
 import { HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, type HtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { createHtmlSourceLocator } from '../../shared/html/htmlSourceLocator'
@@ -131,15 +132,20 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
   // for a pre-existing translate declaration or a percentage anchor.
   const hasTranslate = /\btranslate\s*:/i.test(data.html + '\n' + (data.css ?? ''))
   const live = createHtmlSourceLocator(data.html)
-  const relativeImages = new Map<string, string | null>()
+  const relativeImages = authorImageSources()
+  let hasRelativeImageEdits = false
   for (const file of instance.authoring?.programOriginal?.files ?? []) {
     const digest = target.project.assets[file.assetId]?.programFileVersion
     if (!digest || file.path === entry) continue
-    const token = 'cw-resource:' + digest
-    relativeImages.set(token, relativeImages.has(token) ? null : programRelativePath(entry, file.path))
+    relativeImages.add(programRelativePath(entry, file.path), digest)
   }
   for (const [key, record] of Object.entries(records)) {
     const { binding, overrides } = record
+    if (record.kind === 'image' && binding.imageSource?.unresolved) {
+      notices.push('图片「' + key + '」无法确认原件，已保留手改记录，未应用到其他图片。')
+      if (overrides.src) overrides.src = resourceUrl(overrides.src, true)
+      continue
+    }
     if (binding.path[0]?.tag !== 'body' && binding.path[0]?.tag !== 'head')
       binding.path.unshift({ tag: 'body', index: 1 })
     const staticField = !binding.textSlot && !binding.context && Object.keys(record.scope ?? {}).every(name => name.startsWith('dom:'))
@@ -151,9 +157,14 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
       // A script-created image has no static <img> slot to patch. Its DOM
       // still reads the original relative src from the extracted directory.
       // Match that value so the portable record can reapply a move or swap.
-      const relative = relativeImages.get(binding.baseline)
-      if (!located && relative === null)
-        notices.push('动态图片有多份相同内容的源文件，无法确认原路径。源码包保留修改记录，请在浏览器核对图片位置与替换结果。')
+      const relative = relativeImages.path(binding.baseline)
+      if (!located && relative === null) {
+        notices.push('动态图片「' + key + '」有多份相同内容的源文件，无法确认原路径。源码包保留修改记录，请在浏览器核对图片位置与替换结果。')
+        binding.imageSource = { unresolved: true }
+      } else if (!located && relative) {
+        binding.imageSource = { version: binding.baseline.slice('cw-resource:'.length).split('#', 1)[0] }
+        hasRelativeImageEdits = true
+      }
       binding.baseline = located ? located.value : relative ?? resourceUrl(binding.baseline, true)
       if (overrides.src) overrides.src = resourceUrl(overrides.src, true)
     }
@@ -178,6 +189,7 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
     if (edited.ok) { html = edited.source; delete records[key] }
   }
   const remaining = Object.keys(records).length
+  if (hasRelativeImageEdits) notices.push('直接打开源码时，动态图片按路径应用修改。替换同名文件后，请用果铃导入或导出时核对图片版本。')
   if (remaining || html.includes(HTML_AUTHORING_DATA_ID)) {
     html = patchHtmlAuthoringRecords(html, records)
     if (remaining) notices.push(remaining + ' 处修改随网页编辑记录运行，请在浏览器核对。')

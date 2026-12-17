@@ -12,6 +12,7 @@ import { sourceProgramAssembly, type HtmlAssembly } from '../../../core/contentA
 import { componentDefinitionBuiltinKey, owningContainer, resolveComponentPresentation, type ComponentContainer, type ComponentDefinition, type ComponentEdit, type ComponentImplementation, type CourseProjectV10, type JsonObject, type JsonValue } from '../../../shared/contracts/component-platform'
 import { prepareContentResources, type PreparedContentResources } from './resources/contentResources'
 import { extractHtmlResources, htmlResourceSources } from '../htmlImport/extractHtmlResources'
+import { relocateAuthorImages } from '../htmlImport/authorImages'
 import type { HtmlDesignMeasurementRequest } from './measurement/ElectronHtmlDesignMeasurement'
 import { prepareMeasurementDocument } from './measurement/prepareMeasurementDocument'
 import { assemblyContentDraft, htmlAssemblyFraming, htmlForAssembly, localHtmlInputs, preserveHtmlOuterStyle } from './application/html'
@@ -66,8 +67,10 @@ export async function prepareHtmlAuthoring(html: string, siblingFiles: ReadonlyM
     prepared.diagnostics.push(...image.diagnostics); prepared.resourceSources.push(...image.resourceSources)
     return decodeHtmlEntities(/src="([^"]*)"/.exec(image.html)?.[1] ?? attr)
   }
-  for (const record of Object.values(records)) {
-    if (record.kind === 'image') record.binding.baseline = await reference(record.binding.baseline)
+  const handled = relocateAuthorImages(extracted.source, records, prepared, message =>
+    prepared.diagnostics.push({ level: 'warning', code: 'author-record-source-unmapped', message }))
+  for (const [key, record] of Object.entries(records)) {
+    if (record.kind === 'image' && !handled.has(key)) record.binding.baseline = await reference(record.binding.baseline)
     if (record.overrides.src) record.overrides.src = await reference(record.overrides.src)
   }
   prepared.resources = [...new Map(prepared.resources.map(resource => [resource.key, resource])).values()]

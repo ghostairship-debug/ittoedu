@@ -4,6 +4,7 @@ import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode } from '
 import type { ChartData } from '../../components/chart/data'
 import type { XlsxTrialDecision, XlsxTrialSeries } from '../../shared/workbench/xlsxTrialSeries'
 import { applyTrialChart, checkedTrialChart, trialFeedback, trialProjection, refreshTrialPresentation, type TrialPresentation, type TrialSelection } from './trialPresentation'
+import { refreshTrialText, trialReadings, trialTextReference, type TrialReading } from './trialFigureText'
 
 export interface GlxTrialFigure {
   id: string
@@ -20,6 +21,7 @@ export interface GlxTrialFigure {
   feedback?: ReturnType<typeof trialFeedback>
   threshold?: XlsxTrialDecision['threshold']
   showThreshold?: boolean
+  readings?: TrialReading[]
 }
 
 export type GlxTrialFigurePatch = Partial<Pick<GlxTrialFigure, 'value' | 'color' | 'accent' | 'chart' | 'showThreshold' | 'label'>> & {
@@ -57,7 +59,7 @@ function professionalTrial(html: string, figure: HtmlSourceNode) {
     id: figure.attributes['data-trial-table'], source: 'Excel 选区 ' + figure.attributes['data-trial-range'],
     input: series.input, minimum, maximum, original, value, label: view.label, color: view.series.color, accent: view.accent,
     chart: checkedTrialChart(view, series), feedback: trialFeedback(view, series),
-    threshold: series.decision.threshold, showThreshold: view.showThreshold,
+    threshold: series.decision.threshold, showThreshold: view.showThreshold, readings: trialReadings(view, series),
   }
   function update(next?: XlsxTrialSeries) {
     const { label, ...display } = view
@@ -185,26 +187,41 @@ export function editGlxTrialFigure(html: string, documentPath: string, id: strin
 }
 
 type ReviewNumbers = Pick<ReturnType<typeof trialProjection>, 'reference' | 'percent' | 'required' | 'difference'>
+  & Partial<Pick<ReturnType<typeof trialProjection>, 'result' | 'numerator' | 'denominator' | 'value' | 'labels'>>
 
 /** Return independently authored text for review, never a search-and-replace.
  * Inline formatting within one paragraph may split the number and its unit. */
 export function trialReview(html: string, previous: ReviewNumbers, current: ReviewNumbers,
   explanations?: { line: number; entries: TrialPresentation['feedback'] }) {
   const review: { line: number; text: string; branch?: string }[] = []
-  const percentages = previous.reference !== current.reference && previous.percent
-  const amounts = new Set([previous.required !== current.required ? previous.required : undefined,
-    previous.difference !== current.difference ? previous.difference : undefined].filter(n => n !== undefined))
-  if (!percentages && !amounts.size) return review
-  const containsOldValue = (text: string) => [...text.matchAll(/(?:^|[^\d.])(\d+(?:\.\d+)?)\s*([%％]?)/g)].some(m =>
-    m[2] ? percentages && Number(m[1]) === previous.reference : amounts.has(Number(m[1])))
+  const percentages = new Set<number>()
+  const amounts = new Set<number>()
+  const result = previous.result !== current.result && previous.result
+  if (previous.reference !== current.reference) (previous.percent ? percentages : amounts).add(previous.reference)
+  for (const key of ['required', 'difference', 'numerator', 'denominator', 'value'] as const)
+    if (previous[key] !== undefined && previous[key] !== current[key]) amounts.add(previous[key])
+  for (const [ref, label] of Object.entries(previous.labels ?? {})) {
+    if (label === current.labels?.[ref]) continue
+    const n = Number(label.replace(/[%％]$/, ''))
+    if (Number.isFinite(n)) (/[%％]$/.test(label) ? percentages : amounts).add(n)
+  }
+  if (!result && !percentages.size && !amounts.size) return review
+  const containsOldValue = (text: string) => !!(result && text.includes(result))
+    || [...text.matchAll(/(?:^|[^\d.])(\d+(?:\.\d+)?)\s*([%％]?)/g)].some(m =>
+      (m[2] ? percentages : amounts).has(Number(m[1])))
   const check = (phrase: string, from: number) => {
     const text = phrase.replace(/\s+/g, ' ').trim()
     if (!containsOldValue(text)) return
     review.push({ line: html.slice(0, from).split('\n').length, text })
   }
-  const block = /^(?:body|main|header|footer|section|article|aside|p|div|h[1-6]|ul|ol|li|blockquote|figure|figcaption|tr|td|th)$/
+  const block = /^(?:body|main|header|footer|section|article|aside|p|div|h[1-6]|ul|ol|li|blockquote|figure|figcaption|tr|td|th|text)$/
   const walk = (node: HtmlSourceNode): string => {
-    if (node.kind === 'text') return node.value ?? ''
+    if (node.kind === 'text') {
+      // A bound cell may now equal a different stale number. Its own refresh
+      // already handled both successful updates and manual exceptions.
+      if (node.address && trialTextReference(html, node.address.from, node.address.to)) return ' '
+      return node.value ?? ''
+    }
     if (node.kind === 'source' || /^(?:head|iframe|template|noscript)$/.test(node.name)
       || node.attributes['data-trial-table'] || Object.hasOwn(node.attributes, 'hidden')) return ''
     const text = node.children.map(walk).join('')
@@ -225,6 +242,7 @@ export function refreshGlxTrialFigure(html: string, documentPath: string, id: st
   const stale = '试算来源或控件已变化，请重新选择。'
   let previous: ReturnType<typeof trialProjection> | undefined, current: typeof previous
   let explanations: Parameters<typeof trialReview>[3]
+  let readings: TrialReading[] = []
   const changed = visit(html, documentPath, child => {
     const selection = locate(child)
     if (!selection || !('view' in selection) || selection.data.id !== id) throw Error(stale)
@@ -233,8 +251,10 @@ export function refreshGlxTrialFigure(html: string, documentPath: string, id: st
     previous = trialProjection(view, before, before.original)
     refreshTrialPresentation(view, before, incoming, series)
     current = trialProjection(view, series, series.original)
+    readings = trialReadings(view, series, current)
     return selection.update(series)
   })
   if (changed === undefined || !previous || !current) throw Error(stale)
-  return { html: changed, review: trialReview(changed, previous, current, explanations) }
+  const linked = refreshTrialText(changed, id, readings)
+  return { html: linked.html, review: [...linked.review, ...trialReview(linked.html, previous, current, explanations)] }
 }

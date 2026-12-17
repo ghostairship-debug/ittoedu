@@ -13975,6 +13975,927 @@
         "output/execution-checkpoints/1797495434594-7a337ace/result.json",
         "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
       ]
+    },
+    "GLXR-L1": {
+      "id": "GLXR-L1",
+      "status": "verified",
+      "modifiedFiles": [
+        "docs/development-plan/CURRENT_STATUS.md",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json",
+        "docs/development-plan/NEXT_EXECUTION.md",
+        "docs/development-plan/WORKING_PROTOCOL.md",
+        "scripts/execution-checkpoint.mjs",
+        "scripts/execution-goals.mjs",
+        "scripts/tests/execution-goals.test.mjs",
+        "src/components/web/authoringDom.ts",
+        "src/core/course/trialFigure.ts",
+        "src/main/workbench/contentApply/applyService.ts",
+        "src/main/workbench/delivery/htmlDocumentDelivery.ts",
+        "src/main/workbench/htmlImport/exportHtmlDocument.ts",
+        "src/main/workbench/htmlImport/extractHtmlResources.ts",
+        "src/main/workbench/htmlImport/preparePortableHtml.ts",
+        "src/main/workbench/htmlImport/types.ts",
+        "src/renderer/composition/programOriginal.ts",
+        "src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx",
+        "src/renderer/ui/properties/TrialFigureProperties.tsx",
+        "src/shared/contracts/component-platform/runtime.ts",
+        "src/shared/contracts/component-platform/schema.ts",
+        "src/shared/generated/componentBuiltinSources/web.ts",
+        "tests/integration/embeddedProgramFiles.test.ts",
+        "tests/unit/professionalTrialFigure.test.ts",
+        "docs/development-plan/GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md",
+        "docs/development-plan/GLX_RECURSIVE_EXECUTION_HANDOFF.md",
+        "src/core/course/trialFigureText.ts",
+        "src/main/workbench/htmlImport/authorImages.ts",
+        "src/shared/html/authorImageSources.ts",
+        "tests/e2e/glxr-legacy-trial.spec.ts",
+        "tests/integration/GLXRecursiveIdentity.test.ts"
+      ],
+      "changes": [
+        "连接五层必要结果，保留旧目标。绑定原图实报并统一动态图片资源判断，同稿历史和交付通过。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "G18 同页插入，未验证真人观察单列。",
+      "goalRefs": [
+        "G09",
+        "G12",
+        "G17"
+      ],
+      "updatedAt": "2026-12-17T09:46:58.078Z",
+      "commitMessage": "Keep workbook readings and moved images consistent across GLX and HTML handoff",
+      "evidence": [
+        "output/glx-recursive-1217/独立复核.md",
+        "output/glx-recursive-1217/joint/联合-CvIvSB/report.json",
+        "output/glx-recursive-1217/joint/联合-S9S3MV/report.json",
+        "docs/development-plan/CURRENT_STATUS.md"
+      ]
+    },
+    "GLXR-jobs-receipts": {
+      "id": "GLXR-jobs-receipts",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500165817-c211c3dd",
+          "taskId": "GLXR-jobs-receipts",
+          "label": "选定 GLX 网页补交与受控停止、重开、权限",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:36:17.549Z",
+          "log": "output/execution-checkpoints/1797500165817-c211c3dd/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:30.513Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500165817-c211c3dd/command.log",
+        "output/execution-checkpoints/1797500165817-c211c3dd/result.json"
+      ]
+    },
+    "GLXR-board": {
+      "id": "GLXR-board",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500209438-c5a20ad2",
+          "taskId": "GLXR-board",
+          "label": "登记第一层并行写入",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:36:50.455Z",
+          "log": "output/execution-checkpoints/1797500209438-c5a20ad2/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:30.724Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500209438-c5a20ad2/command.log",
+        "output/execution-checkpoints/1797500209438-c5a20ad2/result.json"
+      ]
+    },
+    "GLXR-identity-tabs": {
+      "id": "GLXR-identity-tabs",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500224283-b06e837c",
+          "taskId": "GLXR-identity-tabs",
+          "label": "同名文件组字、切换、取消关闭、改名、保存和重开",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:37:45.277Z",
+          "log": "output/execution-checkpoints/1797500224283-b06e837c/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:30.925Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500224283-b06e837c/command.log",
+        "output/execution-checkpoints/1797500224283-b06e837c/result.json"
+      ]
+    },
+    "GLXR-combine": {
+      "id": "GLXR-combine",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500239706-8b780354",
+          "taskId": "GLXR-combine",
+          "label": "原件与带图 HTML 通过正式采用命令生成联合起点",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:37:24.914Z",
+          "log": "output/execution-checkpoints/1797500239706-8b780354/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:31.130Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500239706-8b780354/command.log",
+        "output/execution-checkpoints/1797500239706-8b780354/result.json"
+      ]
+    },
+    "GLXR-lamp-baseline": {
+      "id": "GLXR-lamp-baseline",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500248531-ead0bb9d",
+          "taskId": "GLXR-lamp-baseline",
+          "label": "灯社实点 baseline",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:37:34.671Z",
+          "log": "output/execution-checkpoints/1797500248531-ead0bb9d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:31.341Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500248531-ead0bb9d/command.log",
+        "output/execution-checkpoints/1797500248531-ead0bb9d/result.json"
+      ]
+    },
+    "GLXR-identity-shared": {
+      "id": "GLXR-identity-shared",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500272706-aade8c6a",
+          "taskId": "GLXR-identity-shared",
+          "label": "GLX 双共享及独立工作簿取出、授权边界和保存中断",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:37:58.587Z",
+          "log": "output/execution-checkpoints/1797500272706-aade8c6a/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:31.543Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500272706-aade8c6a/command.log",
+        "output/execution-checkpoints/1797500272706-aade8c6a/result.json"
+      ]
+    },
+    "GLXR-electron": {
+      "id": "GLXR-electron",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500297156-74954fcb",
+          "taskId": "GLXR-electron",
+          "label": "构建桌面导出服务，验证动态图片映射",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:38:26.487Z",
+          "log": "output/execution-checkpoints/1797500297156-74954fcb/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:31.769Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500297156-74954fcb/command.log",
+        "output/execution-checkpoints/1797500297156-74954fcb/result.json"
+      ]
+    },
+    "GLXR-lamp-desktop": {
+      "id": "GLXR-lamp-desktop",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500320142-de855612",
+          "taskId": "GLXR-lamp-desktop",
+          "label": "灯社实点 desktop",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:38:55.782Z",
+          "log": "output/execution-checkpoints/1797500320142-de855612/command.log"
+        },
+        {
+          "jobId": "1797500633021-2ee3af9a",
+          "taskId": "GLXR-lamp-desktop",
+          "label": "灯社实点 desktop",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:44:13.135Z",
+          "log": "output/execution-checkpoints/1797500633021-2ee3af9a/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:31.971Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500633021-2ee3af9a/command.log",
+        "output/execution-checkpoints/1797500633021-2ee3af9a/result.json"
+      ]
+    },
+    "GLXR-asset-alias1": {
+      "id": "GLXR-asset-alias1",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500325304-7f148b07",
+          "taskId": "GLXR-asset-alias1",
+          "label": "源码包模板图位移、换图、同图异路径和静态旧稿定向核验",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:38:50.249Z",
+          "log": "output/execution-checkpoints/1797500325304-7f148b07/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797500325304-7f148b07/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T09:38:50.263Z"
+    },
+    "GLXR-asset-alias2": {
+      "id": "GLXR-asset-alias2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500341319-da7de6c3",
+          "taskId": "GLXR-asset-alias2",
+          "label": "按现有 DOM 叠加 translate 的 calc 表达验证位移、换图和同内容异路径",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:39:06.013Z",
+          "log": "output/execution-checkpoints/1797500341319-da7de6c3/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:32.178Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500341319-da7de6c3/command.log",
+        "output/execution-checkpoints/1797500341319-da7de6c3/result.json"
+      ]
+    },
+    "GLXR-identity-later": {
+      "id": "GLXR-identity-later",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500352046-834a7684",
+          "taskId": "GLXR-identity-later",
+          "label": "保存第一版中又改一笔，替换后未确认时杀进程，核对仅确认首版而恢复第二版",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:39:18.278Z",
+          "log": "output/execution-checkpoints/1797500352046-834a7684/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:32.380Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500352046-834a7684/command.log",
+        "output/execution-checkpoints/1797500352046-834a7684/result.json"
+      ]
+    },
+    "GLXR-L2": {
+      "id": "GLXR-L2",
+      "status": "pending",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "2.1–2.2 三种起点，同页增添正文、浮动、空间、程序，缩放换宽、跨父、阅读顺序",
+      "goalRefs": [
+        "G18"
+      ],
+      "updatedAt": "2026-12-17T09:39:13.214Z"
+    },
+    "GLXR-L3": {
+      "id": "GLXR-L3",
+      "status": "pending",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "3.1–3.4 表、图、Word、PPT 在嵌入处和取出后达到第06节专业编辑与播放条件",
+      "goalRefs": [
+        "G19"
+      ],
+      "updatedAt": "2026-12-17T09:39:14.016Z"
+    },
+    "GLXR-L4": {
+      "id": "GLXR-L4",
+      "status": "pending",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "4.1–4.4 陌生真实材料与空白助手，实测普通入口、能力发现、计算工具与素材采用",
+      "goalRefs": [
+        "G20"
+      ],
+      "updatedAt": "2026-12-17T09:39:14.841Z"
+    },
+    "GLXR-L5": {
+      "id": "GLXR-L5",
+      "status": "pending",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "5.1–5.4 作者、读者、开发者和约定格式的接收人只带交付物实际使用、改存和再交付",
+      "goalRefs": [
+        "G21"
+      ],
+      "updatedAt": "2026-12-17T09:39:15.641Z"
+    },
+    "GLXR-renderer": {
+      "id": "GLXR-renderer",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500361513-4c36cb41",
+          "taskId": "GLXR-renderer",
+          "label": "构建原图关联与源码提取界面",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:39:32.136Z",
+          "log": "output/execution-checkpoints/1797500361513-4c36cb41/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:32.594Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500361513-4c36cb41/command.log",
+        "output/execution-checkpoints/1797500361513-4c36cb41/result.json"
+      ]
+    },
+    "GLXR-data-unit": {
+      "id": "GLXR-data-unit",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500372379-1a441292",
+          "taskId": "GLXR-data-unit",
+          "label": "试算原稿引用与刷新",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:39:38.633Z",
+          "log": "output/execution-checkpoints/1797500372379-1a441292/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:32.791Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500372379-1a441292/command.log",
+        "output/execution-checkpoints/1797500372379-1a441292/result.json"
+      ]
+    },
+    "GLXR-asset-reimport1": {
+      "id": "GLXR-asset-reimport1",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500378767-4664f54a",
+          "taskId": "GLXR-asset-reimport1",
+          "label": "确认证据缺口，换到同内容的另一源后再作为原稿接回 GLX 是否错误激活旧图位",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:39:44.331Z",
+          "log": "output/execution-checkpoints/1797500378767-4664f54a/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797500378767-4664f54a/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T09:39:44.346Z"
+    },
+    "GLXR-legacy-desktop": {
+      "id": "GLXR-legacy-desktop",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500385611-97e80da9",
+          "taskId": "GLXR-legacy-desktop",
+          "label": "1.6 旧报名副本原入口、双条件、撤销、冷开和断网交互",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:41:45.656Z",
+          "log": "output/execution-checkpoints/1797500385611-97e80da9/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797500385611-97e80da9/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T09:41:45.669Z"
+    },
+    "GLXR-joint1": {
+      "id": "GLXR-joint1",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500413838-c64133ef",
+          "taskId": "GLXR-joint1",
+          "label": "同一工程移图改表、源码续编及断网再交付",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:40:31.138Z",
+          "log": "output/execution-checkpoints/1797500413838-c64133ef/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797500413838-c64133ef/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T09:40:31.155Z"
+    },
+    "GLXR-joint2": {
+      "id": "GLXR-joint2",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500485480-0b12f17f",
+          "taskId": "GLXR-joint2",
+          "label": "同一工程移图改表、源码续编及断网再交付",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:41:43.787Z",
+          "log": "output/execution-checkpoints/1797500485480-0b12f17f/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797500485480-0b12f17f/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T09:41:43.803Z"
+    },
+    "GLXR-data-review": {
+      "id": "GLXR-data-review",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500502244-ec3d91ed",
+          "taskId": "GLXR-data-review",
+          "label": "试算原稿引用与刷新",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:41:45.695Z",
+          "log": "output/execution-checkpoints/1797500502244-ec3d91ed/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797500502244-ec3d91ed/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T09:41:45.848Z"
+    },
+    "GLXR-data-svg-line": {
+      "id": "GLXR-data-svg-line",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500517073-018de6c6",
+          "taskId": "GLXR-data-svg-line",
+          "label": "试算原稿引用与刷新",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:42:00.570Z",
+          "log": "output/execution-checkpoints/1797500517073-018de6c6/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:32.998Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500517073-018de6c6/command.log",
+        "output/execution-checkpoints/1797500517073-018de6c6/result.json"
+      ]
+    },
+    "GLXR-joint3": {
+      "id": "GLXR-joint3",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500518217-f329da5a",
+          "taskId": "GLXR-joint3",
+          "label": "同一工程移图改表、源码续编及断网再交付",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:42:13.515Z",
+          "log": "output/execution-checkpoints/1797500518217-f329da5a/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797500518217-f329da5a/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T09:42:13.540Z"
+    },
+    "GLXR-joint4": {
+      "id": "GLXR-joint4",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500556471-d8a1d179",
+          "taskId": "GLXR-joint4",
+          "label": "同一工程移图改表、源码续编及断网再交付",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:43:57.976Z",
+          "log": "output/execution-checkpoints/1797500556471-d8a1d179/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:33.213Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500556471-d8a1d179/command.log",
+        "output/execution-checkpoints/1797500556471-d8a1d179/result.json"
+      ]
+    },
+    "GLXR-asset-reimport2": {
+      "id": "GLXR-asset-reimport2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500570462-41ab5886",
+          "taskId": "GLXR-asset-reimport2",
+          "label": "共用作者图像来源投影，核对同路径不同字节、换路径、含原件重导入和既有静态图片处理",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:42:58.162Z",
+          "log": "output/execution-checkpoints/1797500570462-41ab5886/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:33.423Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500570462-41ab5886/command.log",
+        "output/execution-checkpoints/1797500570462-41ab5886/result.json"
+      ]
+    },
+    "GLXR-legacy-cold": {
+      "id": "GLXR-legacy-cold",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500573873-6e7664b8",
+          "taskId": "GLXR-legacy-cold",
+          "label": "1.6 从首轮已保存副本接续原件读回、单工程冷开、去暂停装饰和断网交互",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:43:21.310Z",
+          "log": "output/execution-checkpoints/1797500573873-6e7664b8/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:33.624Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500573873-6e7664b8/command.log",
+        "output/execution-checkpoints/1797500573873-6e7664b8/result.json"
+      ]
+    },
+    "GLXR-l1-build": {
+      "id": "GLXR-l1-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500600044-8e22a82b",
+          "taskId": "GLXR-l1-build",
+          "label": "统一构建来源身份与选区刷新",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:43:40.809Z",
+          "log": "output/execution-checkpoints/1797500600044-8e22a82b/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:33.840Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500600044-8e22a82b/command.log",
+        "output/execution-checkpoints/1797500600044-8e22a82b/result.json"
+      ]
+    },
+    "GLXR-types": {
+      "id": "GLXR-types",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500608078-1f8fe8dd",
+          "taskId": "GLXR-types",
+          "label": "核对受影响的共享契约、桌面与验收脚本类型",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:43:53.387Z",
+          "log": "output/execution-checkpoints/1797500608078-1f8fe8dd/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:34.046Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500608078-1f8fe8dd/command.log",
+        "output/execution-checkpoints/1797500608078-1f8fe8dd/result.json"
+      ]
+    },
+    "GLXR-gesture-1": {
+      "id": "GLXR-gesture-1",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500634001-46460ab6",
+          "taskId": "GLXR-gesture-1",
+          "label": "联合稿移图事件对照",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:44:25.436Z",
+          "log": "output/execution-checkpoints/1797500634001-46460ab6/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797500634001-46460ab6/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T09:44:25.450Z"
+    },
+    "GLXR-asset-inline1": {
+      "id": "GLXR-asset-inline1",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500661931-d16f4de2",
+          "taskId": "GLXR-asset-inline1",
+          "label": "检查带来源版本记录的作者源码内联交付后再导入 GLX 的相同图片",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:44:26.692Z",
+          "log": "output/execution-checkpoints/1797500661931-d16f4de2/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797500661931-d16f4de2/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T09:44:26.707Z"
+    },
+    "GLXR-handover1": {
+      "id": "GLXR-handover1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500670668-ab718b76",
+          "taskId": "GLXR-handover1",
+          "label": "从联合稿实存 GLX 复核新来源信息、源码续编与再交付",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:45:12.394Z",
+          "log": "output/execution-checkpoints/1797500670668-ab718b76/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:34.245Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500670668-ab718b76/command.log",
+        "output/execution-checkpoints/1797500670668-ab718b76/result.json"
+      ]
+    },
+    "GLXR-gesture-2": {
+      "id": "GLXR-gesture-2",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500685325-72dc292b",
+          "taskId": "GLXR-gesture-2",
+          "label": "联合稿移图事件对照",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:45:20.368Z",
+          "log": "output/execution-checkpoints/1797500685325-72dc292b/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797500685325-72dc292b/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T09:45:20.383Z"
+    },
+    "GLXR-asset-inline2": {
+      "id": "GLXR-asset-inline2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500687078-7cba99ab",
+          "taskId": "GLXR-asset-inline2",
+          "label": "按捕获原件区分内联来源与同内容副本，复验源码和内联网页重新导入、同路径替换及匹配冲突",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:44:54.750Z",
+          "log": "output/execution-checkpoints/1797500687078-7cba99ab/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:45:34.444Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797500687078-7cba99ab/command.log",
+        "output/execution-checkpoints/1797500687078-7cba99ab/result.json"
+      ]
+    },
+    "GLXR-l1-inline": {
+      "id": "GLXR-l1-inline",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500737036-922cb678",
+          "taskId": "GLXR-l1-inline",
+          "label": "更新再导入时内联原件核对",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:45:45.841Z",
+          "log": "output/execution-checkpoints/1797500737036-922cb678/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:46:12.969Z",
+      "evidence": [
+        "output/execution-checkpoints/1797500737036-922cb678/command.log",
+        "output/execution-checkpoints/1797500737036-922cb678/result.json"
+      ],
+      "gitFiles": [],
+      "supportOnly": true
+    },
+    "GLXR-board-done": {
+      "id": "GLXR-board-done",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797500769136-7abe9d8d",
+          "taskId": "GLXR-board-done",
+          "label": "释放第一层已验写域",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T09:46:10.267Z",
+          "log": "output/execution-checkpoints/1797500769136-7abe9d8d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T09:46:13.183Z",
+      "evidence": [
+        "output/execution-checkpoints/1797500769136-7abe9d8d/command.log",
+        "output/execution-checkpoints/1797500769136-7abe9d8d/result.json"
+      ],
+      "gitFiles": [],
+      "supportOnly": true
     }
   },
   "runs": {
@@ -22035,110 +22956,618 @@
       "exitCode": 0,
       "signal": null,
       "finishedAt": "2026-12-17T08:17:16.813Z"
+    },
+    "1797500165817-c211c3dd": {
+      "jobId": "1797500165817-c211c3dd",
+      "taskId": "GLXR-jobs-receipts",
+      "label": "选定 GLX 网页补交与受控停止、重开、权限",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:36:05.836Z",
+      "specFile": "output/execution-checkpoints/1797500165817-c211c3dd/spec.json",
+      "log": "output/execution-checkpoints/1797500165817-c211c3dd/command.log",
+      "statusFile": "output/execution-checkpoints/1797500165817-c211c3dd/result.json",
+      "supervisorPid": 85320,
+      "childPid": 7736,
+      "startedAt": "2026-12-17T09:36:05.935Z",
+      "lastHeartbeatAt": "2026-12-17T09:36:17.565Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:36:17.549Z"
+    },
+    "1797500209438-c5a20ad2": {
+      "jobId": "1797500209438-c5a20ad2",
+      "taskId": "GLXR-board",
+      "label": "登记第一层并行写入",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:36:49.460Z",
+      "specFile": "output/execution-checkpoints/1797500209438-c5a20ad2/spec.json",
+      "log": "output/execution-checkpoints/1797500209438-c5a20ad2/command.log",
+      "statusFile": "output/execution-checkpoints/1797500209438-c5a20ad2/result.json",
+      "supervisorPid": 9516,
+      "childPid": 14824,
+      "startedAt": "2026-12-17T09:36:49.560Z",
+      "lastHeartbeatAt": "2026-12-17T09:36:50.478Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:36:50.455Z"
+    },
+    "1797500224283-b06e837c": {
+      "jobId": "1797500224283-b06e837c",
+      "taskId": "GLXR-identity-tabs",
+      "label": "同名文件组字、切换、取消关闭、改名、保存和重开",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:37:04.302Z",
+      "specFile": "output/execution-checkpoints/1797500224283-b06e837c/spec.json",
+      "log": "output/execution-checkpoints/1797500224283-b06e837c/command.log",
+      "statusFile": "output/execution-checkpoints/1797500224283-b06e837c/result.json",
+      "supervisorPid": 11084,
+      "childPid": 60608,
+      "startedAt": "2026-12-17T09:37:04.404Z",
+      "lastHeartbeatAt": "2026-12-17T09:37:45.294Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:37:45.277Z"
+    },
+    "1797500239706-8b780354": {
+      "jobId": "1797500239706-8b780354",
+      "taskId": "GLXR-combine",
+      "label": "原件与带图 HTML 通过正式采用命令生成联合起点",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:37:19.737Z",
+      "specFile": "output/execution-checkpoints/1797500239706-8b780354/spec.json",
+      "log": "output/execution-checkpoints/1797500239706-8b780354/command.log",
+      "statusFile": "output/execution-checkpoints/1797500239706-8b780354/result.json",
+      "supervisorPid": 58336,
+      "childPid": 16864,
+      "startedAt": "2026-12-17T09:37:19.845Z",
+      "lastHeartbeatAt": "2026-12-17T09:37:24.930Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:37:24.914Z"
+    },
+    "1797500248531-ead0bb9d": {
+      "jobId": "1797500248531-ead0bb9d",
+      "taskId": "GLXR-lamp-baseline",
+      "label": "灯社实点 baseline",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:37:28.560Z",
+      "specFile": "output/execution-checkpoints/1797500248531-ead0bb9d/spec.json",
+      "log": "output/execution-checkpoints/1797500248531-ead0bb9d/command.log",
+      "statusFile": "output/execution-checkpoints/1797500248531-ead0bb9d/result.json",
+      "supervisorPid": 54484,
+      "childPid": 49960,
+      "startedAt": "2026-12-17T09:37:28.663Z",
+      "lastHeartbeatAt": "2026-12-17T09:37:34.685Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:37:34.671Z"
+    },
+    "1797500272706-aade8c6a": {
+      "jobId": "1797500272706-aade8c6a",
+      "taskId": "GLXR-identity-shared",
+      "label": "GLX 双共享及独立工作簿取出、授权边界和保存中断",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:37:52.724Z",
+      "specFile": "output/execution-checkpoints/1797500272706-aade8c6a/spec.json",
+      "log": "output/execution-checkpoints/1797500272706-aade8c6a/command.log",
+      "statusFile": "output/execution-checkpoints/1797500272706-aade8c6a/result.json",
+      "supervisorPid": 15512,
+      "childPid": 53588,
+      "startedAt": "2026-12-17T09:37:52.824Z",
+      "lastHeartbeatAt": "2026-12-17T09:37:58.602Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:37:58.587Z"
+    },
+    "1797500297156-74954fcb": {
+      "jobId": "1797500297156-74954fcb",
+      "taskId": "GLXR-electron",
+      "label": "构建桌面导出服务，验证动态图片映射",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:38:17.178Z",
+      "specFile": "output/execution-checkpoints/1797500297156-74954fcb/spec.json",
+      "log": "output/execution-checkpoints/1797500297156-74954fcb/command.log",
+      "statusFile": "output/execution-checkpoints/1797500297156-74954fcb/result.json",
+      "supervisorPid": 40904,
+      "childPid": 79452,
+      "startedAt": "2026-12-17T09:38:17.282Z",
+      "lastHeartbeatAt": "2026-12-17T09:38:26.516Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:38:26.487Z"
+    },
+    "1797500320142-de855612": {
+      "jobId": "1797500320142-de855612",
+      "taskId": "GLXR-lamp-desktop",
+      "label": "灯社实点 desktop",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:38:40.161Z",
+      "specFile": "output/execution-checkpoints/1797500320142-de855612/spec.json",
+      "log": "output/execution-checkpoints/1797500320142-de855612/command.log",
+      "statusFile": "output/execution-checkpoints/1797500320142-de855612/result.json",
+      "supervisorPid": 61120,
+      "childPid": 59428,
+      "startedAt": "2026-12-17T09:38:40.263Z",
+      "lastHeartbeatAt": "2026-12-17T09:38:55.797Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:38:55.782Z"
+    },
+    "1797500325304-7f148b07": {
+      "jobId": "1797500325304-7f148b07",
+      "taskId": "GLXR-asset-alias1",
+      "label": "源码包模板图位移、换图、同图异路径和静态旧稿定向核验",
+      "status": "failed",
+      "requestedAt": "2026-12-17T09:38:45.322Z",
+      "specFile": "output/execution-checkpoints/1797500325304-7f148b07/spec.json",
+      "log": "output/execution-checkpoints/1797500325304-7f148b07/command.log",
+      "statusFile": "output/execution-checkpoints/1797500325304-7f148b07/result.json",
+      "supervisorPid": 26580,
+      "childPid": 69092,
+      "startedAt": "2026-12-17T09:38:45.419Z",
+      "lastHeartbeatAt": "2026-12-17T09:38:50.263Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:38:50.249Z"
+    },
+    "1797500341319-da7de6c3": {
+      "jobId": "1797500341319-da7de6c3",
+      "taskId": "GLXR-asset-alias2",
+      "label": "按现有 DOM 叠加 translate 的 calc 表达验证位移、换图和同内容异路径",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:39:01.340Z",
+      "specFile": "output/execution-checkpoints/1797500341319-da7de6c3/spec.json",
+      "log": "output/execution-checkpoints/1797500341319-da7de6c3/command.log",
+      "statusFile": "output/execution-checkpoints/1797500341319-da7de6c3/result.json",
+      "supervisorPid": 23616,
+      "childPid": 86168,
+      "startedAt": "2026-12-17T09:39:01.434Z",
+      "lastHeartbeatAt": "2026-12-17T09:39:06.030Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:39:06.013Z"
+    },
+    "1797500352046-834a7684": {
+      "jobId": "1797500352046-834a7684",
+      "taskId": "GLXR-identity-later",
+      "label": "保存第一版中又改一笔，替换后未确认时杀进程，核对仅确认首版而恢复第二版",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:39:12.064Z",
+      "specFile": "output/execution-checkpoints/1797500352046-834a7684/spec.json",
+      "log": "output/execution-checkpoints/1797500352046-834a7684/command.log",
+      "statusFile": "output/execution-checkpoints/1797500352046-834a7684/result.json",
+      "supervisorPid": 62504,
+      "childPid": 43324,
+      "startedAt": "2026-12-17T09:39:12.165Z",
+      "lastHeartbeatAt": "2026-12-17T09:39:18.296Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:39:18.278Z"
+    },
+    "1797500361513-4c36cb41": {
+      "jobId": "1797500361513-4c36cb41",
+      "taskId": "GLXR-renderer",
+      "label": "构建原图关联与源码提取界面",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:39:21.535Z",
+      "specFile": "output/execution-checkpoints/1797500361513-4c36cb41/spec.json",
+      "log": "output/execution-checkpoints/1797500361513-4c36cb41/command.log",
+      "statusFile": "output/execution-checkpoints/1797500361513-4c36cb41/result.json",
+      "supervisorPid": 48820,
+      "childPid": 36004,
+      "startedAt": "2026-12-17T09:39:21.634Z",
+      "lastHeartbeatAt": "2026-12-17T09:39:32.150Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:39:32.136Z"
+    },
+    "1797500372379-1a441292": {
+      "jobId": "1797500372379-1a441292",
+      "taskId": "GLXR-data-unit",
+      "label": "试算原稿引用与刷新",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:39:32.400Z",
+      "specFile": "output/execution-checkpoints/1797500372379-1a441292/spec.json",
+      "log": "output/execution-checkpoints/1797500372379-1a441292/command.log",
+      "statusFile": "output/execution-checkpoints/1797500372379-1a441292/result.json",
+      "supervisorPid": 92500,
+      "childPid": 29048,
+      "startedAt": "2026-12-17T09:39:32.500Z",
+      "lastHeartbeatAt": "2026-12-17T09:39:38.648Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:39:38.633Z"
+    },
+    "1797500378767-4664f54a": {
+      "jobId": "1797500378767-4664f54a",
+      "taskId": "GLXR-asset-reimport1",
+      "label": "确认证据缺口，换到同内容的另一源后再作为原稿接回 GLX 是否错误激活旧图位",
+      "status": "failed",
+      "requestedAt": "2026-12-17T09:39:38.830Z",
+      "specFile": "output/execution-checkpoints/1797500378767-4664f54a/spec.json",
+      "log": "output/execution-checkpoints/1797500378767-4664f54a/command.log",
+      "statusFile": "output/execution-checkpoints/1797500378767-4664f54a/result.json",
+      "supervisorPid": 51140,
+      "childPid": 33768,
+      "startedAt": "2026-12-17T09:39:38.934Z",
+      "lastHeartbeatAt": "2026-12-17T09:39:44.346Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:39:44.331Z"
+    },
+    "1797500385611-97e80da9": {
+      "jobId": "1797500385611-97e80da9",
+      "taskId": "GLXR-legacy-desktop",
+      "label": "1.6 旧报名副本原入口、双条件、撤销、冷开和断网交互",
+      "status": "failed",
+      "requestedAt": "2026-12-17T09:39:45.631Z",
+      "specFile": "output/execution-checkpoints/1797500385611-97e80da9/spec.json",
+      "log": "output/execution-checkpoints/1797500385611-97e80da9/command.log",
+      "statusFile": "output/execution-checkpoints/1797500385611-97e80da9/result.json",
+      "supervisorPid": 52900,
+      "childPid": 79908,
+      "startedAt": "2026-12-17T09:39:45.730Z",
+      "lastHeartbeatAt": "2026-12-17T09:41:45.669Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:41:45.656Z"
+    },
+    "1797500413838-c64133ef": {
+      "jobId": "1797500413838-c64133ef",
+      "taskId": "GLXR-joint1",
+      "label": "同一工程移图改表、源码续编及断网再交付",
+      "status": "failed",
+      "requestedAt": "2026-12-17T09:40:13.860Z",
+      "specFile": "output/execution-checkpoints/1797500413838-c64133ef/spec.json",
+      "log": "output/execution-checkpoints/1797500413838-c64133ef/command.log",
+      "statusFile": "output/execution-checkpoints/1797500413838-c64133ef/result.json",
+      "supervisorPid": 81924,
+      "childPid": 86320,
+      "startedAt": "2026-12-17T09:40:13.962Z",
+      "lastHeartbeatAt": "2026-12-17T09:40:31.155Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:40:31.138Z"
+    },
+    "1797500485480-0b12f17f": {
+      "jobId": "1797500485480-0b12f17f",
+      "taskId": "GLXR-joint2",
+      "label": "同一工程移图改表、源码续编及断网再交付",
+      "status": "failed",
+      "requestedAt": "2026-12-17T09:41:25.505Z",
+      "specFile": "output/execution-checkpoints/1797500485480-0b12f17f/spec.json",
+      "log": "output/execution-checkpoints/1797500485480-0b12f17f/command.log",
+      "statusFile": "output/execution-checkpoints/1797500485480-0b12f17f/result.json",
+      "supervisorPid": 37344,
+      "childPid": 84500,
+      "startedAt": "2026-12-17T09:41:25.621Z",
+      "lastHeartbeatAt": "2026-12-17T09:41:43.803Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:41:43.787Z"
+    },
+    "1797500502244-ec3d91ed": {
+      "jobId": "1797500502244-ec3d91ed",
+      "taskId": "GLXR-data-review",
+      "label": "试算原稿引用与刷新",
+      "status": "failed",
+      "requestedAt": "2026-12-17T09:41:42.265Z",
+      "specFile": "output/execution-checkpoints/1797500502244-ec3d91ed/spec.json",
+      "log": "output/execution-checkpoints/1797500502244-ec3d91ed/command.log",
+      "statusFile": "output/execution-checkpoints/1797500502244-ec3d91ed/result.json",
+      "supervisorPid": 60984,
+      "childPid": 22568,
+      "startedAt": "2026-12-17T09:41:42.370Z",
+      "lastHeartbeatAt": "2026-12-17T09:41:45.848Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:41:45.695Z"
+    },
+    "1797500517073-018de6c6": {
+      "jobId": "1797500517073-018de6c6",
+      "taskId": "GLXR-data-svg-line",
+      "label": "试算原稿引用与刷新",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:41:57.095Z",
+      "specFile": "output/execution-checkpoints/1797500517073-018de6c6/spec.json",
+      "log": "output/execution-checkpoints/1797500517073-018de6c6/command.log",
+      "statusFile": "output/execution-checkpoints/1797500517073-018de6c6/result.json",
+      "supervisorPid": 50952,
+      "childPid": 55788,
+      "startedAt": "2026-12-17T09:41:57.196Z",
+      "lastHeartbeatAt": "2026-12-17T09:42:00.585Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:42:00.570Z"
+    },
+    "1797500518217-f329da5a": {
+      "jobId": "1797500518217-f329da5a",
+      "taskId": "GLXR-joint3",
+      "label": "同一工程移图改表、源码续编及断网再交付",
+      "status": "failed",
+      "requestedAt": "2026-12-17T09:41:58.237Z",
+      "specFile": "output/execution-checkpoints/1797500518217-f329da5a/spec.json",
+      "log": "output/execution-checkpoints/1797500518217-f329da5a/command.log",
+      "statusFile": "output/execution-checkpoints/1797500518217-f329da5a/result.json",
+      "supervisorPid": 54148,
+      "childPid": 13792,
+      "startedAt": "2026-12-17T09:41:58.335Z",
+      "lastHeartbeatAt": "2026-12-17T09:42:13.539Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:42:13.515Z"
+    },
+    "1797500556471-d8a1d179": {
+      "jobId": "1797500556471-d8a1d179",
+      "taskId": "GLXR-joint4",
+      "label": "同一工程移图改表、源码续编及断网再交付",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:42:36.494Z",
+      "specFile": "output/execution-checkpoints/1797500556471-d8a1d179/spec.json",
+      "log": "output/execution-checkpoints/1797500556471-d8a1d179/command.log",
+      "statusFile": "output/execution-checkpoints/1797500556471-d8a1d179/result.json",
+      "supervisorPid": 11472,
+      "childPid": 14160,
+      "startedAt": "2026-12-17T09:42:36.593Z",
+      "lastHeartbeatAt": "2026-12-17T09:43:57.994Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:43:57.976Z"
+    },
+    "1797500570462-41ab5886": {
+      "jobId": "1797500570462-41ab5886",
+      "taskId": "GLXR-asset-reimport2",
+      "label": "共用作者图像来源投影，核对同路径不同字节、换路径、含原件重导入和既有静态图片处理",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:42:50.482Z",
+      "specFile": "output/execution-checkpoints/1797500570462-41ab5886/spec.json",
+      "log": "output/execution-checkpoints/1797500570462-41ab5886/command.log",
+      "statusFile": "output/execution-checkpoints/1797500570462-41ab5886/result.json",
+      "supervisorPid": 71716,
+      "childPid": 56248,
+      "startedAt": "2026-12-17T09:42:50.580Z",
+      "lastHeartbeatAt": "2026-12-17T09:42:58.178Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:42:58.162Z"
+    },
+    "1797500573873-6e7664b8": {
+      "jobId": "1797500573873-6e7664b8",
+      "taskId": "GLXR-legacy-cold",
+      "label": "1.6 从首轮已保存副本接续原件读回、单工程冷开、去暂停装饰和断网交互",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:42:53.896Z",
+      "specFile": "output/execution-checkpoints/1797500573873-6e7664b8/spec.json",
+      "log": "output/execution-checkpoints/1797500573873-6e7664b8/command.log",
+      "statusFile": "output/execution-checkpoints/1797500573873-6e7664b8/result.json",
+      "supervisorPid": 85428,
+      "childPid": 80056,
+      "startedAt": "2026-12-17T09:42:54.006Z",
+      "lastHeartbeatAt": "2026-12-17T09:43:21.340Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:43:21.310Z"
+    },
+    "1797500600044-8e22a82b": {
+      "jobId": "1797500600044-8e22a82b",
+      "taskId": "GLXR-l1-build",
+      "label": "统一构建来源身份与选区刷新",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:43:20.067Z",
+      "specFile": "output/execution-checkpoints/1797500600044-8e22a82b/spec.json",
+      "log": "output/execution-checkpoints/1797500600044-8e22a82b/command.log",
+      "statusFile": "output/execution-checkpoints/1797500600044-8e22a82b/result.json",
+      "supervisorPid": 27128,
+      "childPid": 86116,
+      "startedAt": "2026-12-17T09:43:20.205Z",
+      "lastHeartbeatAt": "2026-12-17T09:43:40.827Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:43:40.809Z"
+    },
+    "1797500608078-1f8fe8dd": {
+      "jobId": "1797500608078-1f8fe8dd",
+      "taskId": "GLXR-types",
+      "label": "核对受影响的共享契约、桌面与验收脚本类型",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:43:28.109Z",
+      "specFile": "output/execution-checkpoints/1797500608078-1f8fe8dd/spec.json",
+      "log": "output/execution-checkpoints/1797500608078-1f8fe8dd/command.log",
+      "statusFile": "output/execution-checkpoints/1797500608078-1f8fe8dd/result.json",
+      "supervisorPid": 71876,
+      "childPid": 81012,
+      "startedAt": "2026-12-17T09:43:28.232Z",
+      "lastHeartbeatAt": "2026-12-17T09:43:53.406Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:43:53.387Z"
+    },
+    "1797500633021-2ee3af9a": {
+      "jobId": "1797500633021-2ee3af9a",
+      "taskId": "GLXR-lamp-desktop",
+      "label": "灯社实点 desktop",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:43:53.050Z",
+      "specFile": "output/execution-checkpoints/1797500633021-2ee3af9a/spec.json",
+      "log": "output/execution-checkpoints/1797500633021-2ee3af9a/command.log",
+      "statusFile": "output/execution-checkpoints/1797500633021-2ee3af9a/result.json",
+      "supervisorPid": 69248,
+      "childPid": 60448,
+      "startedAt": "2026-12-17T09:43:53.150Z",
+      "lastHeartbeatAt": "2026-12-17T09:44:13.150Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:44:13.135Z"
+    },
+    "1797500634001-46460ab6": {
+      "jobId": "1797500634001-46460ab6",
+      "taskId": "GLXR-gesture-1",
+      "label": "联合稿移图事件对照",
+      "status": "failed",
+      "requestedAt": "2026-12-17T09:43:54.025Z",
+      "specFile": "output/execution-checkpoints/1797500634001-46460ab6/spec.json",
+      "log": "output/execution-checkpoints/1797500634001-46460ab6/command.log",
+      "statusFile": "output/execution-checkpoints/1797500634001-46460ab6/result.json",
+      "supervisorPid": 35756,
+      "childPid": 80952,
+      "startedAt": "2026-12-17T09:43:54.149Z",
+      "lastHeartbeatAt": "2026-12-17T09:44:25.450Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:44:25.436Z"
+    },
+    "1797500661931-d16f4de2": {
+      "jobId": "1797500661931-d16f4de2",
+      "taskId": "GLXR-asset-inline1",
+      "label": "检查带来源版本记录的作者源码内联交付后再导入 GLX 的相同图片",
+      "status": "failed",
+      "requestedAt": "2026-12-17T09:44:21.953Z",
+      "specFile": "output/execution-checkpoints/1797500661931-d16f4de2/spec.json",
+      "log": "output/execution-checkpoints/1797500661931-d16f4de2/command.log",
+      "statusFile": "output/execution-checkpoints/1797500661931-d16f4de2/result.json",
+      "supervisorPid": 21860,
+      "childPid": 51188,
+      "startedAt": "2026-12-17T09:44:22.054Z",
+      "lastHeartbeatAt": "2026-12-17T09:44:26.707Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:44:26.692Z"
+    },
+    "1797500670668-ab718b76": {
+      "jobId": "1797500670668-ab718b76",
+      "taskId": "GLXR-handover1",
+      "label": "从联合稿实存 GLX 复核新来源信息、源码续编与再交付",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:44:30.687Z",
+      "specFile": "output/execution-checkpoints/1797500670668-ab718b76/spec.json",
+      "log": "output/execution-checkpoints/1797500670668-ab718b76/command.log",
+      "statusFile": "output/execution-checkpoints/1797500670668-ab718b76/result.json",
+      "supervisorPid": 90752,
+      "childPid": 58056,
+      "startedAt": "2026-12-17T09:44:30.785Z",
+      "lastHeartbeatAt": "2026-12-17T09:45:12.413Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:45:12.394Z"
+    },
+    "1797500685325-72dc292b": {
+      "jobId": "1797500685325-72dc292b",
+      "taskId": "GLXR-gesture-2",
+      "label": "联合稿移图事件对照",
+      "status": "failed",
+      "requestedAt": "2026-12-17T09:44:45.525Z",
+      "specFile": "output/execution-checkpoints/1797500685325-72dc292b/spec.json",
+      "log": "output/execution-checkpoints/1797500685325-72dc292b/command.log",
+      "statusFile": "output/execution-checkpoints/1797500685325-72dc292b/result.json",
+      "supervisorPid": 86680,
+      "childPid": 5256,
+      "startedAt": "2026-12-17T09:44:45.625Z",
+      "lastHeartbeatAt": "2026-12-17T09:45:20.383Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:45:20.368Z"
+    },
+    "1797500687078-7cba99ab": {
+      "jobId": "1797500687078-7cba99ab",
+      "taskId": "GLXR-asset-inline2",
+      "label": "按捕获原件区分内联来源与同内容副本，复验源码和内联网页重新导入、同路径替换及匹配冲突",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:44:47.097Z",
+      "specFile": "output/execution-checkpoints/1797500687078-7cba99ab/spec.json",
+      "log": "output/execution-checkpoints/1797500687078-7cba99ab/command.log",
+      "statusFile": "output/execution-checkpoints/1797500687078-7cba99ab/result.json",
+      "supervisorPid": 22984,
+      "childPid": 38812,
+      "startedAt": "2026-12-17T09:44:47.195Z",
+      "lastHeartbeatAt": "2026-12-17T09:44:54.767Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:44:54.750Z"
+    },
+    "1797500737036-922cb678": {
+      "jobId": "1797500737036-922cb678",
+      "taskId": "GLXR-l1-inline",
+      "label": "更新再导入时内联原件核对",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:45:37.059Z",
+      "specFile": "output/execution-checkpoints/1797500737036-922cb678/spec.json",
+      "log": "output/execution-checkpoints/1797500737036-922cb678/command.log",
+      "statusFile": "output/execution-checkpoints/1797500737036-922cb678/result.json",
+      "supervisorPid": 80836,
+      "childPid": 83924,
+      "startedAt": "2026-12-17T09:45:37.195Z",
+      "lastHeartbeatAt": "2026-12-17T09:45:45.863Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:45:45.841Z"
+    },
+    "1797500769136-7abe9d8d": {
+      "jobId": "1797500769136-7abe9d8d",
+      "taskId": "GLXR-board-done",
+      "label": "释放第一层已验写域",
+      "status": "passed",
+      "requestedAt": "2026-12-17T09:46:09.158Z",
+      "specFile": "output/execution-checkpoints/1797500769136-7abe9d8d/spec.json",
+      "log": "output/execution-checkpoints/1797500769136-7abe9d8d/command.log",
+      "statusFile": "output/execution-checkpoints/1797500769136-7abe9d8d/result.json",
+      "supervisorPid": 90008,
+      "childPid": 31364,
+      "startedAt": "2026-12-17T09:46:09.257Z",
+      "lastHeartbeatAt": "2026-12-17T09:46:10.283Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T09:46:10.267Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "GLX-FREE-1217",
+    "taskId": "GLXR-L1",
     "status": "verified",
-    "at": "2026-12-17T08:23:12.180Z",
+    "at": "2026-12-17T09:46:58.184Z",
     "evidence": [
-      "docs/development-plan/GLX_FREE_PAGE_RESULTS.md",
-      "output/glx-free-1217/交付/从这里开始.html",
-      "output/glx-free-1217/果铃工作台-自由页面与同稿改版.zip",
-      "output/glx-free-1217/live/measurements.json",
-      "output/glx-free-1217/judge/RESULT.md",
-      "output/glx-free-1217/abc/measurements.json",
-      "output/glx-free-1217/live/runs/Night1/observations.json",
-      "output/glx-free-1217/delivery/G3-IGQ6xV/report.json",
-      "output/glx-free-1217/delivery/原表-gXJHDQ/report.json",
-      "output/glx-free-1217/reader-scan.json",
-      "output/glx-free-1217/production/README.md",
-      "output/execution-checkpoints/1797495284361-962ddafa/result.json",
-      "output/execution-checkpoints/1797495433873-6efb1388/result.json",
-      "output/execution-checkpoints/1797495434594-7a337ace/result.json",
-      "output/execution-checkpoints/1797494316008-3c7a8bb7/result.json"
+      "output/glx-recursive-1217/独立复核.md",
+      "output/glx-recursive-1217/joint/联合-CvIvSB/report.json",
+      "output/glx-recursive-1217/joint/联合-S9S3MV/report.json",
+      "docs/development-plan/CURRENT_STATUS.md"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-17T08:23:12.078Z",
-    "head": "6f705e0d1b4bd874c18125e2b13da03bb60689a7",
+    "checkedAt": "2026-12-17T09:46:58.080Z",
+    "head": "7270ead5a55165e44be228f6115181b1dea649d6",
     "status": [
       " M docs/development-plan/CURRENT_STATUS.md",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
       " M docs/development-plan/NEXT_EXECUTION.md",
-      " M src/core/components/source/builtinSources.ts",
-      " M src/core/course/embeddedProgram.ts",
-      " M src/core/course/embeddedWorkbook.ts",
-      " M src/core/execution/PayloadCompiler.ts",
-      " M src/core/projectFiles/componentPlatform/coordinator.ts",
-      " M src/core/projectFiles/componentPlatform/projection.ts",
-      " M src/core/publish/componentPlatform/buildPublishedCourseV3.ts",
-      " M src/core/tools/AgentFileTools.ts",
-      " M src/core/tools/DocumentDeliveryTools.ts",
-      " M src/core/tools/DocumentToolGateway.ts",
-      " M src/core/tools/ProjectFileTools.ts",
-      " M src/core/tools/ToolInputDiagnostic.ts",
-      " M src/core/tools/WorkbenchServiceTools.ts",
-      " M src/core/tools/WorkflowIntent.ts",
-      " M src/main/workbench/admittedImageResource.ts",
-      " M src/main/workbench/attachments/AttachmentService.ts",
-      " M src/main/workbench/delivery/DocumentDeliveryService.ts",
-      " M src/main/workbench/execution/AgentFileService.ts",
-      " M src/main/workbench/execution/AgentFileText.ts",
-      " M src/main/workbench/execution/ExecutionEngine.ts",
-      " M src/main/workbench/execution/directHtml.ts",
-      " M src/main/workbench/execution/programEditProof.ts",
-      " M src/main/workbench/execution/programEditVerification.ts",
-      " M src/main/workbench/execution/programSelectionContext.ts",
-      " M src/main/workbench/execution/programSelectionEdit.ts",
+      " M docs/development-plan/WORKING_PROTOCOL.md",
+      " M scripts/execution-checkpoint.mjs",
+      " M scripts/execution-goals.mjs",
+      " M scripts/tests/execution-goals.test.mjs",
+      " M src/components/web/authoringDom.ts",
+      " M src/core/course/trialFigure.ts",
+      " M src/main/workbench/contentApply/applyService.ts",
+      " M src/main/workbench/delivery/htmlDocumentDelivery.ts",
       " M src/main/workbench/htmlImport/exportHtmlDocument.ts",
+      " M src/main/workbench/htmlImport/extractHtmlResources.ts",
       " M src/main/workbench/htmlImport/preparePortableHtml.ts",
-      " M src/main/workbench/observation/programLayout.ts",
-      " M src/main/workbench/workbenchToolServices.ts",
-      " M src/renderer/components/CourseV10RuntimeView.tsx",
-      " M src/renderer/composition/embeddedWorkbook.ts",
-      " M src/renderer/composition/embeddedWorkbookLinks.ts",
+      " M src/main/workbench/htmlImport/types.ts",
       " M src/renderer/composition/programOriginal.ts",
-      " M src/renderer/documents/CourseOriginalsDialog.tsx",
-      " M src/renderer/lessonWorkspace/view/programComparison.ts",
-      " M src/renderer/ui/ProgramRoutePanel.tsx",
-      " M src/renderer/ui/properties/EmbeddedWorkbookProperties.tsx",
-      " M src/renderer/ui/workspaces/EmbeddedOfficeEditor.tsx",
-      " M src/renderer/ui/workspaces/EmbeddedOfficeEditorFrame.tsx",
-      " M src/renderer/ui/workspaces/EmbeddedWorkbookEditor.tsx",
-      " M src/renderer/ui/workspaces/embeddedWorkbookEditor.css",
-      " M src/shared/html/programDataRows.ts",
-      " M src/shared/workbench/attachments.ts",
-      " M src/shared/workbench/embeddedProgramFiles.ts",
-      " M src/shared/workbench/htmlDocumentExport.ts",
-      " M tests/e2e/programLayout.spec.ts",
+      " M src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx",
+      " M src/renderer/ui/properties/TrialFigureProperties.tsx",
+      " M src/shared/contracts/component-platform/runtime.ts",
+      " M src/shared/contracts/component-platform/schema.ts",
+      " M src/shared/generated/componentBuiltinSources/web.ts",
       " M tests/integration/embeddedProgramFiles.test.ts",
-      " M tests/integration/glxInlineProgramAttachments.test.ts",
-      " M tests/integration/glxWorkbookProgramTools.test.ts",
-      " M tests/integration/htmlRewritePreservation.test.ts",
-      " M tests/integration/programSelectionRequest.test.ts",
-      " M tests/integration/programTakeover.test.ts",
-      " M tests/integration/projectComputeScript.test.ts",
-      " M tests/integration/workflowIntentNative20261110.test.ts",
-      " M tests/unit/courseOriginalsHiddenLinks.test.tsx",
-      " M tests/unit/directHtml.test.ts",
-      " M tests/unit/embeddedWorkbookPanel.test.tsx",
-      " M tests/unit/programDataRows.test.ts",
-      " M tests/unit/programRoutePanel.test.tsx",
-      " M tests/unit/programSelectionEdit.test.ts",
-      " M tests/unit/programWorkspaceCheckout.test.ts",
-      " M tests/unit/publishedSourceDelivery20261101.test.ts",
-      " M tests/unit/toolInputDiagnostic20261105.test.ts",
+      " M tests/unit/professionalTrialFigure.test.ts",
       "?? docs/development-plan/EXECUTION_CHECKPOINT.json.lock",
-      "?? docs/development-plan/GLX_FREE_PAGE_RESULTS.md",
-      "?? src/core/tools/htmlAuthorRead.ts",
-      "?? src/main/workbench/delivery/htmlDocumentDelivery.ts",
-      "?? src/main/workbench/execution/programRouteEdit.ts",
-      "?? src/renderer/documents/ProgramWorkbookSettings.tsx",
-      "?? tests/integration/htmlDocumentDelivery.test.ts"
+      "?? docs/development-plan/GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md",
+      "?? docs/development-plan/GLX_RECURSIVE_EXECUTION_HANDOFF.md",
+      "?? src/core/course/trialFigureText.ts",
+      "?? src/main/workbench/htmlImport/authorImages.ts",
+      "?? src/shared/html/authorImageSources.ts",
+      "?? tests/e2e/glxr-legacy-trial.spec.ts",
+      "?? tests/integration/GLXRecursiveIdentity.test.ts"
     ]
   },
-  "lastSavedAt": "2026-12-17T08:23:12.180Z",
+  "lastSavedAt": "2026-12-17T09:46:58.184Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -31591,16 +33020,742 @@
       "notes": "2026-11-10重评保留原promise/criteria，不改变G16验收条件；成熟LangGraph原型、产品观察器窄修及两次受控Luna对照是支持性增量，不代表G16已完成。 2026-11-10正式集成：whole-result-reliability按原r10真实Luna首创及独立实际路径/视觉/保存冷开核验登记；qualified-cost仍pending，保留预编排条件性时间收益、较高未缓存输入、自适应失败和GLX无精确T1边界。见output/workflow-integration-20261110/RESULT.md。 2026-11-10接续纠偏：原whole-result-reliability核验把通用控制台当成作者路径，现恢复pending；原审查和证据不删改，纠偏见output/workflow-intent-20261110/RESULT.md。 2026-11-10本轮结算：70621847完成意图编译、来源/成果交接、一个creation原型、隔离/权限窄修及失败检查显式替代；零模型主树80+78项、类型与构建通过。有限4个Luna root全部原样结算；新GLX第21步和视觉失败，T1 null，G16两条件继续pending，不以本轮开发任务verified代替产品效果完成。完整证据见output/workflow-intent-20261110/RESULT.md。 2026-11-10本轮接续：本地HEAD287629fa完成上下文/ACP/Workflow独立检查和生成写锁整改；最终139项集成、类型及真实Electron零模型验证通过。有限真实共80requests/79usage，24页原保存解锁375.201秒但质量失败、T1 null；whole-result-reliability、qualified-cost及长期20–30页P90≤600秒仍未达成，保留原promise/criteria/targets/evidence，不以开发task verified代替产品效果。证据见output/workflow-efficiency-20261110/RESULT.md。",
       "authorizationRef": "本轮用户请求：果铃工作台：通用 Workflow 基础设施建设、自适应编排与真实产品集成（2026-11-09）；范围及原始结果见 output/workflow-20261109/RESULT.md",
       "contractHash": "a5a61f9dd01930adb403911e91ce49a27d7d8be65912cb46cef6363121994c20"
+    },
+    "G17": {
+      "id": "G17",
+      "promise": "1.1–1.8 旧稿改一格和移一图，同稿不同出口认同作者手改和工作簿结果",
+      "source": "docs/development-plan/GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md#modules",
+      "kind": "capability",
+      "status": "achieved",
+      "layer": {
+        "number": 1,
+        "joint": "joint",
+        "benefit": "benefit"
+      },
+      "criteria": [
+        {
+          "id": "identity",
+          "text": "1.1–1.4 同名隔离、共享与副本、草稿历史、冲突与版本恢复按第06节成立",
+          "status": "verified",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true,
+          "target": [
+            {
+              "path": "tests/integration/GLXRecursiveIdentity.test.ts",
+              "sha256": "d835295cd171f828edf6f0cf18273aabbbead5a381fbfdbeb944e5616b807082"
+            },
+            {
+              "path": "src/core/documents/DocumentSession.ts",
+              "sha256": "ba7b82192edccc7a96fe342d09731eb4ffdf31074547eef93c3a6849b444fa0f"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/glx-recursive-1217/identity/README.md",
+              "sha256": "15cfb099ad6c27cd6066984569dc538ee633817f37a4dd985c43759afd272d81",
+              "kinds": [
+                "acceptance"
+              ],
+              "covers": [
+                "G17.identity"
+              ],
+              "subjects": [
+                {
+                  "path": "tests/integration/GLXRecursiveIdentity.test.ts",
+                  "sha256": "d835295cd171f828edf6f0cf18273aabbbead5a381fbfdbeb944e5616b807082"
+                },
+                {
+                  "path": "src/core/documents/DocumentSession.ts",
+                  "sha256": "ba7b82192edccc7a96fe342d09731eb4ffdf31074547eef93c3a6849b444fa0f"
+                }
+              ],
+              "review": {
+                "path": "output/glx-recursive-1217/独立复核.md",
+                "sha256": "344e3ada0909dbcae2001cce48e5ee0bb74397a15d9648141cae8a88355840d2"
+              }
+            }
+          ]
+        },
+        {
+          "id": "images",
+          "text": "1.5 灯社源码再导宽窄图位和点击，真换图及同图异路径不误套",
+          "status": "verified",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true,
+          "target": [
+            {
+              "path": "src/main/workbench/htmlImport/authorImages.ts",
+              "sha256": "7fe44476e8c20bb8b74a25a35f6f9e75d3f6150e8a2a376b432ddbb976987827"
+            },
+            {
+              "path": "src/shared/html/authorImageSources.ts",
+              "sha256": "a05540e3fdd5f248e1d1cf910df89b4b6e6cdc2d986f3b9ab9ac0c897dff9b74"
+            },
+            {
+              "path": "src/main/workbench/htmlImport/preparePortableHtml.ts",
+              "sha256": "8ff78002a587ccdfc4bba0c7ee2880d2fb08c7ca6d51685b296576582fe6985c"
+            },
+            {
+              "path": "src/main/workbench/contentApply/applyService.ts",
+              "sha256": "bdbfe3a15942914f8f00247ad5ea8554a2aabb424e35092765dba9590628deb6"
+            },
+            {
+              "path": "src/renderer/composition/programOriginal.ts",
+              "sha256": "f7477787350cc432f50cca125189d0acf0ebe19f3342c768693f1095f49cd9ed"
+            },
+            {
+              "path": "src/components/web/authoringDom.ts",
+              "sha256": "04448db675f322c30f8423446ebbabf47bad335cde47fc1cd5b81e9358bc23a1"
+            },
+            {
+              "path": "tests/integration/embeddedProgramFiles.test.ts",
+              "sha256": "a05fac45fbacf0d639d6399c8001714f89b5d1aead18b1e11da38c9d77e4a94f"
+            },
+            {
+              "path": "output/execution-checkpoints/1797500687078-7cba99ab/command.log",
+              "sha256": "591d8b638d0cd088b351ecf0b551428944f780008f6c6e9e4c5d488c7e097b3e"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/glx-recursive-1217/lamp/desktop-yiaxFe/observations.json",
+              "sha256": "b18e26f4f130ad7a001634234f25492d60fba24edec2244463c97b0d0cdfac82",
+              "kinds": [
+                "acceptance"
+              ],
+              "covers": [
+                "G17.images"
+              ],
+              "subjects": [
+                {
+                  "path": "src/main/workbench/htmlImport/authorImages.ts",
+                  "sha256": "7fe44476e8c20bb8b74a25a35f6f9e75d3f6150e8a2a376b432ddbb976987827"
+                },
+                {
+                  "path": "src/shared/html/authorImageSources.ts",
+                  "sha256": "a05540e3fdd5f248e1d1cf910df89b4b6e6cdc2d986f3b9ab9ac0c897dff9b74"
+                },
+                {
+                  "path": "src/main/workbench/htmlImport/preparePortableHtml.ts",
+                  "sha256": "8ff78002a587ccdfc4bba0c7ee2880d2fb08c7ca6d51685b296576582fe6985c"
+                },
+                {
+                  "path": "src/main/workbench/contentApply/applyService.ts",
+                  "sha256": "bdbfe3a15942914f8f00247ad5ea8554a2aabb424e35092765dba9590628deb6"
+                },
+                {
+                  "path": "src/renderer/composition/programOriginal.ts",
+                  "sha256": "f7477787350cc432f50cca125189d0acf0ebe19f3342c768693f1095f49cd9ed"
+                },
+                {
+                  "path": "src/components/web/authoringDom.ts",
+                  "sha256": "04448db675f322c30f8423446ebbabf47bad335cde47fc1cd5b81e9358bc23a1"
+                },
+                {
+                  "path": "tests/integration/embeddedProgramFiles.test.ts",
+                  "sha256": "a05fac45fbacf0d639d6399c8001714f89b5d1aead18b1e11da38c9d77e4a94f"
+                },
+                {
+                  "path": "output/execution-checkpoints/1797500687078-7cba99ab/command.log",
+                  "sha256": "591d8b638d0cd088b351ecf0b551428944f780008f6c6e9e4c5d488c7e097b3e"
+                }
+              ],
+              "review": {
+                "path": "output/glx-recursive-1217/独立复核.md",
+                "sha256": "344e3ada0909dbcae2001cce48e5ee0bb74397a15d9648141cae8a88355840d2"
+              }
+            }
+          ]
+        },
+        {
+          "id": "data",
+          "text": "1.6 65% 与 27 人分别翻转，旧稿可核对和续绑，新稿、独立例句、版本与定位保留",
+          "status": "verified",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true,
+          "target": [
+            {
+              "path": "src/core/course/trialFigure.ts",
+              "sha256": "f9e7ba54b1a115c62ce3cd411519cfc3f1fba79c7312911ff79ef92eb31d35bc"
+            },
+            {
+              "path": "src/core/course/trialFigureText.ts",
+              "sha256": "0e524aaed7cd0cec78bd7a5a242a4ca02f1323af7b0e7999595c305484ffec22"
+            },
+            {
+              "path": "src/renderer/ui/properties/TrialFigureProperties.tsx",
+              "sha256": "1913a235b8427e852067483b83284333ea3cb589b68f2d1a1c1a4203904a3373"
+            },
+            {
+              "path": "src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx",
+              "sha256": "ea1f8983cf6062c73bd8499970825320d53d66ef47119ea66d64d46149a72311"
+            },
+            {
+              "path": "output/glx-recursive-1217/legacy/run-9xHNda/receipt.json",
+              "sha256": "a0c2c6de563da5a3c9252d6d378d3113af3384a44a44de6154155de1f6ee1524"
+            },
+            {
+              "path": "output/glx-recursive-1217/legacy/run-3urkqY/读者/27人.html",
+              "sha256": "ff312ffbece142521977c810a8b8de5b465b5650b7671722dbdd2152d706b099"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/glx-recursive-1217/legacy/run-3urkqY/receipt.json",
+              "sha256": "6bc8160145b300d6315085cf9f111c39f963734e54a16788eada291a2ac48342",
+              "kinds": [
+                "acceptance"
+              ],
+              "covers": [
+                "G17.data"
+              ],
+              "subjects": [
+                {
+                  "path": "src/core/course/trialFigure.ts",
+                  "sha256": "f9e7ba54b1a115c62ce3cd411519cfc3f1fba79c7312911ff79ef92eb31d35bc"
+                },
+                {
+                  "path": "src/core/course/trialFigureText.ts",
+                  "sha256": "0e524aaed7cd0cec78bd7a5a242a4ca02f1323af7b0e7999595c305484ffec22"
+                },
+                {
+                  "path": "src/renderer/ui/properties/TrialFigureProperties.tsx",
+                  "sha256": "1913a235b8427e852067483b83284333ea3cb589b68f2d1a1c1a4203904a3373"
+                },
+                {
+                  "path": "src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx",
+                  "sha256": "ea1f8983cf6062c73bd8499970825320d53d66ef47119ea66d64d46149a72311"
+                },
+                {
+                  "path": "output/glx-recursive-1217/legacy/run-9xHNda/receipt.json",
+                  "sha256": "a0c2c6de563da5a3c9252d6d378d3113af3384a44a44de6154155de1f6ee1524"
+                },
+                {
+                  "path": "output/glx-recursive-1217/legacy/run-3urkqY/读者/27人.html",
+                  "sha256": "ff312ffbece142521977c810a8b8de5b465b5650b7671722dbdd2152d706b099"
+                }
+              ],
+              "review": {
+                "path": "output/glx-recursive-1217/独立复核.md",
+                "sha256": "344e3ada0909dbcae2001cce48e5ee0bb74397a15d9648141cae8a88355840d2"
+              }
+            }
+          ]
+        },
+        {
+          "id": "jobs",
+          "text": "1.7–1.8 指定修订交付，缺件续补，受控停止后不迟写、未知结果不重放",
+          "status": "verified",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true,
+          "target": [
+            {
+              "path": "src/main/workbench/jobs/HostJobService.ts",
+              "sha256": "6b52b0313828dc9ddebc595558593d02a0afd7ce1a8bc55663cc0b299a8e2c3d"
+            },
+            {
+              "path": "src/main/workbench/delivery/DocumentDeliveryService.ts",
+              "sha256": "d44a09080f6e822a5bbb979b3938568eeac6fb6ed21eb45bdfbef8795ea3623c"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/glx-recursive-1217/jobs/验收.md",
+              "sha256": "e51df9660192d9aa9d7216d6d39f3e9d5dbe045b4ae9fdabccfe8bd044d80622",
+              "kinds": [
+                "acceptance"
+              ],
+              "covers": [
+                "G17.jobs"
+              ],
+              "subjects": [
+                {
+                  "path": "src/main/workbench/jobs/HostJobService.ts",
+                  "sha256": "6b52b0313828dc9ddebc595558593d02a0afd7ce1a8bc55663cc0b299a8e2c3d"
+                },
+                {
+                  "path": "src/main/workbench/delivery/DocumentDeliveryService.ts",
+                  "sha256": "d44a09080f6e822a5bbb979b3938568eeac6fb6ed21eb45bdfbef8795ea3623c"
+                }
+              ],
+              "review": {
+                "path": "output/glx-recursive-1217/独立复核.md",
+                "sha256": "344e3ada0909dbcae2001cce48e5ee0bb74397a15d9648141cae8a88355840d2"
+              }
+            }
+          ]
+        },
+        {
+          "id": "joint",
+          "text": "第07节同一稿先移图再改表，撤销重做保留图位，改源码后单 GLX 冷开、取出继续改、再导出断网实点",
+          "status": "verified",
+          "requires": [
+            "acceptance"
+          ],
+          "assertions": [
+            {
+              "kind": "acceptance",
+              "pointer": "/passed",
+              "equals": true
+            },
+            {
+              "kind": "acceptance",
+              "pointer": "/errors",
+              "equals": []
+            }
+          ],
+          "target": [
+            {
+              "path": "output/glx-recursive-1217/joint/联合-S9S3MV/河畔灯会.glx",
+              "sha256": "3839babdeefdef5e1726226c0199ebf6a0237570d63a037bcf1d2650d9c976b5"
+            },
+            {
+              "path": "output/glx-recursive-1217/joint/联合-S9S3MV/直接交付.html",
+              "sha256": "780ce2c45e78265cea96b6aecd0cb2b4abc39132785d05b2cf1410634285a2bb"
+            },
+            {
+              "path": "output/glx-recursive-1217/joint/联合-S9S3MV/续改再导出.html",
+              "sha256": "f222b31cece16380299b86ac3dea73ce6b03b5ca32a98741b7f7020691da2f06"
+            },
+            {
+              "path": "output/glx-recursive-1217/joint/联合-S9S3MV/含手改源码.zip",
+              "sha256": "adc5b79abd053f0bb589778a77bffb854400f89e325e46f3685a313ac8a4fb4f"
+            },
+            {
+              "path": "output/glx-recursive-1217/joint/联合-S9S3MV/report.json",
+              "sha256": "0064233f954fb4ff0b7ccdd528da201a5bb7e4c80208fb6a22761a57b7691440"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/glx-recursive-1217/joint/联合-CvIvSB/report.json",
+              "sha256": "bffdfca9015d6d0d4943bd369394262ce68f8ffdb19816968f3af5dd3d553787",
+              "kinds": [
+                "acceptance"
+              ],
+              "covers": [
+                "G17.joint"
+              ],
+              "subjects": [
+                {
+                  "path": "output/glx-recursive-1217/joint/联合-S9S3MV/河畔灯会.glx",
+                  "sha256": "3839babdeefdef5e1726226c0199ebf6a0237570d63a037bcf1d2650d9c976b5"
+                },
+                {
+                  "path": "output/glx-recursive-1217/joint/联合-S9S3MV/直接交付.html",
+                  "sha256": "780ce2c45e78265cea96b6aecd0cb2b4abc39132785d05b2cf1410634285a2bb"
+                },
+                {
+                  "path": "output/glx-recursive-1217/joint/联合-S9S3MV/续改再导出.html",
+                  "sha256": "f222b31cece16380299b86ac3dea73ce6b03b5ca32a98741b7f7020691da2f06"
+                },
+                {
+                  "path": "output/glx-recursive-1217/joint/联合-S9S3MV/含手改源码.zip",
+                  "sha256": "adc5b79abd053f0bb589778a77bffb854400f89e325e46f3685a313ac8a4fb4f"
+                },
+                {
+                  "path": "output/glx-recursive-1217/joint/联合-S9S3MV/report.json",
+                  "sha256": "0064233f954fb4ff0b7ccdd528da201a5bb7e4c80208fb6a22761a57b7691440"
+                }
+              ],
+              "review": {
+                "path": "output/glx-recursive-1217/独立复核.md",
+                "sha256": "344e3ada0909dbcae2001cce48e5ee0bb74397a15d9648141cae8a88355840d2"
+              }
+            }
+          ]
+        },
+        {
+          "id": "benefit",
+          "text": "两反例回到真实出口，已确认关系免重复抄写，移图一次，无按同值误套或额外人工复位",
+          "status": "verified",
+          "requires": [
+            "acceptance"
+          ],
+          "purpose": "effect",
+          "reviewRequired": true,
+          "target": [
+            {
+              "path": "output/glx-foundation-review-1217/复核.md",
+              "sha256": "f91b517413e6001c5cfead63d0d89fb23eaebf1a01cbd8c736fc048e0733db8c"
+            },
+            {
+              "path": "output/glx-recursive-1217/legacy/run-3urkqY/单工程/春游报名.glx",
+              "sha256": "0fc9c533a4aa4e9c182609b2ebbcb4f021658dadf2883f398afc32d743369205"
+            },
+            {
+              "path": "output/glx-recursive-1217/lamp/desktop-yiaxFe/灯社夜场改价.html",
+              "sha256": "d91be3d7e2942ce84085f66c45bbf9b29451f54d42c9f9d8523356c6f6330de7"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/glx-recursive-1217/joint/联合-S9S3MV/report.json",
+              "sha256": "0064233f954fb4ff0b7ccdd528da201a5bb7e4c80208fb6a22761a57b7691440",
+              "kinds": [
+                "acceptance"
+              ],
+              "covers": [
+                "G17.benefit"
+              ],
+              "subjects": [
+                {
+                  "path": "output/glx-foundation-review-1217/复核.md",
+                  "sha256": "f91b517413e6001c5cfead63d0d89fb23eaebf1a01cbd8c736fc048e0733db8c"
+                },
+                {
+                  "path": "output/glx-recursive-1217/legacy/run-3urkqY/单工程/春游报名.glx",
+                  "sha256": "0fc9c533a4aa4e9c182609b2ebbcb4f021658dadf2883f398afc32d743369205"
+                },
+                {
+                  "path": "output/glx-recursive-1217/lamp/desktop-yiaxFe/灯社夜场改价.html",
+                  "sha256": "d91be3d7e2942ce84085f66c45bbf9b29451f54d42c9f9d8523356c6f6330de7"
+                }
+              ],
+              "review": {
+                "path": "output/glx-recursive-1217/独立复核.md",
+                "sha256": "344e3ada0909dbcae2001cce48e5ee0bb74397a15d9648141cae8a88355840d2"
+              }
+            }
+          ]
+        }
+      ],
+      "continuation": null,
+      "authorizationRef": "2026-12-17 用户明确批准五层递归方案，见 docs/development-plan/NEXT_EXECUTION.md",
+      "contractHash": "e0e70b2e1dd87ad4d6e0ff07a4b70b6d08ed00771e3609b0124b0beb2bdbd0ed"
+    },
+    "G18": {
+      "id": "G18",
+      "promise": "2.1–2.8 空白、旧稿和普通程序直接混排并双向编辑，保留业务状态、讲解镜头和真实导航",
+      "source": "docs/development-plan/GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md#modules",
+      "kind": "capability",
+      "status": "unmet",
+      "layer": {
+        "number": 2,
+        "joint": "joint",
+        "benefit": "benefit"
+      },
+      "criteria": [
+        {
+          "id": "areas",
+          "text": "2.1–2.2 三种起点，同页增添正文、浮动、空间、程序，缩放换宽、跨父、阅读顺序",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "mapping",
+          "text": "2.3–2.5 陌生程序及嵌入位置自动定位、框选、拖动、双击、反向写回、共享与局部例外",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "runtime",
+          "text": "2.6–2.8 相对与固定跳转、复制删除、作答现场、固定与跟随视角和一次推进",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "joint",
+          "text": "同一页混排、定位、改动与源码续改后，实际路径、状态、镜头经冷开和断网交付一致",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "human",
+          "text": "至少一位目标使用者自主完成关键操作，误选和求助可追踪",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "benefit",
+          "text": "比原切区或重建多完成可保存的操作，旧手势和专业深度保留",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "purpose": "effect",
+          "reviewRequired": true
+        }
+      ],
+      "continuation": {
+        "disposition": "later",
+        "taskIds": [
+          "GLXR-L2"
+        ],
+        "action": "2.1–2.2 三种起点，同页增添正文、浮动、空间、程序，缩放换宽、跨父、阅读顺序"
+      },
+      "authorizationRef": "2026-12-17 用户明确批准五层递归方案，见 docs/development-plan/NEXT_EXECUTION.md",
+      "contractHash": "2ee24300d57d2d11074bb5d5ccc144de96b9a3f926d591e4760be41f4358449c"
+    },
+    "G19": {
+      "id": "G19",
+      "promise": "3.1–3.9 专业原件与程序共用当前稿，一处更新并可分别取出续改",
+      "source": "docs/development-plan/GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md#modules",
+      "kind": "capability",
+      "status": "unmet",
+      "layer": {
+        "number": 3,
+        "joint": "joint",
+        "benefit": "benefit"
+      },
+      "criteria": [
+        {
+          "id": "office",
+          "text": "3.1–3.4 表、图、Word、PPT 在嵌入处和取出后达到第06节专业编辑与播放条件",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "resources",
+          "text": "3.5–3.7 分层设计、媒体时序、组件与交互可直接改，热区和事件正确",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "files",
+          "text": "3.8–3.9 标准多文件程序和独立文件可单用、续改、重建，跨文件跟随与拆分成立",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "joint",
+          "text": "混合作品同表带动已关联 Word、PPT、图、设计和互动，改图、文案、条件，撤销并独立交接",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "benefit",
+          "text": "比较已有最佳路径，少抄写、重建或校对，保留专业深编和自由表达",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "purpose": "effect",
+          "reviewRequired": true
+        }
+      ],
+      "continuation": {
+        "disposition": "later",
+        "taskIds": [
+          "GLXR-L3"
+        ],
+        "action": "3.1–3.4 表、图、Word、PPT 在嵌入处和取出后达到第06节专业编辑与播放条件"
+      },
+      "authorizationRef": "2026-12-17 用户明确批准五层递归方案，见 docs/development-plan/NEXT_EXECUTION.md",
+      "contractHash": "2e2789087269d62af7a78ca8d9e2123bc551197479f730be4237eee4866872ee"
+    },
+    "G20": {
+      "id": "G20",
+      "promise": "4.1–4.7 空白普通助手自然创作，人和新会话继续整稿改编",
+      "source": "docs/development-plan/GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md#modules",
+      "kind": "capability",
+      "status": "unmet",
+      "layer": {
+        "number": 4,
+        "joint": "joint",
+        "benefit": "benefit"
+      },
+      "criteria": [
+        {
+          "id": "adopt",
+          "text": "4.1–4.4 陌生真实材料与空白助手，实测普通入口、能力发现、计算工具与素材采用",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "coedit",
+          "text": "4.5–4.7 未存人改、冲突、交付补缺与有权限的协作接续不损失原稿",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "first",
+          "text": "自然首稿的首次交付、失败、返工与补交分别留存，实点可用",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "assertions": [
+            {
+              "kind": "acceptance",
+              "pointer": "/first/recorded",
+              "equals": true
+            },
+            {
+              "kind": "acceptance",
+              "pointer": "/remedy/separate",
+              "equals": true
+            }
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "joint",
+          "text": "同一自然首稿由人接手，保留未存修改，新会话完成整稿改编和正常交付",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "benefit",
+          "text": "软件接走确定性劳动，默认成本逐项成立，保留原创、程序和试玩返修自由",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "purpose": "effect",
+          "reviewRequired": true
+        }
+      ],
+      "continuation": {
+        "disposition": "later",
+        "taskIds": [
+          "GLXR-L4"
+        ],
+        "action": "4.1–4.4 陌生真实材料与空白助手，实测普通入口、能力发现、计算工具与素材采用"
+      },
+      "authorizationRef": "2026-12-17 用户明确批准五层递归方案，见 docs/development-plan/NEXT_EXECUTION.md",
+      "contractHash": "bab5a7365af53adb335176e3857c70e9dc25bcba1f3f9b1ad9648fea2827c526"
+    },
+    "G21": {
+      "id": "G21",
+      "promise": "5.1–5.6 交付物独立接手与两次不同改版，真实跨人使用并检验迁移",
+      "source": "docs/development-plan/GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md#modules",
+      "kind": "capability",
+      "status": "unmet",
+      "layer": {
+        "number": 5,
+        "joint": "joint",
+        "benefit": "benefit"
+      },
+      "criteria": [
+        {
+          "id": "handoff",
+          "text": "5.1–5.4 作者、读者、开发者和约定格式的接收人只带交付物实际使用、改存和再交付",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "human",
+          "text": "5.5 真人跨人发现、恢复和继续修改，按设备与环境实测",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "joint",
+          "text": "同一自然首稿两次不同改版、独立接手及跨人再次交付，原手改保持",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "transfer",
+          "text": "5.6 另一类未经调参作品核对足以翻转推广决定的差异",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "reviewRequired": true
+        },
+        {
+          "id": "benefit",
+          "text": "按第08节等质比较累计净收益，分开等待、完整生产、研发验收及首次失败、费用与缺报",
+          "status": "pending",
+          "requires": [
+            "acceptance"
+          ],
+          "purpose": "effect",
+          "reviewRequired": true
+        }
+      ],
+      "continuation": {
+        "disposition": "later",
+        "taskIds": [
+          "GLXR-L5"
+        ],
+        "action": "5.1–5.4 作者、读者、开发者和约定格式的接收人只带交付物实际使用、改存和再交付"
+      },
+      "authorizationRef": "2026-12-17 用户明确批准五层递归方案，见 docs/development-plan/NEXT_EXECUTION.md",
+      "contractHash": "8495ae9507e78c29061ad18efaf1b448eddaa14c8931be66d5c3f0377b8b88c4"
     }
   },
-  "goalSetHash": "5ba6dd314ae602135334cdcce25ef1786e51ad3ea5e6b4b9f03fee65a28407fe",
+  "goalSetHash": "cb17f7f4e86bf5c4de2c886fd21b79edbfb8a08bebdd899214877c958f2b2d52",
   "lastCloseout": {
-    "at": "2026-11-10T13:40:55.336Z",
+    "at": "2026-12-17T09:46:37.621Z",
     "mode": "stage",
     "incompleteGoalIds": [
-      "G13",
-      "G16"
-    ]
+      "G02",
+      "G16",
+      "G18",
+      "G19",
+      "G20",
+      "G21"
+    ],
+    "layer": {
+      "number": 1,
+      "goalId": "G17",
+      "refs": [
+        "G17.identity",
+        "G17.images",
+        "G17.data",
+        "G17.jobs",
+        "G17.joint",
+        "G17.benefit"
+      ],
+      "passed": true,
+      "gaps": []
+    }
   },
   "archive": "archive/integrated-20261215:docs/development-plan/EXECUTION_CHECKPOINT.json"
 }

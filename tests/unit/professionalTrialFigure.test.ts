@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom'
 import { expect, it } from 'vitest'
 import { createProfessionalTrialFigure } from '../../src/renderer/documentFiles/html/professionalTrialFigure'
 import { editGlxTrialFigure, readGlxTrialFigure, refreshGlxTrialFigure, trialFeedbackForField } from '../../src/core/course/trialFigure'
+import { editTrialText, trialTextFields } from '../../src/core/course/trialFigureText'
 import { xlsxTrialDataScript } from '../../src/shared/workbench/xlsxTrialData'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { WEB_DEFINITION } from '../../src/components/web/data'
@@ -132,4 +133,47 @@ it('flags stale authored feedback even when the opening state hides that outcome
   expect(trial.value).toBe(27)
   expect(trial.feedback?.find(f => f.result === '等待')?.text).toBe(text)
   expect(refreshGlxTrialFigure(refreshed.html, 'key:selected', 'chart-x', table, results(0.75)).review).toEqual([])
+})
+
+it('binds explicit page values to actuals once and protects independent edits, formatting and detached cells', () => {
+  const path = 'key:selected', id = 'chart-x'
+  const header = '<header><span>等待</span><b>41</b> 人，尚未达标</header>'
+  const row = '<table><tr><th>东</th><td>23<span>/</span>40</td><td>57.5%</td><td>68.3%</td></tr></table>'
+  const note = '<p>去年按 70%，41 人。</p>'
+  const source = editGlxTrialFigure(header + row + note + frame(original), path, id, { value: 24 })
+  const refresh = (source: string, original = 23, threshold = .7) =>
+    refreshGlxTrialFigure(source, path, id, table, { ...results(threshold), original })
+  const flip = refresh(source, 23, .65)
+  expect(flip.review.map(item => item.text)).toEqual(['等待41 人，尚未达标', '去年按 70%，41 人。'])
+  expect(flip.html).toContain(header + row + note)
+  const independent = refresh(source, 27)
+  expect(independent.review.map(item => item.text)).toEqual(expect.arrayContaining(['23/40', '57.5%', '68.3%']))
+  const bind = (html: string, edits: Record<string, string>) =>
+    editTrialText(html, id, readGlxTrialFigure(html, path)!.readings!, trialTextFields(html, id)
+      .filter(field => Object.hasOwn(edits, field.text))
+      .map(({ from, text }) => ({ from, text: text === ' 人，尚未达标' ? ' 人' : text, key: edits[text] })))
+  const linked = bind(flip.html, { '等待': 'result', '41': 'numerator', '23': 'original',
+    '57.5%': 'J6', '68.3%': 'J7', ' 人，尚未达标': '' })
+  const rendered = (html: string) => JSDOM.fragment(html)
+  expect(rendered(linked).querySelector('header')?.textContent).toBe('已达标41 人')
+  const restored = refresh(linked).html
+  expect(rendered(restored).querySelector('header')?.textContent).toBe('等待41 人')
+  // The new total rate equals the old threshold. Only unbound uses should be flagged.
+  const overlap = refresh('<svg><text>旧线 70%</text></svg>' + restored, 24, .75)
+  expect(overlap.review.map(item => item.text)).toEqual(['旧线 70%', '去年按 70%，41 人。'])
+  const changed = refresh(restored, 27)
+  expect(rendered(changed.html).querySelector('header')?.textContent).toBe('已达标45 人')
+  expect(rendered(changed.html).querySelector('table')?.textContent).toBe('东27/4067.5%75.0%')
+  expect(changed.html).toContain(note)
+  expect(readGlxTrialFigure(changed.html, path)).toMatchObject({ original: 27, value: 24 })
+  const formatted = results()
+  formatted.cells[1].values[0] = '57.50%'
+  const decimals = refreshGlxTrialFigure(restored, path, id, table, formatted)
+  expect(rendered(decimals.html).querySelector('header')?.textContent).toBe('等待41 人')
+  expect(rendered(decimals.html).querySelector('table')?.textContent).toContain('57.50%')
+  const detached = bind(restored, { '23': '' }).replace('>41<', '>暂不公布<')
+  const later = refresh(detached, 27)
+  expect(rendered(later.html).querySelector('header')?.textContent).toBe('已达标暂不公布 人')
+  expect(rendered(later.html).querySelector('table')?.textContent).toContain('23/40')
+  expect(later.review).toContainEqual(expect.objectContaining({ text: '暂不公布（保留手改）' }))
 })

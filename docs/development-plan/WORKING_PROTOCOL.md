@@ -69,6 +69,8 @@ Windows worktree 的共享依赖若为 junction/symlink，清理只移除本轮�
 
 ## 8. 中断恢复
 
+批准五层范围后，`goal-audit stage` 只读列出当前层必要条件、缺口与范围外诊断。`closeout stage` 复用同一判断，通过才前进。层级来自同一检查点中目标的 layer 与最后的通过回执。无参数的 `goal-audit` 和 `closeout product` 仍核对完整合同。首次尝试、返修与人工补交各自留证，禁止改写首次记录。
+
 `EXECUTION_CHECKPOINT.json` 记录本轮任务、实际修改、验证、进程、日志与下一动作；它不拥有产品数据，也不代替 Git/文件/真实验收。主 Agent 集成任务状态，后台命令由 `scripts/execution-checkpoint.mjs` 自动登记、每 10 秒落盘、结束记录退出码。写入使用排他锁、同步临时文件和原子替换；上一份保留在 `output/execution-checkpoints/previous.json`。
 
 - 新批次首次用 `node scripts/execution-checkpoint.mjs init <batch-id>`，已有状态不覆盖。恢复先 `reconcile`，再 `status`；存活不代表有进展，未知结果不能直接重跑。

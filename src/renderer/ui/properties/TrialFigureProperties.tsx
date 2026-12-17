@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { trialTextFields, type TrialReading, type TrialTextEdit } from '../../../core/course/trialFigureText'
 import { readGlxTrialOriginLink, type GlxTrialFigure, type GlxTrialFigurePatch } from '../../documentFiles/html/glxTrialFigure'
 import { ColorInput } from '../ColorInput'
 import { ChartProperties } from './ChartProperties'
@@ -16,6 +17,7 @@ interface TrialSourceContext {
   workspace?: string | null
   sources?: readonly Source[]
   refresh?(sourceId: string): Promise<RefreshResult>
+  pageText?: { html: string; readings: TrialReading[]; apply(edits: TrialTextEdit[]): Promise<void> }
   onStale(): void
 }
 
@@ -25,6 +27,64 @@ interface EditableTrial extends GlxTrialFigure, TrialSourceContext {
 }
 
 export type TrialFigureContext = EditableTrial | (TrialSourceContext & { dataOnly: true })
+
+function TrialBindings({ id, page, applied }: {
+  id: string; page: NonNullable<TrialSourceContext['pageText']>; applied(): void
+}) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [draft, setDraft] = useState<{ html: string; edits: Record<number, TrialTextEdit> }>()
+  const html = draft?.html ?? page.html
+  const fields = useMemo(() => open ? trialTextFields(html, id) : [], [html, id, open])
+  const stale = !!draft && html !== page.html
+  async function apply() {
+    if (!draft || busy || stale) return
+    setBusy(true)
+    try {
+      await page.apply(Object.values(draft.edits))
+      applied()
+      setDraft(undefined)
+      setMessage('已应用页内修改。关联处随原表刷新，独立文字保留。')
+    } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
+    finally { setBusy(false) }
+  }
+  return <details className="controller-property-details" data-testid="glx-trial-bindings"
+    onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>关联页内文字与表格</summary>
+    <p className="property-hint">选择实报读数，替换该段文字并随原表刷新。选独立文字可直接改写或解除关联。开场和读者试算不影响实报。</p>
+    {open && !fields.length && <p className="property-hint">本页在试算图外没有可关联的静态文字。</p>}
+    {fields.map(({ from, text, line, context, key, local }) => {
+      const input = draft?.edits[from]
+      const selected = input?.key ?? (local ? 'local' : key)
+      const reading = page.readings.find(item => item.key === selected)
+      const edit = (key: string, value: string) => {
+        setMessage('')
+        const edits = { ...draft?.edits, [from]: { from, key, text: value } }
+        if (key === 'local') delete edits[from]
+        setDraft(Object.keys(edits).length ? { html, edits } : undefined)
+      }
+      return <div className="form-field" key={from}>
+        <span>第 {line} 行 · {context}</span>
+        <input className="form-input" aria-label={'文字 ' + text.trim()} value={reading?.value ?? input?.text ?? text}
+          disabled={busy || !!selected} onChange={event => edit('', event.target.value)} />
+        <select className="form-input" aria-label={'关联 ' + text.trim()} value={selected}
+          disabled={busy} onChange={event => edit(event.target.value, text)}>
+          {local && <option value="local">保留手改</option>}
+          {selected && selected !== 'local' && !reading && <option value={selected}>原读数已不存在</option>}
+          <option value="">{key ? '解除关联，保留当前文字' : '独立文字'}</option>
+          {page.readings.map(item => <option key={item.key} value={item.key}>{item.label} · {item.value}</option>)}
+        </select>
+      </div>
+    })}
+    {stale && <p className="property-hint" role="alert">页面已变化，请放弃本次选择后核对新稿。</p>}
+    <button type="button" className="secondary-button" disabled={busy || !draft || stale}
+      onClick={() => void apply()}>应用页内修改</button>
+    {draft && <button type="button" className="secondary-button" disabled={busy}
+      onClick={() => { setDraft(undefined); setMessage('') }}>放弃本次选择</button>}
+    {message && <p className="property-hint" role="status">{message}</p>}
+  </details>
+}
 
 function TrialSource({ trial }: { trial: TrialSourceContext }) {
   const [origin, setOrigin] = useState<Source>()
@@ -68,13 +128,14 @@ function TrialSource({ trial }: { trial: TrialSourceContext }) {
       {last && <div className="property-hint" role="status" data-testid="glx-trial-refresh">
         {last.changed ? '上次刷新已更新试算，原工作簿未修改。' : '试算与所选工作簿一致。'}
         {last.review.length > 0 && <>
-          <p>以下独立说明未自动修改，请核对</p>
+          <p>以下文字未自动修改，请核对{trial.pageText ? '，可在下方「关联页内文字与表格」处理' : ''}</p>
           {last.review.map(({ line, text, branch }, index) => <p key={index}>
             {branch ? '试算图「' + branch + '」时的说明' : '网页源码第 ' + line + ' 行'} · {text}
           </p>)}
         </>}
       </div>}
     </>}
+    {trial.pageText && <TrialBindings id={trial.id} page={trial.pageText} applied={() => setLast(undefined)} />}
   </>
 }
 

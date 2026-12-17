@@ -3,7 +3,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { goalSummary, mergeGoals, requireTaskEvidence, validateGoals } from './execution-goals.mjs'
+import { auditLayer, goalSummary, mergeGoals, requireTaskEvidence, validateGoals } from './execution-goals.mjs'
 import { publishVerifiedTask } from './execution-task-git.mjs'
 
 // Development state only. Recovery never replays commands or publishes changes.
@@ -313,20 +313,30 @@ try {
     const state = await update(state => mergeGoals(state, json(path.resolve(root, input)), root))
     console.log(JSON.stringify(goalSummary(state)))
   } else if (command === 'goal-audit') {
-    console.log(JSON.stringify(validateGoals(readState(), root, { auditHistory: true })))
+    const state = readState()
+    const checked = input === 'stage' ? auditLayer(state, root) : validateGoals(state, root, { auditHistory: true })
+    console.log(JSON.stringify(checked))
+    if (checked.layer && !checked.layer.passed) process.exitCode = 1
   } else if (command === 'closeout') {
     if (!['stage', 'product'].includes(input)) throw new Error('closeout needs stage or product')
     let checked
     const state = await update(state => {
       if (Object.values(state.runs).some(r => ['starting', 'running', 'orphaned'].includes(r.status))) throw new Error('Cannot close a stage with an unresolved process.')
       if (!state.goals) throw new Error('Seed confirmed goals before closeout.')
-      checked = validateGoals(state, root, { auditHistory: true })
-      if (input === 'product' && !checked.productComplete) throw new Error('Product goals remain incomplete: ' + checked.incompleteGoalIds.join(', '))
-      state.lastCloseout = { at: now(), mode: input, incompleteGoalIds: checked.incompleteGoalIds }
+      checked = input === 'stage' && goalSummary(state).currentLayer !== undefined
+        ? auditLayer(state, root) : validateGoals(state, root, { auditHistory: true })
+      if (checked.layer && !checked.layer.passed) {
+        console.log(JSON.stringify(checked))
+        throw new Error('Layer remains incomplete: ' + checked.layer.gaps.map(gap => gap.ref).join(', '))
+      }
+      if (input === 'product' && !checked.productComplete) throw new Error('Product goals remain incomplete: ' +
+        [...checked.incompleteGoalIds, ...(checked.currentLayer ? ['layer ' + checked.currentLayer.number] : [])].join(', '))
+      const layer = checked.layer ?? state.lastCloseout?.layer
+      state.lastCloseout = { at: now(), mode: input, incompleteGoalIds: checked.incompleteGoalIds, ...(layer && { layer }) }
       state.workspace = workspace()
       return state
     })
-    console.log(JSON.stringify({ closeout: state.lastCloseout, ...checked }))
+    console.log(JSON.stringify({ closeout: state.lastCloseout, ...checked, ...goalSummary(state) }))
   } else if (command === 'run') await run(input)
   else if (command === '_supervise') await supervise(input)
   else if (command === 'resolve-run') console.log(JSON.stringify(summary(await resolveRun(input))))
@@ -342,7 +352,7 @@ try {
     await update(() => ({ ...backup, recovery: { at: now(), source: relative(previousFile), damaged: relative(damaged), instruction: 'Run reconcile and inspect Git/logs; no command has been replayed.' } }))
     console.log(JSON.stringify(summary(await reconcile())))
   } else {
-    throw new Error('Usage: node scripts/execution-checkpoint.mjs [--root dir] init <batch> | task <patch.json> | run <spec.json> | resolve-run <resolution.json> | goals <patch.json> | goal-audit | closeout stage|product | status | reconcile | restore-previous')
+    throw new Error('Usage: node scripts/execution-checkpoint.mjs [--root dir] init <batch> | task <patch.json> | run <spec.json> | resolve-run <resolution.json> | goals <patch.json> | goal-audit [stage] | closeout stage|product | status | reconcile | restore-previous')
   }
 } catch (error) { console.error(error.stack ?? error); process.exitCode = 1 }
 

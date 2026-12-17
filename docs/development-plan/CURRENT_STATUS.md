@@ -1,5 +1,13 @@
 # 开发状态
 
+## 五层实施 · 同一份作品与事实 · 2026-12-17
+
+[同稿工程](../../output/glx-recursive-1217/joint/联合-S9S3MV/河畔灯会.glx) · [读者网页](../../output/glx-recursive-1217/joint/联合-S9S3MV/直接交付.html) · [含手改源码](../../output/glx-recursive-1217/joint/联合-S9S3MV/含手改源码.zip) · [开发者再交付](../../output/glx-recursive-1217/joint/联合-S9S3MV/续改再导出.html) · [旧报名稿](../../output/glx-recursive-1217/legacy/run-3urkqY/单工程/春游报名.glx) · [逐项复核](../../output/glx-recursive-1217/独立复核.md)。
+
+旧图从「属性 → Excel 试算 → 关联页内文字与表格」明确选择六处读数，处理独立尾句和暂停图形一次。刷新 65% 为 41 人需 39，改回 70% 并改乙班为 27 人后为 45 人需 42。历史例句未改。灯社源码包改价再导出，宽窄屏都只上移 8 像素一次。新源码在果铃内可核图像版本，旧包缺版本、直接在浏览器打开目录时只能按路径。
+
+[联合操作](../../output/glx-recursive-1217/joint/联合-CvIvSB/report.json)为工程装配验收。移图、改表、撤销改表保留图位，重做、改教室、单 GLX 冷开后余 5 座。取出源码另减每人 2 元，[断网实点](../../output/glx-recursive-1217/joint/联合-S9S3MV/report.json)五人从 175 到 165 元，六人缺一座。源码含开放读数快照，原表在 GLX。后台 CDP 细分移动未送达松手，Electron 直接输入[按住拖动](../../output/glx-recursive-1217/gesture/probe-x0fdh8/paced.json)通过。没有新增计费或真人生产数据。全局历史证据失配另见 goal-audit stage 的 diagnostics，G02 和 G16 仍未完。
+
 ## 连续程序编辑与整件改版 · 2026-12-17
 
 [本地体验册](../../output/glx-free-1217/交付/从这里开始.html) · [晚风灯社 GLX](../../output/glx-free-1217/交付/灯社/晚风灯社.glx) · [单文件网页](../../output/glx-free-1217/交付/灯社/家长指南.html) · [作者源码](../../output/glx-free-1217/交付/灯社/作者源码.zip) · [分项证据与时间](GLX_FREE_PAGE_RESULTS.md)。

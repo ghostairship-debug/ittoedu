@@ -254,7 +254,7 @@ function managedMediaType(type: string): boolean {
 /** Source-file capture shares the same admitted media types as HTML resource preparation. */
 export const isManagedHtmlMediaPath = (reference: string): boolean => managedMediaType(mediaTypeForPath(reference))
 
-function resolveRelative(baseDir: string, reference: string): string | null {
+export function resolveRelative(baseDir: string, reference: string): string | null {
   let raw = reference.trim()
   if (!raw || raw.startsWith('#') || raw.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) return null
   raw = (raw.split('#', 1)[0] ?? '').split('?', 1)[0] ?? ''
@@ -290,7 +290,7 @@ function rewriteRelative(reference: string, context: Context, baseDir: string, s
     return { value: reference, changed: false }
   }
   return {
-    value: placeholder(addResource(sink, bytes, mediaType, { kind: 'relative', context, reference })) + (reference.match(/#[^?]*/)?.[0] ?? ''),
+    value: placeholder(addResource(sink, bytes, mediaType, { kind: 'relative', context, reference, path: key })) + (reference.match(/#[^?]*/)?.[0] ?? ''),
     changed: true,
   }
 }
@@ -1031,7 +1031,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
                 for (const [name, bytes] of media) {
                   siblingResource(sink, siblings, name)
                   dynamicUrls.set(prefix + name.slice(directory.length + 1), placeholder(addResource(sink, bytes, mediaTypeForPath(name),
-                    { kind: 'relative', context: 'js-string', reference: prefix + name.slice(directory.length + 1) })))
+                    { kind: 'relative', context: 'js-string', reference: prefix + name.slice(directory.length + 1), path: name })))
                 }
                 if (media.length) {
                   addEdit({ start: expression.start, end: expression.end, value: `${dynamicResolver}(${code.slice(expression.start, expression.end)}${suffix ? `+${JSON.stringify(suffix)}` : ''})` })

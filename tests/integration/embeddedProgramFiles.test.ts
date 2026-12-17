@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest'
 import { strFromU8, unzipSync } from 'fflate'
+import { JSDOM } from 'jsdom'
 import { HTML_PROGRAM_DEFINITION, type WebData } from '../../src/components/web/data'
 import { collectWebNetworkResourceFacts } from '../../src/components/web/resources'
 import { authorSpotEdits, authorSpotGeometryEdits, authorSpotImageEdits, authorSpotStyleEdits } from '../../src/core/components/authoring/componentAuthorEdits'
@@ -13,6 +14,8 @@ import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { prepareWorkspaceProgram } from '../../src/main/workbench/contentApply/workspaceProgram'
 import { prepareEmbeddedProgramFiles } from '../../src/main/workbench/htmlImport/embeddedProgramFiles'
 import { captureProgramOriginal } from '../../src/main/workbench/htmlImport/programOriginal'
+import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
+import { captureHtmlClosure } from '../../src/main/workbench/htmlImport/readHtmlClosure'
 import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
 import { createXlsx } from '../../src/main/workbench/office/xlsxContent'
 import { packProgramOriginal, packProgramWithCanvas } from '../../src/renderer/composition/programOriginal'
@@ -122,6 +125,19 @@ it('uses the actual canvas text in the editable entry, subsequent script changes
   expect(strFromU8(files[code])).toContain('finish=7')
 })
 
+async function reexport(source: string, images: Record<string, string>) {
+  const siblingFiles = new Map(Object.entries(images).map(([name, image]) => [name, Buffer.from(image)]))
+  const closure = await captureHtmlClosure({ html: source, siblingFiles, portableData: true })
+  const warnings: string[] = []
+  const bytes = await preparePortableHtml({ filename: '路线.html', text: source, closure },
+    { async compile() { throw new Error('Unexpected module') } }, warnings)
+  const { window } = new JSDOM(bytes, { runScripts: 'dangerously' })
+  try {
+    return { source: decodeHtmlSource(bytes).text, warnings,
+      poses: Array.from(window.document.images, img => [img.style.translate, img.style.width]) }
+  } finally { window.close() }
+}
+
 it('does not guess a dynamic image path from two identical assets', async () => {
   const model = await sample(`<main></main><script>
     document.querySelector("main").innerHTML='<img src="../图/地图.svg"><img src="../图/备用.svg">'
@@ -132,8 +148,47 @@ it('does not guess a dynamic image path from two identical assets', async () => 
   }
   const portable = await packProgramWithCanvas(model, 'card')
   expect(portable.notices.join('')).toContain('无法确认原路径')
-  const url = readHtmlAuthoringRecords(strFromU8(unzipSync(portable.bytes)[entry])).map.binding.baseline
+  const source = strFromU8(unzipSync(portable.bytes)[entry])
+  const url = readHtmlAuthoringRecords(source).map.binding.baseline
   expect(url).toMatch(/^data:image\//)
+  const offline = await reexport(source, { '../图/地图.svg': svg('red'), '../图/备用.svg': svg('red') })
+  expect(offline.warnings.join('')).toContain('「map」')
+  expect(offline.poses).toEqual([['', ''], ['', '']])
+})
+
+it('keeps the scoped pose of a cloned image through source and offline export without following a replacement', async () => {
+  const model = await sample('<main id="scene"></main><div hidden><img src="../图/地图.svg"></div>' +
+    '<aside><img src="../图/地图.svg"></aside><script>document.querySelector("main").append(document.querySelector("div img").cloneNode())</script>')
+  card(model).authoring!.records = {
+    map: { kind: 'image', binding: { kind: 'dom', path: [{ tag: 'main', index: 0, attributes: { id: 'scene' } }, { tag: 'img', index: 0 }],
+      baseline: 'cw-resource:' + resourceContentSha256(raw(model, map)) }, overrides: { geometry: { translateY: -8, width: 132 } } },
+  }
+  const source = strFromU8(unzipSync((await packProgramWithCanvas(model, 'card')).bytes)[entry])
+  const images = { '../图/地图.svg': svg('red'), '../图/备用.svg': svg('blue') }
+  const original = await reexport(source, images)
+  expect(original.warnings).toEqual([])
+  expect(original.poses).toEqual([['calc(0px + 0px) calc(0px + -8px)', '132px'], ['', ''], ['', '']])
+  const fromOffline = card(await sample(original.source))
+  const binding = fromOffline.authoring!.records!.map.binding
+  expect(binding.imageSource?.unresolved).toBeUndefined()
+  expect(binding.baseline).toBe('cw-resource:' + resourceContentSha256(raw(model, map)))
+  const changed = await reexport(source, { '../图/地图.svg': svg('blue') })
+  expect(changed.warnings.join('')).toContain('「../图/地图.svg · map」内容已更换')
+  expect(changed.poses).toEqual([['', ''], ['', ''], ['', '']])
+  const swapped = source.replace('src="../图/地图.svg"', 'src="../图/备用.svg"')
+  expect((await reexport(swapped, images)).poses).toEqual([['', ''], ['', ''], ['', '']])
+  const aliased = await reexport(swapped, { ...images, '../图/备用.svg': svg('red') })
+  expect(aliased.warnings.join('')).toContain('「../图/地图.svg · map」')
+  expect(aliased.poses).toEqual([['', ''], ['', ''], ['', '']])
+  for (const reopened of [card(await sample(swapped, { '图/备用.svg': svg('red') })),
+    card(await sample(source, { [map]: svg('blue') }))]) {
+    expect(reopened.authoring!.records!.map.overrides.geometry).toEqual({ translateY: -8, width: 132 })
+    const html = patchHtmlAuthoringRecords((reopened.data as WebData).html, reopened.authoring!.records!)
+    const { window } = new JSDOM(html, { runScripts: 'dangerously' })
+    try {
+      expect(window.document.querySelector('main img')!.getAttribute('style')).toBeNull()
+    } finally { window.close() }
+  }
 })
 
 it('reconnects a moved script-created image to its editable relative file in the portable source', async () => {

@@ -270,3 +270,77 @@ test('a valid provided review cannot replace an existing fixed acceptance predic
   ] }] }))
   assert.deepEqual(f.state(), before)
 })
+
+function layerFixture(t) {
+  const f = fixture(t)
+  const condition = (id, text, pointer, purpose) => ({
+    id, text, status: 'pending', purpose, requires: ['desktop'],
+    assertions: [{ kind: 'desktop', pointer, equals: true }], target: f.ppt.criteria[0].target,
+  })
+  const goals = [1, 2, 3, 4, 5].map(number => ({
+    id: 'L' + number, promise: 'Joint user operation ' + number, kind: 'capability', source: 'plan.md',
+    status: 'unmet', continuation: { disposition: 'blocked', reason: 'No joint run yet', action: 'Test the actual combined work.' },
+    layer: { number, joint: 'combined', benefit: 'gain', include: number === 1 ? ['PPT.preview'] : [] },
+    criteria: [condition('combined', 'Edit all regions in one work', '/sameWork', 'capability'),
+      condition('gain', 'Avoid repairing the image again', '/noReposition', 'effect')],
+  }))
+  const seed = goals => f.write('layers.json', { goals, authorizationRef: 'decision.md' })
+  const verify = (goal, path) => ({ ...goal, status: 'achieved',
+    criteria: goal.criteria.map(c => ({ ...c, status: 'verified', evidence: [{
+      ...f.evidence(goal.id + '.' + c.id, ['desktop']), path, sha256: hash(fs.readFileSync(f.root + '/' + path)),
+    }] })) })
+  return { ...f, condition, goals, seed, verify }
+}
+
+test('completed tasks and an effect cannot replace mixed editing on the same work', t => {
+  const f = layerFixture(t)
+  f.reject(/all five layers/, 'goals', f.seed(f.goals.slice(1)))
+  const [first, ...rest] = f.goals
+  f.reject(/whole-work and benefit/, 'goals', f.seed([{ ...first, criteria: [
+    { ...first.criteria[0], purpose: 'experiment' }, first.criteria[1],
+  ] }, ...rest]))
+  const gain = f.verify(first, f.write('gain.json', { noReposition: true })).criteria[1]
+  f.ok('goals', f.seed([{ ...first, status: 'partial', criteria: [first.criteria[0], gain] }, ...rest]))
+  f.ok('task', f.write('leaf.json', { id: 'leaf', status: 'verified', goalRefs: ['L1'], evidence: ['gain.json'] }))
+  f.reject(/L1\.combined/, 'closeout', 'stage')
+  assert.equal(f.ok('status').currentLayer.number, 1)
+  f.reject(/scope change/, 'goals', f.seed([{ id: 'L1', layer: { ...first.layer, include: [] } }]))
+})
+
+test('scoped closeout checks the included condition and reports stale siblings without clearing global findings', t => {
+  const f = layerFixture(t)
+  const [preview, coedit] = f.ppt.criteria
+  const old = f.write('old.json', { objectCoediting: true, savedAndColdOpened: true })
+  const oldEvidence = { ...f.evidence('PPT.coedit', coedit.requires), path: old, sha256: hash(fs.readFileSync(f.root + '/' + old)) }
+  f.ok('goals', f.seed([{ ...f.ppt, status: 'achieved', criteria: [
+    { ...preview, status: 'verified', evidence: [f.evidence('PPT.preview')] },
+    { ...coedit, status: 'verified', evidence: [oldEvidence] },
+  ] }]))
+  f.write(old, { changed: true })
+  const [first, ...rest] = f.goals
+  f.ok('goals', f.seed([f.verify(first, f.write('combined.json', { sameWork: true, noReposition: true })), ...rest]))
+  f.write('preview.json', { passed: false })
+  f.reject(/PPT\.preview/, 'closeout', 'stage')
+  f.write('preview.json', { passed: true, objectCoediting: false, numPassedTests: 2 })
+  const before = f.ok('goal-audit', 'stage')
+  assert.equal(before.layer.passed, true)
+  assert.equal(before.currentLayer.number, 1)
+  assert.equal(before.diagnostics[0].ref, 'PPT.coedit')
+  const result = f.ok('closeout', 'stage')
+  assert.deepEqual(result.closeout.layer, before.layer)
+  assert.equal(result.currentLayer.number, 2)
+  f.reject(/L2\.combined/, 'closeout', 'stage')
+  f.reject(/PPT\.coedit: evidence identity changed/, 'goal-audit')
+  f.reject(/PPT\.coedit: evidence identity changed/, 'closeout', 'product')
+})
+
+test('manual redelivery does not satisfy the first automatic delivery predicate', t => {
+  const f = layerFixture(t)
+  const first = f.goals[0]
+  first.criteria.push(f.condition('first', 'First automatic delivery', '/first/qualified', 'effect'))
+  f.ok('goals', f.seed(f.goals))
+  const path = f.write('delivery.json', { sameWork: true, noReposition: true,
+    first: { qualified: false }, manual: { qualified: true } })
+  f.reject(/result assertion failed: \/first\/qualified/, 'goals', f.seed([f.verify(first, path)]))
+  assert.equal(f.state().goals.L1.criteria[2].status, 'pending')
+})

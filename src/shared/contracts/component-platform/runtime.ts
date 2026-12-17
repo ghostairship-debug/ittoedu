@@ -117,6 +117,9 @@ export interface ComponentAuthorBinding {
   path: ComponentAuthorBindingStep[]
   textIndex?: number
   baseline: string
+  /** A portable program can still name the same file after its contents changed.
+   * Keep the edit even when a captured revision cannot prove its origin. */
+  imageSource?: { version?: string; unresolved?: true }
   /** Vite resolved the sole label of a keyed React field to static JSX. */
   jsxLiteral?: true
   /** Only the fixed prefix belongs to the author. The program still supplies the number and unit. */

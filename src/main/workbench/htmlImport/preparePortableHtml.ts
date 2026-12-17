@@ -5,9 +5,9 @@ import type { ComponentProjectFileInput } from '../../../core/projectFiles/compo
 import { ToolError } from '../../../core/tools/ToolError'
 import { UserFacingError } from '../../../shared/errors'
 import { HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
-import { createHtmlSourceLocator } from '../../../shared/html/htmlSourceLocator'
 import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
 import { extractHtmlResources } from './extractHtmlResources'
+import { relocateAuthorImages } from './authorImages'
 import type { ExtractHtmlResourcesResult } from './types'
 
 type OfflineDocument = { filename: string; text: string; closure: ExtractHtmlResourcesResult }
@@ -18,26 +18,9 @@ export function portableHtmlWarnings(closure: ExtractHtmlResourcesResult): strin
     ? ['部分动态内容无法预先检查，请断网打开导出的文件确认。'] : []
 }
 
-/** The saved consumer matches images by both DOM identity and src. Move only a
- * proven source binding to the same placeholder as its rewritten img. */
-function relocateAuthorImages(source: string, rewritten: string): string {
-  if (!source.includes(HTML_AUTHORING_DATA_ID)) return rewritten
-  const records = readHtmlAuthoringRecords(source)
-  const before = createHtmlSourceLocator(source), after = createHtmlSourceLocator(rewritten)
-  let changed = false
-  for (const [key, record] of Object.entries(records)) {
-    if (record.kind !== 'image' || !before.locateAuthorRecord(record, key)) continue
-    const target = after.locateAuthorRecord(record, key, true)
-    if (!target?.value.startsWith('cw-resource:')) continue
-    record.binding.baseline = target.value
-    changed = true
-  }
-  return changed ? patchHtmlAuthoringRecords(rewritten, records) : rewritten
-}
-
 /** Consume a sealed worker group or Main's already resolved document. Never read disk or network here. */
 export async function preparePortableHtml(group: ComponentProjectFileInput | OfflineDocument,
-  compilation: Pick<InMemoryComponentCompilation, 'compile'>): Promise<Uint8Array> {
+  compilation: Pick<InMemoryComponentCompilation, 'compile'>, warnings: string[] = []): Promise<Uint8Array> {
   const offline = 'closure' in group
   const unavailable = (reason: string) => offline
     ? new UserFacingError('未能导出离线网页', '下列内容无法打包到单个 HTML 文件中。' + reason, '请补齐缺少的文件，或将外部资源和数据内嵌到网页中。')
@@ -62,7 +45,13 @@ export async function preparePortableHtml(group: ComponentProjectFileInput | Off
     const url = media.get(key)
     return url ? colon === ':' ? url : encodeURIComponent(url) : raw
   })
-  const document: WebRuntimeData = { html: embed(relocateAuthorImages(group.text, closure.html)) }
+  let htmlSource = closure.html
+  if (group.text.includes(HTML_AUTHORING_DATA_ID)) {
+    const records = readHtmlAuthoringRecords(group.text)
+    const handled = relocateAuthorImages(group.text, records, closure, message => warnings.push(message))
+    if (handled.size) htmlSource = patchHtmlAuthoringRecords(htmlSource, records)
+  }
+  const document: WebRuntimeData = { html: embed(htmlSource) }
   if (closure.modules) {
     document.modules = Object.fromEntries(Object.entries(closure.modules).map(([key, code]) => [key, embed(code)]))
     const prepared = webModuleCompilationInput(document)

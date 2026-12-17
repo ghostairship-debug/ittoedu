@@ -596,6 +596,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
   }
   type Resolution = { node?: Target; status: 'bound' | 'unmounted' | 'unresolved'; geometryOnly?: true }
   const resolve = (record: ComponentAuthorRecord, previous?: Applied): Resolution => withLookup<Resolution>(() => {
+    if (record.kind === 'image' && record.binding.imageSource?.unresolved) return { status: 'unresolved' }
     const scan = lookup!
     const path = record.binding.path.map(({ tag, attributes }) => ({ tag, attributes }))
     const group = JSON.stringify([path, ordered(record.scope ?? {}), record.kind, record.binding.textIndex ?? 0])

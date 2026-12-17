@@ -3,6 +3,8 @@ export interface ExtractedResourceOrigin {
   context: 'html-attr' | 'srcset' | 'css-url' | 'js-string' | 'unknown'
   /** data URI 只保留前 64 个字符。 */
   reference: string
+  /** Actual captured member, relative to the entry even for nested scripts. */
+  path?: string
 }
 
 export interface ExtractedResource {

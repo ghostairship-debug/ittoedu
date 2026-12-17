@@ -35,6 +35,7 @@ export function requireTaskEvidence(root, evidence) {
 
 function contract(goal) {
   return { source: goal.source, promise: goal.promise, kind: goal.kind,
+    ...(goal.layer === undefined ? {} : { layer: goal.layer }),
     criteria: goal.criteria.map(({ id, text, required = true, requires, assertions, reviewRequired, purpose }) => ({ id, text, required, requires, assertions, reviewRequired, ...(purpose === undefined ? {} : { purpose }) })) }
 }
 function contractHash(goal) { return digest(JSON.stringify(contract(goal))) }
@@ -76,13 +77,50 @@ function checkEvidence(root, goal, criterion, evidence, unavailableHistoricalBui
   return { kinds: evidence.kinds, reviewed: evidence.review !== undefined }
 }
 
+// Layer membership belongs to the approved goal contract. There is no separate
+// progress register: only a successful closeout advances the current operation.
+function layers(state) {
+  return Object.values(state.goals ?? {}).filter(goal => goal.layer !== undefined)
+    .sort((a, b) => a.layer.number - b.layer.number)
+}
+
+function layerScope(goal) {
+  const { number, joint, benefit, include = [] } = goal.layer
+  const required = goal.criteria.filter(c => c.required !== false)
+  const whole = required.find(c => c.id === joint)
+  const gain = required.find(c => c.id === benefit)
+  if (!whole || !productCriterion(goal, whole) || !gain || joint === benefit || purpose(goal, gain) !== 'effect')
+    fail(goal.id + ': layer needs distinct required whole-work and benefit conditions')
+  if (!Array.isArray(include) || !include.every(nonempty)) fail(goal.id + ': invalid included conditions')
+  return { number, goalId: goal.id, refs: [...required.map(c => goal.id + '.' + c.id), ...include] }
+}
+
 export function goalSummary(state) {
   const goals = Object.values(state.goals ?? {})
+  const ordered = layers(state)
+  const current = ordered[state.lastCloseout?.layer?.number ?? 0]
   return { goals: goals.map(goal => ({ id: goal.id, promise: goal.promise, kind: goal.kind, status: goal.status,
     remaining: goal.criteria.filter(c => c.required !== false && c.status !== 'verified').map(c => ({ id: c.id, text: c.text, purpose: purpose(goal, c) })),
     continuation: goal.continuation, decisionRef: goal.decisionRef })),
-    productComplete: goals.length > 0 && goals.every(goal => goal.status === 'achieved'),
+    ...(ordered.length ? { currentLayer: current ? layerScope(current) : null } : {}),
+    productComplete: !current && goals.length > 0 && goals.every(goal => goal.status === 'achieved'),
     incompleteGoalIds: goals.filter(goal => goal.status !== 'achieved').map(goal => goal.id) }
+}
+
+export function auditLayer(state, root) {
+  const layer = goalSummary(state).currentLayer
+  if (!layer) fail('no pending layer to assess')
+  const scoped = new Set(layer.refs)
+  const gaps = [], diagnostics = []
+  const result = validateGoals(state, root, { auditHistory: true, scoped, gaps, diagnostics })
+  for (const goal of Object.values(state.goals)) {
+    for (const criterion of goal.criteria) {
+      const ref = goal.id + '.' + criterion.id
+      if (scoped.has(ref) && criterion.status !== 'verified')
+        gaps.push({ ref, reason: criterion.text, nextAction: goal.continuation.action })
+    }
+  }
+  return { ...result, layer: { ...layer, passed: !gaps.length, gaps }, diagnostics }
 }
 
 function validateIntegrity(state) {
@@ -101,6 +139,15 @@ export function validateGoals(state, root, options = {}) {
   const unavailableHistoricalBuildFiles = options.auditHistory ? new Set() : undefined
   if (state.goalSetHash !== digest(JSON.stringify(Object.keys(state.goals).sort()))) fail('goal set changed outside the additive goal update path')
   if (!Object.keys(state.goals).length) fail('initialized goal set cannot be empty')
+  const ordered = layers(state)
+  if (ordered.length) {
+    if (ordered.length !== 5 || ordered.some((goal, i) => goal.layer.number !== i + 1))
+      fail('the approved plan requires all five layers in order')
+    const required = new Set(Object.values(state.goals).flatMap(goal =>
+      goal.criteria.filter(c => c.required !== false).map(c => goal.id + '.' + c.id)))
+    for (const goal of ordered) for (const ref of layerScope(goal).refs)
+      if (!required.has(ref)) fail(goal.id + ': missing required condition ' + ref)
+  }
   for (const [id, goal] of Object.entries(state.goals)) {
     if (goal.id !== id || !nonempty(goal.promise) || !nonempty(goal.source) || !['capability', 'effect'].includes(goal.kind) || !statuses.has(goal.status)) fail(id + ': invalid goal')
     file(root, goal.source.split('#')[0])
@@ -113,9 +160,21 @@ export function validateGoals(state, root, options = {}) {
       if (c.status === 'verified') {
         if (!Array.isArray(c.evidence) || !c.evidence.length) fail(id + '.' + c.id + ': verified condition needs evidence')
         const strict = options.evidence !== false && (!options.only || options.only.includes(id))
-        const evidence = c.evidence.map(e => strict ? checkEvidence(root, goal, c, e,
-          goal.status === 'achieved' ? unavailableHistoricalBuildFiles : undefined)
-          : { kinds: e.kinds ?? [], reviewed: Boolean(e.review?.path && e.review?.sha256) })
+        const ref = id + '.' + c.id
+        const evidence = c.evidence.map(e => {
+          if (strict) {
+            try {
+              return checkEvidence(root, goal, c, e,
+                goal.status === 'achieved' && !options.scoped?.has(ref) ? unavailableHistoricalBuildFiles : undefined)
+            } catch (error) {
+              if (!options.scoped) throw error
+              const finding = { ref, reason: error.message }
+              if (options.scoped.has(ref)) options.gaps.push({ ...finding, nextAction: 'Refresh evidence for ' + ref })
+              else options.diagnostics.push(finding)
+            }
+          }
+          return { kinds: e.kinds ?? [], reviewed: Boolean(e.review?.path && e.review?.sha256) }
+        })
         const kinds = new Set(evidence.flatMap(e => e.kinds))
         const reviewedKinds = new Set(evidence.filter(e => e.reviewed).flatMap(e => e.kinds))
         if (!c.assertions?.length && !c.reviewRequired && !reviewedKinds.size) fail(id + '.' + c.id + ': acceptance contract needs fixed assertions or an independent review')

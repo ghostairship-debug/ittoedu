@@ -40,6 +40,7 @@ import { isContentProgramImplementation } from '../../../shared/contentProgramIm
 import { isLinkableProgram } from '../embeddedProgram'
 import { imageSourceAssetId } from '../embeddedImage'
 import { readGlxTrialFigure, editGlxTrialFigure, refreshGlxTrialFigure } from '../../documentFiles/html/glxTrialFigure'
+import { editTrialText } from '../../../core/course/trialFigureText'
 import { readTrialDataSource, refreshTrialDataSource } from '../../../core/course/trialDataSource'
 import { rebaseTrialPatch } from '../../../core/course/trialAuthorField'
 import { planXlsxTableRefresh, refreshTableTrial } from '../xlsxTableRefresh'
@@ -246,6 +247,18 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     if (!figure) return { ...shared, dataOnly: true }
     return {
       ...figure, ...shared, selectedId: fieldId,
+      pageText: html && figure.readings ? {
+        html, readings: figure.readings,
+        apply: edits => commit(() => {
+          const target = liveTarget(), instanceId = trialOwner.id
+          const current = programHtml(editingInstance(target, instanceId))
+          // Text locations refer to this exact source, never to a later same-looking cell.
+          if (current !== html || componentIsLocked(target.editingProject, instanceId)) throw new Error(STALE)
+          const value = editTrialText(current, figure.id, figure.readings!, edits)
+          if (value === current) return Promise.resolve()
+          return submit([{ type: 'data.set', instanceId, path: ['html'], value }], target)
+        }),
+      } : undefined,
       change: fields => commit(() => {
         const target = liveTarget(), instanceId = trialOwner.id
         const current = programHtml(editingInstance(target, instanceId))

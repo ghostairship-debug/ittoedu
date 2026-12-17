@@ -28,5 +28,6 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
         return current && isSourceDocumentModel(current.model) ? new TextEncoder().encode(current.model.source)
           : (await host.agentFiles.readAuthorizedFile(access, filename)).bytes
       } }) }
-  return { bytes: await preparePortableHtml(captured, host.compilation), warnings: portableHtmlWarnings(captured.closure) }
+  const warnings = portableHtmlWarnings(captured.closure)
+  return { bytes: await preparePortableHtml(captured, host.compilation, warnings), warnings }
 }
