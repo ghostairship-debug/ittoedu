@@ -28122,23 +28122,69 @@
     },
     "GLXR18-loom-glx2c": {
       "id": "GLXR18-loom-glx2c",
-      "status": "in_progress",
+      "status": "verified",
       "modifiedFiles": [],
-      "changes": [],
-      "tests": [],
+      "changes": [
+        "同条件布巷·周末 glx 普通委托，保留首试及完整回执。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797531495712-efee9dab",
+          "taskId": "GLXR18-loom-glx2c",
+          "label": "同条件布巷·周末 glx 普通委托，保留首试及完整回执",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:27:15.977Z",
+          "log": "output/execution-checkpoints/1797531495712-efee9dab/command.log"
+        }
+      ],
       "blockers": [],
-      "nextAction": "Observe output/execution-checkpoints/1797531495712-efee9dab/result.json; do not replay this command before resolving its outcome.",
-      "updatedAt": "2026-12-17T18:18:15.743Z"
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:11.370Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797531495712-efee9dab/result.json",
+        "output/execution-checkpoints/1797531495712-efee9dab/command.log"
+      ],
+      "gitFiles": []
     },
     "GLXR18-capture-glx2c": {
       "id": "GLXR18-capture-glx2c",
-      "status": "in_progress",
+      "status": "verified",
       "modifiedFiles": [],
-      "changes": [],
-      "tests": [],
+      "changes": [
+        "首份交齐副本留证，保留原目录位置。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797531503451-de0ff97f",
+          "taskId": "GLXR18-capture-glx2c",
+          "label": "首份交齐副本留证，保留原目录位置",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:27:14.562Z",
+          "log": "output/execution-checkpoints/1797531503451-de0ff97f/command.log"
+        }
+      ],
       "blockers": [],
-      "nextAction": "Observe output/execution-checkpoints/1797531503451-de0ff97f/result.json; do not replay this command before resolving its outcome.",
-      "updatedAt": "2026-12-17T18:18:23.485Z"
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:11.636Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797531503451-de0ff97f/result.json",
+        "output/execution-checkpoints/1797531503451-de0ff97f/command.log"
+      ],
+      "gitFiles": []
     },
     "GLXR18-GRAIN": {
       "id": "GLXR18-GRAIN",
@@ -28175,6 +28221,508 @@
         "docs/development-plan/EXECUTION_CHECKPOINT.json"
       ],
       "updatedAt": "2026-12-17T18:19:16.115Z"
+    },
+    "GLXR18-recover-source": {
+      "id": "GLXR18-recover-source",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "周末实收件按已存原稿、当前画面和实际图片还原可续编源文。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797532243555-3ee6478e",
+          "taskId": "GLXR18-recover-source",
+          "label": "周末实收件按已存原稿、当前画面和实际图片还原可续编源文",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:30:46.059Z",
+          "log": "output/execution-checkpoints/1797532243555-3ee6478e/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:11.889Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797532243555-3ee6478e/result.json",
+        "output/execution-checkpoints/1797532243555-3ee6478e/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-recover-spec": {
+      "id": "GLXR18-recover-spec",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "原稿结构改写后保留当前稿源文并可回接。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797532245325-03e973c0",
+          "taskId": "GLXR18-recover-spec",
+          "label": "原稿结构改写后保留当前稿源文并可回接",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:30:54.717Z",
+          "log": "output/execution-checkpoints/1797532245325-03e973c0/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:12.151Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797532245325-03e973c0/result.json",
+        "output/execution-checkpoints/1797532245325-03e973c0/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-source-types": {
+      "id": "GLXR18-source-types",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "编辑入口与当前程序源码反解类型。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797532264262-3bedf51d",
+          "taskId": "GLXR18-source-types",
+          "label": "编辑入口与当前程序源码反解类型",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:31:19.374Z",
+          "log": "output/execution-checkpoints/1797532264262-3bedf51d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:12.413Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797532264262-3bedf51d/result.json",
+        "output/execution-checkpoints/1797532264262-3bedf51d/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-source-build": {
+      "id": "GLXR18-source-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "周末交付件恢复取出可编程序，回到独立开发接手。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797532265250-9198f0b9",
+          "taskId": "GLXR18-source-build",
+          "label": "周末交付件恢复取出可编程序，回到独立开发接手",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:31:26.671Z",
+          "log": "output/execution-checkpoints/1797532265250-9198f0b9/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:12.693Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797532265250-9198f0b9/result.json",
+        "output/execution-checkpoints/1797532265250-9198f0b9/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-source-docs": {
+      "id": "GLXR18-source-docs",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "当前工程网页可用于计算的工具合同。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797532399388-a05166a4",
+          "taskId": "GLXR18-source-docs",
+          "label": "当前工程网页可用于计算的工具合同",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:33:23.190Z",
+          "log": "output/execution-checkpoints/1797532399388-a05166a4/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:12.964Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797532399388-a05166a4/result.json",
+        "output/execution-checkpoints/1797532399388-a05166a4/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-office-types": {
+      "id": "GLXR18-office-types",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已修改外表可显式保存，工程交付保留未决草稿。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797532564895-dfa5c674",
+          "taskId": "GLXR18-office-types",
+          "label": "已修改外表可显式保存，工程交付保留未决草稿",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:36:12.115Z",
+          "log": "output/execution-checkpoints/1797532564895-dfa5c674/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:13.273Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797532564895-dfa5c674/result.json",
+        "output/execution-checkpoints/1797532564895-dfa5c674/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-draft-context": {
+      "id": "GLXR18-draft-context",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "旧两轮工作流回执，检查工程交付不再掩盖未决 Office 草稿。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797532599823-db02da55",
+          "taskId": "GLXR18-draft-context",
+          "label": "旧两轮工作流回执，检查工程交付不再掩盖未决 Office 草稿",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:36:43.243Z",
+          "log": "output/execution-checkpoints/1797532599823-db02da55/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:13.541Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797532599823-db02da55/result.json",
+        "output/execution-checkpoints/1797532599823-db02da55/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-office-docs": {
+      "id": "GLXR18-office-docs",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "显式保存 Office 共同草稿的工具声明。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797532622044-a757ca95",
+          "taskId": "GLXR18-office-docs",
+          "label": "显式保存 Office 共同草稿的工具声明",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:37:06.693Z",
+          "log": "output/execution-checkpoints/1797532622044-a757ca95/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:13.796Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797532622044-a757ca95/result.json",
+        "output/execution-checkpoints/1797532622044-a757ca95/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-office-types-all": {
+      "id": "GLXR18-office-types-all",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "同版本保存回执与标签刷新端到端类型检查。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797532622914-cc810ec3",
+          "taskId": "GLXR18-office-types-all",
+          "label": "同版本保存回执与标签刷新端到端类型检查",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:37:08.235Z",
+          "log": "output/execution-checkpoints/1797532622914-cc810ec3/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:14.049Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797532622914-cc810ec3/result.json",
+        "output/execution-checkpoints/1797532622914-cc810ec3/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-office-build": {
+      "id": "GLXR18-office-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "巡展同稿手改、外表保存与当前工程源对接。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797532651517-fe7bbfe1",
+          "taskId": "GLXR18-office-build",
+          "label": "巡展同稿手改、外表保存与当前工程源对接",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:37:49.972Z",
+          "log": "output/execution-checkpoints/1797532651517-fe7bbfe1/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:14.306Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797532651517-fe7bbfe1/result.json",
+        "output/execution-checkpoints/1797532651517-fe7bbfe1/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-loom-glx3c": {
+      "id": "GLXR18-loom-glx3c",
+      "status": "in_progress",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "Observe output/execution-checkpoints/1797532674933-1539a5c9/result.json; do not replay this command before resolving its outcome.",
+      "updatedAt": "2026-12-17T18:37:54.973Z"
+    },
+    "GLXR18-capture-glx3c": {
+      "id": "GLXR18-capture-glx3c",
+      "status": "in_progress",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "Observe output/execution-checkpoints/1797532682797-1d4f1d31/result.json; do not replay this command before resolving its outcome.",
+      "updatedAt": "2026-12-17T18:38:02.829Z"
+    },
+    "GLXR18-live-sheet": {
+      "id": "GLXR18-live-sheet",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "工作区外表两张表读写重开、未决状态与正式保存。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797532731669-d4d53474",
+          "taskId": "GLXR18-live-sheet",
+          "label": "工作区外表两张表读写重开、未决状态与正式保存",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:38:59.914Z",
+          "log": "output/execution-checkpoints/1797532731669-d4d53474/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:14.583Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797532731669-d4d53474/result.json",
+        "output/execution-checkpoints/1797532731669-d4d53474/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-source-python": {
+      "id": "GLXR18-source-python",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "周末同稿三路实交给本机 Python，核新增节点、图像引用、脚本及标题。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797532778428-f104822b",
+          "taskId": "GLXR18-source-python",
+          "label": "周末同稿三路实交给本机 Python，核新增节点、图像引用、脚本及标题",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T18:39:43.327Z",
+          "log": "output/execution-checkpoints/1797532778428-f104822b/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T18:40:14.849Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797532778428-f104822b/result.json",
+        "output/execution-checkpoints/1797532778428-f104822b/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-WEEK-SOURCES": {
+      "id": "GLXR18-WEEK-SOURCES",
+      "status": "verified",
+      "modifiedFiles": [
+        "artifacts/ai-capabilities/discovery-data.json",
+        "artifacts/ai-capabilities/discovery.json",
+        "artifacts/ai-capabilities/index.json",
+        "artifacts/ai-capabilities/tools/compute.run.json",
+        "artifacts/ai-capabilities/tools/office.save.json",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json",
+        "src/core/course/embeddedProgramFiles.ts",
+        "src/core/projectFiles/componentPlatform/coordinator.ts",
+        "src/core/projectFiles/componentPlatform/sourceResources.ts",
+        "src/core/tools/HostToolServices.ts",
+        "src/core/tools/OfficeContentTools.ts",
+        "src/core/tools/WorkbenchServiceTools.ts",
+        "src/core/tools/modelToolResult.ts",
+        "src/main/workbench/FileArtifactService.ts",
+        "src/main/workbench/execution/AgentFileService.ts",
+        "src/main/workbench/execution/ExecutionEngine.ts",
+        "src/main/workbench/execution/executionOutcome.ts",
+        "src/main/workbench/execution/existingDelivery.ts",
+        "src/main/workbench/office/OfficeFileService.ts",
+        "src/main/workbench/review/ExecutionChangeReviewService.ts",
+        "src/renderer/lessonWorkspace/controller/useDocumentTabsController.ts",
+        "src/shared/generated/courseAgentCapabilities.json",
+        "tests/integration/embeddedProgramFiles.test.ts",
+        "tests/integration/glxProgramMemberTools.test.ts",
+        "tests/integration/unifiedOfficeAgentFiles.test.ts",
+        "tests/unit/officeSaveDuringSave20261104.test.tsx"
+      ],
+      "changes": [
+        "周末同稿取出当前网页结构和全部本地图片，保留标题图位和脚本。主创实读的当前网页和原稿路径均能实交本机 Python。",
+        "已改 Office 草稿可显式保存原件或另存新副本，工程交付不会提前结束尚有未决草稿的会话。",
+        "原交付外表未存和取源失败保留。开发者差异合回、外表另取重连、冷开和家庭卡回验通过。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "从已回接的两件继续巡展，结算第三次委托与维护接手。",
+      "goalRefs": [
+        "G17",
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/glx-recursive-1218/audit/源文回接续审.md",
+        "output/glx-recursive-1218/audit/交付草稿续审.md",
+        "output/glx-recursive-1218/audit/续编读取.md",
+        "output/glx-recursive-1218/dev/glx-c/README.md",
+        "output/glx-recursive-1218/reader/glx2c/README.md",
+        "output/execution-checkpoints/1797532778428-f104822b/command.log",
+        "output/execution-checkpoints/1797532731669-d4d53474/command.log",
+        "output/execution-checkpoints/1797532622914-cc810ec3/result.json",
+        "output/execution-checkpoints/1797532651517-fe7bbfe1/result.json"
+      ],
+      "commitMessage": "Keep source handoff current across HTML restructuring and explicit Office draft saves",
+      "gitFiles": [
+        "artifacts/ai-capabilities/discovery-data.json",
+        "artifacts/ai-capabilities/discovery.json",
+        "artifacts/ai-capabilities/index.json",
+        "artifacts/ai-capabilities/tools/compute.run.json",
+        "artifacts/ai-capabilities/tools/office.save.json",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json",
+        "src/core/course/embeddedProgramFiles.ts",
+        "src/core/projectFiles/componentPlatform/coordinator.ts",
+        "src/core/projectFiles/componentPlatform/sourceResources.ts",
+        "src/core/tools/HostToolServices.ts",
+        "src/core/tools/OfficeContentTools.ts",
+        "src/core/tools/WorkbenchServiceTools.ts",
+        "src/core/tools/modelToolResult.ts",
+        "src/main/workbench/FileArtifactService.ts",
+        "src/main/workbench/execution/AgentFileService.ts",
+        "src/main/workbench/execution/ExecutionEngine.ts",
+        "src/main/workbench/execution/executionOutcome.ts",
+        "src/main/workbench/execution/existingDelivery.ts",
+        "src/main/workbench/office/OfficeFileService.ts",
+        "src/main/workbench/review/ExecutionChangeReviewService.ts",
+        "src/renderer/lessonWorkspace/controller/useDocumentTabsController.ts",
+        "src/shared/generated/courseAgentCapabilities.json",
+        "tests/integration/embeddedProgramFiles.test.ts",
+        "tests/integration/glxProgramMemberTools.test.ts",
+        "tests/integration/unifiedOfficeAgentFiles.test.ts",
+        "tests/unit/officeSaveDuringSave20261104.test.tsx"
+      ],
+      "updatedAt": "2026-12-17T18:40:50.701Z"
     }
   },
   "runs": {
@@ -45046,7 +45594,7 @@
       "jobId": "1797531495712-efee9dab",
       "taskId": "GLXR18-loom-glx2c",
       "label": "同条件布巷·周末 glx 普通委托，保留首试及完整回执",
-      "status": "running",
+      "status": "passed",
       "requestedAt": "2026-12-17T18:18:15.743Z",
       "specFile": "output/execution-checkpoints/1797531495712-efee9dab/spec.json",
       "log": "output/execution-checkpoints/1797531495712-efee9dab/command.log",
@@ -45054,13 +45602,16 @@
       "supervisorPid": 47904,
       "childPid": 23472,
       "startedAt": "2026-12-17T18:18:15.911Z",
-      "lastHeartbeatAt": "2026-12-17T18:19:16.008Z"
+      "lastHeartbeatAt": "2026-12-17T18:27:16.113Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:27:15.977Z"
     },
     "1797531503451-de0ff97f": {
       "jobId": "1797531503451-de0ff97f",
       "taskId": "GLXR18-capture-glx2c",
       "label": "首份交齐副本留证，保留原目录位置",
-      "status": "running",
+      "status": "passed",
       "requestedAt": "2026-12-17T18:18:23.485Z",
       "specFile": "output/execution-checkpoints/1797531503451-de0ff97f/spec.json",
       "log": "output/execution-checkpoints/1797531503451-de0ff97f/command.log",
@@ -45068,33 +45619,293 @@
       "supervisorPid": 78608,
       "childPid": 74756,
       "startedAt": "2026-12-17T18:18:23.672Z",
-      "lastHeartbeatAt": "2026-12-17T18:19:13.763Z"
+      "lastHeartbeatAt": "2026-12-17T18:27:14.701Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:27:14.562Z"
+    },
+    "1797532243555-3ee6478e": {
+      "jobId": "1797532243555-3ee6478e",
+      "taskId": "GLXR18-recover-source",
+      "label": "周末实收件按已存原稿、当前画面和实际图片还原可续编源文",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:30:43.588Z",
+      "specFile": "output/execution-checkpoints/1797532243555-3ee6478e/spec.json",
+      "log": "output/execution-checkpoints/1797532243555-3ee6478e/command.log",
+      "statusFile": "output/execution-checkpoints/1797532243555-3ee6478e/result.json",
+      "supervisorPid": 70476,
+      "childPid": 53228,
+      "startedAt": "2026-12-17T18:30:43.768Z",
+      "lastHeartbeatAt": "2026-12-17T18:30:46.197Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:30:46.059Z"
+    },
+    "1797532245325-03e973c0": {
+      "jobId": "1797532245325-03e973c0",
+      "taskId": "GLXR18-recover-spec",
+      "label": "原稿结构改写后保留当前稿源文并可回接",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:30:45.354Z",
+      "specFile": "output/execution-checkpoints/1797532245325-03e973c0/spec.json",
+      "log": "output/execution-checkpoints/1797532245325-03e973c0/command.log",
+      "statusFile": "output/execution-checkpoints/1797532245325-03e973c0/result.json",
+      "supervisorPid": 35612,
+      "childPid": 32524,
+      "startedAt": "2026-12-17T18:30:45.541Z",
+      "lastHeartbeatAt": "2026-12-17T18:30:54.858Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:30:54.717Z"
+    },
+    "1797532264262-3bedf51d": {
+      "jobId": "1797532264262-3bedf51d",
+      "taskId": "GLXR18-source-types",
+      "label": "编辑入口与当前程序源码反解类型",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:31:04.301Z",
+      "specFile": "output/execution-checkpoints/1797532264262-3bedf51d/spec.json",
+      "log": "output/execution-checkpoints/1797532264262-3bedf51d/command.log",
+      "statusFile": "output/execution-checkpoints/1797532264262-3bedf51d/result.json",
+      "supervisorPid": 90736,
+      "childPid": 61108,
+      "startedAt": "2026-12-17T18:31:04.477Z",
+      "lastHeartbeatAt": "2026-12-17T18:31:19.570Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:31:19.374Z"
+    },
+    "1797532265250-9198f0b9": {
+      "jobId": "1797532265250-9198f0b9",
+      "taskId": "GLXR18-source-build",
+      "label": "周末交付件恢复取出可编程序，回到独立开发接手",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:31:05.285Z",
+      "specFile": "output/execution-checkpoints/1797532265250-9198f0b9/spec.json",
+      "log": "output/execution-checkpoints/1797532265250-9198f0b9/command.log",
+      "statusFile": "output/execution-checkpoints/1797532265250-9198f0b9/result.json",
+      "supervisorPid": 20004,
+      "childPid": 41464,
+      "startedAt": "2026-12-17T18:31:05.451Z",
+      "lastHeartbeatAt": "2026-12-17T18:31:26.806Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:31:26.671Z"
+    },
+    "1797532399388-a05166a4": {
+      "jobId": "1797532399388-a05166a4",
+      "taskId": "GLXR18-source-docs",
+      "label": "当前工程网页可用于计算的工具合同",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:33:19.422Z",
+      "specFile": "output/execution-checkpoints/1797532399388-a05166a4/spec.json",
+      "log": "output/execution-checkpoints/1797532399388-a05166a4/command.log",
+      "statusFile": "output/execution-checkpoints/1797532399388-a05166a4/result.json",
+      "supervisorPid": 45312,
+      "childPid": 51100,
+      "startedAt": "2026-12-17T18:33:19.561Z",
+      "lastHeartbeatAt": "2026-12-17T18:33:23.337Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:33:23.190Z"
+    },
+    "1797532564895-dfa5c674": {
+      "jobId": "1797532564895-dfa5c674",
+      "taskId": "GLXR18-office-types",
+      "label": "已修改外表可显式保存，工程交付保留未决草稿",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:36:05.539Z",
+      "specFile": "output/execution-checkpoints/1797532564895-dfa5c674/spec.json",
+      "log": "output/execution-checkpoints/1797532564895-dfa5c674/command.log",
+      "statusFile": "output/execution-checkpoints/1797532564895-dfa5c674/result.json",
+      "supervisorPid": 8456,
+      "childPid": 29692,
+      "startedAt": "2026-12-17T18:36:05.713Z",
+      "lastHeartbeatAt": "2026-12-17T18:36:12.257Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:36:12.115Z"
+    },
+    "1797532599823-db02da55": {
+      "jobId": "1797532599823-db02da55",
+      "taskId": "GLXR18-draft-context",
+      "label": "旧两轮工作流回执，检查工程交付不再掩盖未决 Office 草稿",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:36:39.897Z",
+      "specFile": "output/execution-checkpoints/1797532599823-db02da55/spec.json",
+      "log": "output/execution-checkpoints/1797532599823-db02da55/command.log",
+      "statusFile": "output/execution-checkpoints/1797532599823-db02da55/result.json",
+      "supervisorPid": 69124,
+      "childPid": 29920,
+      "startedAt": "2026-12-17T18:36:40.077Z",
+      "lastHeartbeatAt": "2026-12-17T18:36:43.377Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:36:43.243Z"
+    },
+    "1797532622044-a757ca95": {
+      "jobId": "1797532622044-a757ca95",
+      "taskId": "GLXR18-office-docs",
+      "label": "显式保存 Office 共同草稿的工具声明",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:37:02.082Z",
+      "specFile": "output/execution-checkpoints/1797532622044-a757ca95/spec.json",
+      "log": "output/execution-checkpoints/1797532622044-a757ca95/command.log",
+      "statusFile": "output/execution-checkpoints/1797532622044-a757ca95/result.json",
+      "supervisorPid": 560,
+      "childPid": 83952,
+      "startedAt": "2026-12-17T18:37:02.255Z",
+      "lastHeartbeatAt": "2026-12-17T18:37:06.837Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:37:06.693Z"
+    },
+    "1797532622914-cc810ec3": {
+      "jobId": "1797532622914-cc810ec3",
+      "taskId": "GLXR18-office-types-all",
+      "label": "同版本保存回执与标签刷新端到端类型检查",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:37:02.947Z",
+      "specFile": "output/execution-checkpoints/1797532622914-cc810ec3/spec.json",
+      "log": "output/execution-checkpoints/1797532622914-cc810ec3/command.log",
+      "statusFile": "output/execution-checkpoints/1797532622914-cc810ec3/result.json",
+      "supervisorPid": 73372,
+      "childPid": 53800,
+      "startedAt": "2026-12-17T18:37:03.125Z",
+      "lastHeartbeatAt": "2026-12-17T18:37:08.377Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:37:08.235Z"
+    },
+    "1797532651517-fe7bbfe1": {
+      "jobId": "1797532651517-fe7bbfe1",
+      "taskId": "GLXR18-office-build",
+      "label": "巡展同稿手改、外表保存与当前工程源对接",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:37:31.553Z",
+      "specFile": "output/execution-checkpoints/1797532651517-fe7bbfe1/spec.json",
+      "log": "output/execution-checkpoints/1797532651517-fe7bbfe1/command.log",
+      "statusFile": "output/execution-checkpoints/1797532651517-fe7bbfe1/result.json",
+      "supervisorPid": 30232,
+      "childPid": 33256,
+      "startedAt": "2026-12-17T18:37:31.739Z",
+      "lastHeartbeatAt": "2026-12-17T18:37:50.126Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:37:49.972Z"
+    },
+    "1797532674933-1539a5c9": {
+      "jobId": "1797532674933-1539a5c9",
+      "taskId": "GLXR18-loom-glx3c",
+      "label": "同条件布巷·巡展 glx 普通委托，保留首试及完整回执",
+      "status": "running",
+      "requestedAt": "2026-12-17T18:37:54.973Z",
+      "specFile": "output/execution-checkpoints/1797532674933-1539a5c9/spec.json",
+      "log": "output/execution-checkpoints/1797532674933-1539a5c9/command.log",
+      "statusFile": "output/execution-checkpoints/1797532674933-1539a5c9/result.json",
+      "supervisorPid": 89556,
+      "childPid": 75144,
+      "startedAt": "2026-12-17T18:37:55.154Z",
+      "lastHeartbeatAt": "2026-12-17T18:40:45.317Z"
+    },
+    "1797532682797-1d4f1d31": {
+      "jobId": "1797532682797-1d4f1d31",
+      "taskId": "GLXR18-capture-glx3c",
+      "label": "首份交齐副本留证，保留原目录位置",
+      "status": "running",
+      "requestedAt": "2026-12-17T18:38:02.829Z",
+      "specFile": "output/execution-checkpoints/1797532682797-1d4f1d31/spec.json",
+      "log": "output/execution-checkpoints/1797532682797-1d4f1d31/command.log",
+      "statusFile": "output/execution-checkpoints/1797532682797-1d4f1d31/result.json",
+      "supervisorPid": 81692,
+      "childPid": 92076,
+      "startedAt": "2026-12-17T18:38:03.016Z",
+      "lastHeartbeatAt": "2026-12-17T18:40:43.167Z"
+    },
+    "1797532731669-d4d53474": {
+      "jobId": "1797532731669-d4d53474",
+      "taskId": "GLXR18-live-sheet",
+      "label": "工作区外表两张表读写重开、未决状态与正式保存",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:38:51.701Z",
+      "specFile": "output/execution-checkpoints/1797532731669-d4d53474/spec.json",
+      "log": "output/execution-checkpoints/1797532731669-d4d53474/command.log",
+      "statusFile": "output/execution-checkpoints/1797532731669-d4d53474/result.json",
+      "supervisorPid": 11712,
+      "childPid": 27808,
+      "startedAt": "2026-12-17T18:38:51.881Z",
+      "lastHeartbeatAt": "2026-12-17T18:39:00.060Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:38:59.914Z"
+    },
+    "1797532778428-f104822b": {
+      "jobId": "1797532778428-f104822b",
+      "taskId": "GLXR18-source-python",
+      "label": "周末同稿三路实交给本机 Python，核新增节点、图像引用、脚本及标题",
+      "status": "passed",
+      "requestedAt": "2026-12-17T18:39:38.460Z",
+      "specFile": "output/execution-checkpoints/1797532778428-f104822b/spec.json",
+      "log": "output/execution-checkpoints/1797532778428-f104822b/command.log",
+      "statusFile": "output/execution-checkpoints/1797532778428-f104822b/result.json",
+      "supervisorPid": 87776,
+      "childPid": 74980,
+      "startedAt": "2026-12-17T18:39:38.636Z",
+      "lastHeartbeatAt": "2026-12-17T18:39:43.463Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T18:39:43.327Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "GLXR18-GRAIN",
+    "taskId": "GLXR18-WEEK-SOURCES",
     "status": "verified",
-    "at": "2026-12-17T18:19:16.117Z",
+    "at": "2026-12-17T18:40:50.703Z",
     "evidence": [
-      "output/glx-recursive-1218/audit/织纹命中续审.md",
-      "output/glx-recursive-1218/audit/现版首创.md",
-      "output/execution-checkpoints/1797531331672-a08ed8be/command.log",
-      "output/execution-checkpoints/1797531346509-91fa9ac3/result.json",
-      "output/glx-recursive-1218/live/runs/ops-glx-c-final2/manual.json",
-      "output/glx-recursive-1218/live/runs/loom-glx2c/manual.json"
+      "output/glx-recursive-1218/audit/源文回接续审.md",
+      "output/glx-recursive-1218/audit/交付草稿续审.md",
+      "output/glx-recursive-1218/audit/续编读取.md",
+      "output/glx-recursive-1218/dev/glx-c/README.md",
+      "output/glx-recursive-1218/reader/glx2c/README.md",
+      "output/execution-checkpoints/1797532778428-f104822b/command.log",
+      "output/execution-checkpoints/1797532731669-d4d53474/command.log",
+      "output/execution-checkpoints/1797532622914-cc810ec3/result.json",
+      "output/execution-checkpoints/1797532651517-fe7bbfe1/result.json"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-17T18:19:15.929Z",
-    "head": "35b119e13e6b9350bd87b35628a8028084065e36",
+    "checkedAt": "2026-12-17T18:40:50.563Z",
+    "head": "e08604d194d8b962e2a11331fb2155cba6b7ccb9",
     "status": [
+      " M artifacts/ai-capabilities/discovery-data.json",
+      " M artifacts/ai-capabilities/discovery.json",
+      " M artifacts/ai-capabilities/index.json",
+      " M artifacts/ai-capabilities/tools/compute.run.json",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
-      " M src/components/web/paintHit.ts",
-      " M tests/unit/visiblePaintHit20261022.test.ts",
-      "?? docs/development-plan/EXECUTION_CHECKPOINT.json.lock"
+      " M src/core/course/embeddedProgramFiles.ts",
+      " M src/core/projectFiles/componentPlatform/coordinator.ts",
+      " M src/core/projectFiles/componentPlatform/sourceResources.ts",
+      " M src/core/tools/HostToolServices.ts",
+      " M src/core/tools/OfficeContentTools.ts",
+      " M src/core/tools/WorkbenchServiceTools.ts",
+      " M src/core/tools/modelToolResult.ts",
+      " M src/main/workbench/FileArtifactService.ts",
+      " M src/main/workbench/execution/AgentFileService.ts",
+      " M src/main/workbench/execution/ExecutionEngine.ts",
+      " M src/main/workbench/execution/executionOutcome.ts",
+      " M src/main/workbench/execution/existingDelivery.ts",
+      " M src/main/workbench/office/OfficeFileService.ts",
+      " M src/main/workbench/review/ExecutionChangeReviewService.ts",
+      " M src/renderer/lessonWorkspace/controller/useDocumentTabsController.ts",
+      " M src/shared/generated/courseAgentCapabilities.json",
+      " M tests/integration/embeddedProgramFiles.test.ts",
+      " M tests/integration/glxProgramMemberTools.test.ts",
+      " M tests/integration/unifiedOfficeAgentFiles.test.ts",
+      " M tests/unit/officeSaveDuringSave20261104.test.tsx",
+      "?? artifacts/ai-capabilities/tools/office.save.json"
     ]
   },
-  "lastSavedAt": "2026-12-17T18:19:16.117Z",
+  "lastSavedAt": "2026-12-17T18:40:50.704Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -54730,7 +55541,7 @@
             },
             {
               "path": "tests/integration/embeddedProgramFiles.test.ts",
-              "sha256": "8123430ae014924005dbb1aff5ba03f4a6894ad6aab4e80758653b864d3385cd"
+              "sha256": "43932558c5f6d92da3983d008004e91793d8092f034a6574418b1d3551418c54"
             },
             {
               "path": "output/execution-checkpoints/1797500687078-7cba99ab/command.log",
@@ -54839,6 +55650,30 @@
             {
               "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/04 手改未存.png",
               "sha256": "75202ac35da66a646e88c11542e7061664f5d4c5d0fd7163c08c03b404a5d0f5"
+            },
+            {
+              "path": "output/glx-recursive-1218/audit/织纹命中续审.md",
+              "sha256": "c1b5b0ea7820ba4f7dbad9f60ddeaa62c1708471bf976e4659a4701a38a5f233"
+            },
+            {
+              "path": "output/execution-checkpoints/1797532245325-03e973c0/command.log",
+              "sha256": "4e0caf1aaaf4a1984fb81c97589bb7ada78f1aeb2e14d4d5165828e77c81af1c"
+            },
+            {
+              "path": "output/glx-recursive-1218/dev/glx-c/continue-RoTyI9/evidence.json",
+              "sha256": "8f6ee8812eec9e3f9728b378f6ae62ca9f2104c6eae454bae7ae53d26f5535f0"
+            },
+            {
+              "path": "output/glx-recursive-1218/dev/glx-c/reader-CepLtY/evidence.json",
+              "sha256": "3ddcd8b9b0abfb523895be1e93c1e443dd7bb77c33ac5380ba212f2e1a354682"
+            },
+            {
+              "path": "src/core/course/embeddedProgramFiles.ts",
+              "sha256": "c37a3acb18a52bb7f91e30a0aff3195a212441f91471ceca9d4863420bfb0bc4"
+            },
+            {
+              "path": "src/core/projectFiles/componentPlatform/sourceResources.ts",
+              "sha256": "dec5f3068bd28fdb222522fc044a65bd96551edda11af252a0bb66d37f243b74"
             }
           ],
           "evidence": [
@@ -54878,7 +55713,7 @@
                 },
                 {
                   "path": "tests/integration/embeddedProgramFiles.test.ts",
-                  "sha256": "8123430ae014924005dbb1aff5ba03f4a6894ad6aab4e80758653b864d3385cd"
+                  "sha256": "43932558c5f6d92da3983d008004e91793d8092f034a6574418b1d3551418c54"
                 },
                 {
                   "path": "output/execution-checkpoints/1797500687078-7cba99ab/command.log",
@@ -54987,11 +55822,35 @@
                 {
                   "path": "output/glx-recursive-1218/live/runs/ops-glx-c-final2/04 手改未存.png",
                   "sha256": "75202ac35da66a646e88c11542e7061664f5d4c5d0fd7163c08c03b404a5d0f5"
+                },
+                {
+                  "path": "output/glx-recursive-1218/audit/织纹命中续审.md",
+                  "sha256": "c1b5b0ea7820ba4f7dbad9f60ddeaa62c1708471bf976e4659a4701a38a5f233"
+                },
+                {
+                  "path": "output/execution-checkpoints/1797532245325-03e973c0/command.log",
+                  "sha256": "4e0caf1aaaf4a1984fb81c97589bb7ada78f1aeb2e14d4d5165828e77c81af1c"
+                },
+                {
+                  "path": "output/glx-recursive-1218/dev/glx-c/continue-RoTyI9/evidence.json",
+                  "sha256": "8f6ee8812eec9e3f9728b378f6ae62ca9f2104c6eae454bae7ae53d26f5535f0"
+                },
+                {
+                  "path": "output/glx-recursive-1218/dev/glx-c/reader-CepLtY/evidence.json",
+                  "sha256": "3ddcd8b9b0abfb523895be1e93c1e443dd7bb77c33ac5380ba212f2e1a354682"
+                },
+                {
+                  "path": "src/core/course/embeddedProgramFiles.ts",
+                  "sha256": "c37a3acb18a52bb7f91e30a0aff3195a212441f91471ceca9d4863420bfb0bc4"
+                },
+                {
+                  "path": "src/core/projectFiles/componentPlatform/sourceResources.ts",
+                  "sha256": "dec5f3068bd28fdb222522fc044a65bd96551edda11af252a0bb66d37f243b74"
                 }
               ],
               "review": {
-                "path": "output/glx-recursive-1218/audit/织纹命中续审.md",
-                "sha256": "c1b5b0ea7820ba4f7dbad9f60ddeaa62c1708471bf976e4659a4701a38a5f233"
+                "path": "output/glx-recursive-1218/audit/源文回接续审.md",
+                "sha256": "835ac6ba08cf5996c207af9011a27ec78c0fe3ad2ac6f87918111f58c87aed26"
               }
             }
           ],
@@ -55209,11 +56068,27 @@
             },
             {
               "path": "src/core/projectFiles/componentPlatform/coordinator.ts",
-              "sha256": "26954239ad986a1f3297fc178acc6132d75f12b38dc1240c54aec6ca030408a6"
+              "sha256": "fff19ce7b39e874b41ec77f07bafee6be2b7befaa885cc9b81346643c7fc7f6a"
             },
             {
               "path": "src/core/tools/WorkflowIntent.ts",
               "sha256": "3a719bc770764e333967a311ad82db7aef56ee8cd09150466db48489e02ce828"
+            },
+            {
+              "path": "output/glx-recursive-1218/audit/展位与关联续审.md",
+              "sha256": "771d093e91c1a1a9ee40ee82b3dd31efc36b200d253a63668c212948d13e2253"
+            },
+            {
+              "path": "output/glx-recursive-1218/audit/续编读取.md",
+              "sha256": "14dcbb5dd5419668063589b7cc7f000b56bd8ce30b54d6feb8a59278f75e897d"
+            },
+            {
+              "path": "output/execution-checkpoints/1797532778428-f104822b/command.log",
+              "sha256": "0b9f1ccdde228799b7172637b500d94c769fd31e8a54ef30aa0934a5b33476fb"
+            },
+            {
+              "path": "output/glx-recursive-1218/commission/check-week-sources.cjs",
+              "sha256": "dde15bc669d90a9d00b69d976a8e3b81cd782577e8212dd54d06e5fbb95d63b3"
             }
           ],
           "evidence": [
@@ -55305,16 +56180,32 @@
                 },
                 {
                   "path": "src/core/projectFiles/componentPlatform/coordinator.ts",
-                  "sha256": "26954239ad986a1f3297fc178acc6132d75f12b38dc1240c54aec6ca030408a6"
+                  "sha256": "fff19ce7b39e874b41ec77f07bafee6be2b7befaa885cc9b81346643c7fc7f6a"
                 },
                 {
                   "path": "src/core/tools/WorkflowIntent.ts",
                   "sha256": "3a719bc770764e333967a311ad82db7aef56ee8cd09150466db48489e02ce828"
+                },
+                {
+                  "path": "output/glx-recursive-1218/audit/展位与关联续审.md",
+                  "sha256": "771d093e91c1a1a9ee40ee82b3dd31efc36b200d253a63668c212948d13e2253"
+                },
+                {
+                  "path": "output/glx-recursive-1218/audit/续编读取.md",
+                  "sha256": "14dcbb5dd5419668063589b7cc7f000b56bd8ce30b54d6feb8a59278f75e897d"
+                },
+                {
+                  "path": "output/execution-checkpoints/1797532778428-f104822b/command.log",
+                  "sha256": "0b9f1ccdde228799b7172637b500d94c769fd31e8a54ef30aa0934a5b33476fb"
+                },
+                {
+                  "path": "output/glx-recursive-1218/commission/check-week-sources.cjs",
+                  "sha256": "dde15bc669d90a9d00b69d976a8e3b81cd782577e8212dd54d06e5fbb95d63b3"
                 }
               ],
               "review": {
-                "path": "output/glx-recursive-1218/audit/展位与关联续审.md",
-                "sha256": "771d093e91c1a1a9ee40ee82b3dd31efc36b200d253a63668c212948d13e2253"
+                "path": "output/glx-recursive-1218/audit/源文回接续审.md",
+                "sha256": "835ac6ba08cf5996c207af9011a27ec78c0fe3ad2ac6f87918111f58c87aed26"
               }
             }
           ],
@@ -57184,7 +58075,7 @@
             },
             {
               "path": "src/main/workbench/execution/ExecutionEngine.ts",
-              "sha256": "b7b404e23bbeb3182026329d6c0d65a0cb61e4ec48d47d2bcb58a4d30682c3c2"
+              "sha256": "082147ef56bfacd9e28465b5b4c1e437819a06f7e39e9475e19263e56122a508"
             },
             {
               "path": "output/execution-checkpoints/1797506284753-25887063/command.log",
@@ -57205,6 +58096,38 @@
             {
               "path": "output/execution-checkpoints/1797527509155-9c38a44a/result.json",
               "sha256": "f2655d8cd7fa156f7f0014416f2b7ec3bd5a88dd380619b2547eab3c2c4d5dbb"
+            },
+            {
+              "path": "output/glx-recursive-1218/audit/共编续审.md",
+              "sha256": "ea1b84ed47494418a899ba135e489faf98a25155b97bc015eaee8bfdcf5724f1"
+            },
+            {
+              "path": "output/execution-checkpoints/1797532731669-d4d53474/command.log",
+              "sha256": "550506ef3ca08f2bef1fad7f9ee72e341ba918a71c105e2629d6c2525e4c4c5e"
+            },
+            {
+              "path": "output/execution-checkpoints/1797532599823-db02da55/command.log",
+              "sha256": "b14ce4c11cc93e0890a28b2467c47d9a017b1e406b567b662a1d45457eabe4ed"
+            },
+            {
+              "path": "src/main/workbench/execution/existingDelivery.ts",
+              "sha256": "9b02ad9978aae8a55250cb2a7905b5d74d2583b196ae5e74f68a63c81c9d6b15"
+            },
+            {
+              "path": "src/main/workbench/execution/AgentFileService.ts",
+              "sha256": "57351f9ecb008488c5a1462b30f4b3c8c7ac6cbd458a0068c216321f652529fa"
+            },
+            {
+              "path": "src/main/workbench/office/OfficeFileService.ts",
+              "sha256": "052e037a76e082d78d961d8622d25a318675149cfcf4ef89668dd8a72aa565ac"
+            },
+            {
+              "path": "src/core/tools/OfficeContentTools.ts",
+              "sha256": "1b04938e7343a08dfcbaa5e48d5c4ee9f0ee62197e56c4c2231cb84104bf1a70"
+            },
+            {
+              "path": "tests/integration/unifiedOfficeAgentFiles.test.ts",
+              "sha256": "48d37ae991692c8d964b85dab934fd2b7639d46b41c6312f1ef70f8684622072"
             }
           ],
           "evidence": [
@@ -57260,7 +58183,7 @@
                 },
                 {
                   "path": "src/main/workbench/execution/ExecutionEngine.ts",
-                  "sha256": "b7b404e23bbeb3182026329d6c0d65a0cb61e4ec48d47d2bcb58a4d30682c3c2"
+                  "sha256": "082147ef56bfacd9e28465b5b4c1e437819a06f7e39e9475e19263e56122a508"
                 },
                 {
                   "path": "output/execution-checkpoints/1797506284753-25887063/command.log",
@@ -57281,11 +58204,43 @@
                 {
                   "path": "output/execution-checkpoints/1797527509155-9c38a44a/result.json",
                   "sha256": "f2655d8cd7fa156f7f0014416f2b7ec3bd5a88dd380619b2547eab3c2c4d5dbb"
+                },
+                {
+                  "path": "output/glx-recursive-1218/audit/共编续审.md",
+                  "sha256": "ea1b84ed47494418a899ba135e489faf98a25155b97bc015eaee8bfdcf5724f1"
+                },
+                {
+                  "path": "output/execution-checkpoints/1797532731669-d4d53474/command.log",
+                  "sha256": "550506ef3ca08f2bef1fad7f9ee72e341ba918a71c105e2629d6c2525e4c4c5e"
+                },
+                {
+                  "path": "output/execution-checkpoints/1797532599823-db02da55/command.log",
+                  "sha256": "b14ce4c11cc93e0890a28b2467c47d9a017b1e406b567b662a1d45457eabe4ed"
+                },
+                {
+                  "path": "src/main/workbench/execution/existingDelivery.ts",
+                  "sha256": "9b02ad9978aae8a55250cb2a7905b5d74d2583b196ae5e74f68a63c81c9d6b15"
+                },
+                {
+                  "path": "src/main/workbench/execution/AgentFileService.ts",
+                  "sha256": "57351f9ecb008488c5a1462b30f4b3c8c7ac6cbd458a0068c216321f652529fa"
+                },
+                {
+                  "path": "src/main/workbench/office/OfficeFileService.ts",
+                  "sha256": "052e037a76e082d78d961d8622d25a318675149cfcf4ef89668dd8a72aa565ac"
+                },
+                {
+                  "path": "src/core/tools/OfficeContentTools.ts",
+                  "sha256": "1b04938e7343a08dfcbaa5e48d5c4ee9f0ee62197e56c4c2231cb84104bf1a70"
+                },
+                {
+                  "path": "tests/integration/unifiedOfficeAgentFiles.test.ts",
+                  "sha256": "48d37ae991692c8d964b85dab934fd2b7639d46b41c6312f1ef70f8684622072"
                 }
               ],
               "review": {
-                "path": "output/glx-recursive-1218/audit/共编续审.md",
-                "sha256": "ea1b84ed47494418a899ba135e489faf98a25155b97bc015eaee8bfdcf5724f1"
+                "path": "output/glx-recursive-1218/audit/交付草稿续审.md",
+                "sha256": "6967ebff9ca6b33951a9dd83a80e3695e3925136e663484e33bf71367d5b582d"
               }
             }
           ]

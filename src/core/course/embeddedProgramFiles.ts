@@ -10,6 +10,7 @@ import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import type { DocumentResources } from '../../shared/workbench/document'
 import type { EmbeddedProgramRunner } from '../../shared/workbench/embeddedProgramFiles'
 import { componentSourceFileText } from '../components/compilation/componentCompilationInput'
+import { mapHtmlSourceResources } from '../projectFiles/componentPlatform/sourceResources'
 import { boundAssets, isLinkableProgram, planProgramAdoption, programAdoptedVersion, programContentVersion } from './embeddedProgram'
 import { SourceLinkConflict } from './embeddedSourceLink'
 
@@ -157,6 +158,45 @@ export function programCanvasEntry(instance: ComponentInstance, assets: Document
 
   // Software-owned records are removed before import, not ordinary script slots.
   const original = analyzeHtmlAuthoringRecords(entry), source = original.source
+  const files = new Map(folder.files.map(item => [item.path, assets[item.assetId]]))
+  const urls = new Map<string, string>()
+  const resource = ({ reference, documentRelative }: CodeReference, path: string) => {
+    const name = reference.split(/[?#]/, 1)[0]
+    const local = documentRelative ? localModulePath(name.replace(/^\/(?!\/)/, ''), folder.entry, true)
+      : localModulePath(name, path, true)
+    const bytes = local && files.get(local)
+    if (!local || !bytes) return
+    if (!urls.has(local)) urls.set(local, 'cw-resource:' + resourceContentSha256(bytes))
+    return urls.get(local)! + (reference.match(/#.*$/)?.[0] ?? '')
+  }
+  // When import only substituted local URLs, the whole HTML is still the
+  // author's entry. It may have acquired new sections since adoption. Invert
+  // those same URLs in the current document, independent of DOM positions.
+  if (!data.modules && data.resourceBindings && typeof data.resourceBindings === 'object' && !Array.isArray(data.resourceBindings)) {
+    const bindings = data.resourceBindings, used: Record<string, string> = {}
+    const paths = new Map<string, string | undefined>()
+    const baseline = mapHtmlSourceResources(source, reference => {
+      const url = resource({ reference, start: 0, end: 0 }, folder.entry)
+      if (!url) return
+      const id = bindings[url]
+      if (typeof id !== 'string' || url !== 'cw-resource:' + versions[id]) return
+      used[url] = id
+      paths.set(id, paths.has(id) && paths.get(id) !== reference ? undefined : reference)
+      return url
+    })
+    if (paths.size && programContentVersion({ html: baseline, resourceBindings: used }, versions) === adopted) {
+      const current = mapHtmlSourceResources(data.html, reference => {
+        const id = bindings[reference]
+        if (typeof id === 'string' && reference.startsWith('cw-resource:')) return paths.get(id)
+      })
+      if (!current.includes('cw-resource:') && !current.includes('guoling-module-url:')) {
+        const text = current === source ? entry : source === entry ? current
+          : patchHtmlAuthoringRecords(current, original.authoringRecords, { sources: original.frameSources })
+        if (text !== entry) changed.set(folder.entry, text)
+        return { text, changed }
+      }
+    }
+  }
   const raw = canvasFields(source)
   let live = canvasFields(data.html)
   if (raw.length !== live.length) {
@@ -187,17 +227,6 @@ export function programCanvasEntry(instance: ComponentInstance, assets: Document
   }
   if (programContentVersion({ ...data, html: baseline }, versions) === adopted) return result()
 
-  const files = new Map(folder.files.map(item => [item.path, assets[item.assetId]]))
-  const urls = new Map<string, string>()
-  const resource = ({ reference, documentRelative }: CodeReference, path: string) => {
-    const name = reference.split(/[?#]/, 1)[0]
-    const local = documentRelative ? localModulePath(name.replace(/^\/(?!\/)/, ''), folder.entry, true)
-      : localModulePath(name, path, true)
-    const bytes = local && files.get(local)
-    if (!local || !bytes) return
-    if (!urls.has(local)) urls.set(local, 'cw-resource:' + resourceContentSha256(bytes))
-    return urls.get(local)! + (reference.match(/#.*$/)?.[0] ?? '')
-  }
   const seen = new Map<string, string | undefined>()
   const project = (path: string, current: string, css: boolean) => {
     const bytes = files.get(path), prior = bytes && programMemberText(path, bytes)

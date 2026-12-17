@@ -475,11 +475,25 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     setTabs(current => current.map(item => item.id === tab.id ? { ...item, documentId: snapshot.documentId, path: filename, name } : item))
   }), [documentPort.documents])
   useEffect(() => window.desktopAPI?.onMediaArtifactBindingChanged?.(({ before, binding, officeDraftSave }) => {
-    // Saving an Office draft changes the disk binding, but the working content
-    // and identity stay stable for a suffix typed while the save is in progress.
-    if (officeDraftSave) return
     const matches = (current: MediaFileSnapshot['binding']) => normalized(current.path) === normalized(before.path)
       && current.fileVersion === before.fileVersion && current.bindingVersion === before.bindingVersion
+    if (officeDraftSave) {
+      // Disk publication changes the disk binding before save confirmation.
+      // Only the tool's later acknowledgement identifies the exact saved draft.
+      if (!matches(binding)) return
+      for (const tab of tabsRef.current) {
+        const latest = latestOfficeBindings.current.get(tab.id)
+        if (!latest || !matches(latest)) continue
+        if (tab.officeStale || officeReads.current.has(tab.id)) {
+          // An earlier edit may still be loading a pre-save dirty snapshot.
+          if (!officeMutations.current.has(tab.id)) void readOfficeTab(tab.id).catch(() => {})
+        } else {
+          const snapshot = tab.officeSnapshot ?? tab.pptxSnapshot
+          if (snapshot?.draftDirty && matches(snapshot.binding)) publishOfficeSnapshot(tab.id, { ...snapshot, draftDirty: false })
+        }
+      }
+      return
+    }
     const rebound = new Set<string>()
     for (const [id, editor] of mediaEditors.current) if (matches(editor.binding())) { editor.rebind(binding); rebound.add(id) }
     const affected = tabsRef.current.filter(tab => (tab.kind === 'presentation' || tab.kind === 'word' || tab.kind === 'spreadsheet')

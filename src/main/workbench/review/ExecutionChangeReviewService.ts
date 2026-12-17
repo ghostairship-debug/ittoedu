@@ -11,7 +11,8 @@ import type { DocumentHostService } from '../DocumentHostService'
 import { createTextDriver } from '../../../core/drivers/TextDriver'
 import { ChangeReviewStore, readChangeReviewBinaryFile, type ChangeReviewCapture } from './ChangeReviewStore'
 
-const FILE_MUTATIONS = new Set(['file.create', 'file.write', 'file.patch', 'file.mkdir', 'file.copy', 'file.move', 'file.rename', 'file.trash', 'office.create', 'office.edit'])
+const OFFICE_WRITES = new Set(['office.create', 'office.edit', 'office.save'])
+const FILE_MUTATIONS = new Set(['file.create', 'file.write', 'file.patch', 'file.mkdir', 'file.copy', 'file.move', 'file.rename', 'file.trash', ...OFFICE_WRITES])
 const OUTSIDE_EFFECTS = new Set(['mcp.invoke', 'compute.run', 'job.cancel', 'job.start', 'media.start',
   'agent.delegate', 'image.generate', 'image.edit', 'build.import'])
 const textDriver = createTextDriver()
@@ -41,13 +42,14 @@ export class ExecutionChangeReviewService {
     return readUtf8File(filename, { limit: 4000 })
   }
   private currentFile(capture: ChangeReviewCapture) {
-    return capture.name === 'office.create' || capture.name === 'office.edit'
+    return OFFICE_WRITES.has(capture.name)
       ? readChangeReviewBinaryFile(capture.path) : this.ordinaryFile(capture.path)
   }
 
   /** Call after file preflight and before the side effect. Missing/oversize before content is recorded as unavailable. */
   async prepareFileMutation(input: { runId: string; callId: string; name: string; paths: readonly string[]; toolInput?: unknown }): Promise<void> {
-    if (!['file.write', 'file.patch', 'file.create', 'office.create', 'office.edit'].includes(input.name) || !input.paths[0]) return
+    const binary = OFFICE_WRITES.has(input.name)
+    if (!input.paths[0] || !binary && !['file.write', 'file.patch', 'file.create'].includes(input.name)) return
     const filename = path.resolve(input.paths[0])
     const existing = await this.store.read(input.runId, input.callId)
     if (existing) {
@@ -55,7 +57,6 @@ export class ExecutionChangeReviewService {
       return
     }
     let before: ChangeReviewCapture['before']
-    const binary = input.name === 'office.create' || input.name === 'office.edit'
     const live = binary ? undefined : this.live(filename)
     if (live) before = { kind: 'document', documentId: live.documentId, epoch: live.epoch, revision: live.revision }
     else {
@@ -91,7 +92,7 @@ export class ExecutionChangeReviewService {
           item.status === 'success' && item.targetPath === capture.path))) {
         const binding = data.binding as { path?: string; fileVersion?: string } | undefined
         const expected = typeof data.afterVersion === 'string' ? data.afterVersion
-          : (capture.name === 'office.create' || capture.name === 'office.edit') && binding?.path && samePath(binding.path, capture.path)
+          : OFFICE_WRITES.has(capture.name) && binding?.path && samePath(binding.path, capture.path)
             ? binding.fileVersion : capture.expectedCreatedVersion ?? null
         if (!expected) return
         const current = await this.currentFile(capture)

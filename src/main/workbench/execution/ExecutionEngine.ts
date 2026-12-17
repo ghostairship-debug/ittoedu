@@ -108,7 +108,7 @@ import { isolatedWorkflowHandoff, settleWorkflowTool, workflowContextData, workf
 import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
 import { LangGraphWorkflowHost } from './LangGraphWorkflowHost'
-import { existingDeliverySummary, existingDeliveryVersion, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
+import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
@@ -3681,7 +3681,7 @@ export class ExecutionEngine {
   }
   /** Direct and batch mutations share their canonical mutation names for the no-replay guard. */
   private effectNames(call: ExecutionToolRecord['call']): string[] {
-    if (isOfficeContentTool(call.name) && call.name !== 'office.inspect') return ['office.create', 'office.edit', 'office.deepEdit', 'office.acceptCandidate']
+    if (isOfficeContentTool(call.name) && call.name !== 'office.inspect') return Object.keys(officeContentSchemas).filter(name => name !== 'office.inspect')
     if (call.name === 'task.delivery') return toolEffectNames({ name: call.input && typeof call.input === 'object'
       && 'format' in call.input && call.input.format ? 'document.export' : 'file.save', input: call.input })
     return toolEffectNames(call)
@@ -5462,7 +5462,7 @@ export class ExecutionEngine {
     const { record } = active
     const submission = record.tools.findLast(t => t.origin !== 'host')
     if (!submission || submission.call.name !== 'workflow' || submission.result?.kind !== 'read'
-      || record.steering?.length || record.delegatedBy || record.taskContinuedFrom) return false
+      || record.steering?.length || record.delegatedBy || record.taskContinuedFrom || hasPendingOfficeDraft(record.tools)) return false
     const action = submission.call.input as { action: string; node: string }
     const parsed = action.action === 'retry' ? this.inlineExportSubmission(record, action.node)
       : inlineProgramStart.safeParse(submission.call.input)

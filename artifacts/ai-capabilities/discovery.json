@@ -23,7 +23,7 @@
   ],
   "query": "query.mjs",
   "scope": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
-  "semanticVersion": "507c14c4a8427e19546d39232c4ca3e2a5fe81ad431873769e726368e82013c1",
+  "semanticVersion": "72bb05fc4dc0c2bd61e424f69228abdeb18e1670a63d5138b711955c142ec9ae",
   "tools": [
     {
       "id": "artifact.save",
@@ -372,6 +372,10 @@
     {
       "id": "office.inspect",
       "path": "tools/office.inspect.json"
+    },
+    {
+      "id": "office.save",
+      "path": "tools/office.save.json"
     },
     {
       "id": "presentation.update",

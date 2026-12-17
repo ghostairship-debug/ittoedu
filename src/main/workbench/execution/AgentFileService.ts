@@ -73,6 +73,7 @@ export class AgentFileService implements AgentFilePort {
   private readonly lastPrint = new Map<string, { path: string; version: string; pdf?: WordPreviewPdf }>()
   private readonly officeBindings = new Map<string, Map<string, {
     latest: FileArtifactBinding
+    editedDraftVersion?: string
     printOnRead?: boolean
     observed: Map<string, FieldObservation>
     linkSources?: Map<string, string>
@@ -118,7 +119,7 @@ export class AgentFileService implements AgentFilePort {
     return (await this.officeService()).verifyDraftSession(target)
   }
   private officeKey(filename: string): string { return process.platform === 'win32' ? filename.toLowerCase() : filename }
-  private rememberOfficeBinding(runId: string, binding: FileArtifactBinding, bytes?: Uint8Array, inspection?: OfficeContentInspection | OfficeObjectSourceInspection, printOnRead = false): void {
+  private rememberOfficeBinding(runId: string, binding: FileArtifactBinding, bytes?: Uint8Array, inspection?: OfficeContentInspection | OfficeObjectSourceInspection, printOnRead = false, editedDraft = false): void {
     let bindings = this.officeBindings.get(runId)
     if (!bindings) { bindings = new Map(); this.officeBindings.set(runId, bindings) }
     const key = this.officeKey(binding.path)
@@ -130,7 +131,9 @@ export class AgentFileService implements AgentFilePort {
       if (inspection && 'workspaceFields' in inspection) revision.fields = inspection.workspaceFields
       observed.set(binding.fileVersion, revision)
     }
-    bindings.set(key, { latest: binding, observed, printOnRead, linkSources: previous?.linkSources })
+    // Reading another author's later edits must not grant permission to publish them.
+    const editedDraftVersion = editedDraft ? binding.fileVersion : previous?.editedDraftVersion
+    bindings.set(key, { latest: binding, editedDraftVersion, observed, printOnRead, linkSources: previous?.linkSources })
   }
   private capturedOfficeSession(runId: string, filename: string): string | undefined {
     const key = this.officeKey(filename)
@@ -439,9 +442,22 @@ export class AgentFileService implements AgentFilePort {
     context.assertActive?.()
     return { path: binding.path, name: path.basename(binding.path), version: binding.fileVersion, bytes }
   }
-  async preflightOffice(context: AgentFileContext, name: OfficeContentToolName, raw: unknown): Promise<{ paths: string[]; outside: boolean }> {
+  async preflightOffice(context: AgentFileContext, name: OfficeContentToolName, raw: unknown): Promise<{ paths: string[]; outside: boolean; sourcePath?: string }> {
     if (name !== 'office.inspect' && context.permission === 'read-only') throw new Error('只读任务不能修改 Office 文件')
     let filename: string
+    if (name === 'office.save') {
+      const input = officeContentSchemas[name].parse(raw)
+      const sourcePath = await this.filename(context, input.path, input.action === 'copy' ? 'read' : 'write', true, true)
+      filename = sourcePath
+      if (input.action === 'copy') {
+        const copyName = path.basename(input.destination)
+        validateWorkspaceEntryName(copyName)
+        if (officeFormat(copyName) !== officeFormat(sourcePath)) throw new Error('Office 副本必须保留原文件格式。')
+        filename = path.join((await this.directory(context, path.dirname(input.destination), true)).directory, copyName)
+        if (this.officeKey(filename) === this.officeKey(sourcePath)) throw new Error('请为副本指定新文件名，不能覆盖原件。')
+      }
+      return { paths: [filename], outside: !this.inWriteRoot(context, filename), sourcePath }
+    }
     if (name === 'office.create') {
       const input = officeContentSchemas[name].parse(raw)
       validateWorkspaceEntryName(input.name)
@@ -551,15 +567,34 @@ export class AgentFileService implements AgentFilePort {
       return inspect(observedBytes, matches ? { binding, matches } : inspected, inspected.inspection)
     }
     await this.requireMutationScope(context, scope.paths)
+    if (name === 'office.save') {
+      const input = officeContentSchemas[name].parse(raw), sourcePath = scope.sourcePath!
+      const known = this.officeBindings.get(context.runId)?.get(this.officeKey(sourcePath))
+      if (!known?.editedDraftVersion || known.editedDraftVersion !== known.latest.fileVersion)
+        throw new Error('只能保存本任务实际修改过的当前 Office 草稿。')
+      const source = known.latest
+      if (input.expectedVersion !== undefined && input.expectedVersion !== source.fileVersion)
+        throw new Error('Office 草稿版本已改变，请核对当前内容。')
+      const target = scope.paths[0]!
+      const root = input.action === 'copy' ? await this.host.files.registerRoot(path.dirname(target)) : undefined
+      const binding = await service.saveTaskDraft(source, root && {
+        workspaceId: root.workspaceId, targetDirectoryId: root.rootEntryId, operationId, name: path.basename(target),
+      }, { actor: 'ai', assertActive: context.assertActive, signal: context.signal })
+      return { data: { status: 'saved', saved: true, path: binding.path, binding, sourcePath,
+        sourceVersion: source.fileVersion, action: input.action } }
+    }
     const writeOutcome = async (result: OfficeFileResult, preview: boolean | { pages: number[] } | undefined,
       printOnRead?: boolean, previous?: FileArtifactBinding): Promise<AgentFileOutcome> => {
       const { observedBytes, ...saved } = result
+      const applied = previous && (saved.applied ?? saved.binding.fileVersion !== previous.fileVersion)
+      const editedDraft = saved.status === 'draft' && applied === true
       const data = { ...saved, path: saved.binding.path, saved: saved.status === 'saved',
-        ...(previous ? { applied: saved.applied ?? saved.binding.fileVersion !== previous.fileVersion } : {}) }
+        ...(previous ? { applied } : {}),
+        ...(editedDraft && { saveHint: '原件尚未保存。用户明确要求保存原件时用 office.save 的 action:"original"，另存新文件用 action:"copy" 和 destination，保留原稿。' }) }
       // Only draft edits need a retained merge base. A proof consumes the pending
       // first print and uses the receipt bytes without another file read.
       if (!context.signal?.aborted) this.rememberOfficeBinding(context.runId, saved.binding,
-        saved.status === 'draft' ? observedBytes : undefined, saved.inspection, printOnRead && !preview)
+        saved.status === 'draft' || name === 'office.acceptCandidate' ? observedBytes : undefined, saved.inspection, printOnRead && !preview, editedDraft)
       if (!preview) return { data }
       try {
         if (!observedBytes) throw new Error('缺少此次写入的印样快照')
@@ -623,11 +658,9 @@ export class AgentFileService implements AgentFilePort {
       if (!candidateBytes || !observed?.bytes) throw new Error('候选缺少已授权成果或本任务观察过的原件版本；请先 office.inspect')
       const restricted = card?.restrictToSelection || candidate.onlySelection
       if (restricted && !card?.selection) throw new Error('候选缺少可证明的冻结选区')
-      const { observedBytes, ...saved } = await service.acceptFileCandidate(binding, candidateBytes, candidate.content,
+      const result = await service.acceptFileCandidate(binding, candidateBytes, candidate.content,
         { ...editContext, ...(restricted ? { selection: card!.selection } : {}) })
-      this.rememberOfficeBinding(context.runId, saved.binding, observedBytes, saved.inspection)
-      return { data: { ...saved, path: saved.binding.path, saved: saved.status === 'saved',
-        applied: saved.applied ?? saved.binding.fileVersion !== binding.fileVersion } }
+      return writeOutcome(result, false, false, binding)
     }
     const card = this.officeCards.get(context.runId)
     let result

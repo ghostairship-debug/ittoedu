@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "507c14c4a8427e19546d39232c4ca3e2a5fe81ad431873769e726368e82013c1",
+  "semanticVersion": "72bb05fc4dc0c2bd61e424f69228abdeb18e1670a63d5138b711955c142ec9ae",
   "entries": [
     {
       "id": "artifact.save",
@@ -261,7 +261,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传整件 project 句柄时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程内素材或 .program/ 原稿路径）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]，inputArgs:true 按序传入 sys.argv[1:]，源稿随附资源保留相对路径，不占额外参数。资源冲突时稿件分目录，以实参路径为准。当前目录即 GUOLING_OUTPUT_DIR。ready 成果的 source 可直接传给 project.apply 的 from，或用 artifact.save 另存。"
+      "summary": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传整件 project 句柄时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程素材、entry.html 或 .content.html 当前网页、.program/ 原稿）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]，inputArgs:true 按序传入 sys.argv[1:]，源稿随附资源保留相对路径，不占额外参数。当前网页与原稿同名时分目录，以实参路径为准。当前目录即 GUOLING_OUTPUT_DIR。ready 成果的 source 可直接传给 project.apply 的 from，或用 artifact.save 另存。"
     },
     {
       "id": "course-project-v11",
@@ -2079,6 +2079,29 @@
         "component"
       ],
       "summary": "读取当前 DOCX、XLSX 或 PPTX 的共同草稿、表格、工作表、幻灯片对象、图表和动画。传 path 读取内容，加 preview:true 取得实际印样及定位线索，office.edit 自动绑定此次观察到的版本。XLSX 可用 trial:{sheet,inputs:{C3:10},read:[\"D3\"]} 在副本试算。传 find:{text,sheets?:\"all\"|表名数组,areas?,caseSensitive?,exact?,formulas?} 仅返回可见命中 matches。底层编辑可用object:{format:\"xlsx\",packageParts:true}列部件，用object:{format:\"xlsx\",packagePart:\"xl/workbook.xml\"}读部件，format须与文件一致。"
+    },
+    {
+      "id": "office.save",
+      "kind": "tool",
+      "label": "office.save",
+      "path": "tools/office.save.json",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "保存本任务刚改过的 Office 草稿。用户明确要保存原件时用 action:\"original\"。保留原件另交新表用 action:\"copy\" 和新文件路径 destination，源草稿保留。GLX 实时关联跟随已保存文件，换表要另关联新路径。"
     },
     {
       "id": "presentation.update",
@@ -3902,6 +3925,7 @@
     "tools/office.deepEdit.json",
     "tools/office.edit.json",
     "tools/office.inspect.json",
+    "tools/office.save.json",
     "tools/presentation.update.json",
     "tools/programmatic.execute.json",
     "tools/programmatic.read.json",

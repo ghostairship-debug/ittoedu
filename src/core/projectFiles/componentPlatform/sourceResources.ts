@@ -58,7 +58,10 @@ function projectRecords(source: string, resolve: ResourceResolver): string {
 
 /** Normalize known static resource positions without reserializing the author's HTML or scripts. */
 export function projectHtmlSourceResources(html: string, project: CourseProjectV10, instance: ComponentInstance): string {
-  const resolve = resourceResolver(project.assets, instance)
+  return mapHtmlSourceResources(html, resourceResolver(project.assets, instance))
+}
+
+export function mapHtmlSourceResources(html: string, resolve: ResourceResolver): string {
   const edits: Array<{ start: number; end: number; value: string }> = []
   let raw: 'style' | 'records' | undefined
   for (const token of scanHtmlSource(html).tokens) {

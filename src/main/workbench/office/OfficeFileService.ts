@@ -61,7 +61,7 @@ export interface OfficeFileHost {
     history?(binding: FileArtifactBinding, signal?: AbortSignal, offset?: number): Promise<ArtifactHistorySnapshot>
     readHistoryAtOffset?(binding: FileArtifactBinding, offset: number, signal?: AbortSignal): Promise<Uint8Array>
     moveHistory?(binding: FileArtifactBinding, action: 'undo' | 'redo', signal?: AbortSignal, beforeCommit?: () => void): Promise<FileArtifactBinding>
-    notifyOfficeDraft?(before: FileArtifactBinding, binding: FileArtifactBinding): void
+    notifyOfficeDraft?(before: FileArtifactBinding, binding: FileArtifactBinding, officeDraftSave?: boolean): void
     nextOfficeDraftVersion?(): number
     readOfficeDraft?(binding: FileArtifactBinding): Promise<OfficeDraftRecovery | undefined>
     removeOfficeDraft?(binding: FileArtifactBinding): Promise<void>
@@ -243,7 +243,8 @@ export class OfficeFileService {
     await this.host.artifacts.removeOfficeDraft?.(draft.recoveryBinding)
     draft.recoveryBinding = undefined
   }
-  async saveWorking(binding: FileArtifactBinding): Promise<FileArtifactBinding> {
+  async saveWorking(binding: FileArtifactBinding, context: OfficeFileContext = {}): Promise<FileArtifactBinding> {
+    this.active(context)
     const draft = this.draft(binding.path)
     if (!draft) return binding
     assertOfficeDraft(this.host.artifacts, draft, binding)
@@ -253,7 +254,7 @@ export class OfficeFileService {
     draft.saving = true
     try {
       const entry = draft.past.at(-1)?.entry
-      const saved = await this.host.artifacts.replace(draft.base, draft.bytes, undefined, undefined, {
+      const saved = await this.host.artifacts.replace(draft.base, draft.bytes, context.signal, () => this.active(context), {
         actor: entry?.actor ?? 'human', label: entry?.label ?? '保存 Office 文件',
         sequence: { offset: draft.offset, branchOffset: draft.branchOffset, past: draft.past, future: draft.future },
       })
@@ -264,6 +265,29 @@ export class OfficeFileService {
       if (reason instanceof AgentFileOutcomeUnknown) draft.saveOutcomeUnknown = true
       throw reason
     } finally { draft.saving = false }
+  }
+  /** Publish the exact working version. A task copy must leave the author's tab and recovery intact. */
+  async saveTaskDraft(binding: FileArtifactBinding, destination: OfficeFileDestination | undefined,
+    context: OfficeFileContext): Promise<FileArtifactBinding> {
+    this.active(context)
+    const draft = this.draft(binding.path)
+    if (!draft?.dirty || !draft.bytes) throw new Error('当前 Office 草稿已关闭或没有待保存的修改。')
+    assertOfficeDraft(this.host.artifacts, draft, binding)
+    if (draft.saveOutcomeUnknown) throw new Error('上次保存结果待确认，请重新载入原件。')
+    if (!destination) {
+      await this.saveWorking(binding, context)
+      // The normal save event identifies the disk file. The editor needs the exact draft that became clean.
+      this.host.artifacts.notifyOfficeDraft?.(binding, binding, true)
+      return draft.base
+    }
+    const created = await this.publishNewFile({ ...destination, exclusive: true }, draft.bytes, () => {
+      this.active(context)
+      assertOfficeDraft(this.host.artifacts, draft, binding)
+    })
+    try { return await this.host.artifacts.bind(created.targetPath) }
+    catch (cause) {
+      throw new AgentFileOutcomeUnknown(`Office 副本已写入，但回读结果未确认，请先检查目标文件：${cause instanceof Error ? cause.message : String(cause)}`)
+    }
   }
   async saveWorkingAs<T>(binding: FileArtifactBinding, target: string, overwrite: FileArtifactBinding | undefined,
     openSaved: (saved: FileArtifactBinding) => Promise<T>): Promise<T> {
@@ -309,6 +333,16 @@ export class OfficeFileService {
     const inspection = await inspectOfficeContentOffThread(observedBytes, format)
     return { binding, inspection, observedBytes }
   }
+  private async publishNewFile(destination: OfficeFileDestination, bytes: Uint8Array, beforeCommit: () => void) {
+    const receipt = await this.host.files.createFile({ ...destination, format: 'file', bytes }, beforeCommit)
+    const created = receipt.items.find(item => (item.status === 'success' || item.status === 'partial') && item.targetPath)
+    if (!created?.targetPath) {
+      const failure = receipt.items.find(item => item.error)?.error
+      if (failure) throw new WorkspaceFilesError(failure.code, failure.message)
+      throw new Error('Office 文件尚未保存')
+    }
+    return { targetPath: created.targetPath, error: created.error }
+  }
   async create(destination: OfficeFileDestination, input: Extract<OfficeContentRequest, { operation: 'create' }>, context: OfficeFileContext = {}): Promise<OfficeFileResult> {
     const request = officeContentRequestSchema.parse(input)
     if (request.operation !== 'create') throw new Error('新建 Office 文件需要 create 内容请求')
@@ -317,13 +351,7 @@ export class OfficeFileService {
     this.active(context)
     const prepared = await applyOfficeContentOffThread(undefined, request, context.signal)
     this.active(context)
-    const receipt = await this.host.files.createFile({ ...destination, format: 'file', bytes: prepared.bytes }, () => this.active(context))
-    const created = receipt.items.find(item => (item.status === 'success' || item.status === 'partial') && item.targetPath)
-    if (!created?.targetPath) {
-      const failure = receipt.items.find(item => item.error)?.error
-      if (failure) throw new WorkspaceFilesError(failure.code, failure.message)
-      throw new Error('Office 文件尚未保存')
-    }
+    const created = await this.publishNewFile(destination, prepared.bytes, () => this.active(context))
     let snapshot
     try {
       snapshot = await this.readPublished(await this.host.artifacts.bind(created.targetPath), request.format)

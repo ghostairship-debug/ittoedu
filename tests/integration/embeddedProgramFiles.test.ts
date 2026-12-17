@@ -6,6 +6,7 @@ import { HTML_PROGRAM_DEFINITION, type WebData } from '../../src/components/web/
 import { collectWebNetworkResourceFacts } from '../../src/components/web/resources'
 import { authorSpotEdits, authorSpotGeometryEdits, authorSpotImageEdits, authorSpotStyleEdits } from '../../src/core/components/authoring/componentAuthorEdits'
 import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform/projection'
+import { projectHtmlSourceResources } from '../../src/core/projectFiles/componentPlatform/sourceResources'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { localProgramVersion, planProgramAdoption } from '../../src/core/course/embeddedProgram'
 import { planProgramMemberEdit, programMemberPath, programMemberText } from '../../src/core/course/embeddedProgramFiles'
@@ -123,6 +124,38 @@ it('uses the actual canvas text in the editable entry, subsequent script changes
   expect(strFromU8(files[entry])).toBe(projected.replace('地图.svg"', '地图.svg" style="translate: 23px -17px;"'))
   expect(strFromU8(files[map])).toBe(svg('red'))
   expect(strFromU8(files[code])).toContain('finish=7')
+})
+
+it('restores the local image path after entry.html adds a node and revises the script using the project asset id', async () => {
+  const source = '<main><img src="../图/地图.svg"></main><script>const finish=3;</script>'
+  const model = await sample(source), page = card(model), data = page.data as WebData
+  const byHash = 'cw-resource:' + resourceContentSha256(raw(model, map))
+  const id = data.resourceBindings![byHash], byId = 'cw-resource:' + id
+  expect(data.html).toContain(`src="${byHash}"`)
+  const projected = projectHtmlSourceResources(data.html, model.project, page)
+  expect(projected).toContain(`src="${byId}"`)
+  const revise = (text: string) => text.replace('<main>', '<main><p>新增一站</p>').replace('finish=3', 'finish=4')
+  const edited = apply(model, { edits: [
+    { type: 'data.set', instanceId: 'card', path: ['resourceBindings'], value: { ...data.resourceBindings, [byId]: id } },
+    { type: 'data.set', instanceId: 'card', path: ['html'], value: revise(projected) },
+  ] })
+  const files = unzipSync((await packProgramWithCanvas(edited, 'card')).bytes)
+  expect(strFromU8(files[entry])).toBe(revise(source))
+  expect(strFromU8(files[map])).toBe(svg('red'))
+  expect(componentProjectFiles(edited.project, edited.resources).find(file => file.programMember?.path === entry)?.content).toBe(revise(source))
+  expect(card(edited).data).toMatchObject({ html: revise(projected), resourceBindings: { [byHash]: id, [byId]: id } })
+  expect(programMemberText(entry, raw(edited, entry))).toBe(source)
+})
+
+it('refuses to export an internal image reference without a corresponding file in the source folder', async () => {
+  const model = await sample('<main><img src="../图/地图.svg"></main>')
+  const data = card(model).data as WebData
+  const edited = apply(model, { edits: [
+    { type: 'asset.add', asset: { id: 'other', path: 'assets/other.svg', mimeType: 'image/svg+xml' }, bytes: Buffer.from(svg('blue')) },
+    { type: 'data.set', instanceId: 'card', path: ['resourceBindings'], value: { ...data.resourceBindings, 'cw-resource:other': 'other' } },
+    { type: 'data.set', instanceId: 'card', path: ['html'], value: data.html.replace('</main>', '<img src="cw-resource:other"></main>') },
+  ] })
+  await expect(packProgramWithCanvas(edited, 'card')).rejects.toThrow()
 })
 
 async function reexport(source: string, images: Record<string, string>) {

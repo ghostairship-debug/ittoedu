@@ -604,7 +604,13 @@ export class ComponentProjectFileCoordinator {
     const sameRevision = seen?.captured && !seen.unavailable && seen.snapshot.epoch === snapshot.epoch && seen.snapshot.revision === snapshot.revision
     const file = sameRevision ? seen.file : this.explicitTaskFile(runId, snapshot, path, undefined, { kind: 'document' },
       authoringFiles(snapshot, undefined, path)).file
-    if (!file.programMember || file.target?.kind !== 'instance') return
+    if (file.target?.kind !== 'instance') return
+    // The current HTML and the adopted source folder can differ. Pass the
+    // requested projection without rebasing a member edit onto the live page.
+    if (!file.programMember) {
+      if (file.kind !== 'html' || file.content === undefined) return
+      return { name: path, bytes: new TextEncoder().encode(file.content) }
+    }
     const text = file.content
     if (text === undefined) throw new Error(`网页原稿「${path}」无法按 UTF-8 文本读取。`)
     if (!sameRevision) this.remember(runId, snapshot, [copyComponentProjectFile(file, { path })])

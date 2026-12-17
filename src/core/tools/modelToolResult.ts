@@ -401,7 +401,7 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
   }
   if (name === 'course.importPptx' && data.status === 'saved' && record(data.operation) && data.operation.status === 'success')
     return { status: 'saved', message: 'PPTX 已导入并保存为新课件' }
-  if ((name === 'office.create' || name === 'office.edit' || name === 'office.acceptCandidate') && data.status === 'saved' && data.saved === true)
+  if ((name === 'office.create' || name === 'office.edit' || name === 'office.acceptCandidate' || name === 'office.save') && data.status === 'saved' && data.saved === true)
     return { status: 'saved', message: 'Office 文件已保存' }
   if ((name === 'office.edit' || name === 'office.deepEdit' || name === 'office.acceptCandidate') && data.status === 'draft' && data.applied === true)
     return { status: 'draft-applied', message: '已应用到 Office 编辑稿，原件尚未保存' }

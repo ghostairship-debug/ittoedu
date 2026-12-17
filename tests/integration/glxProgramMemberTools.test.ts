@@ -23,30 +23,34 @@ const vote = (n: number) => 'const finish = ' + n + '; document.querySelector("o
 const entry = '入口.html', script = '规则/vote.js'
 const html = '<output></output><script src="规则/vote.js"></script>'
 
-async function programCourse(withLogo = false) {
-  const sources = new Map([[entry, html], [script, vote(3)]])
-  if (withLogo) {
-    sources.set(entry, '<img src="logo.svg">' + html)
+async function programCourse(rootEntry?: string) {
+  const main = rootEntry ?? entry
+  const sources = new Map([[main, html], [script, vote(3)]])
+  if (rootEntry) {
+    sources.set(main, '<img src="logo.svg">' + html)
     sources.set('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"><circle r="2"/></svg>')
   }
   const source = await readVersionProgramFiles({ paths: [...sources.keys()], async read(path) {
     return Buffer.from(sources.get(path)!)
-  } }, entry)
+  } }, main)
   const project = createBlankCourseProjectV10()
   project.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
   const instance = project.instances.vote = { id: 'vote', name: '路线投票', definitionId: HTML_PROGRAM_DEFINITION.id, data: { html: '' } }
-  project.instances[project.rootIds[0]].childIds = [instance.id]
+  if (rootEntry) {
+    project.rootIds.push(instance.id)
+    project.entry = { rootInstanceId: instance.id }
+  } else project.instances[project.rootIds[0]].childIds = [instance.id]
   const model: DocumentModel = { kind: 'course-v10', project, resources: { assets: {}, components: {} } }
   const prepared = await prepareWorkspaceProgram({ ...source, instance, assetVersions: {} })
   const plan = planProgramAdoption(model, instance, { source: { ...prepared, version: source.version, paths: source.paths,
-    original: captureProgramOriginal(entry, source.entryBytes, source.siblingFiles) } })
+    original: captureProgramOriginal(main, source.entryBytes, source.siblingFiles) } })
   const adopted = driver.apply(model, captureComponentOperation(project, plan.edits))
   if (adopted.kind !== 'course-v10') throw new Error('Expected GLX')
   const { instances, rootIds } = adopted.project
   // A second copy initially shares the very same stored source bytes.
   instances.copy = { ...instances.vote, id: 'copy', name: '对照稿' }
   instances.linked = { ...instances.vote, id: 'linked', name: '外部稿', authoring: { ...instances.vote.authoring,
-    programLink: { path: entry, paths: [script], mode: 'live', version: source.version, adopted: instances.vote.authoring!.programOriginal!.adopted! } } }
+    programLink: { path: main, paths: [script], mode: 'live', version: source.version, adopted: instances.vote.authoring!.programOriginal!.adopted! } } }
   instances[rootIds[0]].childIds!.push('copy', 'linked')
   return driver.serialize(adopted)
 }
@@ -159,18 +163,19 @@ it('uses the selected compute output for a single program member, preserving edi
   const root = await mkdtemp(join(tmpdir(), 'glx-program-artifact-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const filename = join(root, '投票.glx')
-  await writeFile(filename, await programCourse(true))
+  const memberEntry = 'entry.html'
+  await writeFile(filename, await programCourse(memberEntry))
   const host = new DocumentHostService(join(root, 'journal'))
   const { documentId } = await host.open(filename)
   const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="9"/></svg>'
+  const received: { name: string; content: string }[][] = []
   const compute = new ComputeJobService({ directory: join(root, 'compute'), backend: {
     kind: 'native-python', availability: async () => ({ available: true }),
     start: async request => {
-      expect(request.inputs?.[0]?.name).toBe(script)
-      expect(new TextDecoder().decode(request.inputs?.[0]?.bytes)).toBe(vote(3))
+      received.push((request.inputs ?? []).map(({ name, bytes }) => ({ name, content: new TextDecoder().decode(bytes) })))
       return { cancel: async () => true, done: Promise.resolve({
         exitCode: 0, stdout: '', stderr: '', truncated: false, cancelled: false,
-        outputs: [{ name: 'next.js', bytes: Buffer.from(vote(7)) }, { name: entry, bytes: Buffer.from('unrelated') },
+        outputs: [{ name: 'next.js', bytes: Buffer.from(vote(7)) }, { name: memberEntry, bytes: Buffer.from('unrelated') },
           { name: 'bad.bin', bytes: new Uint8Array([0xff]) }, { name: 'new-logo.svg', bytes: Buffer.from(svg) }],
       }) }
     },
@@ -190,17 +195,18 @@ it('uses the selected compute output for a single program member, preserving edi
     const result = await run(name, input, runId)
     if (result.kind !== 'read') throw Error(JSON.stringify(result))
     return result.data as { files: { path: string; name?: string }[]; content: string; commit: string;
-      job: string; snapshot: { artifacts: { name: string; source: string }[] }; programOriginal: { directory: string } }
+      revision: number; job: string; inputs: { name: string }[]; snapshot: { artifacts: { name: string; source: string }[] } }
   }
   const { files } = await call('project.list', { project })
   const page = files.find(file => file.name === '路线投票' && file.path.endsWith('.content.html'))!.path
   // Inspect just the requested script. Reading the entire running HTML would
   // deliberately make its contents a generation dependency.
   const directory = page.slice(0, -'.content.html'.length) + '.program/'
-  const path = directory + script, main = directory + entry
+  const path = directory + script, main = directory + memberEntry
   await call('project.read', { project, path })
   const { job } = await call('compute.run', { project, code: 'controlled', projectSources: [path] })
   const { snapshot } = await call('job.wait', { job, milliseconds: 30000 })
+  expect(received[0]).toEqual([{ name: script, content: vote(3) }])
   const from = snapshot.artifacts.find(art => art.name === 'next.js')!.source
   const bad = snapshot.artifacts.find(art => art.name === 'bad.bin')!.source
   expect(await run('project.apply', { project, path, from: bad })).toMatchObject({ kind: 'error', code: 'file-text-required' })
@@ -226,4 +232,23 @@ it('uses the selected compute output for a single program member, preserving edi
   await call('project.read', { project, path: page })
   expect(await run('project.apply', { project, path, from })).toMatchObject({ kind: 'error', code: 'program-member-changed' })
   expect((await call('project.read', { project, path })).content).toBe(vote(8))
+
+  // The public entry and the current page are projections. A same-named
+  // program member must still carry the actual relative script reference.
+  const projectSources = ['entry.html', page, main]
+  const { revision } = await host.internalAPI.read(documentId)
+  const texts: string[] = []
+  for (const path of projectSources) {
+    const read = await call('project.read', { project, path })
+    expect(read.revision).toBe(revision)
+    texts.push(read.content)
+  }
+  expect(display(texts[0])).toBe('8 票胜出')
+  expect(display(texts[1])).toBe('8 票胜出')
+  expect(texts[2]).toBe(title)
+  const next = await call('compute.run', { project, code: 'inspect', projectSources })
+  await call('job.wait', { job: next.job, milliseconds: 30000 })
+  const names = next.inputs.map(input => input.name)
+  expect(names).toEqual([expect.stringMatching(/\/entry\.html$/), page, memberEntry])
+  expect(received[1]).toEqual(names.map((name, index) => ({ name, content: texts[index] })))
 }, 60000)

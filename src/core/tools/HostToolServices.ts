@@ -795,11 +795,21 @@ export class HostToolCoordinator {
         if (!isProjectPythonScript(script)) throw new Error('工程脚本路径应为 tools/ 下的 .py 文件。')
         scriptBytes = asset(script).bytes
       }
+      const pages = new Set<(typeof inputs)[number]>()
       for (const path of projectSources) {
-        // The caller sees virtual member paths, not private asset identities
-        // or compiled HTML. Use the same current text as project.read.
-        const member = path.includes('.program/') ? resolved.member(path) : undefined
+        const original = path.includes('.program/')
+        const member = original || path === 'entry.html' || path.endsWith('.content.html') ? resolved.member(path) : undefined
+        if (member && !original) pages.add(member)
         inputs.push(member ?? asset(path))
+      }
+      // An original named entry.html keeps its relative path. Disambiguate
+      // only colliding current pages, without changing argument order.
+      if (pages.size) {
+        const occupied = new Set(inputs.filter(file => !pages.has(file)).map(file => file.name.toLowerCase()))
+        const roots = new Set(inputs.map(file => file.name.split('/')[0]!.toLowerCase()))
+        let folder = 'current'
+        for (let i = 2; roots.has(folder); i++) folder = 'current-' + i
+        for (const page of pages) if (occupied.has(page.name.toLowerCase())) page.name = folder + '/' + page.name
       }
     } else if (script) {
       const file = inputs.shift()

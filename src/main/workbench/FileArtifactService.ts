@@ -167,8 +167,8 @@ export class FileArtifactService {
       catch { /* A closed renderer cannot change the result of an accepted file write. */ }
     }
   }
-  notifyOfficeDraft(before: FileArtifactBinding, binding: FileArtifactBinding): void {
-    this.notifyChange(before, binding)
+  notifyOfficeDraft(before: FileArtifactBinding, binding: FileArtifactBinding, officeDraftSave = false): void {
+    this.notifyChange(before, binding, officeDraftSave)
   }
   nextOfficeDraftVersion(): number { return ++this.nextBindingVersion }
   async preserveOfficeDrafts(): Promise<void> {

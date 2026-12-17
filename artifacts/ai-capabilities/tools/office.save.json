@@ -1,0 +1,72 @@
+{
+  "description": "保存本任务刚改过的 Office 草稿。用户明确要保存原件时用 action:\"original\"。保留原件另交新表用 action:\"copy\" 和新文件路径 destination，源草稿保留。GLX 实时关联跟随已保存文件，换表要另关联新路径。",
+  "inputSchema": {
+    "$defs": {
+      "__schema0": {
+        "maxLength": 32767,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "original",
+            "type": "string"
+          },
+          "expectedVersion": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "$ref": "#/$defs/__schema0"
+          }
+        },
+        "required": [
+          "path",
+          "action"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "copy",
+            "type": "string"
+          },
+          "destination": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "expectedVersion": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "$ref": "#/$defs/__schema0"
+          }
+        },
+        "required": [
+          "path",
+          "action",
+          "destination"
+        ],
+        "type": "object"
+      }
+    ],
+    "type": "object"
+  },
+  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "manual": {
+    "group": "edit",
+    "label": "office.save",
+    "targetKinds": []
+  },
+  "name": "office.save",
+  "version": 1
+}

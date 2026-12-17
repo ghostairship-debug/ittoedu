@@ -933,7 +933,7 @@ export function runEndSummary(record: ExecutionRunRecord): string | undefined {
   const savedArtifacts = record.tools.filter(tool => tool.call.name === 'artifact.save'
     && serviceToolOutcome(tool.call.name, tool.result)?.status === 'written').length
   if (savedArtifacts) parts.push(`已保存 ${savedArtifacts} 项作业成果`)
-  const savedOffice = new Set(record.tools.filter(tool => (tool.call.name === 'office.create' || tool.call.name === 'office.edit')
+  const savedOffice = new Set(record.tools.filter(tool => tool.call.name.startsWith('office.')
     && serviceToolOutcome(tool.call.name, tool.result)?.status === 'saved').flatMap(tool => {
       const data = tool.result?.kind === 'read' ? tool.result.data as { path?: unknown } : undefined
       return typeof data?.path === 'string' ? [data.path] : []

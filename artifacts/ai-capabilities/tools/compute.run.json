@@ -1,5 +1,5 @@
 {
-  "description": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传整件 project 句柄时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程内素材或 .program/ 原稿路径）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]，inputArgs:true 按序传入 sys.argv[1:]，源稿随附资源保留相对路径，不占额外参数。资源冲突时稿件分目录，以实参路径为准。当前目录即 GUOLING_OUTPUT_DIR。ready 成果的 source 可直接传给 project.apply 的 from，或用 artifact.save 另存。",
+  "description": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传整件 project 句柄时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程素材、entry.html 或 .content.html 当前网页、.program/ 原稿）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]，inputArgs:true 按序传入 sys.argv[1:]，源稿随附资源保留相对路径，不占额外参数。当前网页与原稿同名时分目录，以实参路径为准。当前目录即 GUOLING_OUTPUT_DIR。ready 成果的 source 可直接传给 project.apply 的 from，或用 artifact.save 另存。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -24,7 +24,7 @@
       },
       "__schema5": {
         "$ref": "#/$defs/__schema6",
-        "description": "工程内素材或源码路径。使用时同时传 project，为整份工程的文档句柄。"
+        "description": "传整份工程的 project 句柄。当前网页用 entry.html 或 .content.html 路径，原稿文件用 .program/ 下的路径，也可传工程素材路径。"
       },
       "__schema6": {
         "items": {

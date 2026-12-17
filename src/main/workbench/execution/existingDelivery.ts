@@ -72,6 +72,23 @@ export function programEditNeedsReview(tool: ExecutionToolRecord) {
     || !!apply?.diagnostics.some(item => item.level === 'error' || item.level === 'warning' && !isDynamicResourceNotice(item))
 }
 
+// A completed project export does not settle a separate workbook draft.
+// Leave the decision to save, copy, or explain the draft to the assistant.
+export function hasPendingOfficeDraft(tools: readonly ExecutionToolRecord[]) {
+  const drafts = new Map<string, string>()
+  for (const { call, result } of tools) {
+    if (!call.name.startsWith('office.') || result?.kind !== 'read') continue
+    const data = result.data as { path?: string; binding?: { fileVersion?: string }; sourcePath?: string; sourceVersion?: string }
+    const status = serviceToolOutcome(call.name, result)?.status
+    if (status === 'draft-applied' && data.path && data.binding?.fileVersion) drafts.set(data.path, data.binding.fileVersion)
+    if (status === 'saved') {
+      if (data.sourcePath && data.sourceVersion === drafts.get(data.sourcePath)) drafts.delete(data.sourcePath)
+      else if (!data.sourcePath && data.path) drafts.delete(data.path)
+    }
+  }
+  return drafts.size > 0
+}
+
 export function existingDeliverySummary(record: SettledExecutionRun, last: ExecutionToolRecord) {
   const state = record.workflow!
   const submission = record.tools.find(tool => tool.call.name === 'workflow' && tool.result?.kind === 'read'

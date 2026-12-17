@@ -5,9 +5,12 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
+import { hasPendingOfficeDraft } from '../../src/main/workbench/execution/existingDelivery'
 import type { AgentFileContext } from '../../src/core/tools/AgentFileTools'
+import type { ExecutionToolRecord } from '../../src/shared/workbench/execution'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
+import { OfficePackage } from '../../src/main/workbench/office/officePackage'
 import { complexPptxFixture } from '../helpers/officeComplexFixture20261103'
 
 const roots: string[] = []
@@ -31,6 +34,17 @@ async function fixture() {
   return { workspace, outside, host, files, context }
 }
 const editedContent = { format: 'docx' as const, edits: [{ type: 'paragraph' as const, index: 0, text: 'After' }] }
+async function editedDraft() {
+  const f = await fixture(), office = new OfficeFileService(f.host)
+  const filename = path.join(f.workspace, 'lesson.docx'), file = { path: 'lesson.docx' }
+  const opened = await office.bindWorking(filename, true)
+  await f.files.executeOffice(f.context, 'office.inspect', file, 'read')
+  const edit = await f.files.executeOffice(f.context, 'office.edit', { ...file, content: editedContent }, 'edit')
+  const draft = await office.bindWorking(filename)
+  expect(edit.data).toMatchObject({ status: 'draft', applied: true, binding: draft })
+  const disk = async (target = filename) => inspectOfficeContent(await fs.readFile(target), 'docx')
+  return { ...f, office, filename, file, opened, draft, disk }
+}
 function deferred() {
   let resolve!: () => void
   const promise = new Promise<void>(done => { resolve = done })
@@ -38,6 +52,101 @@ function deferred() {
 }
 
 describe('Office agent file authority and observed versions', () => {
+  it('office.save settles a two-sheet XLSX draft only after its values reach disk', async () => {
+    const { files, context, workspace, host } = await fixture(), office = new OfficeFileService(host)
+    const file = { path: '点位.xlsx' }, filename = path.join(workspace, file.path)
+    const workbook = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [
+      { name: '展厅', rows: [[80]] }, { name: '书亭', rows: [[35]] },
+    ] })
+    await fs.writeFile(filename, workbook.bytes)
+    await office.bindWorking(filename, true)
+    const tools: ExecutionToolRecord[] = []
+    const invoke = async (name: 'office.inspect' | 'office.edit' | 'office.save', input: unknown) => {
+      const callId = 'workbook-' + tools.length
+      const { data } = await files.executeOffice(context, name, input, callId)
+      tools.push({ callId, providerCallId: callId, requestId: context.runId, call: { name, input },
+        state: 'returned', result: { kind: 'read', data } })
+      return data
+    }
+    const values = (hall: number, kiosk: number) => ({ format: 'xlsx', sheets: [
+      { name: '展厅', cells: [{ cell: 'A1', value: hall }] }, { name: '书亭', cells: [{ cell: 'A1', value: kiosk }] },
+    ] })
+    const disk = async () => inspectOfficeContent(await fs.readFile(filename), 'xlsx')
+    await invoke('office.inspect', file)
+    const edited = await invoke('office.edit', { ...file, content: { format: 'xlsx', edits: [
+      { sheet: '展厅', cell: 'A1', value: 105 }, { sheet: '书亭', cell: 'A1', value: 41 },
+    ] } })
+    const draft = await office.bindWorking(filename)
+    expect(edited).toMatchObject({ status: 'draft', saved: false, applied: true, binding: draft })
+    expect(await invoke('office.inspect', file)).toMatchObject({ binding: draft, inspection: values(105, 41) })
+    expect(office.isDraftDirty(filename)).toBe(true)
+    expect(await disk()).toMatchObject(values(80, 35))
+    expect(hasPendingOfficeDraft(tools)).toBe(true)
+    const saved = await invoke('office.save', { ...file, action: 'original', expectedVersion: draft.fileVersion })
+    expect(saved).toMatchObject({ saved: true, sourcePath: filename, sourceVersion: draft.fileVersion,
+      binding: await host.artifacts.bind(filename) })
+    expect(await disk()).toMatchObject(values(105, 41))
+    expect(hasPendingOfficeDraft(tools)).toBe(false)
+  }, 15000)
+
+  it('office.save writes a separate copy, then publishes the same draft to its original with disk bindings', async () => {
+    const { files, context, office, host, workspace, file, filename, opened, draft, disk } = await editedDraft()
+    const copy = path.join(workspace, 'copy.docx')
+    const input = { ...file, action: 'copy', destination: 'copy.docx' }
+    await expect(files.executeOffice(context, 'office.save', { ...input, expectedVersion: opened.fileVersion }, 'stale-copy'))
+      .rejects.toThrow(/草稿|版本/)
+    const saved = await files.executeOffice(context, 'office.save', { ...input, expectedVersion: draft.fileVersion }, 'copy')
+    expect(saved.data).toMatchObject({ status: 'saved', saved: true, action: 'copy', path: copy, binding: await host.artifacts.bind(copy),
+      sourcePath: filename, sourceVersion: draft.fileVersion })
+    expect(await disk(copy)).toMatchObject({ paragraphs: [{ text: 'After' }] })
+    expect(await disk()).toMatchObject({ paragraphs: [{ text: 'Before' }] })
+    expect(office.isDraftDirty(filename)).toBe(true)
+    await expect(files.executeOffice(context, 'office.save', input, 'existing-copy')).rejects.toThrow(/存在|覆盖|重名/)
+    const original = await files.executeOffice(context, 'office.save', { ...file, action: 'original' }, 'original')
+    expect(original.data).toMatchObject({ status: 'saved', saved: true, action: 'original', path: filename, binding: await host.artifacts.bind(filename),
+      sourcePath: filename, sourceVersion: draft.fileVersion })
+    expect(await disk()).toMatchObject({ paragraphs: [{ text: 'After' }] })
+    expect(office.isDraftDirty(filename)).toBe(false)
+  }, 15000)
+
+  it('office.save refuses another task’s draft after inspection and after accepting an unchanged candidate', async () => {
+    const { files, context, office, file, draft, disk } = await editedDraft()
+    const other = { ...context, runId: 'observer' }
+    const input = { ...file, action: 'original', expectedVersion: draft.fileVersion }
+    await files.executeOffice(other, 'office.inspect', file, 'read-other')
+    await expect(files.executeOffice(other, 'office.save', input, 'save-observed')).rejects.toThrow(/草稿|任务/)
+    const bytes = await office.readWorking(draft), pkg = new OfficePackage(bytes), part = pkg.main()
+    const same = await files.executeOffice(other, 'office.acceptCandidate', {
+      ...file, expectedVersion: draft.fileVersion, source: 'compute-owned@unchanged.docx',
+      content: { format: 'docx', changes: [{ part, partVersion: pkg.partVersion(part) }] },
+    }, 'unchanged', bytes)
+    expect(same.data).toMatchObject({ status: 'draft', applied: false, binding: draft })
+    await expect(files.executeOffice(other, 'office.save', input, 'save-unchanged')).rejects.toThrow(/草稿|任务/)
+    expect(await disk()).toMatchObject({ paragraphs: [{ text: 'Before' }] })
+  }, 15000)
+
+  it('office.save keeps a later human draft out of the task’s save even after a fresh inspection', async () => {
+    const { files, context, file, office, draft, disk } = await editedDraft()
+    const later = await office.edit(draft, { operation: 'edit', format: 'docx',
+      edits: [{ type: 'paragraph', index: 0, text: 'Human' }] }, { actor: 'human' })
+    const current = await files.executeOffice(context, 'office.inspect', file, 'read-newer')
+    expect(current.data).toMatchObject({ binding: later.binding, inspection: { paragraphs: [{ text: 'Human' }] } })
+    await expect(files.executeOffice(context, 'office.save', { ...file, action: 'original' }, 'conflict')).rejects.toThrow(/草稿|版本/)
+    expect(await disk()).toMatchObject({ paragraphs: [{ text: 'Before' }] })
+    expect((await office.inspect(later.binding, 'docx')).inspection).toMatchObject({ paragraphs: [{ text: 'Human' }] })
+  }, 15000)
+
+  it('office.save preserves an externally updated original and the task’s unsaved draft', async () => {
+    const { files, context, file, filename, office, draft, disk } = await editedDraft()
+    const external = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [{ type: 'paragraph', text: 'External' }] })
+    await fs.writeFile(filename, external.bytes)
+    await expect(files.executeOffice(context, 'office.save', { ...file, action: 'original', expectedVersion: draft.fileVersion }, 'disk-conflict'))
+      .rejects.toThrow(/磁盘|改变|版本|草稿/)
+    expect(await disk()).toMatchObject({ paragraphs: [{ text: 'External' }] })
+    expect(office.isDraftDirty(filename)).toBe(true)
+    expect((await office.inspect(await office.bindWorking(filename), 'docx')).inspection).toMatchObject({ paragraphs: [{ text: 'After' }] })
+  }, 15000)
+
   it('binds short PPT targets to observed revisions and validates explicit preconditions and card selection', async () => {
     const f = await fixture(), filename = path.join(f.workspace, 'chart.pptx')
     await fs.writeFile(filename, await complexPptxFixture())
