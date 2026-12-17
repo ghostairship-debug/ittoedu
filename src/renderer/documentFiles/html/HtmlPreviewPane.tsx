@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as ReactPointerEvent, type ClipboardEvent as ReactClipboardEvent } from 'react'
 import { editorShortcut } from '../../../shared/editorShortcuts'
+import { previewSandbox } from '../../../shared/html/localForms'
 import { isEditorTextInputEvent, isEditorTextInputTarget } from '../../course/editorActionRouting'
 import { decodeHtmlEntities } from '../../../shared/html/htmlSourceScanner'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
@@ -695,7 +696,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     </div>}
     <div className="html-preview-pane__workspace">
       <div className="html-preview-pane__body document-canvas" {...canvas.viewport}>
-        <iframe ref={frame} title="HTML 预览" src={lease.url} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"
+        <iframe ref={frame} title="HTML 预览" src={lease.url} sandbox={previewSandbox} referrerPolicy="no-referrer"
           style={{ pointerEvents: hand || modePending || modeIssue ? 'none' : undefined, left: canvas.left, top: canvas.top,
             width: canvas.width, height: canvas.height, transform: `scale(${canvas.scale})` }}
           onLoad={() => controller.current?.frameLoaded()} onError={() => { setModePending(false); setModeIssue('预览未能加载。可重新连接或切换源码，文档和输入均保留。') }} />

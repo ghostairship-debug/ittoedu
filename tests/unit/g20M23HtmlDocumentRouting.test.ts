@@ -65,7 +65,7 @@ it('starts HTML in an isolated preview and keeps its iframe when switching to so
   const mounted = render(createElement(HtmlDocumentEditor, { tabId: 'tab', committed, source: '<p>hello</p>', onDraft: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() }))
   const frame = await screen.findByTitle('HTML 预览')
   expect(mounted.container.querySelector('.cm-editor')).toBeNull()
-  expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin')
+  expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms')
   expect(frame.getAttribute('src')).toBe(`courseware-preview://${'a'.repeat(32)}.${'a'.repeat(32)}.app/${'a'.repeat(64)}/file/page.html`)
   expect((frame.closest('.html-document-editor__preview') as HTMLElement | null)?.hidden).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: '源码' }))
@@ -329,7 +329,8 @@ it.each(['page.html', 'page.htm', 'notes.txt'])('Save As keeps the current text 
   const filename = `/lesson/${name}`
   const snapshot = { model: { kind: 'text', source: '', resources: { assets: {}, components: {} } }, binding: { kind: 'file', path: filename, version: 'v1', bindingVersion: 1 } } as DocumentSnapshot
   const saveToPath = vi.fn().mockResolvedValue(snapshot)
-  const documents = { registry: { get: () => ({ drain: async () => snapshot }) }, saveToPath } as unknown as DocumentHostService
+  const identity = { kind: snapshot.model.kind, binding: snapshot.binding }
+  const documents = { registry: { get: () => ({ drainIdentity: async () => identity }) }, saveToPath } as unknown as DocumentHostService
   native.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: filename })
   await saveDocumentWithDialog({} as BrowserWindow, documents, 'doc', true)
   const options = native.showSaveDialog.mock.lastCall?.[1]

@@ -9,6 +9,7 @@ import { HtmlActionService, type HtmlActionPreviewPort } from './HtmlActionServi
 import { HtmlActionDesktopPort } from './HtmlActionDesktopPort'
 import { ObservationImageStore } from './ObservationImageStore'
 import { taskTargetViewport } from '../../../shared/workbench/taskTargetContext'
+import { previewSandbox } from '../../../shared/html/localForms'
 import type { ObservationViewport } from '../../../shared/workbench/toolPorts'
 
 interface OwnedPreview {
@@ -127,7 +128,7 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
       owner.leaseId = lease.leaseId; this.byLease.set(lease.leaseId, owner)
       await window.webContents.mainFrame.executeJavaScript(`new Promise((resolve,reject)=>{
         const frame=document.createElement('iframe');frame.title='Task HTML preview';
-        frame.setAttribute('sandbox','allow-scripts allow-same-origin');frame.referrerPolicy='no-referrer';
+        frame.setAttribute('sandbox',${JSON.stringify(previewSandbox)});frame.referrerPolicy='no-referrer';
         frame.style.cssText=${JSON.stringify(`display:block;border:0;width:${viewport ? `${viewport.width}px` : '100vw'};height:${viewport ? `${viewport.height}px` : '100vh'}`)};
         const faultWait=setTimeout(()=>{frame.remove();reject(new Error('HTML 任务预览无响应'))},15000);
         frame.onload=()=>{clearTimeout(faultWait);resolve(true)};frame.onerror=()=>{clearTimeout(faultWait);reject(new Error('HTML 任务预览加载失败'))};

@@ -253,6 +253,83 @@ it('keeps the author position when an observation asset resolves between native 
   } finally { await f.close() }
 }, 20000)
 
+it.each([true, false])('keeps a live image bound until undo removes its author record (binary transport: %s)', async binary => {
+  const f = await fixture()
+  try {
+    await f.page.evaluate(async binary => {
+      const q = (window as any).__offscreenSandbox, api = (window as any).OffscreenSandbox
+      const svg = (width: number) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="30"/>`)
+      const ref = 'cw-resource:scene', swap = 'cw-resource:spot-replacement'
+      q.resources = { cover: svg(70), replacement: svg(90) }
+      q.instance = { id: 'source', definitionId: 'web', data: {
+        html: '<!doctype html><body><img src="cw-resource:scene"></body>', resourceBindings: { [ref]: 'cover' },
+      } }
+      q.prepared = await api.prepareSandboxComponent({ format: 'esm', diagnostics: [], css: '',
+        code: 'export default {mount(c){window.replacement=()=>c.resources.url("replacement");return {update(){},dispose(){}}}}' }, q.abort.signal,
+      { builtinKey: 'guoling.html-program', nativeDocument: true, htmlAuthoring: true, state: () => ({}), targets: () => [],
+        resources: () => q.resources, resourceTransport: binary ? () => q.resources : undefined,
+        instance: (value: any) => api.resolveWebResourceBindings(value, binary ? api.webRuntimeResourceAddress : (id: string) => q.resources[id]) })
+      q.mounted = await q.prepared.implementation.mount({ root: document.getElementById('source'), instance: q.instance, scope: q.scope })
+      await q.mounted.update({ ...q.instance, authoring: { resourceBindings: { [swap]: 'replacement' }, records: {
+        photo: { kind: 'image', binding: { kind: 'dom', baseline: ref, path: [{ tag: 'body', index: 1 }, { tag: 'img', index: 0 }] },
+          overrides: { src: swap } },
+      } } })
+    }, binary)
+    const image = f.page.frameLocator('#source iframe').locator('img')
+    expect(await image.evaluate(async (img: HTMLImageElement) => {
+      await img.decode()
+      const changes = (window as any).changes = [] as string[]
+      new MutationObserver(() => changes.push(img.src)).observe(img, { attributes: true, attributeFilter: ['src'] })
+      return img.naturalWidth
+    })).toBe(90)
+    await f.page.evaluate(async binary => {
+      const q = (window as any).__offscreenSandbox
+      // The world publishes the new asset table before updating the instance.
+      delete q.resources.replacement
+      q.scope.events.emit(binary ? '__runtime.resources.changed' : '__runtime.resources', q.resources)
+      await q.mounted.update(q.instance)
+    }, binary)
+    const restored = await image.evaluate(async (img: HTMLImageElement) => {
+      await img.decode()
+      return { width: img.naturalWidth, changes: (window as any).changes, replacement: (window as any).replacement() }
+    })
+    expect(restored.width).toBe(70)
+    expect(restored.changes).not.toContain('cw-resource:spot-replacement')
+    expect(restored.replacement).toBeUndefined()
+    expect(await f.page.evaluate(() => (window as any).__offscreenSandbox.diagnostics)).toEqual([])
+    expect(f.errors).toEqual([])
+  } finally { await f.close() }
+}, 20000)
+
+it('runs local form validation and submit handlers without allowing form navigation', async () => {
+  const f = await fixture()
+  try {
+    await f.page.evaluate(async () => {
+      const q = (window as any).__offscreenSandbox, api = (window as any).OffscreenSandbox
+      const root = document.getElementById('source')!
+      const html = '<!doctype html><form action="https://example.invalid/visitor"><input required><button>Save</button></form>' +
+        '<output></output><script>document.querySelector("form").onsubmit=e=>{if(e.target.elements[0].value==="send")return;' +
+        'e.preventDefault(); document.querySelector("output").textContent=e.submitter.textContent};' +
+        'document.addEventListener("securitypolicyviolation",e=>document.querySelector("output").textContent=e.effectiveDirective)</script>'
+      // The opaque frame exists before the module declares its document type.
+      const code = 'export default {document:"web",mount(){return {update(){},dispose(){}}}}'
+      q.prepared = await api.preparePublishedNativeComponent({ format: 'esm', code, css: '', diagnostics: [] }, q.abort.signal,
+        { state: () => ({}), targets: () => [] })
+      q.mounted = await q.prepared.implementation.mount({ root, scope: q.scope,
+        instance: { id: 'source', definitionId: 'custom', data: { html } } })
+    })
+    const frame = f.page.frameLocator('#source iframe')
+    await frame.locator('button').click()
+    expect(await frame.locator('output').textContent()).toBe('')
+    await frame.locator('input').fill('name')
+    await frame.locator('input').press('Enter')
+    expect(await frame.locator('output').textContent()).toBe('Save')
+    await frame.locator('input').fill('send')
+    await frame.locator('button').click()
+    await frame.getByText('form-action', { exact: true }).waitFor({ timeout: 3000 })
+  } finally { await f.close() }
+}, 20000)
+
 it('keeps hidden parking out of Flow size reports and still measures a visible empty document', async () => {
   const f = await fixture()
   try {

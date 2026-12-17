@@ -48,11 +48,36 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
     if (!stops?.length || !stops.every(stop => parseFloat(stop.slice(stop.lastIndexOf(',') + 1)) < 1)) return false
     return !/[a-z]/i.test(image.replace(/rgba\([^)]+\)/g, '').replace(/(?:repeating-)?linear-gradient\(|deg|px/g, ''))
   }
-  // Chromium reports an ancestor twice when an absolutely positioned pseudo
-  // covers its own children. Its background paints behind the children, not
-  // on that first hit. Only let the clear centre of a frame pass through.
-  const frameInterior = (element: Element) => {
-    if (!(element instanceof win.HTMLElement)) return false
+  // A gradient can paint only the edges of a photo or a ticket. A clear
+  // interval must be clear in every background layer. Keep the ordinary
+  // foreground hit for unknown sizing, colour stops or image sources.
+  const clearAt = (css: CSSStyleDeclaration, x: number, y: number, width: number, height: number) => {
+    const all = (list: string, value: string) => list.split(/,\s*/).every(part => part === value)
+    if (!all(css.backgroundSize, 'auto') || !all(css.backgroundPosition, '0% 0%')
+      || !all(css.backgroundAttachment, 'scroll') || !all(css.backgroundOrigin, 'padding-box')) return false
+    const length = (value: string, extent: number) => parseFloat(value) * (value.endsWith('%') ? extent / 100 : 1)
+    return css.backgroundImage.split(/,\s*(?!rgba?\()(?=[a-z-]+\()/).every(layer => {
+      const circle = /^radial-gradient\(circle at (-?[\d.]+(?:px|%)) (-?[\d.]+(?:px|%)),\s*/.exec(layer)
+      const down = /^linear-gradient\((?:(?:180deg|to bottom),\s*)?/.exec(layer)
+      const prefix = circle ?? down
+      if (!prefix) return false
+      const at = circle ? Math.hypot(x - length(circle[1]!, width), y - length(circle[2]!, height)) : y
+      const stops = layer.slice(prefix[0].length, -1).split(/,\s*(?=rgba?\()/)
+      let previous = -Infinity, clear = false
+      for (const [index, stop] of stops.entries()) {
+        const match = /^(rgba?\([^)]+\))(?: (-?[\d.]+(?:%|px)))?$/.exec(stop)
+        if (!match || circle && match[2]?.endsWith('%')) return false
+        const end = match[2] ? length(match[2], height) : index === 0 ? 0 : !circle && index === stops.length - 1 ? height : NaN
+        if (!Number.isFinite(end)) return false
+        const position = Math.max(previous, end), transparent = !color(match[1]!)
+        if (at < position) return transparent && (index === 0 || clear)
+        previous = position
+        clear = transparent
+      }
+      return clear
+    })
+  }
+  const localPoint = (element: HTMLElement, x: number, y: number) => {
     const box = element.getBoundingClientRect()
     if (!element.offsetWidth || !element.offsetHeight) return false
     // Both a transformed box and its screen bounds share the same centre.
@@ -63,6 +88,16 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
     })
     const px = (delta ? delta.x + element.offsetWidth / 2 : (x - box.left) * element.offsetWidth / box.width) - element.clientLeft
     const py = (delta ? delta.y + element.offsetHeight / 2 : (y - box.top) * element.offsetHeight / box.height) - element.clientTop
+    return { px, py }
+  }
+  // Chromium reports an ancestor twice when an absolutely positioned pseudo
+  // covers its own children. Its background paints behind the children, not
+  // on that first hit. Only let the clear centre of a frame pass through.
+  const frameInterior = (element: Element) => {
+    if (!(element instanceof win.HTMLElement)) return false
+    const point = localPoint(element, x, y)
+    if (!point) return false
+    const { px, py } = point
     let frame = false
     for (const pseudo of ['::before', '::after']) {
       const css = win.getComputedStyle(element, pseudo)
@@ -91,7 +126,8 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
         || py < parseFloat(css.top) || py >= top + height + parseFloat(css.borderBottomWidth)) continue
       if (css.boxShadow !== 'none' && !/^rgba\([^)]*,\s*0?\.\d+\) [^,]+ inset$/.test(css.boxShadow)) return false
       if (color(css.backgroundColor) || css.borderImageSource !== 'none'
-        || css.backgroundImage !== 'none' && !translucentGradient(css.backgroundImage)) return false
+        || css.backgroundImage !== 'none' && !translucentGradient(css.backgroundImage)
+          && !clearAt(css, px - left, py - top, width, height)) return false
       if (!(px >= left && px < left + width && py >= top && py < top + height)) return false
       frame = true
     }
@@ -116,7 +152,9 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
   const paintTest = (element: Element): ((x: number, y: number) => boolean) => {
     const style = win.getComputedStyle(element)
     if (style.visibility === 'hidden' || style.visibility === 'collapse' || !shown(element)) return () => false
-    if (color(style.backgroundColor) || style.backgroundImage && style.backgroundImage !== 'none') return () => true
+    if (color(style.backgroundColor)) return () => true
+    const image = style.backgroundImage && style.backgroundImage !== 'none'
+    if (image && !style.backgroundImage.includes('gradient(')) return () => true
     if (['box-shadow', 'filter', 'backdrop-filter', 'mask-image', 'border-image-source'].some(name => {
       const value = style.getPropertyValue(name); return Boolean(value && value !== 'none')
     })) return () => true
@@ -176,7 +214,14 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
       const range = doc.createRange(); range.selectNodeContents(node)
       boxes.push(...range.getClientRects())
     }
-    return (x, y) => border(x, y) || boxes.some(box => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom)
+    return (x, y) => {
+      if (image) {
+        if (!(element instanceof win.HTMLElement)) return true
+        const point = localPoint(element, x, y)
+        if (!point || !clearAt(style, point.px, point.py, element.clientWidth, element.clientHeight)) return true
+      }
+      return border(x, y) || boxes.some(box => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom)
+    }
   }
   return elements.flatMap((element, index) => {
     if (elements.indexOf(element, index + 1) !== -1 && frameInterior(element)) return []

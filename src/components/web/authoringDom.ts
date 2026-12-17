@@ -192,6 +192,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
         ? paintedColor(style.fill) && Number(style.fillOpacity || '1') > 0
           || paintedColor(style.stroke) && Number(style.strokeOpacity || '1') > 0 && parseFloat(style.strokeWidth || '1') > 0
         : paintedColor(style.getPropertyValue('-webkit-text-fill-color') || style.color)
+          || style.backgroundClip === 'text' && (paintedColor(style.backgroundColor) || style.backgroundImage !== 'none')
           || Boolean(style.textShadow && style.textShadow !== 'none')
       if (!paint) return null
     }

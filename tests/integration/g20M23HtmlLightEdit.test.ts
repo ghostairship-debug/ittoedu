@@ -366,7 +366,7 @@ it('keeps the same frame and script state when canonical change arrives before t
   const props = { lease, committed: snapshot(1, original), tabId: 'tab', textDrafts: new HtmlTextDrafts(), onUndo: vi.fn(), onRedo: vi.fn(), active: true }
   const mounted = render(createElement(HtmlPreviewPane, props))
   const frame = screen.getByTitle('HTML 预览') as HTMLIFrameElement
-  expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin')
+  expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms')
   const frameWindow = frame.contentWindow!
   Reflect.set(frameWindow, 'testCounter', 7)
   Object.defineProperties(frame, { offsetWidth: { value: 400 }, offsetHeight: { value: 300 } })

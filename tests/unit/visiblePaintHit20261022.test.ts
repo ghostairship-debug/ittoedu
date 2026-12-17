@@ -34,6 +34,21 @@ it('reads foreground paint rather than pointer-event eligibility and reveals the
   expect(result).toEqual({ hidden: false, front: 'cover', restored: true, shown: 'Visible later' })
 })
 
+it('reaches photos and gradient lettering through the clear parts of decorations', async () => {
+  await html('<img id="photo" class="box" src="stage.png"><div class="box" style="pointer-events:none;background:linear-gradient(black,transparent 20%,transparent 75%,black)"></div>' +
+    '<style>footer::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 0 50%,black 6px,transparent 8px),radial-gradient(circle at 100% 50%,black 6px,transparent 8px)}</style>' +
+    '<footer class="box" style="top:170px;position:relative;background:gold"><span style="font:32px sans-serif;background:linear-gradient(gold,brown);background-clip:text;-webkit-text-fill-color:transparent">Evening</span></footer>')
+  const result = await page.evaluate(() => {
+    const lab = (window as any).HitLab
+    const author = new Function('return ' + lab.domAuthoringFactorySource())()(document.documentElement, { records: () => ({}) })
+    const image = (y: number) => author.hit(90, y)?.node?.id === 'photo'
+    const hits = [image(24), image(80), image(135), author.hit(45, 188)?.initialValue]
+    author.dispose()
+    return hits
+  })
+  expect(result).toEqual([false, true, false, 'Evening'])
+})
+
 it('keeps visible decoration selectable but exposes the page through clear pixels of a passive canvas', async () => {
   await html(`<canvas class="box" aria-hidden="true" width="480" height="240" style="pointer-events:none"></canvas>`)
   const result = await page.evaluate(() => {

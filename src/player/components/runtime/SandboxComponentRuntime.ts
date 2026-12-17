@@ -3,6 +3,7 @@ import { createNavigationControlBinder } from '../../behaviors/navigation/bindNa
 import { navigationControlVisible } from '../../behaviors/navigation/navigationControls'
 import { componentPaintStack } from '../../../components/web/paintHit'
 import { hasWebContentData } from '../../../components/web/sourcePreparation'
+import { localFormMeta } from '../../../shared/html/localForms'
 import { projectWorkbookRuntime } from '../../../shared/workbench/workbookRuntime'
 import { nanoid } from 'nanoid'
 import { splitInstalledBundledFontFaceCss } from '../../../shared/fonts/installedBundledFontFaceCss'
@@ -130,7 +131,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
   const snapshotValue = <Value,>(value: Value): Value => value !== null && typeof value === 'object' ? structuredClone(value) : value
   let stateWriteSequence = 0
   const pendingStateWrites = new Map<string, { writeId: number; stateNotified: boolean; eventNotified: boolean }>()
-  let resourceUrls: Record<string, string> = {}
+  let resourceUrls = resourceLease.urls
   let parserResourcesChanged = false
   let binaryResourceTransport = false
   let binaryResources: SandboxResourceTable = {}
@@ -1490,6 +1491,18 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   let teacherPointer: { x: number; y: number; matrix: readonly number[] } | undefined
   let sourceViewport: { left: number; top: number; right: number; bottom: number; width: number; height: number } | undefined
   let authorInstance: ComponentInstance | undefined
+  // A world snapshot can precede the instance update that undoes an image
+  // replacement. Keep the current record's resource until that update sends
+  // the new instance and its actual directory together.
+  const liveResources = (resources: SandboxResourceTable): SandboxResourceTable => {
+    const bindings = authorInstance?.authoring?.resourceBindings
+    if (!bindings || !deliveredResources) return resources
+    const retained: SandboxResourceTable = {}
+    for (const id of Object.values(bindings)) {
+      if (!Object.hasOwn(resources, id) && Object.hasOwn(deliveredResources, id)) retained[id] = deliveredResources[id]
+    }
+    return Object.keys(retained).length ? { ...resources, ...retained } : resources
+  }
   const authorScroll = snapshots.htmlAuthoring ? { left: 0, top: 0 } : undefined
   let authorRoot: HTMLElement | undefined
   let inlinePort: ComponentRuntimeContext['inline'], inlineOverlay: HTMLElement | undefined
@@ -2192,12 +2205,15 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
         if (useResourceTransport) {
           subscriptions.set('course-resources', scope.events.subscribe('__runtime.resources.changed', () => {
             if (!targetMountSent || !scope?.isActive() || disposed) return
-            const message = resourceMessage()
+            const message = resourceMessage(liveResources(readResources()))
             if (message.resourceBlobs) port.postMessage({ type: 'resources.snapshot', ...message, themeCss: readThemeCss() })
           }))
         } else {
           subscriptions.set('course-resources', scope.events.subscribe('__runtime.resources', value => {
-            if (scope?.isActive() && !disposed) port.postMessage({ type: 'notification', kind: 'event', name: '__runtime.resources', value })
+            if (!scope?.isActive() || disposed) return
+            const resources = liveResources(value as Record<string, string>)
+            if (targetMountSent) deliveredResources = { ...resources }
+            port.postMessage({ type: 'notification', kind: 'event', name: '__runtime.resources', value: resources })
           }))
         }
         subscriptions.set('course-state', scope.events.subscribe('__runtime.state', value => {
@@ -2232,10 +2248,13 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
         const binaryParser = Boolean((useResourceTransport || snapshots.resourceBlobs) && documentKind === 'document' && context.root)
         const adoptParser = (programs: import('../../../components/web/authoredDocumentBootstrap').AuthoredDocumentPrograms, withTransport: boolean) =>
           `window[${JSON.stringify(`__guoling_adopt_${nonce.replace(/-/g, '_')}`)}](${authoredDocumentProgramsSource(programs, withTransport ? `__guoling_resources_${nonce.replace(/-/g, '_')}` : undefined)})`
-        const emptyHtml = `<!doctype html><meta charset="utf-8">${faces ? `<style data-component-bundled-faces>${faces.replace(/<\/style/gi, '<\\/style')}</style>` : ''}<style id="component-defaults">html,body,#component-root{width:100%;height:100%;margin:0}</style><div id="component-root"></div><script>${bridge().replace(/<\/script/gi, '<\\/script')}</script>`
+        const emptyHtml = `<!doctype html><meta charset="utf-8">${localFormMeta}${faces ? `<style data-component-bundled-faces>${faces.replace(/<\/style/gi, '<\\/style')}</style>` : ''}<style id="component-defaults">html,body,#component-root{width:100%;height:100%;margin:0}</style><div id="component-root"></div><script>${bridge().replace(/<\/script/gi, '<\\/script')}</script>`
         const parserHtml = documentKind === 'document' && context.root
           ? authoredDocumentBootstrap(parserData, { nonce, instanceId: context.instance.id, bridge: binaryParser ? programs => adoptParser(programs, true) : bridge, resources: parserResources, pendingDocumentKeys, authoring: snapshots.htmlAuthoring === true, themeCss: readThemeCss(), transportFragment, resourceCss: typeof data?.css === 'string' ? data.css : undefined })
           : emptyHtml
+        // Source modules may opt into an authored document during prepare.
+        // Both bootstraps forbid form navigation before any author script.
+        if (context.root && hasWebContentData(data)) iframe.sandbox.add('allow-forms')
         const html = binaryParser ? emptyHtml : parserHtml
         lease = bootstrapApi ? await bootstrapApi.createComponentBootstrap!({ leaseId, html, connectOrigins: [...(snapshots.connectOrigins?.() ?? [])],
           resourceSources: hasWebContentData(data) && Array.isArray(data?.resourceSources) ? data.resourceSources as unknown as ComponentBootstrapInput['resourceSources'] : undefined,

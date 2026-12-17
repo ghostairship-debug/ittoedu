@@ -52,7 +52,7 @@ describe('M23 preview protocol', () => {
     expect(csp).toContain("frame-src 'self' blob:")
     expect(csp).toContain("base-uri 'self'")
     expect(csp).toContain("script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:")
-    expect(csp).toContain("sandbox allow-scripts allow-same-origin")
+    expect(csp).toContain("sandbox allow-scripts allow-same-origin allow-forms")
     expect(csp).toContain("worker-src 'none'")
     expect(csp).toContain("form-action 'none'")
     const response = htmlPreviewResponse('<h1>draft</h1>', { method: 'HEAD', contentType: 'text/html; charset=utf-8' })

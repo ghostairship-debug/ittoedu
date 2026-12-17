@@ -130,7 +130,7 @@ it.each(carriers)('%s restores actual player state offline and rejects invalid o
   const profile = join(directory, `${carrier}-profile`), url = pathToFileURL(files.get(carrier)!).href
   const errors: string[] = [], networkRequests: string[] = []
   const open = async (): Promise<BrowserContext> => {
-    const context = await chromium.launchPersistentContext(profile, { headless: true, viewport: { width: 960, height: 720 } })
+    const context = await chromium.launchPersistentContext(profile, { headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, viewport: { width: 960, height: 720 } })
     await context.setOffline(true)
     context.on('page', page => page.on('pageerror', error => errors.push(error.message)))
     context.on('request', request => { if (/^https?:/i.test(request.url())) networkRequests.push(request.url()) })
@@ -143,7 +143,7 @@ it.each(carriers)('%s restores actual player state offline and rejects invalid o
     const original = await authorSnapshot(first)
     await browserExpect(ui.step).toHaveText('0')
     if (carrier !== 'compiled-semantic') {
-      expect(await first.locator('iframe').getAttribute('sandbox')).toBe('allow-scripts')
+      expect(await first.locator('iframe').getAttribute('sandbox')).toBe('allow-scripts allow-forms')
       await browserExpect(ui.isolation).toHaveText('SecurityError')
     } else expect(await first.locator('iframe').count()).toBe(0)
     await ui.advance.click(); await browserExpect(ui.step).toHaveText('1')

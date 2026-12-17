@@ -1,4 +1,5 @@
 import type { HtmlResourceSource } from '../htmlImport/types'
+import { localFormPolicy, previewSandbox } from '../../../shared/html/localForms'
 
 // Unprivileged, per-lease origin only. The main editor's CSP is unchanged.
 const BASE_CSP = [
@@ -12,8 +13,8 @@ const BASE_CSP = [
   "worker-src 'none'",
   "object-src 'none'",
   "base-uri 'self'",
-  "form-action 'none'",
-  "sandbox allow-scripts allow-same-origin",
+  localFormPolicy,
+  `sandbox ${previewSandbox}`,
 ]
 
 export function htmlPreviewContentSecurityPolicy(mediaOrigins: readonly string[], connectOrigins: readonly string[] = [], resourceSources: readonly HtmlResourceSource[] = [], componentBootstrap = false): string {

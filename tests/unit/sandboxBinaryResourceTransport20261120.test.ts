@@ -158,7 +158,7 @@ it('prepares binary resources before an opaque parser, preserves synchronous con
     })
     const binary = await contentFrame(), before = await read(binary)
     const initialTheme = await readTheme(binary)
-    expect(await page.locator('#source iframe').getAttribute('sandbox')).toBe('allow-scripts')
+    expect(await page.locator('#source iframe').getAttribute('sandbox')).toBe('allow-scripts allow-forms')
     expect(before.parser).toMatchObject({ phase: 'binary', readyState: 'loading', parentBlocked: true })
     expect(before.parser.textUrl).toMatch(/^blob:null\//)
     expect(before.syncUrl).toBe(before.consumer.url)
