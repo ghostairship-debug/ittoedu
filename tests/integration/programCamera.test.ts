@@ -10,6 +10,42 @@ import { programCameraEdits, programCameraOrder } from '../../src/renderer/cours
 import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
 import { createV10StoreHost } from '../helpers/courseV10StoreHost'
 
+it('keeps the collapsed camera reachable without stealing taps after a phone page scrolls', async () => {
+  const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || (existsSync(chrome) ? chrome : undefined) })
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<style>body{margin:0;height:200vh}button{position:absolute;right:30px;top:885px;height:44px}</style>' +
+      '<button onclick="this.textContent=\'已换摆\'">换摆</button>')
+    await page.evaluate(source => {
+      const mount = (0, eval)('(' + source + ')')
+      mount(document.body, () => [{ id: 'near', kind: 'follow', title: '近景', authorKey: 'item', zoom: 2 }], () => document.querySelector('button'))
+    }, mountProgramCamera.toString())
+    const target = page.locator('body button')
+    const toggle = page.getByRole('button', { name: '展开或收起镜头' })
+    await toggle.waitFor()
+    await page.evaluate(() => window.scrollTo(0, 500))
+    const covered = () => target.evaluate(async el => {
+      await new Promise(requestAnimationFrame)
+      await new Promise(requestAnimationFrame)
+      const rect = el.getBoundingClientRect()
+      const camera = document.querySelector('[data-program-camera]')!.getBoundingClientRect()
+      return rect.left < camera.right && rect.right > camera.left && rect.top < camera.bottom && rect.bottom > camera.top
+    })
+    expect(await covered()).toBe(false)
+    await target.tap()
+    expect(await target.innerText()).toBe('已换摆')
+    await toggle.tap()
+    await page.getByRole('button', { name: '下一个镜头' }).tap()
+    const center = () => target.evaluate(el => { const b = el.getBoundingClientRect(); return b.x + b.width / 2 })
+    await expect.poll(center).toBeCloseTo(195, 0)
+    await page.getByRole('button', { name: '退出镜头' }).tap()
+    expect(await covered()).toBe(false)
+    expect(await page.evaluate(() => window.scrollY)).toBe(500)
+  } finally { await browser.close() }
+}, 15000)
+
 it('stores fixed and tracked stops in GLX and resolves only the moved object during playback', async () => {
   const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || (existsSync(chrome) ? chrome : undefined) })

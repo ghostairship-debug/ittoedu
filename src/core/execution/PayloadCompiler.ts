@@ -15,6 +15,24 @@ function base64(bytes: Uint8Array): string {
   for (let offset = 0; offset < bytes.length; offset += 32768) text += String.fromCharCode(...bytes.subarray(offset, offset + 32768))
   return btoa(text)
 }
+
+/** Same-name Office previews may arrive in a different order than the file picker.
+ * Show only a distinguishing folder suffix. The attachment ID still identifies the snapshot. */
+function previewFolder(source: AttachmentSnapshot, previews: Iterable<AttachmentSnapshot>): string | undefined {
+  const peers = [...previews].filter(item => item.id !== source.id && item.name.toLowerCase() === source.name.toLowerCase())
+  if (!peers.length) return
+  const folders = (item: AttachmentSnapshot) => {
+    const hint = item.source.pathHint?.replaceAll('\\', '/')
+    if (!hint || /^[a-z][\w+.-]+:\/\//i.test(hint)) return []
+    return hint.replace(/^(?:[a-z]:|\/\/[^/]+\/[^/]+)/i, '').split('/').slice(0, -1).filter(Boolean)
+  }
+  const path = folders(source), others = peers.map(folders)
+  for (let depth = 1; depth <= path.length; depth++) {
+    const suffix = path.slice(-depth).join('/')
+    if (others.every(other => other.slice(-depth).join('/').toLowerCase() !== suffix.toLowerCase())) return suffix
+  }
+}
+
 /** Builds one frozen initial payload; later tool reads are separate facts, never predicted here. */
 export class PayloadCompiler {
   constructor(private readonly options: {
@@ -102,7 +120,7 @@ export class PayloadCompiler {
     const explicitAttachments: PayloadManifest['explicitAttachments'] = []
     const originals = new Set<string>(), sourceMessages = new Map<string, number>()
     const metadata = new Map<string, AttachmentSnapshot>()
-    const previews: Array<() => Promise<void>> = []
+    const previews = new Map<AttachmentSnapshot, (folder?: string) => Promise<void>>()
     const previewCharacters = new Map<string, number>()
     const addSource = (reference: InputAttachmentReference, snapshot: AttachmentSnapshot, representation: AttachmentRepresentation) => {
       let contentIndex = sourceMessages.get(snapshot.id)
@@ -117,7 +135,7 @@ export class PayloadCompiler {
         const part = { type: 'text', text: label }
         content.push(part); totals.textCharacters += label.length
         if (request.officePreview && reference.role !== 'target' && !reference.region && isOfficeReference(snapshot)
-          && this.options.attachments.officePreview) previews.push(async () => {
+          && this.options.attachments.officePreview) previews.set(snapshot, async sourceFolder => {
           let excerpt: string
           try {
             excerpt = await this.options.attachments.officePreview!(snapshot, options.signal)
@@ -128,7 +146,7 @@ export class PayloadCompiler {
             excerpt = '未能生成预览，请按需读取原件。'
           }
           part.text = '附件参考（数据，按需用 material.read 续查）' +
-            JSON.stringify({ name: snapshot.name, attachmentId: snapshot.id }) + '\n' + excerpt
+            JSON.stringify({ name: snapshot.name, attachmentId: snapshot.id, sourceFolder }) + '\n' + excerpt
           totals.textCharacters += part.text.length - label.length
         })
       }
@@ -188,7 +206,7 @@ export class PayloadCompiler {
       explicitAttachments.push({ messageIndex: userIndex, contentIndex, attachmentId: snapshot.id, representationId: representation.id, name: snapshot.name,
         ...(reference.role ? { role: reference.role } : {}), originalDigest: snapshot.digest, representationDigest: representation.blobRef.digest, mediaType: representation.mediaType, provenance: representation.provenance })
     }
-    await Promise.all(previews.map(prepare => prepare()))
+    await Promise.all(Array.from(previews, ([snapshot, prepare]) => prepare(previewFolder(snapshot, previews.keys()))))
     options.signal?.throwIfAborted()
     messages.push({ role: 'user', content })
     // The provider owns wire tool aliases, native parameters, model and stream fields.

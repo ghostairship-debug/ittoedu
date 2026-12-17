@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
+import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
+import { serializeOpenAIResponsesRequest } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
@@ -34,7 +37,8 @@ function response(request: ModelRequest, call?: ModelToolCall): Extract<ModelEve
 function lastData(request: ModelRequest): Record<string, any> {
   return JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content)).data
 }
-async function fixture(step: (request: ModelRequest, turn: number) => Promise<ModelToolCall | undefined> | ModelToolCall | undefined) {
+async function fixture(step: (request: ModelRequest, turn: number) => Promise<ModelToolCall | undefined> | ModelToolCall | undefined,
+  initialCompiler?: PayloadCompiler) {
   const directory = await mkdtemp(path.join(tmpdir(), 'g20-ai-course-save-'))
   cleanups.push(async () => {
     if (!path.resolve(directory).startsWith(path.resolve(tmpdir()) + path.sep)) throw new Error('fixture outside temp')
@@ -54,10 +58,16 @@ async function fixture(step: (request: ModelRequest, turn: number) => Promise<Mo
     build: { build: async () => { throw new Error('No export requested') } },
     writer: { writeNew: async () => { throw new Error('No export requested') }, inspect: async () => null },
   })
-  host.tools.configureHostServices({ deliveries })
+  const unused = async (): Promise<never> => { throw new Error('Unexpected external call') }
+  host.tools.configureHostServices({ deliveries, ...(initialCompiler && {
+    office: { execute: unused },
+    jobs: { status: unused, wait: unused, logs: unused, cancel: unused },
+    compute: { start: unused, readArtifact: unused, cancel: unused, cancelRun: async () => {} },
+    web: { search: unused, open: unused },
+  }) })
   let turn = 0
   const provider: ModelProvider = { async *stream(request) { yield response(request, await step(request, ++turn)) } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
+  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, initialCompiler,
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   cleanups.push(() => engine.shutdown())
   const run = async (instruction = '新建并生成演示') => {
@@ -68,6 +78,58 @@ async function fixture(step: (request: ModelRequest, turn: number) => Promise<Mo
   const disk = async (name = '演示.glx') => openCourseProjectV10Archive(await readFile(path.join(workspace, name)))
   return { directory, workspace, journal, host, engine, run, disk }
 }
+
+it.each([
+  { format: 'glx', families: ['build', 'office', 'content'] },
+  { format: 'html', families: ['build', 'office', 'content'] },
+  { format: 'glx', families: [] },
+])('keeps a new $format draft editable from opening chat with families $families', async ({ format, families }) => {
+  const name = '新展.' + format, html = '<main>本季首展</main>', catalogs: ModelRequest['tools'][] = []
+  let target = ''
+  const h = await fixture((request, turn) => {
+    catalogs.push(structuredClone(request.tools))
+    if (turn === 1) return { name: 'tools.load', input: { ...(families.length && { families }), names: ['file.create'] } }
+    if (turn === 2) return { name: 'file.create', input: { name } }
+    if (turn === 3) {
+      target = lastData(request).target
+      return format === 'glx'
+        ? { name: 'project.apply', input: { project: target, path: 'entry.html', intent: 'program.set', content: html } }
+        : { name: 'file.write', input: { path: name, mode: 'replace', content: html } }
+    }
+    if (turn === 4) return format === 'glx'
+      ? { name: 'project.read', input: { project: target, path: 'entry.html' } }
+      : { name: 'file.read', input: { path: name } }
+    if (turn === 5) return { name: 'tools.load', input: { names: ['file.search'] } }
+    if (turn === 6) return { name: 'file.search', input: { query: name } }
+    if (turn === 7) return { name: 'file.save', input: { target } }
+  }, new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+    serializePayload: serializeModelPayload }))
+  const run = await h.run('创建并保存' + name)
+  expect(run.status, JSON.stringify(run.failure)).toBe('completed')
+  expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { unavailable: [] } })
+  expect(run.tools[3].result).toMatchObject({ kind: 'read', data: format === 'glx' ? { content: html } : { text: html } })
+  expect(run.tools[5].result).toMatchObject({ kind: 'read', data: { matches: [path.join(h.workspace, name)] } })
+  expect(run.tools[6].result).toMatchObject({ kind: 'read', data: { status: 'saved', dirty: false } })
+  const saved = format === 'glx' ? JSON.stringify((await h.disk(name)).project) : await readFile(path.join(h.workspace, name), 'utf8')
+  expect(saved).toContain(html)
+  console.info('DRAFT_DISCLOSURE', format, JSON.stringify(catalogs.map(tools => {
+    const wire = JSON.parse(serializeOpenAIResponsesRequest({ selection: { ...selection,
+      connection: { ...selection.connection, protocol: 'openai-responses' } }, messages: [{ role: 'user', content: name }], tools }))
+    return [tools!.length, Buffer.byteLength(JSON.stringify(wire.tools))]
+  })))
+  for (const [i, tools] of catalogs.entries()) {
+    const names = tools!.map(t => t.name)
+    if (i >= 1) expect(names).toContain('file.create')
+    if (i >= 1 && families.length) expect(names).toEqual(expect.arrayContaining(['office.inspect', 'project.apply', 'project.read']))
+    if (i >= 2 && format === 'glx') expect(names).toEqual(expect.arrayContaining(['project.apply', 'project.read', 'project.list']))
+    if (i >= 2) expect(names).toEqual(expect.arrayContaining(['file.write', 'file.read', 'file.save', 'document.export', 'tools.load']))
+    if (i < 5) {
+      expect(names).not.toContain('file.search')
+      expect(tools!.find(t => t.name === 'tools.load')!.description).toContain('file.search')
+    } else expect(names).toContain('file.search')
+    expect(names).not.toContain('web.search')
+  }
+}, 20_000)
 
 it('saves a new GLX once when initial generation ends and leaves later-run edits unsaved', async () => {
   let target = '', documentId = ''

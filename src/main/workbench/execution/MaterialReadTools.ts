@@ -105,6 +105,7 @@ const location = (snapshot: AttachmentSnapshot, representation: AttachmentRepres
   const locator = representation.provenance.locator
   if (!locator) return undefined
   return { part: locator.part,
+    ...(representation.provenance.producer === 'pptx-render-v1' ? { view: 'slide-preview' } : {}),
     ...(locator.page && snapshot.coverage?.format === 'pptx' ? { slide: locator.page } : {}),
     ...(locator.page && snapshot.coverage?.format !== 'pptx' ? { page: locator.page } : {}),
     ...(locator.paragraph ? { paragraph: locator.paragraph } : {}) }
@@ -148,6 +149,8 @@ export async function dispatchMaterialTool(service: AttachmentService, ids: Read
 }
 const samePages = (actual: { from: number; to: number } | undefined, requested: { from: number; to: number } | undefined, total?: number) =>
   !requested ? !actual || actual.from === 1 && actual.to === total : actual?.from === requested.from && actual.to === requested.to
+const allImages = (coverage: AttachmentSnapshot['coverage']) =>
+  coverage?.format === 'pptx' ? coverage.imageMode === 'all' : coverage?.imageMode !== 'auto'
 
 async function authorizedExtractionSource(service: AttachmentService, ids: ReadonlySet<string>, id: string) {
   let admitted: AttachmentSnapshot | undefined
@@ -180,7 +183,7 @@ export async function extractMaterial(service: AttachmentService, ids: ReadonlyS
     if (id === original.id) continue
     const candidate = await service.readSnapshot(id).catch(() => null)
     if (candidate?.derivedFrom === original.id && candidate.coverage?.format === format
-      && (input.images === 'auto' || candidate.coverage.imageMode !== 'auto')
+      && (input.images === 'auto' || allImages(candidate.coverage))
       && samePages(candidate.coverage.selectedPages, input.pages, candidate.coverage.totalPages)) { derived = candidate; reused = true; break }
   }
   if (!derived) derived = await service.extract(original.id, { ...(input.pages ? { pages: input.pages } : {}), images: input.images, signal })
@@ -334,7 +337,7 @@ async function preparedSnapshot(service: AttachmentService, ids: ReadonlySet<str
   const matchesPages = !options.pages || covered?.from === options.pages.from
     && covered?.to === Math.min(options.pages.to, source.coverage?.totalPages ?? options.pages.to)
   const matchesRepresentation = !options.requireImages || source.representations.some(item => item.kind === 'image')
-    && source.coverage?.imageMode !== 'auto'
+    && allImages(source.coverage)
   if (source.representations.some(item => item.kind !== 'file') && !options.fromPage && matchesPages && matchesRepresentation) return { source, snapshot: source }
   const snapshot = await service.extract(source.derivedFrom ?? source.id, {
     pages: options.pages && { from: options.fromPage ?? options.pages.from, to: options.pages.to }, fromPage: options.fromPage,

@@ -15,6 +15,38 @@ import { serializeModelPayload } from '../../src/main/workbench/providers/ModelP
 import type { ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { attachmentHostToolServices } from '../helpers/attachmentHostToolServices'
 
+const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture',
+  protocol: 'openai-chat', baseURL: 'https://fixture.invalid', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'unused' },
+  billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
+
+it('shows only the distinguishing parent folders for same-name Office previews, alongside the right values and IDs', async ({ onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), 'office-names-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 4 }))
+  const materials = new AttachmentService({ directory: root })
+  const rows = [
+    ['原表.xlsx', 'D:\\私人目录\\旧稿\\数据\\原表.xlsx', 52, '旧稿/数据'],
+    ['原表.xlsx', 'D:/私人目录/运营核准/数据/原表.xlsx', 53, '运营核准/数据'],
+    ['原表.xlsx', 'D:/私人目录/备查/原表.xlsx', 51, '备查'],
+    ['场地.xlsx', 'D:/私人目录/运营核准/场地.xlsx', 106, undefined],
+  ] as const
+  const attachments = await Promise.all(rows.map(async ([name, pathHint, width]) => {
+    const book = new ExcelJS.Workbook()
+    book.addWorksheet('尺寸').addRow([width])
+    const original = await materials.receiveBytes({ name, bytes: new Uint8Array(await book.xlsx.writeBuffer()), source: { kind: 'file', pathHint } })
+    return { attachmentId: original.id, representationId: 'original-file' }
+  }))
+  const compiler = new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload })
+  const payload = await compiler.compile({ input: { id: 'i', capturedAt: 1, instruction: '核对运营核准版', context: [], attachments },
+    selection, tools: [], officePreview: true })
+  const content = JSON.parse(payload.serialized).messages[0].content
+  rows.forEach(([name, , width, sourceFolder], index) => {
+    const { text } = content[index + 1]
+    expect(text).toContain(JSON.stringify({ name, attachmentId: attachments[index].attachmentId, sourceFolder }))
+    expect(text).toContain('A1 ' + width)
+  })
+  expect(payload.serialized).not.toMatch(/私人目录|D:/)
+})
+
 it('gives opening chat the visible recalculated sheet, keeps the original available and does not create a project for discussion', async ({ onTestFinished }) => {
   const root = await mkdtemp(join(tmpdir(), 'office-reference-'))
   onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 4 }))
@@ -35,9 +67,6 @@ it('gives opening chat the visible recalculated sheet, keeps the original availa
     yield { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: 'local', actualModel: 'fixture',
       nativeResponse: {}, finishReason: 'stop', toolCalls: [], assistant: { role: 'assistant', content: '可展示余位。' } }
   } }
-  const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture',
-    protocol: 'openai-chat', baseURL: 'https://fixture.invalid', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'unused' },
-    billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles, materials,
     runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
     initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })

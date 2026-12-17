@@ -7,6 +7,7 @@ import { createHtmlSourceLocator } from '../../../shared/html/htmlSourceLocator'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { inspectProgramRoutes } from '../../../shared/html/programRoutes'
+import { sequenceSourceEditRanges } from '../../../shared/document/sourceMerge'
 import { scanPageText, type PageTextScanInput } from '../../../shared/runtimeText/scanPageText'
 import type { DocumentModel } from '../../../shared/workbench/document'
 import type { ToolTarget } from '../../../shared/workbench/tools'
@@ -24,10 +25,33 @@ export interface ProgramEditAnchor {
   selector?: string
 }
 
+// Show the current copy only. Old or deleted text does not belong in a new
+// conversation. These are clues, never an observation grant for source writes.
+function unsavedProgramText(saved: DocumentModel | undefined, id: string, inputs: PageTextScanInput[]) {
+  if (saved?.kind !== 'course-v10' || !saved.project.instances[id]) return
+  const files = componentProjectFiles(saved.project, saved.resources, inputs[0]!.path)
+  const ordered = (file: PageTextScanInput) => scanPageText([file]).entries
+    .flatMap(({ text, occurrences }) => occurrences.map(hit => ({ offset: hit.start, text })))
+    .sort((a, b) => a.offset - b.offset)
+  const excerpts: SourceExcerpt[] = []
+  for (const file of inputs) {
+    if (file.kind === 'css') continue
+    const previous = files.find(item => item.path === file.path && item.target?.kind === 'instance' && item.target.instanceId === id)?.content
+    if (previous === undefined || previous === file.text) continue
+    const before = ordered({ ...file, text: previous }), after = ordered(file)
+    const changes = sequenceSourceEditRanges(before.map(x => x.text), after.map(x => x.text))
+    for (const { nextFrom, nextTo } of changes) for (let i = nextFrom; i < nextTo; i++) {
+      if (excerpts.length >= 6) break
+      excerpts.push({ path: file.path, ...after[i]! })
+    }
+  }
+  if (excerpts.length) return { note: '发送前已有未保存的文字修改，以下是当前稿片段。沿用这些修改，委托要求改动的内容除外。', excerpts }
+}
+
 /** Send the author's current files, never an extracted player or the active tab.
  * Only a proven DOM binding supplies an element address. A mention in a request,
  * stylesheet or script remains a search result even if it occurs just once. */
-export function programSelectionContext(model: DocumentModel, entry: WebEntry, selection: readonly ToolTarget[], instruction: string) {
+export function programSelectionContext(model: DocumentModel, entry: WebEntry, selection: readonly ToolTarget[], instruction: string, saved?: DocumentModel) {
   if (model.kind !== 'course-v10') return
   const { project, resources } = model
   const instance = singleProgramInstance(project, selection)
@@ -178,6 +202,6 @@ export function programSelectionContext(model: DocumentModel, entry: WebEntry, s
   }
   const routes = inspectProgramRoutes(source)
   if (routes) observed.add(path)
-  return { focus, anchors, observed: [...observed], related: related.length ? related : undefined, styles: styles.length ? styles : undefined,
+  return { focus, anchors, unsavedText: unsavedProgramText(saved, id, [html, ...modules]), observed: [...observed], related: related.length ? related : undefined, styles: styles.length ? styles : undefined,
     routeBase: routes && { path, source, routes } }
 }

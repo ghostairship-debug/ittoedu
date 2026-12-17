@@ -10,6 +10,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
   let active = '', frames: readonly ProgramCamera[] = []
   let animation: Animation | undefined, crop: Animation | undefined, pending = 0
   let resize: ResizeObserver | undefined, changes: MutationObserver | undefined
+  let placeControls: (() => void) | undefined
   const fullWindow = root === doc.body
   const viewport = fullWindow ? doc.documentElement : root.parentElement!
   const reset = () => {
@@ -69,14 +70,21 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     animation = root.animate([pose, pose], { duration: 0, fill: 'forwards' })
   }
   const schedule = () => {
-    if (!pending && active) pending = win.requestAnimationFrame(() => { pending = 0; show() })
+    if (!pending) pending = win.requestAnimationFrame(() => {
+      pending = 0
+      if (active) show()
+      placeControls?.()
+    })
   }
+  const onScroll = () => { if (!active) schedule() }
   const dispose = () => {
     reset()
     if (pending) win.cancelAnimationFrame(pending)
     pending = 0
     resize?.disconnect()
     changes?.disconnect()
+    doc.removeEventListener('scroll', onScroll, true)
+    placeControls = undefined
     host?.remove()
     host = undefined
     frames = []
@@ -95,10 +103,29 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     controls.setAttribute('aria-label', '讲解镜头')
     // In an embedded program the expanded controls can cover the very
     // object being centred. Keep the middle half clear for the close-up.
-    const position = () => {
+    placeControls = () => {
       if (!host) return
       const compact = controls.offsetWidth + 8 > viewport.clientWidth / 4
-      host.style.top = compact ? '8px' : '50%'
+      let top = compact ? '8px' : '50%'
+      // Keep the folded handle close to the middle, but leave the authored
+      // controls underneath it tappable as the document scrolls or reflows.
+      if (!compact && toggle.getAttribute('aria-expanded') === 'false') {
+        const box = host.getBoundingClientRect()
+        const area = fullWindow ? { top: 0, height: viewport.clientHeight } : viewport.getBoundingClientRect()
+        const mid = area.height / 2, half = box.height / 2
+        const tree = viewport.getRootNode() as Document | ShadowRoot
+        const hit = (x: number, y: number) => tree.elementsFromPoint(x, area.top + y).some(node =>
+          root.contains(node) && node.closest('button,a[href],input,textarea,select,summary,[role="button"],[tabindex],[contenteditable="true"]'))
+        const free = (y: number) => !hit(box.left + box.width / 2, y) &&
+          ![box.left + 2, box.right - 2].some(x => hit(x, y - half + 2) || hit(x, y + half - 2))
+        if (half && !free(mid)) {
+          for (let offset = box.height + 4; offset + half < mid; offset += box.height + 4) {
+            const y = [mid - offset, mid + offset].find(free)
+            if (y !== undefined) { top = y / area.height * 100 + '%'; break }
+          }
+        }
+      }
+      host.style.top = top
       host.style.transform = compact ? 'none' : 'translateY(-50%)'
     }
     const button = (title: string, label: string, click: () => void) => {
@@ -134,12 +161,13 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     for (const event of ['pointerdown', 'pointerup', 'click', 'keydown', 'change']) controls.addEventListener(event, e => e.stopPropagation())
     shadow.append(style, controls)
     viewport.append(host)
-    resize = new win.ResizeObserver(() => { position(); schedule() })
+    resize = new win.ResizeObserver(schedule)
     resize.observe(viewport)
     resize.observe(controls)
     changes = new win.MutationObserver(() => {
-      if (frames.some(frame => frame.id === active && frame.kind === 'follow')) schedule()
+      if (!active || frames.some(frame => frame.id === active && frame.kind === 'follow')) schedule()
     })
+    doc.addEventListener('scroll', onScroll, true)
     changes.observe(root, { childList: true, attributes: true, characterData: true, subtree: true })
   }
   const refresh = () => {

@@ -88,6 +88,28 @@ it('moves a live canvas under layered print grain and leaves SVG text independen
   expect(observed).toMatchObject({word:'靠窗',canvas:'canvas',svg:'svg',content:255,width:170,labelDx:'靠窗'})
 })
 
+it('can pick an image below a printed texture without picking through the frame or a solid cover', async () => {
+  await html(`<style>.frame{transform:rotate(-4deg);filter:drop-shadow(2px 6px 1px #1113)}
+    .frame:before{content:"";position:absolute;top:-5px;left:-10%;width:120%;height:10px;background:brown;box-shadow:inset 0 3px #c7894e;z-index:1}
+    .frame:after{content:"";position:absolute;inset:0 0 4%;pointer-events:none;background:
+      repeating-linear-gradient(90deg,#fff2 0 1px,transparent 1px 3px),repeating-linear-gradient(0deg,#112e311c 0 1px,transparent 1px 4px)}
+    .frame.cover:after{background:linear-gradient(blue,red)}</style>
+    <div class="box frame"><img width="240" height="120" id="picture" alt="图案" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"></div>`)
+  const result = await page.evaluate(() => {
+    const factory = new Function(`return ${(window as any).HitLab.domAuthoringFactorySource()}`)()
+    const author = factory(document.documentElement, { records: () => ({}) })
+    const image = document.querySelector('img')!, frame = image.parentElement!
+    const selected = author.hit(140, 80)?.node === image
+    const visible = author.painted(image)
+    const rail = author.paintedElementAt(140, 22) === frame
+    frame.classList.add('cover')
+    const covered = author.paintedElementAt(140, 80) === frame
+    author.dispose()
+    return { selected, visible, rail, covered }
+  })
+  expect(result).toEqual({ selected: true, visible: true, rail: true, covered: true })
+})
+
 it('honours empty-content pseudo covers, transparent text and open shadow foregrounds', async () => {
   await html(`<style>#cover::before{content:"";position:absolute;inset:0;background:#fff;pointer-events:none!important}</style>
     <p class="box" style="margin:0;font:30px sans-serif">Behind</p><div id="cover" class="box"></div><span id="ghost" style="position:absolute;left:320px;top:20px;color:transparent">Invisible</span><div id="shadow" style="position:absolute;left:20px;top:200px"></div>`)

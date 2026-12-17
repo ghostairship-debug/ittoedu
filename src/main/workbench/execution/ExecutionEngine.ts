@@ -5,6 +5,7 @@ import { compileProgramRouteEdit, routeApply, type ProgramRouteBase } from './pr
 import { compileProgramSelection, prepareProgramEdit, refreshProgramSelection, selectionApply, type ProgramEditSelection } from './programSelectionEdit'
 import { verifyProgramEdit, programVerificationSummary, programLayoutIssues, type ProgramLayoutCheck } from './programEditVerification'
 import { componentContainers, componentRootInstance } from '../../../shared/contracts/component-platform/project'
+import { isNativeProjectFilename } from '../../../shared/nativeProjectFile'
 import { estimateSerializedTokens, isContextLengthFailure, modelContextBudget, PreparedPayloadTokenEstimator } from '../../../core/execution/modelContextBudget'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -347,17 +348,22 @@ const SELECTION_PREVIEW_CHARS = 4000
 
 // New workspace conversations have no fixed document targets yet. Offer a
 // compact directory. Discovering or authoring a helper need not disclose every
-// unrelated definition. Opening a real document switches to its own catalog.
+// unrelated definition. Keep newly created web and GLX drafts in this context.
+const draftProjectTools = ['project.list', 'project.read', 'project.apply', 'document.export']
 const openingTools = new Set([LOAD_TOOLS, 'file.list', 'file.search', 'file.read', 'file.mkdir', 'file.write', 'file.patch', 'file.open',
+  'file.create', 'file.copy', 'file.trash', 'context.read', 'task.note', 'text.replace', ...draftProjectTools,
   'material.read', 'material.list', 'skills.read', 'skills.list', 'programmatic.execute', 'programmatic.read',
-  'compute.run', 'job.status', 'job.wait', 'job.logs', 'job.cancel', 'artifact.save', 'file.save', 'document.export'])
+  'compute.run', 'job.status', 'job.wait', 'job.logs', 'job.cancel', 'artifact.save', 'file.save'])
 function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, active?: ActiveRun,
   attachments = active?.record.input.inputContext?.attachments): ModelToolDefinition[] {
   const quick = new Set(['file.list', 'file.read', 'file.write', 'file.patch', 'file.open', 'programmatic.execute', LOAD_TOOLS, 'workflow'])
+  const project = active && [...active.documentNames.values()].some(isNativeProjectFilename)
   if (active?.documentNames.size) {
     quick.add('file.save')
     quick.add('document.export')
-    for (const tool of tools) if (isHtmlActionTool(tool.name)) quick.add(tool.name)
+    if (project) for (const name of [...draftProjectTools, 'task.note', 'file.copy', 'file.trash']) quick.add(name)
+    if (active.record.tools.some(tool => tool.call.name === 'file.create')) quick.add('text.replace')
+    for (const tool of tools) if (isHtmlActionTool(tool.name) || project && isViewObservationTool(tool.name)) quick.add(tool.name)
   }
   if (attachments?.some(item => item.delivery === 'source')) quick.add('material.read')
   if (active?.record.tools.some(tool => tool.call.name === 'compute.run' && tool.result?.kind === 'read')) {
@@ -368,7 +374,7 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
   return tools.filter(tool => quick.has(tool.name) || requested(tool.name)).map(tool => {
     if (tool.name === 'programmatic.execute' && !requested(tool.name)) return { ...tool,
       description: '用异步 JavaScript 组合工具，await tools.describe(["名称"]) 查参数，await tools.call(名称,参数) 调用，读结果取 .data（file.read 正文取 .data.text）。return 所需结果。无 Node 或网络，沿本任务权限执行。' }
-    if (tool.name === 'workflow' && !requested(tool.name)) return { ...tool,
+    if (tool.name === 'workflow' && !project && !requested(tool.name)) return { ...tool,
       description: '交稿并保存可编辑 GLX。用 {html:完整网页} 或 {from:工作空间网页入口相对路径}，同时要离线网页加 offline:true。软件装配依赖、另存并返回实际回执，保留原文件。需随原表更新时可用 workbook 内嵌并开放指定读数。',
       inputSchema: z.toJSONSchema(webManuscript) as ModelJsonObject }
     if (tool.name === LOAD_TOOLS) return { ...tool,
@@ -1934,8 +1940,10 @@ export class ExecutionEngine {
     const catalog = await this.runTools(active.record.runId, active.permission, active.record.input.workspaceRoot,
       active.programCatalog ? 'glx' : executionContextToolProfile(active.record.input), active.loadedHostFamilies, active.loadedHostNames, active.record.input.fileContext?.officeCard)
     const discovering = active.openingCatalog && !active.record.steering?.length && !active.record.workflow
-      && [...active.documentNames.values()].every(name => /\.html?$/i.test(name))
-      && active.record.tools.every(tool => openingTools.has(tool.call.name) || isHtmlActionTool(tool.call.name)
+      && [...active.documentNames].every(([id, name]) => /\.html?$/i.test(name) || isNativeProjectFilename(name)
+        && active.record.tools.some(t => t.call.name === 'file.create' && fileCreated(t.call.name, t.result)
+          && t.result?.kind === 'read' && (t.result.data as { documentId?: string }).documentId === id))
+      && active.record.tools.every(tool => openingTools.has(tool.call.name) || isHtmlActionTool(tool.call.name) || isOfficeContentTool(tool.call.name)
         || isViewObservationTool(tool.call.name))
     const editingField = active.fieldCatalog && !active.record.steering?.length && !active.record.workflow
       && !active.loadedHostNames?.size && !active.loadedHostFamilies?.size
@@ -2581,7 +2589,9 @@ export class ExecutionEngine {
       let programEdit: ProgramEditSelection | undefined, programSelector: string | string[] | undefined
       let programRoutes: ProgramRouteBase | undefined
       for (const document of frozen.documents) {
-        const snapshot = await this.options.registry.get(document.documentId).drain()
+        const session = this.options.registry.get(document.documentId)
+        const snapshot = await session.drain()
+        const saved = ordinaryProgram && snapshot.dirty ? session.readSavedModel() : undefined
         if ((snapshot.binding.kind === 'file' ? snapshot.binding.path : undefined) !== boundPaths[document.documentId])
           throw new Error('任务准备期间文档文件绑定已变化，请重新发送')
         if (snapshot.binding.kind === 'file') documentPaths[document.documentId] = snapshot.binding.path
@@ -2596,7 +2606,7 @@ export class ExecutionEngine {
         const webEntry = frozen.documents.length === 1 && !continuation && toolProfile === 'glx'
           && permission !== 'read-only' && writable.some(entry => entry.kind === 'document') ? projectEntryDirectory(snapshot.model, document.selection) : undefined
         const source = ordinaryProgram && webEntry
-          ? programSelectionContext(snapshot.model, webEntry, document.selection ?? [], frozen.instruction) : undefined
+          ? programSelectionContext(snapshot.model, webEntry, document.selection ?? [], frozen.instruction, saved) : undefined
         if (ordinaryProgram && webEntry) initialProgramFacts = new Map([[snapshot.documentId, JSON.stringify(documentSnapshotFacts(snapshot))]])
         if (source?.observed.length) this.options.gateway.observeProgramFiles(runId, snapshot, source.observed)
         programRoutes = source?.routeBase
@@ -2634,7 +2644,7 @@ export class ExecutionEngine {
         references.push({ documentId: snapshot.documentId, kind: snapshot.model.kind, revision: snapshot.revision,
           ...(permission !== 'read-only' && writable.some(entry => entry.kind === 'document')
             ? { ...projectScriptDirectory(snapshot.model), webEntry, related: source?.related, styles: source?.styles, routes: programRoutes?.routes,
-              ...(ordinaryProgram && { dirty: snapshot.dirty }) } : {}),
+              ...(ordinaryProgram && { dirty: snapshot.dirty, unsavedText: source?.unsavedText }) } : {}),
           name, target, writable, selection })
       }
       let contentOutput: { targetHandle: string; content: unknown; text?: string; format?: 'markdown' | 'text' | 'html'; htmlElement?: boolean } | undefined
@@ -4620,6 +4630,11 @@ export class ExecutionEngine {
                   const openedPath = (outcome.data as { path?: unknown }).path
                   if (typeof openedPath === 'string' && !active.boundPaths.includes(openedPath)) active.boundPaths.push(openedPath)
                   active.documentNames.set(outcome.opened.documentId, baseName(outcome.opened.name))
+                  // A blank chat starts with the general tool profile. Request
+                  // the connected draft tools even if only file.create was loaded.
+                  if (active.openingCatalog && !record.workflow && name === 'file.create' && opened.kind === 'course-v10'
+                    && draftProjectTools.some(key => !active.tools.some(tool => tool.name === key)))
+                    await this.options.gateway.loadToolFamilies(record.runId, [], draftProjectTools)
                   await this.refreshTools(active)
                   const continuedImages = active.priorImages.length
                     ? await this.reissueImages(record.runId, outcome.opened.documentId,

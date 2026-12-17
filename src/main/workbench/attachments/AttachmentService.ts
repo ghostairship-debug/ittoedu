@@ -34,6 +34,9 @@ const attachmentId = (value: unknown): value is string => typeof value === 'stri
 interface ReleaseIntent { version: 1; workspaceId: string; conversationId: string; attachmentIds: string[] }
 export interface AttachmentLiveConversation { workspaceId: string; conversationId: string; attachmentIds: string[] }
 function abort(signal?: AbortSignal) { signal?.throwIfAborted() }
+function imageMode(format: string, mode?: 'auto' | 'all') {
+  return mode === 'auto' || format === 'pptx' && mode === 'all' ? { imageMode: mode } : {}
+}
 function imageType(bytes: Buffer): string | undefined {
   if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png'
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg'
@@ -290,9 +293,12 @@ export class AttachmentService implements AttachmentReader {
     if (requested && (!Number.isSafeInteger(requested.from) || !Number.isSafeInteger(requested.to)
       || requested.from < 1 || requested.to < requested.from)) throw new AttachmentError('invalid-extraction', '页范围无效')
     const bounded = options.maxPages !== undefined || options.fromPage !== undefined
+    // Previous PPTX batches contained only embedded pictures, even for explicit
+    // image reads. Keep those snapshots intact for references already issued.
+    const images = format === 'pptx' && options.images === 'all' ? 'pptx-render-v1' : options.images ?? 'all'
     const key = hash(Buffer.from(JSON.stringify(bounded
-      ? ['batches-v2', original.id, original.digest, requested ?? null, options.images ?? 'all', options.maxPages ?? null, options.fromPage ?? 1]
-      : ['batches-v1', original.id, original.digest, requested ?? null, options.images ?? 'all'])))
+      ? ['batches-v2', original.id, original.digest, requested ?? null, images, options.maxPages ?? null, options.fromPage ?? 1]
+      : ['batches-v1', original.id, original.digest, requested ?? null, images])))
     const filename = path.join(this.directory, 'extraction-progress', `${key}.json`)
     type Progress = { source: string; digest: string; batches: string[]; result?: string }
     let progress: Progress = { source: original.id, digest: original.digest, batches: [] }
@@ -352,7 +358,7 @@ export class AttachmentService implements AttachmentReader {
     const selectedPages = { from, to: next - 1 }
     const combined = attachmentSnapshotSchema.parse({ ...original, id: randomUUID(), derivedFrom: original.id,
       capturedAt: Date.now(), representations, gaps,
-      coverage: { format, ...(options.images === 'auto' ? { imageMode: 'auto' as const } : {}), totalPages: total, selectedPages, complete: !gaps.length && selectedPages.from === 1 && selectedPages.to === total } })
+      coverage: { format, ...imageMode(format, options.images), totalPages: total, selectedPages, complete: !gaps.length && selectedPages.from === 1 && selectedPages.to === total } })
     await this.serialStorage(async () => { await this.ensureDirectories(); await this.install(path.join(this.directory, 'snapshots', `${combined.id}.json`), Buffer.from(JSON.stringify(combined))) })
     progress.result = combined.id; await persist()
     return structuredClone(combined)
@@ -408,9 +414,11 @@ export class AttachmentService implements AttachmentReader {
           gaps.push({ code: 'unsupported-image', message: `图片 ${asset.id} 无法完整解码；已保留原件与其他可读片段`, locator: fragment.locator }); continue
         }
         const pageImage = extracted.pageImages.find(image => image.assetId === asset.id)
-        if (material.format === 'pdf' && (!pageImage || pageImage.width !== admitted.meta.width || pageImage.height !== admitted.meta.height)) throw new AttachmentError('invalid-extraction', 'PDF 页图尺寸与实际像素不一致')
+        if (material.format === 'pdf' && !pageImage || pageImage && (pageImage.width !== admitted.meta.width || pageImage.height !== admitted.meta.height))
+          throw new AttachmentError('invalid-extraction', material.format.toUpperCase() + ' 页图尺寸与实际像素不一致')
         const blobRef = { digest: hash(assetBytes), byteLength: assetBytes.length }
-        representations.push({ id, kind: 'image', mediaType, blobRef, width: admitted.meta.width!, height: admitted.meta.height!, provenance: { ...provenance, downsampled: pageImage?.downsampled ?? false } })
+        representations.push({ id, kind: 'image', mediaType, blobRef, width: admitted.meta.width!, height: admitted.meta.height!, provenance: { ...provenance,
+          producer: pageImage && material.format === 'pptx' ? 'pptx-render-v1' : provenance.producer, downsampled: pageImage?.downsampled ?? false } })
         blobs.set(blobRef.digest, assetBytes); assetRepresentations.set(asset.id, id)
       } else {
         if (!['text', 'table', 'formula'].includes(fragment.kind) || typeof fragment.text !== 'string') throw new AttachmentError('invalid-extraction', '提取文本片段无效')
@@ -424,7 +432,7 @@ export class AttachmentService implements AttachmentReader {
       gaps.push({ code: gap.resolution?.kind === 'read-page-image' ? 'scanned-page' : 'extraction-gap', message: gap.reason, locator: gap.locator, ...(resolutionRepresentationId ? { resolutionRepresentationId } : {}) })
     }
     const snapshot = attachmentSnapshotSchema.parse({ ...original, id: randomUUID(), derivedFrom: original.id, capturedAt: Date.now(), representations, gaps,
-      coverage: { format: material.format, ...(options.images === 'auto' ? { imageMode: 'auto' as const } : {}), complete: !gaps.length && (!selectedPages || selectedPages.from === 1 && selectedPages.to === totalPages), ...(totalPages ? { totalPages, selectedPages } : {}) },
+      coverage: { format: material.format, ...imageMode(material.format, options.images), complete: !gaps.length && (!selectedPages || selectedPages.from === 1 && selectedPages.to === totalPages), ...(totalPages ? { totalPages, selectedPages } : {}) },
     })
     await this.serialStorage(async () => {
       await this.ensureDirectories()

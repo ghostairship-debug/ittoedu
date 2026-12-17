@@ -13,6 +13,7 @@ export interface MaterialExtractionOptions {
   onSelectedPages?: (range: { from: number; to: number }) => void
   onPageCount?: (total: number) => void
   onPageImage?: (image: { assetId: string; width: number; height: number; downsampled: boolean }) => void
+  onGraphicSlide?: (page: number, part: string) => void
 }
 function pageRange(total: number, options: MaterialExtractionOptions) {
   options.signal?.throwIfAborted()
@@ -51,6 +52,7 @@ function images(pkg: PptxPackage, node: Element, part: string, locator: Material
 }
 function content(pkg: PptxPackage, root: Element, part: string, out: MaterialExtraction, page?: number) {
   const partLocator = { part, ...(page ? { page } : {}) }
+  let graphics = false
   for (const name of ['chart', 'relIds', 'oleObj', 'object', 'altChunk', 'pict', 'custGeom', 'prstGeom']) {
     const unresolved = xmlAll(root, name).filter(node => {
       // Office pictures carry a rectangular geometry for their image frame.
@@ -62,7 +64,10 @@ function content(pkg: PptxPackage, root: Element, part: string, out: MaterialExt
         && properties?.localName === 'spPr' && picture?.localName === 'pic'
         && xmlAll(picture, 'blip').length > 0)
     })
-    if (unresolved.length) out.gaps.push({ locator: partLocator, reason: `需要复核未展开图形或对象：${name}` })
+    if (unresolved.length) {
+      if (['chart', 'relIds', 'custGeom', 'prstGeom'].includes(name)) graphics = true
+      out.gaps.push({ locator: partLocator, reason: `需要复核未展开图形或对象：${name}` })
+    }
   }
   for (const background of xmlAll(root, 'bg')) images(pkg, background, part, partLocator, out)
   let paragraph = 0
@@ -86,6 +91,7 @@ function content(pkg: PptxPackage, root: Element, part: string, out: MaterialExt
     for (const child of xmlChildren(node)) visit(child)
   }
   visit(root)
+  return graphics
 }
 function paragraphText(root: Element): string {
   if (root.localName === 'oMath') return ''
@@ -124,7 +130,7 @@ export function extractOfficeMaterial(bytes: Uint8Array, format: 'docx' | 'pptx'
       let slideRoot: Element
       try { slideRoot = pkg.xml(rel.target).documentElement }
       catch { out.gaps.push({ locator: { part: rel.target, page: index + 1 }, reason: `第 ${index + 1} 页内容无法解析` }); return }
-      content(pkg, slideRoot, rel.target, out, index + 1)
+      let graphics = content(pkg, slideRoot, rel.target, out, index + 1)
       const inherited = new Set<string>([rel.target])
       const readInherited = (source: string) => {
         options.signal?.throwIfAborted()
@@ -139,11 +145,12 @@ export function extractOfficeMaterial(bytes: Uint8Array, format: 'docx' | 'pptx'
             while (object && !['sp', 'pic', 'graphicFrame', 'grpSp'].includes(object.localName)) object = object.parentElement
             object?.remove()
           }
-          content(pkg, root, relation.target, out, index + 1)
+          if (content(pkg, root, relation.target, out, index + 1)) graphics = true
           if (!['0', 'false'].includes(root.getAttribute('showMasterSp') ?? '')) readInherited(relation.target)
         }
       }
       if (!['0', 'false'].includes(slideRoot.getAttribute('showMasterSp') ?? '')) readInherited(rel.target)
+      if (graphics) options.onGraphicSlide?.(index + 1, rel.target)
       for (const note of pkg.relationships(rel.target).filter(item => item.type.endsWith('/notesSlide'))) {
         if (note.external || !pkg.files[note.target]) { out.gaps.push({ locator: { part: rel.target, page: index + 1 }, reason: '备注内容缺失' }); continue }
         content(pkg, pkg.xml(note.target).documentElement, note.target, out, index + 1)

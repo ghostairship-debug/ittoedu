@@ -21,6 +21,20 @@ async function program(html: string) {
   return { id, model }
 }
 
+it('identifies unsaved copy among repeated labels without sending replaced words or granting source writes', async () => {
+  const original = '<h1>新展</h1><p>同一展区</p><p>旧的提问</p><p>同一展区</p><script>const tip="缺少题名"</script>'
+  const { id, model } = await program(original)
+  const saved = structuredClone(model)
+  const edited = original.replace('旧的提问', '你先听哪一块布？').replace('缺少题名', '给小展起个名。')
+  model.project.instances[id]!.data = { html: edited }
+  const context = programSelectionContext(model, projectEntryDirectory(model)!, [], '调整线路', saved)!
+  const excerpts = context.unsavedText!.excerpts
+  expect(excerpts.map(x => x.text)).toEqual(['你先听哪一块布？', '给小展起个名。'])
+  expect(excerpts[0]!.offset).toBe(edited.indexOf('你先听'))
+  expect(context.observed).toEqual([])
+  expect(programSelectionContext(model, projectEntryDirectory(model)!, [], '调整线路', model)?.unsavedText).toBeUndefined()
+})
+
 it.each(['dataset.id', 'value'])('relates a %s keyed caption to real JS data and responsive CSS in separate original files', async key => {
   const { id, model } = await program('')
   const entry = 'index.html', files = new Map([

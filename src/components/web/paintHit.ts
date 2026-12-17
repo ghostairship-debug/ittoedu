@@ -4,6 +4,7 @@
  */
 export function componentPaintStack(root: Element | ShadowRoot, x: number, y: number, ignore = '', shadowOf?: (element: Element) => ShadowRoot | null | undefined,
   scope?: { prepared: Map<Element | ShadowRoot, { inline: HTMLElement[]; styles: string[]; passiveCanvases?: Set<Element> }>; restore: Array<() => void>;
+    linearTransform?: (element: Element) => number[] | undefined
     paint: Map<Element, (x: number, y: number) => boolean>; shown: Map<Element, boolean> }): Element[] {
   const doc = root.ownerDocument, win = doc.defaultView
   if (!win) return []
@@ -39,6 +40,14 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
   }
   const color = (value: string) => Boolean(value && value !== 'none' && value !== 'transparent'
     && !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(value) && !/\/\s*0(?:\.0+)?\s*\)$/.test(value))
+  // Computed sRGB gradient stops with alpha below one leave the artwork
+  // visible. Do not make this inference for a URL, opaque stop or unknown color.
+  const translucentGradient = (image: string) => {
+    if (!image.includes('gradient(')) return false
+    const stops = image.match(/rgba\([^)]+\)/g)
+    if (!stops?.length || !stops.every(stop => parseFloat(stop.slice(stop.lastIndexOf(',') + 1)) < 1)) return false
+    return !/[a-z]/i.test(image.replace(/rgba\([^)]+\)/g, '').replace(/(?:repeating-)?linear-gradient\(|deg|px/g, ''))
+  }
   // Chromium reports an ancestor twice when an absolutely positioned pseudo
   // covers its own children. Its background paints behind the children, not
   // on that first hit. Only let the clear centre of a frame pass through.
@@ -46,8 +55,14 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
     if (!(element instanceof win.HTMLElement)) return false
     const box = element.getBoundingClientRect()
     if (!element.offsetWidth || !element.offsetHeight) return false
-    const px = (x - box.left) * element.offsetWidth / box.width - element.clientLeft
-    const py = (y - box.top) * element.offsetHeight / box.height - element.clientTop
+    // Both a transformed box and its screen bounds share the same centre.
+    // Invert the displacement, so a tilted border is not treated as empty.
+    const linear = scope?.linearTransform?.(element)
+    const delta = linear && new win.DOMMatrix(linear).inverse().transformPoint({
+      x: x - box.left - box.width / 2, y: y - box.top - box.height / 2, w: 0,
+    })
+    const px = (delta ? delta.x + element.offsetWidth / 2 : (x - box.left) * element.offsetWidth / box.width) - element.clientLeft
+    const py = (delta ? delta.y + element.offsetHeight / 2 : (y - box.top) * element.offsetHeight / box.height) - element.clientTop
     let frame = false
     for (const pseudo of ['::before', '::after']) {
       const css = win.getComputedStyle(element, pseudo)
@@ -58,11 +73,10 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
         && css.mixBlendMode !== 'normal' && Number(css.opacity) < 1) { frame = true; continue }
       if (win.getComputedStyle(element).position === 'static') return false
       if (css.content !== '""' || css.position !== 'absolute' || css.margin !== '0px'
-        || color(css.backgroundColor) || css.backgroundImage !== 'none' || css.borderImageSource !== 'none'
         || css.transform !== 'none' || css.translate !== 'none' || css.rotate !== 'none' || css.scale !== 'none'
         || css.filter !== 'none' || css.backdropFilter !== 'none') return false
-      // A solid or stacked inset shadow can itself be an opaque overlay.
-      if (css.boxShadow !== 'none' && !/^rgba\([^)]*,\s*0?\.\d+\) [^,]+ inset$/.test(css.boxShadow)) return false
+      // Only an outer shadow can extend past the pseudo's own box.
+      if (css.boxShadow !== 'none' && !css.boxShadow.split(/,\s*(?=[a-z])/i).every(shadow => shadow.endsWith(' inset'))) return false
       // A hollow frame may be inset from its owner's padding box. Measure the
       // pseudo's own inner edges rather than treating its owner as a solid cover.
       const left = parseFloat(css.left) + parseFloat(css.borderLeftWidth)
@@ -71,6 +85,13 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
         ? -parseFloat(css.borderLeftWidth) - parseFloat(css.borderRightWidth) : parseFloat(css.paddingLeft) + parseFloat(css.paddingRight))
       const height = parseFloat(css.height) + (css.boxSizing === 'border-box'
         ? -parseFloat(css.borderTopWidth) - parseFloat(css.borderBottomWidth) : parseFloat(css.paddingTop) + parseFloat(css.paddingBottom))
+      // A sibling pseudo (for example a rail along the top) may paint
+      // opaquely elsewhere. Only evaluate the one covering this point.
+      if (px < parseFloat(css.left) || px >= left + width + parseFloat(css.borderRightWidth)
+        || py < parseFloat(css.top) || py >= top + height + parseFloat(css.borderBottomWidth)) continue
+      if (css.boxShadow !== 'none' && !/^rgba\([^)]*,\s*0?\.\d+\) [^,]+ inset$/.test(css.boxShadow)) return false
+      if (color(css.backgroundColor) || css.borderImageSource !== 'none'
+        || css.backgroundImage !== 'none' && !translucentGradient(css.backgroundImage)) return false
       if (!(px >= left && px < left + width && py >= top && py < top + height)) return false
       frame = true
     }

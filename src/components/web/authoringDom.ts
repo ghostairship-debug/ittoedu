@@ -132,7 +132,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
   let paintScope: PaintScope | undefined
   const withReadScope = <Value,>(read: () => Value): Value => {
     if (paintScope) return read()
-    const current: PaintScope = { prepared: new Map(), restore: [], paint: new Map(), shown: new Map() }
+    const current: PaintScope = { prepared: new Map(), restore: [], paint: new Map(), shown: new Map(), linearTransform }
     paintScope = current
     try { return withLookup(read) } finally {
       try { for (const restore of current.restore.reverse()) restore() } finally { paintScope = undefined }

@@ -13,7 +13,7 @@ export const attachmentSourceSchema = z.object({
   pathHint: z.string().optional(), readOnly: z.literal(true),
 }).strict()
 export const attachmentProvenanceSchema = z.object({
-  originalDigest: digest, originalByteLength: nonnegative, producer: z.enum(['original-v1', 'utf8-v1', 'sharp-verified-v1', 'pdfjs-v1', 'office-xml-v1']),
+  originalDigest: digest, originalByteLength: nonnegative, producer: z.enum(['original-v1', 'utf8-v1', 'sharp-verified-v1', 'pdfjs-v1', 'office-xml-v1', 'pptx-render-v1']),
   complete: z.boolean(), downsampled: z.boolean(),
   locator: z.object({ part: z.string(), page: z.number().int().positive().optional(), paragraph: z.number().int().positive().optional() }).strict().optional(),
   range: z.object({ unit: z.enum(['characters', 'pages']), from: nonnegative, to: nonnegative, total: nonnegative }).strict().optional(),
