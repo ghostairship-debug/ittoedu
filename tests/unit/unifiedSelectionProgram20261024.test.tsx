@@ -6,6 +6,7 @@ import { TEXT_DEFINITION, createTextData } from '../../src/components/text'
 import { createTableData, TABLE_DEFINITION } from '../../src/components/table'
 import { CHART_DEFINITION, createChartData } from '../../src/components/chart'
 import { Workspace } from '../../src/renderer/ui/Workspace'
+import * as authorHits from '../../src/renderer/components/componentAuthorHit'
 import { InstanceView } from '../../src/renderer/documents/CourseV10DocumentView'
 import { useEditorStore } from '../../src/renderer/store/editorStore'
 import type { CourseProjectV10 } from '../../src/shared/contracts/component-platform'
@@ -78,6 +79,7 @@ async function fixture() {
     get project() { return useEditorStore.getState().courseView.editingProject },
     get selectedInstanceIds() { return bridge.read().selectedInstanceIds },
     selectInstances: (ids: string[]) => bridge.selectInstances(host.first.documentId, ids), setPlaying() {},
+    navigation: { editorPort: () => undefined },
     world: { targetElement: element }, renderInstance: draw }
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const width = Number.parseFloat(this.style.width) || 1000, height = Number.parseFloat(this.style.height) || 600
@@ -135,11 +137,17 @@ it('program pointer keeps the frame accepted by input ACK even when pointerup ar
   const waiting = new Promise<void>(resolve => { release = resolve })
   const current = useEditorStore.getState(), original = current.navigateCourseView
   useEditorStore.setState({ navigateCourseView: async select => { await waiting; return original(select) } })
+  vi.spyOn(authorHits, 'visibleComponentAuthorHit').mockResolvedValue({ instanceId: 'floating' })
   pointer(ui.getByTestId('vector-floating'), 'pointerdown', 30, 40)
+  await act(async () => { await Promise.resolve() })
   await act(async () => {
     await current.courseKernel.edit([{ type: 'frame.set', instanceId: 'floating', frame: { width: 320, height: 100, transform: [1, 0, 0, 1, 20, 30] } }])
   })
   pointer(window, 'pointerup', 70, 60)
+  // A sidebar click reuses the mouse pointer ID before the canvas resolves its hit.
+  pointer(window, 'pointermove', 1003, 110)
+  pointer(document.body, 'pointerdown', 1003, 110)
+  pointer(window, 'pointerup', 1003, 110)
   await act(async () => { release(); await waiting })
   await waitFor(() => expect(host.first.read().undoDepth).toBe(2))
   const model = host.first.read().model

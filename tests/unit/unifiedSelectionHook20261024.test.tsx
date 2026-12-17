@@ -187,6 +187,18 @@ describe('one hook selection and transform owner', () => {
     expect(h.state.courseBridge.editCaptured).not.toHaveBeenCalled()
   })
 
+  it('ignores a later host click while the embedded document is forwarding its release', async () => {
+    const owner = mount()
+    await owner.phase('start')
+    act(() => {
+      owner.nativePointer('pointermove', 1003, 110)
+      owner.nativePointer('pointerdown', 1003, 110)
+      owner.nativePointer('pointerup', 1003, 110)
+    })
+    await owner.phase('end')
+    expect(h.state.courseBridge.editCaptured).not.toHaveBeenCalled()
+  })
+
   it('freezes the realm field after start and commits only the end coordinate', async () => {
     const owner = mount()
     await owner.phase('start')

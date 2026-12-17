@@ -406,19 +406,23 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     return true
   }, [activate, bridge, cancelAuthorPointer, finishAuthorPointer, updateAuthorPointer])
   useEffect(() => {
-    const move = (event: PointerEvent) => {
+    // An embedded document captures its own press and forwards all phases.
+    // Its end can arrive after the host has reused the mouse ID for a new click.
+    const localPress = (event: PointerEvent) => {
       const pointer = authorPointer.current
-      if (!pointer || pointer.released || pointer.pointerId !== event.pointerId) return
+      return pointer && !pointer.request && !pointer.released && pointer.pointerId === event.pointerId ? pointer : null
+    }
+    const move = (event: PointerEvent) => {
+      const pointer = localPress(event)
+      if (!pointer) return
       updateAuthorPointer(pointer, { x: event.clientX, y: event.clientY, shift: event.shiftKey, alt: event.altKey })
     }
     const end = (event: PointerEvent) => {
-      const pointer = authorPointer.current
-      if (pointer?.pointerId === event.pointerId && !pointer.released)
-        void finishAuthorPointer(pointer, { x: event.clientX, y: event.clientY, shift: event.shiftKey, alt: event.altKey })
+      const pointer = localPress(event)
+      if (pointer) void finishAuthorPointer(pointer, { x: event.clientX, y: event.clientY, shift: event.shiftKey, alt: event.altKey })
     }
     const cancel = (event: PointerEvent) => {
-      const pointer = authorPointer.current
-      if (pointer?.pointerId === event.pointerId && (event.type !== 'lostpointercapture' || !pointer.released)) cancelAuthorPointer()
+      if (localPress(event)) cancelAuthorPointer()
     }
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') cancelAuthorPointer() }
     window.addEventListener('pointermove', move, true); window.addEventListener('pointerup', end, true)

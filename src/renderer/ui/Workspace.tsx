@@ -371,9 +371,15 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset, onDropWorkspaceM
   const pointerHandlers = useRef({ moveObjectPointer, finishObjectPointer, cancelObjectPointer })
   pointerHandlers.current = { moveObjectPointer, finishObjectPointer, cancelObjectPointer }
   useEffect(() => {
-    const move = (event: PointerEvent) => { if (objectPointer.current?.pointerId === event.pointerId) pointerHandlers.current.moveObjectPointer({ x: event.clientX, y: event.clientY }, { shift: event.shiftKey, alt: event.altKey }) }
-    const end = (event: PointerEvent) => { if (objectPointer.current?.pointerId === event.pointerId) pointerHandlers.current.finishObjectPointer({ x: event.clientX, y: event.clientY }, { shift: event.shiftKey, alt: event.altKey }) }
-    const cancel = (event: PointerEvent) => { if (objectPointer.current?.pointerId === event.pointerId) pointerHandlers.current.cancelObjectPointer() }
+    // A released press may still be awaiting a paint hit or input commit.
+    // A later sidebar click can reuse the same pointer ID before it resolves.
+    const isPressed = (event: PointerEvent) => {
+      const pointer = objectPointer.current
+      return pointer?.pointerId === event.pointerId && !pointer.ended
+    }
+    const move = (event: PointerEvent) => { if (isPressed(event)) pointerHandlers.current.moveObjectPointer({ x: event.clientX, y: event.clientY }, { shift: event.shiftKey, alt: event.altKey }) }
+    const end = (event: PointerEvent) => { if (isPressed(event)) pointerHandlers.current.finishObjectPointer({ x: event.clientX, y: event.clientY }, { shift: event.shiftKey, alt: event.altKey }) }
+    const cancel = (event: PointerEvent) => { if (isPressed(event)) pointerHandlers.current.cancelObjectPointer() }
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && objectPointer.current) { event.preventDefault(); event.stopImmediatePropagation(); pointerHandlers.current.cancelObjectPointer() } }
     window.addEventListener('pointermove', move, true); window.addEventListener('pointerup', end, true)
     window.addEventListener('pointercancel', cancel, true); window.addEventListener('lostpointercapture', cancel, true); window.addEventListener('keydown', escape, true)
