@@ -14334,25 +14334,34 @@
     },
     "GLXR-L2": {
       "id": "GLXR-L2",
-      "status": "blocked",
-      "modifiedFiles": [],
+      "status": "verified",
+      "modifiedFiles": [
+        "src/renderer/ui/Workspace.tsx",
+        "src/renderer/ui/workspaces/useComponentAuthorInteraction.tsx",
+        "tests/unit/unifiedSelectionProgram20261024.test.tsx",
+        "tests/unit/unifiedSelectionHook20261024.test.tsx"
+      ],
       "changes": [
-        "第二层接续复核.md 已登记已完成部分，独立技术实测不替代真人。"
+        "两位模拟作者用独立副本完成接续修改、纠错、冷开与断网交接。修复松手后快速切入侧栏造成画布误移。"
       ],
       "tests": [],
-      "blockers": [
-        "尚无目标使用者无指导操作及恢复记录。"
-      ],
-      "nextAction": "收到海岸观察试用副本后，按真实卡点回到编辑、映射或运行模块。复核关键操作和影响范围。",
+      "blockers": [],
+      "nextAction": "只在相关变更后复查手势。阶段检查后转第三层签收，保留内嵌小窗可读性问题。",
       "goalRefs": [
         "G18"
       ],
-      "updatedAt": "2026-12-17T11:43:39.555Z",
+      "updatedAt": "2026-12-17T16:13:41.478Z",
       "gitFiles": [],
       "evidence": [
-        "output/glx-recursive-1217/第二层接续复核.md",
-        "output/glx-recursive-1217/体验副本/试用任务.txt"
-      ]
+        "output/glx-recursive-1217/sim/海岸交接独审.md",
+        "output/glx-recursive-1217/sim/coast-B/cold-tETgdB/result.json",
+        "output/glx-recursive-1217/sim/快速点击.md",
+        "output/glx-recursive-1217/sim/点选独审.md",
+        "output/glx-recursive-1217/sim/click-1u1bMx/report.json",
+        "output/execution-checkpoints/1797523842544-8314a5cd/result.json",
+        "output/execution-checkpoints/1797523807871-fc328ca1/result.json"
+      ],
+      "commitMessage": "Keep the first pointer release authoritative across delayed canvas hits and embedded document events"
     },
     "GLXR-L3": {
       "id": "GLXR-L3",
@@ -14385,51 +14394,42 @@
     },
     "GLXR-L4": {
       "id": "GLXR-L4",
-      "status": "blocked",
+      "status": "pending",
       "modifiedFiles": [],
       "changes": [
-        "assist/回验复核.md 已登记已完成部分，独立技术实测不替代真人。"
+        "同一自然稿由模拟作者保留未存修改，修后原题由新会话完成整稿改编及正常交付。"
       ],
       "tests": [],
-      "blockers": [
-        "缺目标使用者在自然稿接续、整件生产的记录，现有委托有适用原图，缺图自然采用场景尚未发生。"
-      ],
-      "nextAction": "保留首试与周末同题回验。实际有缺图需求时核实普通入口取得、实际采用与移交。用作者实际制作补全联合及成本判定。",
+      "blockers": [],
+      "nextAction": "沿普通助手真实缺口验证材料、主视觉与默认成本。先修复已打开程序在属性和开发面板的错误空态，复核真实消费者后立即上返。",
       "goalRefs": [
         "G20"
       ],
-      "updatedAt": "2026-12-17T11:43:40.394Z",
+      "updatedAt": "2026-12-17T16:15:50.765Z",
       "gitFiles": [],
       "evidence": [
-        "output/glx-recursive-1217/assist/回验复核.md",
-        "output/glx-recursive-1217/commission/首轮事实.json",
-        "output/glx-recursive-1217/judge/weekend-retest/验收.md",
-        "output/glx-recursive-1217/研发核算.md"
+        "output/glx-recursive-1217/sim/G20同稿复核.md",
+        "output/glx-recursive-1217/sim/模拟验收.md"
       ]
     },
     "GLXR-L5": {
       "id": "GLXR-L5",
-      "status": "blocked",
+      "status": "pending",
       "modifiedFiles": [],
       "changes": [
-        "交接实测.md 已登记已完成部分，独立技术实测不替代真人。"
+        "已完成独立模拟跨人交接、两次不同改版与保留手改的实物核对。"
       ],
       "tests": [],
-      "blockers": [
-        "尚无非制作者真人独立接收、修改、再次交付和等质完整生产的证据。"
-      ],
-      "nextAction": "用保留的布巷真实稿让新接收者完成独立改编，分别观察恢复、返工和完整生产。继续保留首交丢句和重出历史。",
+      "blockers": [],
+      "nextAction": "第四层通过后，补足同等成果质量和可用预算下的累计净收益，保留各轮额外补交、人工补救和不等质时点。",
       "goalRefs": [
         "G21"
       ],
-      "updatedAt": "2026-12-17T11:43:41.193Z",
+      "updatedAt": "2026-12-17T16:15:52.274Z",
       "gitFiles": [],
       "evidence": [
-        "output/glx-recursive-1217/交接实测.md",
-        "output/glx-recursive-1217/receive/独审.md",
-        "output/glx-recursive-1217/transfer/复核.md",
-        "output/glx-recursive-1217/commission/三轮累计.md",
-        "output/glx-recursive-1217/布巷巡展体验包.zip"
+        "output/glx-recursive-1217/sim/布巷交接独审.md",
+        "output/glx-recursive-1217/sim/模拟验收.md"
       ]
     },
     "GLXR-renderer": {
@@ -24455,6 +24455,894 @@
       ],
       "commitMessage": "Record the two-revision handoff, preserve human acceptance gaps and keep Git scans outside checkpoint writes",
       "updatedAt": "2026-12-17T11:44:27.633Z"
+    },
+    "SIM-C-cloth-A1": {
+      "id": "SIM-C-cloth-A1",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797522865623-95878504",
+          "taskId": "SIM-C-cloth-A1",
+          "label": "独立开发版周六运营接手模拟",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T15:54:42.402Z",
+          "log": "output/execution-checkpoints/1797522865623-95878504/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797522865623-95878504/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T15:54:42.587Z"
+    },
+    "SIM-C-cloth-A2": {
+      "id": "SIM-C-cloth-A2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797522899992-7c6f73de",
+          "taskId": "SIM-C-cloth-A2",
+          "label": "独立开发版周六运营接手模拟",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T15:59:38.033Z",
+          "log": "output/execution-checkpoints/1797522899992-7c6f73de/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:22.807Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797522899992-7c6f73de/command.log",
+        "output/execution-checkpoints/1797522899992-7c6f73de/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-1217": {
+      "id": "GLXR-SIM-1217",
+      "status": "verified",
+      "modifiedFiles": [
+        "docs/development-plan/CURRENT_STATUS.md",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json",
+        "docs/development-plan/GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md",
+        "docs/development-plan/GLX_RECURSIVE_EXECUTION_HANDOFF.md",
+        "docs/development-plan/GLX_RECURSIVE_GOAL.md",
+        "docs/development-plan/NEXT_EXECUTION.md",
+        "docs/development-plan/TASK_BOARD.md",
+        "docs/development-plan/tasks/glxr/GLXR-L2.md",
+        "docs/development-plan/tasks/glxr/GLXR-L4.md"
+      ],
+      "changes": [
+        "用户批准改用模拟验收，保留独立角色、同稿实物与累计收益条件。两件作品各完成两次操作，二三层分别签收。将后续路线与 Goal 提示词写入仓库。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "按长程 Goal 从第四层未完的自然采用与默认成本继续，不混用分支或跳过累计收益判断。",
+      "goalRefs": [
+        "G18",
+        "G20",
+        "G21"
+      ],
+      "gitFiles": [],
+      "updatedAt": "2026-12-17T16:16:20.431Z",
+      "evidence": [
+        "docs/development-plan/GLX_RECURSIVE_GOAL.md",
+        "output/glx-recursive-1217/sim/模拟验收.md",
+        "output/glx-recursive-1217/sim/验收口径独审.md",
+        "output/glx-recursive-1217/sim/海岸交接独审.md",
+        "output/glx-recursive-1217/sim/布巷交接独审.md",
+        "output/glx-recursive-1217/sim/G20同稿复核.md",
+        "output/glx-recursive-1217/sim/layer-2.json",
+        "output/glx-recursive-1217/sim/layer-3.json"
+      ],
+      "commitMessage": "Adopt simulated handoffs, record layer receipts and define a checkpoint-driven Goal for the remaining work"
+    },
+    "SIM-A-coast-01": {
+      "id": "SIM-A-coast-01",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797522952989-cb74efa8",
+          "taskId": "SIM-A-coast-01",
+          "label": "第一位作者接手海岸观察，桌面改稿与断网实点",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T15:57:24.747Z",
+          "log": "output/execution-checkpoints/1797522952989-cb74efa8/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:23.053Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797522952989-cb74efa8/command.log",
+        "output/execution-checkpoints/1797522952989-cb74efa8/result.json"
+      ],
+      "supportOnly": true
+    },
+    "SIM-B-receive1": {
+      "id": "SIM-B-receive1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523055597-d97a0744",
+          "taskId": "SIM-B-receive1",
+          "label": "第二位接手者，新场次标题、镜头和五人门槛",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T15:57:39.035Z",
+          "log": "output/execution-checkpoints/1797523055597-d97a0744/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:23.275Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523055597-d97a0744/command.log",
+        "output/execution-checkpoints/1797523055597-d97a0744/result.json"
+      ],
+      "supportOnly": true
+    },
+    "SIM-B-author1": {
+      "id": "SIM-B-author1",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523066300-eebe0f76",
+          "taskId": "SIM-B-author1",
+          "label": "第二位接手者，新场次标题、镜头和五人门槛",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T15:58:17.400Z",
+          "log": "output/execution-checkpoints/1797523066300-eebe0f76/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797523066300-eebe0f76/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T15:58:17.624Z"
+    },
+    "SIM-B-old1": {
+      "id": "SIM-B-old1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523066314-9cd9eeb4",
+          "taskId": "SIM-B-old1",
+          "label": "第二位接手者，新场次标题、镜头和五人门槛",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T15:57:54.687Z",
+          "log": "output/execution-checkpoints/1797523066314-9cd9eeb4/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:23.496Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523066314-9cd9eeb4/command.log",
+        "output/execution-checkpoints/1797523066314-9cd9eeb4/result.json"
+      ],
+      "supportOnly": true
+    },
+    "SIM-A-coast-02": {
+      "id": "SIM-A-coast-02",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523096405-1f3b28ba",
+          "taskId": "SIM-A-coast-02",
+          "label": "第一位作者接手海岸观察，桌面改稿与断网实点",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T15:58:52.381Z",
+          "log": "output/execution-checkpoints/1797523096405-1f3b28ba/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:23.718Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523096405-1f3b28ba/command.log",
+        "output/execution-checkpoints/1797523096405-1f3b28ba/result.json"
+      ],
+      "supportOnly": true
+    },
+    "SIM-B-author2": {
+      "id": "SIM-B-author2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523112330-cbd2cf48",
+          "taskId": "SIM-B-author2",
+          "label": "第二位接手者，新场次标题、镜头和五人门槛",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T15:59:26.306Z",
+          "log": "output/execution-checkpoints/1797523112330-cbd2cf48/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:23.949Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523112330-cbd2cf48/command.log",
+        "output/execution-checkpoints/1797523112330-cbd2cf48/result.json"
+      ],
+      "supportOnly": true
+    },
+    "SIM-B-cold1": {
+      "id": "SIM-B-cold1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523160221-2be61b1b",
+          "taskId": "SIM-B-cold1",
+          "label": "第二位接手者，新场次标题、镜头和五人门槛",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T15:59:54.991Z",
+          "log": "output/execution-checkpoints/1797523160221-2be61b1b/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:24.174Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523160221-2be61b1b/command.log",
+        "output/execution-checkpoints/1797523160221-2be61b1b/result.json"
+      ],
+      "supportOnly": true
+    },
+    "SIM-D-cloth-B-1": {
+      "id": "SIM-D-cloth-B-1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523169068-83b14015",
+          "taskId": "SIM-D-cloth-B-1",
+          "label": "收件人模拟，两个交接文件冷开、定位、改错、更新、重出与读者演练",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:07:27.526Z",
+          "log": "output/execution-checkpoints/1797523169068-83b14015/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:24.463Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523169068-83b14015/command.log",
+        "output/execution-checkpoints/1797523169068-83b14015/result.json"
+      ],
+      "supportOnly": true
+    },
+    "SIM-B-new1": {
+      "id": "SIM-B-new1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523173139-7cef99c8",
+          "taskId": "SIM-B-new1",
+          "label": "第二位接手者，新场次标题、镜头和五人门槛",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T15:59:39.493Z",
+          "log": "output/execution-checkpoints/1797523173139-7cef99c8/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:24.696Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523173139-7cef99c8/command.log",
+        "output/execution-checkpoints/1797523173139-7cef99c8/result.json"
+      ],
+      "supportOnly": true
+    },
+    "SIM-C-reader-A1": {
+      "id": "SIM-C-reader-A1",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523199082-8d6c7a4f",
+          "taskId": "SIM-C-reader-A1",
+          "label": "仅带网页离线开场与书亭实点",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:00:02.739Z",
+          "log": "output/execution-checkpoints/1797523199082-8d6c7a4f/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797523199082-8d6c7a4f/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T16:00:02.880Z"
+    },
+    "SIM-C-reader-A2": {
+      "id": "SIM-C-reader-A2",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523221014-52f2215c",
+          "taskId": "SIM-C-reader-A2",
+          "label": "仅带网页离线开场与书亭实点",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:00:25.614Z",
+          "log": "output/execution-checkpoints/1797523221014-52f2215c/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797523221014-52f2215c/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T16:00:25.747Z"
+    },
+    "SIM-C-reader-A3": {
+      "id": "SIM-C-reader-A3",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523237943-9283e644",
+          "taskId": "SIM-C-reader-A3",
+          "label": "仅带网页离线开场与书亭实点",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:00:44.585Z",
+          "log": "output/execution-checkpoints/1797523237943-9283e644/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:24.941Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523237943-9283e644/command.log",
+        "output/execution-checkpoints/1797523237943-9283e644/result.json"
+      ],
+      "supportOnly": true
+    },
+    "SIM-C-reader-A4": {
+      "id": "SIM-C-reader-A4",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523272509-92f11582",
+          "taskId": "SIM-C-reader-A4",
+          "label": "仅带网页离线开场与书亭实点",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:01:22.962Z",
+          "log": "output/execution-checkpoints/1797523272509-92f11582/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:25.178Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523272509-92f11582/command.log",
+        "output/execution-checkpoints/1797523272509-92f11582/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-click-stepped": {
+      "id": "GLXR-SIM-click-stepped",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523296575-c3178cb2",
+          "taskId": "GLXR-SIM-click-stepped",
+          "label": "独立布巷稿，选中后切换属性，核对有无非预期位移 stepped",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:02:06.624Z",
+          "log": "output/execution-checkpoints/1797523296575-c3178cb2/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:25.420Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523296575-c3178cb2/command.log",
+        "output/execution-checkpoints/1797523296575-c3178cb2/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-click-rapid": {
+      "id": "GLXR-SIM-click-rapid",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523296575-6c037509",
+          "taskId": "GLXR-SIM-click-rapid",
+          "label": "独立布巷稿，选中后切换属性，核对有无非预期位移 rapid",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:02:07.135Z",
+          "log": "output/execution-checkpoints/1797523296575-6c037509/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:25.648Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523296575-6c037509/command.log",
+        "output/execution-checkpoints/1797523296575-6c037509/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-click-native": {
+      "id": "GLXR-SIM-click-native",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523365267-082ba083",
+          "taskId": "GLXR-SIM-click-native",
+          "label": "对照顺序松键及 Electron 直接输入，区分快速点击与驱动事件问题 native",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:03:13.967Z",
+          "log": "output/execution-checkpoints/1797523365267-082ba083/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:25.880Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523365267-082ba083/command.log",
+        "output/execution-checkpoints/1797523365267-082ba083/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-click-ordered": {
+      "id": "GLXR-SIM-click-ordered",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523365274-b33f258c",
+          "taskId": "GLXR-SIM-click-ordered",
+          "label": "对照顺序松键及 Electron 直接输入，区分快速点击与驱动事件问题 ordered",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:03:10.538Z",
+          "log": "output/execution-checkpoints/1797523365274-b33f258c/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:26.106Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523365274-b33f258c/command.log",
+        "output/execution-checkpoints/1797523365274-b33f258c/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-release-first": {
+      "id": "GLXR-SIM-release-first",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523492302-cdc2b126",
+          "taskId": "GLXR-SIM-release-first",
+          "label": "拖动松手后点击侧栏，原命中异步返回前坐标应保持首个松手点",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:05:03.185Z",
+          "log": "output/execution-checkpoints/1797523492302-cdc2b126/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797523492302-cdc2b126/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T16:05:03.369Z"
+    },
+    "GLXR-SIM-release-before": {
+      "id": "GLXR-SIM-release-before",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523566209-a93312d9",
+          "taskId": "GLXR-SIM-release-before",
+          "label": "补齐单测缺失的导航端口与绘制命中，再核对第二次点击是否覆写拖动终点",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:06:12.904Z",
+          "log": "output/execution-checkpoints/1797523566209-a93312d9/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797523566209-a93312d9/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T16:06:13.041Z"
+    },
+    "GLXR-SIM-release-hit": {
+      "id": "GLXR-SIM-release-hit",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523607277-043d6435",
+          "taskId": "GLXR-SIM-release-hit",
+          "label": "单测隔离可见命中，锁定导航等待期间第二次点击的终点覆盖",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:06:53.099Z",
+          "log": "output/execution-checkpoints/1797523607277-043d6435/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797523607277-043d6435/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T16:06:53.237Z"
+    },
+    "GLXR-SIM-release-fixed": {
+      "id": "GLXR-SIM-release-fixed",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523631404-f06b1b79",
+          "taskId": "GLXR-SIM-release-fixed",
+          "label": "同一手势结算只使用第一次松手，测试后续侧栏点击不改变终点",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:07:18.409Z",
+          "log": "output/execution-checkpoints/1797523631404-f06b1b79/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:26.340Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523631404-f06b1b79/command.log",
+        "output/execution-checkpoints/1797523631404-f06b1b79/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-release-build": {
+      "id": "GLXR-SIM-release-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523664297-501769b2",
+          "taskId": "GLXR-SIM-release-build",
+          "label": "仅重建程序画布开发版，验证松手后的选择和原有拖动",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:07:52.526Z",
+          "log": "output/execution-checkpoints/1797523664297-501769b2/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:26.576Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523664297-501769b2/command.log",
+        "output/execution-checkpoints/1797523664297-501769b2/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-fixed-native": {
+      "id": "GLXR-SIM-fixed-native",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523682472-dc83b89b",
+          "taskId": "GLXR-SIM-fixed-native",
+          "label": "回原稿两次快速点击，检查位置与历史 native",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:08:23.651Z",
+          "log": "output/execution-checkpoints/1797523682472-dc83b89b/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:26.807Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523682472-dc83b89b/command.log",
+        "output/execution-checkpoints/1797523682472-dc83b89b/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-fixed-real-drag": {
+      "id": "GLXR-SIM-fixed-real-drag",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523682483-4ab64969",
+          "taskId": "GLXR-SIM-fixed-real-drag",
+          "label": "布巷图片直接拖动、选框与命中下沿仍跟随 8 像素",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:08:25.466Z",
+          "log": "output/execution-checkpoints/1797523682483-4ab64969/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:27.047Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523682483-4ab64969/command.log",
+        "output/execution-checkpoints/1797523682483-4ab64969/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-fixed-rapid": {
+      "id": "GLXR-SIM-fixed-rapid",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523682473-529bedd8",
+          "taskId": "GLXR-SIM-fixed-rapid",
+          "label": "回原稿两次快速点击，检查位置与历史 rapid",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:08:28.111Z",
+          "log": "output/execution-checkpoints/1797523682473-529bedd8/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:27.280Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523682473-529bedd8/command.log",
+        "output/execution-checkpoints/1797523682473-529bedd8/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-rapid-route": {
+      "id": "GLXR-SIM-rapid-route",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523729895-79f7e727",
+          "taskId": "GLXR-SIM-rapid-route",
+          "label": "分辨内嵌内容转交的指针结束与宿主中下一次点击的时序",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:09:13.458Z",
+          "log": "output/execution-checkpoints/1797523729895-79f7e727/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:27.518Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523729895-79f7e727/command.log",
+        "output/execution-checkpoints/1797523729895-79f7e727/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-realm-build": {
+      "id": "GLXR-SIM-realm-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523791513-0a2d1bc1",
+          "taskId": "GLXR-SIM-realm-build",
+          "label": "修正内嵌程序自行捕获手势时，外层侧栏点击先于内层松手回报到达",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:09:59.393Z",
+          "log": "output/execution-checkpoints/1797523791513-0a2d1bc1/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:27.764Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523791513-0a2d1bc1/command.log",
+        "output/execution-checkpoints/1797523791513-0a2d1bc1/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-realm-drag": {
+      "id": "GLXR-SIM-realm-drag",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523807858-72b32700",
+          "taskId": "GLXR-SIM-realm-drag",
+          "label": "回验真实移动和点选，保留图片边界位移",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:10:31.953Z",
+          "log": "output/execution-checkpoints/1797523807858-72b32700/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:28.009Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523807858-72b32700/command.log",
+        "output/execution-checkpoints/1797523807858-72b32700/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-realm-rapid": {
+      "id": "GLXR-SIM-realm-rapid",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523807871-ea2f5340",
+          "taskId": "GLXR-SIM-realm-rapid",
+          "label": "内层点后立即点属性，核实结束到达顺序和实际写入",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:10:31.067Z",
+          "log": "output/execution-checkpoints/1797523807871-ea2f5340/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:28.259Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523807871-ea2f5340/command.log",
+        "output/execution-checkpoints/1797523807871-ea2f5340/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-type": {
+      "id": "GLXR-SIM-type",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523807871-fc328ca1",
+          "taskId": "GLXR-SIM-type",
+          "label": "点选和手势结算依赖类型，含工作台和测试驱动",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:10:23.980Z",
+          "log": "output/execution-checkpoints/1797523807871-fc328ca1/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:28.498Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523807871-fc328ca1/command.log",
+        "output/execution-checkpoints/1797523807871-fc328ca1/result.json"
+      ],
+      "supportOnly": true
+    },
+    "GLXR-SIM-release-phases": {
+      "id": "GLXR-SIM-release-phases",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797523842544-8314a5cd",
+          "taskId": "GLXR-SIM-release-phases",
+          "label": "宿主点击不吞内层松手，真正拖动仍按内层终点提交",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T16:10:48.494Z",
+          "log": "output/execution-checkpoints/1797523842544-8314a5cd/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "命令回执已核，产品判断见所属层。",
+      "updatedAt": "2026-12-17T16:13:28.728Z",
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797523842544-8314a5cd/command.log",
+        "output/execution-checkpoints/1797523842544-8314a5cd/result.json"
+      ],
+      "supportOnly": true
     }
   },
   "runs": {
@@ -39485,38 +40373,600 @@
       "exitCode": 0,
       "signal": null,
       "finishedAt": "2026-12-17T11:41:15.469Z"
+    },
+    "1797522865623-95878504": {
+      "jobId": "1797522865623-95878504",
+      "taskId": "SIM-C-cloth-A1",
+      "label": "独立开发版周六运营接手模拟",
+      "status": "failed",
+      "requestedAt": "2026-12-17T15:54:25.672Z",
+      "specFile": "output/execution-checkpoints/1797522865623-95878504/spec.json",
+      "log": "output/execution-checkpoints/1797522865623-95878504/command.log",
+      "statusFile": "output/execution-checkpoints/1797522865623-95878504/result.json",
+      "supervisorPid": 14284,
+      "childPid": 31384,
+      "startedAt": "2026-12-17T15:54:25.857Z",
+      "lastHeartbeatAt": "2026-12-17T15:54:42.586Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T15:54:42.402Z"
+    },
+    "1797522899992-7c6f73de": {
+      "jobId": "1797522899992-7c6f73de",
+      "taskId": "SIM-C-cloth-A2",
+      "label": "独立开发版周六运营接手模拟",
+      "status": "passed",
+      "requestedAt": "2026-12-17T15:55:00.045Z",
+      "specFile": "output/execution-checkpoints/1797522899992-7c6f73de/spec.json",
+      "log": "output/execution-checkpoints/1797522899992-7c6f73de/command.log",
+      "statusFile": "output/execution-checkpoints/1797522899992-7c6f73de/result.json",
+      "supervisorPid": 83284,
+      "childPid": 85996,
+      "startedAt": "2026-12-17T15:55:00.218Z",
+      "lastHeartbeatAt": "2026-12-17T15:59:38.207Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T15:59:38.033Z"
+    },
+    "1797522952989-cb74efa8": {
+      "jobId": "1797522952989-cb74efa8",
+      "taskId": "SIM-A-coast-01",
+      "label": "第一位作者接手海岸观察，桌面改稿与断网实点",
+      "status": "passed",
+      "requestedAt": "2026-12-17T15:55:53.035Z",
+      "specFile": "output/execution-checkpoints/1797522952989-cb74efa8/spec.json",
+      "log": "output/execution-checkpoints/1797522952989-cb74efa8/command.log",
+      "statusFile": "output/execution-checkpoints/1797522952989-cb74efa8/result.json",
+      "supervisorPid": 65992,
+      "childPid": 46308,
+      "startedAt": "2026-12-17T15:55:53.213Z",
+      "lastHeartbeatAt": "2026-12-17T15:57:24.942Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T15:57:24.747Z"
+    },
+    "1797523055597-d97a0744": {
+      "jobId": "1797523055597-d97a0744",
+      "taskId": "SIM-B-receive1",
+      "label": "第二位接手者，新场次标题、镜头和五人门槛",
+      "status": "passed",
+      "requestedAt": "2026-12-17T15:57:35.647Z",
+      "specFile": "output/execution-checkpoints/1797523055597-d97a0744/spec.json",
+      "log": "output/execution-checkpoints/1797523055597-d97a0744/command.log",
+      "statusFile": "output/execution-checkpoints/1797523055597-d97a0744/result.json",
+      "supervisorPid": 85432,
+      "childPid": 48108,
+      "startedAt": "2026-12-17T15:57:35.888Z",
+      "lastHeartbeatAt": "2026-12-17T15:57:39.237Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T15:57:39.035Z"
+    },
+    "1797523066300-eebe0f76": {
+      "jobId": "1797523066300-eebe0f76",
+      "taskId": "SIM-B-author1",
+      "label": "第二位接手者，新场次标题、镜头和五人门槛",
+      "status": "failed",
+      "requestedAt": "2026-12-17T15:57:46.345Z",
+      "specFile": "output/execution-checkpoints/1797523066300-eebe0f76/spec.json",
+      "log": "output/execution-checkpoints/1797523066300-eebe0f76/command.log",
+      "statusFile": "output/execution-checkpoints/1797523066300-eebe0f76/result.json",
+      "supervisorPid": 53300,
+      "childPid": 13188,
+      "startedAt": "2026-12-17T15:57:46.534Z",
+      "lastHeartbeatAt": "2026-12-17T15:58:17.624Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T15:58:17.400Z"
+    },
+    "1797523066314-9cd9eeb4": {
+      "jobId": "1797523066314-9cd9eeb4",
+      "taskId": "SIM-B-old1",
+      "label": "第二位接手者，新场次标题、镜头和五人门槛",
+      "status": "passed",
+      "requestedAt": "2026-12-17T15:57:46.638Z",
+      "specFile": "output/execution-checkpoints/1797523066314-9cd9eeb4/spec.json",
+      "log": "output/execution-checkpoints/1797523066314-9cd9eeb4/command.log",
+      "statusFile": "output/execution-checkpoints/1797523066314-9cd9eeb4/result.json",
+      "supervisorPid": 68692,
+      "childPid": 76564,
+      "startedAt": "2026-12-17T15:57:46.828Z",
+      "lastHeartbeatAt": "2026-12-17T15:57:54.885Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T15:57:54.687Z"
+    },
+    "1797523096405-1f3b28ba": {
+      "jobId": "1797523096405-1f3b28ba",
+      "taskId": "SIM-A-coast-02",
+      "label": "第一位作者接手海岸观察，桌面改稿与断网实点",
+      "status": "passed",
+      "requestedAt": "2026-12-17T15:58:16.447Z",
+      "specFile": "output/execution-checkpoints/1797523096405-1f3b28ba/spec.json",
+      "log": "output/execution-checkpoints/1797523096405-1f3b28ba/command.log",
+      "statusFile": "output/execution-checkpoints/1797523096405-1f3b28ba/result.json",
+      "supervisorPid": 93808,
+      "childPid": 27936,
+      "startedAt": "2026-12-17T15:58:16.626Z",
+      "lastHeartbeatAt": "2026-12-17T15:58:52.636Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T15:58:52.381Z"
+    },
+    "1797523112330-cbd2cf48": {
+      "jobId": "1797523112330-cbd2cf48",
+      "taskId": "SIM-B-author2",
+      "label": "第二位接手者，新场次标题、镜头和五人门槛",
+      "status": "passed",
+      "requestedAt": "2026-12-17T15:58:32.374Z",
+      "specFile": "output/execution-checkpoints/1797523112330-cbd2cf48/spec.json",
+      "log": "output/execution-checkpoints/1797523112330-cbd2cf48/command.log",
+      "statusFile": "output/execution-checkpoints/1797523112330-cbd2cf48/result.json",
+      "supervisorPid": 40048,
+      "childPid": 89396,
+      "startedAt": "2026-12-17T15:58:32.569Z",
+      "lastHeartbeatAt": "2026-12-17T15:59:26.453Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T15:59:26.306Z"
+    },
+    "1797523160221-2be61b1b": {
+      "jobId": "1797523160221-2be61b1b",
+      "taskId": "SIM-B-cold1",
+      "label": "第二位接手者，新场次标题、镜头和五人门槛",
+      "status": "passed",
+      "requestedAt": "2026-12-17T15:59:20.250Z",
+      "specFile": "output/execution-checkpoints/1797523160221-2be61b1b/spec.json",
+      "log": "output/execution-checkpoints/1797523160221-2be61b1b/command.log",
+      "statusFile": "output/execution-checkpoints/1797523160221-2be61b1b/result.json",
+      "supervisorPid": 4784,
+      "childPid": 83468,
+      "startedAt": "2026-12-17T15:59:20.385Z",
+      "lastHeartbeatAt": "2026-12-17T15:59:55.127Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T15:59:54.991Z"
+    },
+    "1797523169068-83b14015": {
+      "jobId": "1797523169068-83b14015",
+      "taskId": "SIM-D-cloth-B-1",
+      "label": "收件人模拟，两个交接文件冷开、定位、改错、更新、重出与读者演练",
+      "status": "passed",
+      "requestedAt": "2026-12-17T15:59:29.095Z",
+      "specFile": "output/execution-checkpoints/1797523169068-83b14015/spec.json",
+      "log": "output/execution-checkpoints/1797523169068-83b14015/command.log",
+      "statusFile": "output/execution-checkpoints/1797523169068-83b14015/result.json",
+      "supervisorPid": 35564,
+      "childPid": 49896,
+      "startedAt": "2026-12-17T15:59:29.234Z",
+      "lastHeartbeatAt": "2026-12-17T16:07:27.670Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:07:27.526Z"
+    },
+    "1797523173139-7cef99c8": {
+      "jobId": "1797523173139-7cef99c8",
+      "taskId": "SIM-B-new1",
+      "label": "第二位接手者，新场次标题、镜头和五人门槛",
+      "status": "passed",
+      "requestedAt": "2026-12-17T15:59:33.173Z",
+      "specFile": "output/execution-checkpoints/1797523173139-7cef99c8/spec.json",
+      "log": "output/execution-checkpoints/1797523173139-7cef99c8/command.log",
+      "statusFile": "output/execution-checkpoints/1797523173139-7cef99c8/result.json",
+      "supervisorPid": 64656,
+      "childPid": 56232,
+      "startedAt": "2026-12-17T15:59:33.298Z",
+      "lastHeartbeatAt": "2026-12-17T15:59:39.633Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T15:59:39.493Z"
+    },
+    "1797523199082-8d6c7a4f": {
+      "jobId": "1797523199082-8d6c7a4f",
+      "taskId": "SIM-C-reader-A1",
+      "label": "仅带网页离线开场与书亭实点",
+      "status": "failed",
+      "requestedAt": "2026-12-17T15:59:59.114Z",
+      "specFile": "output/execution-checkpoints/1797523199082-8d6c7a4f/spec.json",
+      "log": "output/execution-checkpoints/1797523199082-8d6c7a4f/command.log",
+      "statusFile": "output/execution-checkpoints/1797523199082-8d6c7a4f/result.json",
+      "supervisorPid": 82896,
+      "childPid": 87972,
+      "startedAt": "2026-12-17T15:59:59.245Z",
+      "lastHeartbeatAt": "2026-12-17T16:00:02.880Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:00:02.739Z"
+    },
+    "1797523221014-52f2215c": {
+      "jobId": "1797523221014-52f2215c",
+      "taskId": "SIM-C-reader-A2",
+      "label": "仅带网页离线开场与书亭实点",
+      "status": "failed",
+      "requestedAt": "2026-12-17T16:00:21.044Z",
+      "specFile": "output/execution-checkpoints/1797523221014-52f2215c/spec.json",
+      "log": "output/execution-checkpoints/1797523221014-52f2215c/command.log",
+      "statusFile": "output/execution-checkpoints/1797523221014-52f2215c/result.json",
+      "supervisorPid": 56792,
+      "childPid": 16304,
+      "startedAt": "2026-12-17T16:00:21.162Z",
+      "lastHeartbeatAt": "2026-12-17T16:00:25.747Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:00:25.614Z"
+    },
+    "1797523237943-9283e644": {
+      "jobId": "1797523237943-9283e644",
+      "taskId": "SIM-C-reader-A3",
+      "label": "仅带网页离线开场与书亭实点",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:00:37.974Z",
+      "specFile": "output/execution-checkpoints/1797523237943-9283e644/spec.json",
+      "log": "output/execution-checkpoints/1797523237943-9283e644/command.log",
+      "statusFile": "output/execution-checkpoints/1797523237943-9283e644/result.json",
+      "supervisorPid": 2604,
+      "childPid": 38212,
+      "startedAt": "2026-12-17T16:00:38.148Z",
+      "lastHeartbeatAt": "2026-12-17T16:00:44.724Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:00:44.585Z"
+    },
+    "1797523272509-92f11582": {
+      "jobId": "1797523272509-92f11582",
+      "taskId": "SIM-C-reader-A4",
+      "label": "仅带网页离线开场与书亭实点",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:01:12.564Z",
+      "specFile": "output/execution-checkpoints/1797523272509-92f11582/spec.json",
+      "log": "output/execution-checkpoints/1797523272509-92f11582/command.log",
+      "statusFile": "output/execution-checkpoints/1797523272509-92f11582/result.json",
+      "supervisorPid": 6684,
+      "childPid": 56436,
+      "startedAt": "2026-12-17T16:01:12.746Z",
+      "lastHeartbeatAt": "2026-12-17T16:01:23.170Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:01:22.962Z"
+    },
+    "1797523296575-c3178cb2": {
+      "jobId": "1797523296575-c3178cb2",
+      "taskId": "GLXR-SIM-click-stepped",
+      "label": "独立布巷稿，选中后切换属性，核对有无非预期位移 stepped",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:01:36.620Z",
+      "specFile": "output/execution-checkpoints/1797523296575-c3178cb2/spec.json",
+      "log": "output/execution-checkpoints/1797523296575-c3178cb2/command.log",
+      "statusFile": "output/execution-checkpoints/1797523296575-c3178cb2/result.json",
+      "supervisorPid": 51280,
+      "childPid": 12380,
+      "startedAt": "2026-12-17T16:01:36.800Z",
+      "lastHeartbeatAt": "2026-12-17T16:02:06.868Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:02:06.624Z"
+    },
+    "1797523296575-6c037509": {
+      "jobId": "1797523296575-6c037509",
+      "taskId": "GLXR-SIM-click-rapid",
+      "label": "独立布巷稿，选中后切换属性，核对有无非预期位移 rapid",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:01:36.715Z",
+      "specFile": "output/execution-checkpoints/1797523296575-6c037509/spec.json",
+      "log": "output/execution-checkpoints/1797523296575-6c037509/command.log",
+      "statusFile": "output/execution-checkpoints/1797523296575-6c037509/result.json",
+      "supervisorPid": 56148,
+      "childPid": 75928,
+      "startedAt": "2026-12-17T16:01:36.898Z",
+      "lastHeartbeatAt": "2026-12-17T16:02:07.376Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:02:07.135Z"
+    },
+    "1797523365267-082ba083": {
+      "jobId": "1797523365267-082ba083",
+      "taskId": "GLXR-SIM-click-native",
+      "label": "对照顺序松键及 Electron 直接输入，区分快速点击与驱动事件问题 native",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:02:45.319Z",
+      "specFile": "output/execution-checkpoints/1797523365267-082ba083/spec.json",
+      "log": "output/execution-checkpoints/1797523365267-082ba083/command.log",
+      "statusFile": "output/execution-checkpoints/1797523365267-082ba083/result.json",
+      "supervisorPid": 62124,
+      "childPid": 38168,
+      "startedAt": "2026-12-17T16:02:45.500Z",
+      "lastHeartbeatAt": "2026-12-17T16:03:14.175Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:03:13.967Z"
+    },
+    "1797523365274-b33f258c": {
+      "jobId": "1797523365274-b33f258c",
+      "taskId": "GLXR-SIM-click-ordered",
+      "label": "对照顺序松键及 Electron 直接输入，区分快速点击与驱动事件问题 ordered",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:02:45.607Z",
+      "specFile": "output/execution-checkpoints/1797523365274-b33f258c/spec.json",
+      "log": "output/execution-checkpoints/1797523365274-b33f258c/command.log",
+      "statusFile": "output/execution-checkpoints/1797523365274-b33f258c/result.json",
+      "supervisorPid": 80436,
+      "childPid": 47128,
+      "startedAt": "2026-12-17T16:02:45.788Z",
+      "lastHeartbeatAt": "2026-12-17T16:03:10.730Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:03:10.538Z"
+    },
+    "1797523492302-cdc2b126": {
+      "jobId": "1797523492302-cdc2b126",
+      "taskId": "GLXR-SIM-release-first",
+      "label": "拖动松手后点击侧栏，原命中异步返回前坐标应保持首个松手点",
+      "status": "failed",
+      "requestedAt": "2026-12-17T16:04:52.347Z",
+      "specFile": "output/execution-checkpoints/1797523492302-cdc2b126/spec.json",
+      "log": "output/execution-checkpoints/1797523492302-cdc2b126/command.log",
+      "statusFile": "output/execution-checkpoints/1797523492302-cdc2b126/result.json",
+      "supervisorPid": 66132,
+      "childPid": 86492,
+      "startedAt": "2026-12-17T16:04:52.528Z",
+      "lastHeartbeatAt": "2026-12-17T16:05:03.368Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:05:03.185Z"
+    },
+    "1797523566209-a93312d9": {
+      "jobId": "1797523566209-a93312d9",
+      "taskId": "GLXR-SIM-release-before",
+      "label": "补齐单测缺失的导航端口与绘制命中，再核对第二次点击是否覆写拖动终点",
+      "status": "failed",
+      "requestedAt": "2026-12-17T16:06:06.238Z",
+      "specFile": "output/execution-checkpoints/1797523566209-a93312d9/spec.json",
+      "log": "output/execution-checkpoints/1797523566209-a93312d9/command.log",
+      "statusFile": "output/execution-checkpoints/1797523566209-a93312d9/result.json",
+      "supervisorPid": 92456,
+      "childPid": 24476,
+      "startedAt": "2026-12-17T16:06:06.362Z",
+      "lastHeartbeatAt": "2026-12-17T16:06:13.041Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:06:12.904Z"
+    },
+    "1797523607277-043d6435": {
+      "jobId": "1797523607277-043d6435",
+      "taskId": "GLXR-SIM-release-hit",
+      "label": "单测隔离可见命中，锁定导航等待期间第二次点击的终点覆盖",
+      "status": "failed",
+      "requestedAt": "2026-12-17T16:06:47.357Z",
+      "specFile": "output/execution-checkpoints/1797523607277-043d6435/spec.json",
+      "log": "output/execution-checkpoints/1797523607277-043d6435/command.log",
+      "statusFile": "output/execution-checkpoints/1797523607277-043d6435/result.json",
+      "supervisorPid": 86836,
+      "childPid": 82080,
+      "startedAt": "2026-12-17T16:06:47.479Z",
+      "lastHeartbeatAt": "2026-12-17T16:06:53.237Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:06:53.099Z"
+    },
+    "1797523631404-f06b1b79": {
+      "jobId": "1797523631404-f06b1b79",
+      "taskId": "GLXR-SIM-release-fixed",
+      "label": "同一手势结算只使用第一次松手，测试后续侧栏点击不改变终点",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:07:11.432Z",
+      "specFile": "output/execution-checkpoints/1797523631404-f06b1b79/spec.json",
+      "log": "output/execution-checkpoints/1797523631404-f06b1b79/command.log",
+      "statusFile": "output/execution-checkpoints/1797523631404-f06b1b79/result.json",
+      "supervisorPid": 7324,
+      "childPid": 74972,
+      "startedAt": "2026-12-17T16:07:11.555Z",
+      "lastHeartbeatAt": "2026-12-17T16:07:18.548Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:07:18.409Z"
+    },
+    "1797523664297-501769b2": {
+      "jobId": "1797523664297-501769b2",
+      "taskId": "GLXR-SIM-release-build",
+      "label": "仅重建程序画布开发版，验证松手后的选择和原有拖动",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:07:44.491Z",
+      "specFile": "output/execution-checkpoints/1797523664297-501769b2/spec.json",
+      "log": "output/execution-checkpoints/1797523664297-501769b2/command.log",
+      "statusFile": "output/execution-checkpoints/1797523664297-501769b2/result.json",
+      "supervisorPid": 9240,
+      "childPid": 65384,
+      "startedAt": "2026-12-17T16:07:44.668Z",
+      "lastHeartbeatAt": "2026-12-17T16:07:52.673Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:07:52.526Z"
+    },
+    "1797523682472-dc83b89b": {
+      "jobId": "1797523682472-dc83b89b",
+      "taskId": "GLXR-SIM-fixed-native",
+      "label": "回原稿两次快速点击，检查位置与历史 native",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:08:02.510Z",
+      "specFile": "output/execution-checkpoints/1797523682472-dc83b89b/spec.json",
+      "log": "output/execution-checkpoints/1797523682472-dc83b89b/command.log",
+      "statusFile": "output/execution-checkpoints/1797523682472-dc83b89b/result.json",
+      "supervisorPid": 13904,
+      "childPid": 72836,
+      "startedAt": "2026-12-17T16:08:02.632Z",
+      "lastHeartbeatAt": "2026-12-17T16:08:23.795Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:08:23.651Z"
+    },
+    "1797523682483-4ab64969": {
+      "jobId": "1797523682483-4ab64969",
+      "taskId": "GLXR-SIM-fixed-real-drag",
+      "label": "布巷图片直接拖动、选框与命中下沿仍跟随 8 像素",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:08:02.705Z",
+      "specFile": "output/execution-checkpoints/1797523682483-4ab64969/spec.json",
+      "log": "output/execution-checkpoints/1797523682483-4ab64969/command.log",
+      "statusFile": "output/execution-checkpoints/1797523682483-4ab64969/result.json",
+      "supervisorPid": 64236,
+      "childPid": 49328,
+      "startedAt": "2026-12-17T16:08:02.827Z",
+      "lastHeartbeatAt": "2026-12-17T16:08:25.595Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:08:25.466Z"
+    },
+    "1797523682473-529bedd8": {
+      "jobId": "1797523682473-529bedd8",
+      "taskId": "GLXR-SIM-fixed-rapid",
+      "label": "回原稿两次快速点击，检查位置与历史 rapid",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:08:02.888Z",
+      "specFile": "output/execution-checkpoints/1797523682473-529bedd8/spec.json",
+      "log": "output/execution-checkpoints/1797523682473-529bedd8/command.log",
+      "statusFile": "output/execution-checkpoints/1797523682473-529bedd8/result.json",
+      "supervisorPid": 16472,
+      "childPid": 30048,
+      "startedAt": "2026-12-17T16:08:03.015Z",
+      "lastHeartbeatAt": "2026-12-17T16:08:28.240Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:08:28.111Z"
+    },
+    "1797523729895-79f7e727": {
+      "jobId": "1797523729895-79f7e727",
+      "taskId": "GLXR-SIM-rapid-route",
+      "label": "分辨内嵌内容转交的指针结束与宿主中下一次点击的时序",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:08:49.931Z",
+      "specFile": "output/execution-checkpoints/1797523729895-79f7e727/spec.json",
+      "log": "output/execution-checkpoints/1797523729895-79f7e727/command.log",
+      "statusFile": "output/execution-checkpoints/1797523729895-79f7e727/result.json",
+      "supervisorPid": 86464,
+      "childPid": 3240,
+      "startedAt": "2026-12-17T16:08:50.052Z",
+      "lastHeartbeatAt": "2026-12-17T16:09:13.586Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:09:13.458Z"
+    },
+    "1797523791513-0a2d1bc1": {
+      "jobId": "1797523791513-0a2d1bc1",
+      "taskId": "GLXR-SIM-realm-build",
+      "label": "修正内嵌程序自行捕获手势时，外层侧栏点击先于内层松手回报到达",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:09:51.546Z",
+      "specFile": "output/execution-checkpoints/1797523791513-0a2d1bc1/spec.json",
+      "log": "output/execution-checkpoints/1797523791513-0a2d1bc1/command.log",
+      "statusFile": "output/execution-checkpoints/1797523791513-0a2d1bc1/result.json",
+      "supervisorPid": 51472,
+      "childPid": 85140,
+      "startedAt": "2026-12-17T16:09:51.673Z",
+      "lastHeartbeatAt": "2026-12-17T16:09:59.524Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:09:59.393Z"
+    },
+    "1797523807858-72b32700": {
+      "jobId": "1797523807858-72b32700",
+      "taskId": "GLXR-SIM-realm-drag",
+      "label": "回验真实移动和点选，保留图片边界位移",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:10:07.890Z",
+      "specFile": "output/execution-checkpoints/1797523807858-72b32700/spec.json",
+      "log": "output/execution-checkpoints/1797523807858-72b32700/command.log",
+      "statusFile": "output/execution-checkpoints/1797523807858-72b32700/result.json",
+      "supervisorPid": 78872,
+      "childPid": 63428,
+      "startedAt": "2026-12-17T16:10:08.007Z",
+      "lastHeartbeatAt": "2026-12-17T16:10:32.086Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:10:31.953Z"
+    },
+    "1797523807871-ea2f5340": {
+      "jobId": "1797523807871-ea2f5340",
+      "taskId": "GLXR-SIM-realm-rapid",
+      "label": "内层点后立即点属性，核实结束到达顺序和实际写入",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:10:07.950Z",
+      "specFile": "output/execution-checkpoints/1797523807871-ea2f5340/spec.json",
+      "log": "output/execution-checkpoints/1797523807871-ea2f5340/command.log",
+      "statusFile": "output/execution-checkpoints/1797523807871-ea2f5340/result.json",
+      "supervisorPid": 64340,
+      "childPid": 32876,
+      "startedAt": "2026-12-17T16:10:08.068Z",
+      "lastHeartbeatAt": "2026-12-17T16:10:31.195Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:10:31.067Z"
+    },
+    "1797523807871-fc328ca1": {
+      "jobId": "1797523807871-fc328ca1",
+      "taskId": "GLXR-SIM-type",
+      "label": "点选和手势结算依赖类型，含工作台和测试驱动",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:10:08.136Z",
+      "specFile": "output/execution-checkpoints/1797523807871-fc328ca1/spec.json",
+      "log": "output/execution-checkpoints/1797523807871-fc328ca1/command.log",
+      "statusFile": "output/execution-checkpoints/1797523807871-fc328ca1/result.json",
+      "supervisorPid": 46848,
+      "childPid": 88420,
+      "startedAt": "2026-12-17T16:10:08.258Z",
+      "lastHeartbeatAt": "2026-12-17T16:10:24.114Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:10:23.980Z"
+    },
+    "1797523842544-8314a5cd": {
+      "jobId": "1797523842544-8314a5cd",
+      "taskId": "GLXR-SIM-release-phases",
+      "label": "宿主点击不吞内层松手，真正拖动仍按内层终点提交",
+      "status": "passed",
+      "requestedAt": "2026-12-17T16:10:42.573Z",
+      "specFile": "output/execution-checkpoints/1797523842544-8314a5cd/spec.json",
+      "log": "output/execution-checkpoints/1797523842544-8314a5cd/command.log",
+      "statusFile": "output/execution-checkpoints/1797523842544-8314a5cd/result.json",
+      "supervisorPid": 93192,
+      "childPid": 12920,
+      "startedAt": "2026-12-17T16:10:42.700Z",
+      "lastHeartbeatAt": "2026-12-17T16:10:48.637Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T16:10:48.494Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "GLXR5-RECEIVER-RETURN",
+    "taskId": "GLXR-SIM-1217",
     "status": "verified",
-    "at": "2026-12-17T11:44:27.636Z",
+    "at": "2026-12-17T16:16:20.433Z",
     "evidence": [
-      "output/glx-recursive-1217/交接实测.md",
-      "output/glx-recursive-1217/研发核算.md",
-      "output/glx-recursive-1217/布巷巡展体验包.zip",
-      "output/glx-recursive-1217/receive/独审.md",
-      "output/glx-recursive-1217/assist/回验复核.md",
-      "output/glx-recursive-1217/commission/三轮累计.md",
-      "output/glx-recursive-1217/judge/glx3/keyboard/run-kvK1cw/report.json",
-      "output/glx-recursive-1217/judge/glx3/tour-fdXMdK/report.json",
-      "output/glx-recursive-1217/judge/glx3-source/提取交付/条件回接/deliverKeys-vsgJWH/result.json",
-      "output/execution-checkpoints/1797505333908-115f59a0/command.log"
+      "docs/development-plan/GLX_RECURSIVE_GOAL.md",
+      "output/glx-recursive-1217/sim/模拟验收.md",
+      "output/glx-recursive-1217/sim/验收口径独审.md",
+      "output/glx-recursive-1217/sim/海岸交接独审.md",
+      "output/glx-recursive-1217/sim/布巷交接独审.md",
+      "output/glx-recursive-1217/sim/G20同稿复核.md",
+      "output/glx-recursive-1217/sim/layer-2.json",
+      "output/glx-recursive-1217/sim/layer-3.json"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-17T11:44:27.504Z",
-    "head": "64e4552110c8f0956bb70642803a23c0797cca55",
+    "checkedAt": "2026-12-17T16:16:20.302Z",
+    "head": "1f511957d03a86b1a95a75a579f9c603d0f7bcc5",
     "status": [
       " M docs/development-plan/CURRENT_STATUS.md",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
+      " M docs/development-plan/GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md",
+      " M docs/development-plan/GLX_RECURSIVE_EXECUTION_HANDOFF.md",
       " M docs/development-plan/NEXT_EXECUTION.md",
       " M docs/development-plan/TASK_BOARD.md",
-      " M docs/development-plan/tasks/glxr/GLXR-L2.md",
-      " M scripts/execution-checkpoint.mjs"
+      " D docs/development-plan/tasks/glxr/GLXR-L2.md",
+      "?? docs/development-plan/GLX_RECURSIVE_GOAL.md",
+      "?? docs/development-plan/tasks/glxr/GLXR-L4.md"
     ]
   },
-  "lastSavedAt": "2026-12-17T11:44:27.636Z",
+  "lastSavedAt": "2026-12-17T16:16:20.433Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -49824,7 +51274,7 @@
       "promise": "2.1–2.8 空白、旧稿和普通程序直接混排并双向编辑，保留业务状态、讲解镜头和真实导航",
       "source": "docs/development-plan/GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md#modules",
       "kind": "capability",
-      "status": "partial",
+      "status": "achieved",
       "layer": {
         "number": 2,
         "joint": "joint",
@@ -49960,9 +51410,175 @@
             {
               "path": "tests/unit/visiblePaintHit20261022.test.ts",
               "sha256": "8e810e94d1a350f44badc2d10872d61fe743efdb8c116eca75c514a06fdeb902"
+            },
+            {
+              "path": "src/renderer/ui/Workspace.tsx",
+              "sha256": "23804e9d1dcef7a29c7d98791fafe194ca2a11d6f4369462c6637e268d8dfca1"
+            },
+            {
+              "path": "src/renderer/ui/workspaces/useComponentAuthorInteraction.tsx",
+              "sha256": "e73f29999653cc40911f0082ff79c47222dbf6e517ded0b2abd483f513444ba2"
+            },
+            {
+              "path": "tests/unit/unifiedSelectionProgram20261024.test.tsx",
+              "sha256": "56616b2d4a647bcf1e113a12342d05e4c5273ce13532a59714385cb9bf9b21ee"
+            },
+            {
+              "path": "tests/unit/unifiedSelectionHook20261024.test.tsx",
+              "sha256": "9b711a2560af0f948ad5fb10d979c986c27c7ee1cd77d3d1f16a3e061eaad7a1"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/click-dJakaD/report.json",
+              "sha256": "d7ca6db1cb6b31657a37b2fbfaf81c4978072bbdd4ef8f2743309dd53fd6b6f3"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/click-qpVmqE/report.json",
+              "sha256": "4d329d0db235378fb1dffb48ed74ae195dd39840732ad16d21f3512458c5cc7b"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/click-NNozCh/report.json",
+              "sha256": "177c8b1a0fbbed84e4df29f8ec7a9120295a8f47f963fc910a23e3483df79ede"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/click-1u1bMx/report.json",
+              "sha256": "6224b3d52e64814ab02cd92a167f5cd00fcdcb7e259b4b962ba94c104f46c730"
+            },
+            {
+              "path": "output/glx-recursive-1217/judge/glx-source/paint-UVAuyC/report.json",
+              "sha256": "aafe975fa433209d615d8c69b1b9790a6d52fd862ba879de803cd644ce7f4012"
             }
           ],
           "evidence": [
+            {
+              "path": "output/glx-recursive-1217/sim/快速点击.md",
+              "sha256": "6eb2568cbd30a7064f878dc35fb05d8ff2ba7f80983ff4bbabd730c3ba135ef2",
+              "kinds": [
+                "acceptance"
+              ],
+              "covers": [
+                "G18.mapping"
+              ],
+              "subjects": [
+                {
+                  "path": "output/glx-recursive-1217/migration/run-Y0nsbQ/report.json",
+                  "sha256": "483c8fc94c1b110323d72953441f61e8a95cca29b0442dd156e612c1d968c94f"
+                },
+                {
+                  "path": "output/glx-recursive-1217/image-step/desktop-b0kGc1/report.json",
+                  "sha256": "6e9584788a9a31bd8c7c85c9b17a4a9b1393d5e42a81d4159a56e49f5baab114"
+                },
+                {
+                  "path": "output/glx-recursive-1217/mixed/office/记录-XGVP40/receipt.json",
+                  "sha256": "88aaa6b4960a96a07f5e748c47844b75531b4633ca051ba9a15a6fff3d46c6be"
+                },
+                {
+                  "path": "src/shared/html/htmlAuthorClasses.ts",
+                  "sha256": "dd0aabda7edc63561fca355fc1a6961994d24182e5ce853c4db32ef6cb62b4a2"
+                },
+                {
+                  "path": "src/components/web/authoringDom.ts",
+                  "sha256": "73bcc688f0ded2d66564e18ce0860034979f3d7a4f63134aac7b345582ce5743"
+                },
+                {
+                  "path": "src/shared/html/htmlSourceLocator.ts",
+                  "sha256": "07912ac590df0cd73a3bf54ef88337f01c408e7f71e6e55a275dab418f051da0"
+                },
+                {
+                  "path": "src/components/web/paintHit.ts",
+                  "sha256": "341d7735883ddb2fa70c5a9a7235606d0a623801f6e7042f9c73281c1e99b96b"
+                },
+                {
+                  "path": "output/execution-checkpoints/1797505795719-91fbdb85/command.log",
+                  "sha256": "9062d03b92b566846d5be093e7ee0c1b793c0760aec9b7f03f5c63cb94f9a203"
+                },
+                {
+                  "path": "tests/unit/visiblePaintHit20261022.test.ts",
+                  "sha256": "8e810e94d1a350f44badc2d10872d61fe743efdb8c116eca75c514a06fdeb902"
+                },
+                {
+                  "path": "src/renderer/ui/Workspace.tsx",
+                  "sha256": "23804e9d1dcef7a29c7d98791fafe194ca2a11d6f4369462c6637e268d8dfca1"
+                },
+                {
+                  "path": "src/renderer/ui/workspaces/useComponentAuthorInteraction.tsx",
+                  "sha256": "e73f29999653cc40911f0082ff79c47222dbf6e517ded0b2abd483f513444ba2"
+                },
+                {
+                  "path": "tests/unit/unifiedSelectionProgram20261024.test.tsx",
+                  "sha256": "56616b2d4a647bcf1e113a12342d05e4c5273ce13532a59714385cb9bf9b21ee"
+                },
+                {
+                  "path": "tests/unit/unifiedSelectionHook20261024.test.tsx",
+                  "sha256": "9b711a2560af0f948ad5fb10d979c986c27c7ee1cd77d3d1f16a3e061eaad7a1"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/click-dJakaD/report.json",
+                  "sha256": "d7ca6db1cb6b31657a37b2fbfaf81c4978072bbdd4ef8f2743309dd53fd6b6f3"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/click-qpVmqE/report.json",
+                  "sha256": "4d329d0db235378fb1dffb48ed74ae195dd39840732ad16d21f3512458c5cc7b"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/click-NNozCh/report.json",
+                  "sha256": "177c8b1a0fbbed84e4df29f8ec7a9120295a8f47f963fc910a23e3483df79ede"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/click-1u1bMx/report.json",
+                  "sha256": "6224b3d52e64814ab02cd92a167f5cd00fcdcb7e259b4b962ba94c104f46c730"
+                },
+                {
+                  "path": "output/glx-recursive-1217/judge/glx-source/paint-UVAuyC/report.json",
+                  "sha256": "aafe975fa433209d615d8c69b1b9790a6d52fd862ba879de803cd644ce7f4012"
+                }
+              ],
+              "review": {
+                "path": "output/glx-recursive-1217/sim/点选独审.md",
+                "sha256": "1868d1560e10aad8de285833edf761efc9ecc5eea9d58b8bf5655c958147d926"
+              }
+            }
+          ],
+          "historicalEvidence": [
+            {
+              "path": "output/glx-recursive-1217/migration/验收.md",
+              "sha256": "5ed46c16dc5947879e41806724e6995b8ef93f43bed36d6988d7e03c517e9a88",
+              "kinds": [
+                "acceptance"
+              ],
+              "covers": [
+                "G18.mapping"
+              ],
+              "subjects": [
+                {
+                  "path": "output/glx-recursive-1217/migration/run-Y0nsbQ/report.json",
+                  "sha256": "483c8fc94c1b110323d72953441f61e8a95cca29b0442dd156e612c1d968c94f"
+                },
+                {
+                  "path": "output/glx-recursive-1217/image-step/desktop-b0kGc1/report.json",
+                  "sha256": "6e9584788a9a31bd8c7c85c9b17a4a9b1393d5e42a81d4159a56e49f5baab114"
+                },
+                {
+                  "path": "output/glx-recursive-1217/mixed/office/记录-XGVP40/receipt.json",
+                  "sha256": "88aaa6b4960a96a07f5e748c47844b75531b4633ca051ba9a15a6fff3d46c6be"
+                },
+                {
+                  "path": "src/shared/html/htmlAuthorClasses.ts",
+                  "sha256": "dd0aabda7edc63561fca355fc1a6961994d24182e5ce853c4db32ef6cb62b4a2"
+                },
+                {
+                  "path": "src/components/web/authoringDom.ts",
+                  "sha256": "5c29d6b06d46f2da29976ddad25f0959c329b3ea0b9fd83c7982050e499de102"
+                },
+                {
+                  "path": "src/shared/html/htmlSourceLocator.ts",
+                  "sha256": "07912ac590df0cd73a3bf54ef88337f01c408e7f71e6e55a275dab418f051da0"
+                }
+              ],
+              "review": {
+                "path": "output/glx-recursive-1217/第二层接续复核.md",
+                "sha256": "f2054ee1b8ac7491f40212f9e88c815a0dd7bd4af9af543b0fdc6dbdc83d2543"
+              }
+            },
             {
               "path": "output/glx-recursive-1217/judge/glx-source/paint-l7t6F4/report.json",
               "sha256": "1e12654c89c71d8707e5a9ff002a866f056c159936f343a9e7fa180532f9cdc2",
@@ -50008,48 +51624,6 @@
                 {
                   "path": "tests/unit/visiblePaintHit20261022.test.ts",
                   "sha256": "8e810e94d1a350f44badc2d10872d61fe743efdb8c116eca75c514a06fdeb902"
-                }
-              ],
-              "review": {
-                "path": "output/glx-recursive-1217/第二层接续复核.md",
-                "sha256": "f2054ee1b8ac7491f40212f9e88c815a0dd7bd4af9af543b0fdc6dbdc83d2543"
-              }
-            }
-          ],
-          "historicalEvidence": [
-            {
-              "path": "output/glx-recursive-1217/migration/验收.md",
-              "sha256": "5ed46c16dc5947879e41806724e6995b8ef93f43bed36d6988d7e03c517e9a88",
-              "kinds": [
-                "acceptance"
-              ],
-              "covers": [
-                "G18.mapping"
-              ],
-              "subjects": [
-                {
-                  "path": "output/glx-recursive-1217/migration/run-Y0nsbQ/report.json",
-                  "sha256": "483c8fc94c1b110323d72953441f61e8a95cca29b0442dd156e612c1d968c94f"
-                },
-                {
-                  "path": "output/glx-recursive-1217/image-step/desktop-b0kGc1/report.json",
-                  "sha256": "6e9584788a9a31bd8c7c85c9b17a4a9b1393d5e42a81d4159a56e49f5baab114"
-                },
-                {
-                  "path": "output/glx-recursive-1217/mixed/office/记录-XGVP40/receipt.json",
-                  "sha256": "88aaa6b4960a96a07f5e748c47844b75531b4633ca051ba9a15a6fff3d46c6be"
-                },
-                {
-                  "path": "src/shared/html/htmlAuthorClasses.ts",
-                  "sha256": "dd0aabda7edc63561fca355fc1a6961994d24182e5ce853c4db32ef6cb62b4a2"
-                },
-                {
-                  "path": "src/components/web/authoringDom.ts",
-                  "sha256": "5c29d6b06d46f2da29976ddad25f0959c329b3ea0b9fd83c7982050e499de102"
-                },
-                {
-                  "path": "src/shared/html/htmlSourceLocator.ts",
-                  "sha256": "07912ac590df0cd73a3bf54ef88337f01c408e7f71e6e55a275dab418f051da0"
                 }
               ],
               "review": {
@@ -50363,12 +51937,152 @@
         },
         {
           "id": "human",
-          "text": "至少一位目标使用者自主完成关键操作，误选和求助可追踪",
-          "status": "pending",
+          "text": "至少一名目标使用者或独立模拟角色以实际入口自主完成关键操作，查找、误选、求助、恢复和影响范围可追踪",
+          "status": "verified",
           "requires": [
             "acceptance"
           ],
-          "reviewRequired": true
+          "reviewRequired": true,
+          "target": [
+            {
+              "path": "output/glx-recursive-1217/体验副本/海岸观察.glx",
+              "sha256": "20625a8c27c76178021f22293867437c5cb471e53089f4a44f452d736eec289d"
+            },
+            {
+              "path": "output/glx-recursive-1217/体验副本/试用任务.txt",
+              "sha256": "107e23c390a60ea7f4e1c37ff4f44941a213916310c84237e1400432a69a574f"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/coast-A/README.md",
+              "sha256": "ae81f847bbb9db1b7adfe2aab67c9bc9148b9df6b51eaf9bb2f499db0e08a85e"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/coast-A/记录-vjhTH9/report.json",
+              "sha256": "62fca9dbfe7e20c253a4bd1c3bf21f16d2fcec933e6b9b8e9ae5cbc9885197ce"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/coast-A/独开-acIYB7/report.json",
+              "sha256": "ddb304036ea2a32906c48929ec5ea70869483813985a678ec28098bd0fe305fb"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/coast-A/交接/海岸观察·四人同行.glx",
+              "sha256": "df8cd2d7aab83c4c76a4c0bdf6a630880aa2395f80ecd2a5ebd32793c11ebb1e"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/coast-A/交接/海岸观察·四人同行.html",
+              "sha256": "41f12779903aa20fa67d1d48a1f9431a3d0d17278dd8d2b8f8d407f5c9366cd2"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/coast-B/README.md",
+              "sha256": "6d234eb7a091479ee98979934abf54ec26e5ebebcd6e6e8deb6bb5f7bf0918b6"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/coast-B/author-QgiLGs/result.json",
+              "sha256": "08d1c9d5752a5305d9b974ca15f00c5204273aa5055a522b7f4c56f064b23dea"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/coast-B/old-v2ONSw/result.json",
+              "sha256": "81f18130a7f8b7635fae76d75c410f92cbeafd19e60ea0c5c0ace83c79b372d9"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/coast-B/new-kEOOmZ/result.json",
+              "sha256": "05cffe42d597b2f06ace7d1b88a759d20501f010c8d97272fdbbdc6a42b9ac74"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/coast-B/交接/海岸观察·冬潮场.glx",
+              "sha256": "dac87a3e57b3b553cf7735f6b4c362cc2804a211f08cf388ac255dbb4a86f849"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/coast-B/交接/海岸观察·冬潮场.html",
+              "sha256": "4537de02a747f7b6e15ebf00de318e2266fd2b9e433e69d656012c09c393fb7b"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-A/复核.md",
+              "sha256": "ebda68399146a3f1c5926de79c72be993d98d9b0579f46fb9038803c33af61cb"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-A/过程-y3BAWA/操作.jsonl",
+              "sha256": "b243eb608a5e111fabcb2c5ea5dc6166e041cc1b7927417d6a7ce7bd6a0dea4f"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/glx-recursive-1217/sim/coast-B/cold-tETgdB/result.json",
+              "sha256": "17ee05b945fa8b2f3fddd9af824760741cc4dac37e05ffb5d81e12475dcf6610",
+              "subjects": [
+                {
+                  "path": "output/glx-recursive-1217/体验副本/海岸观察.glx",
+                  "sha256": "20625a8c27c76178021f22293867437c5cb471e53089f4a44f452d736eec289d"
+                },
+                {
+                  "path": "output/glx-recursive-1217/体验副本/试用任务.txt",
+                  "sha256": "107e23c390a60ea7f4e1c37ff4f44941a213916310c84237e1400432a69a574f"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/coast-A/README.md",
+                  "sha256": "ae81f847bbb9db1b7adfe2aab67c9bc9148b9df6b51eaf9bb2f499db0e08a85e"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/coast-A/记录-vjhTH9/report.json",
+                  "sha256": "62fca9dbfe7e20c253a4bd1c3bf21f16d2fcec933e6b9b8e9ae5cbc9885197ce"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/coast-A/独开-acIYB7/report.json",
+                  "sha256": "ddb304036ea2a32906c48929ec5ea70869483813985a678ec28098bd0fe305fb"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/coast-A/交接/海岸观察·四人同行.glx",
+                  "sha256": "df8cd2d7aab83c4c76a4c0bdf6a630880aa2395f80ecd2a5ebd32793c11ebb1e"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/coast-A/交接/海岸观察·四人同行.html",
+                  "sha256": "41f12779903aa20fa67d1d48a1f9431a3d0d17278dd8d2b8f8d407f5c9366cd2"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/coast-B/README.md",
+                  "sha256": "6d234eb7a091479ee98979934abf54ec26e5ebebcd6e6e8deb6bb5f7bf0918b6"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/coast-B/author-QgiLGs/result.json",
+                  "sha256": "08d1c9d5752a5305d9b974ca15f00c5204273aa5055a522b7f4c56f064b23dea"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/coast-B/old-v2ONSw/result.json",
+                  "sha256": "81f18130a7f8b7635fae76d75c410f92cbeafd19e60ea0c5c0ace83c79b372d9"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/coast-B/new-kEOOmZ/result.json",
+                  "sha256": "05cffe42d597b2f06ace7d1b88a759d20501f010c8d97272fdbbdc6a42b9ac74"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/coast-B/交接/海岸观察·冬潮场.glx",
+                  "sha256": "dac87a3e57b3b553cf7735f6b4c362cc2804a211f08cf388ac255dbb4a86f849"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/coast-B/交接/海岸观察·冬潮场.html",
+                  "sha256": "4537de02a747f7b6e15ebf00de318e2266fd2b9e433e69d656012c09c393fb7b"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-A/复核.md",
+                  "sha256": "ebda68399146a3f1c5926de79c72be993d98d9b0579f46fb9038803c33af61cb"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-A/过程-y3BAWA/操作.jsonl",
+                  "sha256": "b243eb608a5e111fabcb2c5ea5dc6166e041cc1b7927417d6a7ce7bd6a0dea4f"
+                }
+              ],
+              "kinds": [
+                "acceptance"
+              ],
+              "covers": [
+                "G18.human"
+              ],
+              "review": {
+                "path": "output/glx-recursive-1217/sim/海岸交接独审.md",
+                "sha256": "3a931e417eaaa9ddded86d316390fe531b69b943b8f78469e0857041513b8c3a"
+              }
+            }
+          ]
         },
         {
           "id": "benefit",
@@ -50441,16 +52155,19 @@
           ]
         }
       ],
-      "continuation": {
-        "disposition": "blocked",
-        "taskIds": [
-          "GLXR-L2"
-        ],
-        "reason": "尚无目标使用者无指导操作及恢复记录。",
-        "action": "收到海岸观察试用副本后，按真实卡点回到编辑、映射或运行模块。复核关键操作和影响范围。"
-      },
+      "continuation": null,
       "authorizationRef": "2026-12-17 用户明确批准五层递归方案，见 docs/development-plan/NEXT_EXECUTION.md",
-      "contractHash": "2ee24300d57d2d11074bb5d5ccc144de96b9a3f926d591e4760be41f4358449c"
+      "contractHash": "38671e686060e651cfa1cb9d3902c319a47fe39db98f5699b5f336d68c2d0804",
+      "contractChanges": [
+        {
+          "at": "2026-12-17T15:58:06.112Z",
+          "before": "2ee24300d57d2d11074bb5d5ccc144de96b9a3f926d591e4760be41f4358449c",
+          "kind": "scope",
+          "reason": "用户明确允许用电脑操作或脚本模拟真人。验收角色及其可用证据随此调整。保留实际入口、原件、同稿、操作结果、独立复核和收益要求，不推算真人体验。",
+          "decisionRef": "docs/development-plan/GLX_RECURSIVE_EXECUTION_HANDOFF.md#当前执行口径",
+          "reviewRef": "output/glx-recursive-1217/sim/验收口径独审.md"
+        }
+      ]
     },
     "G19": {
       "id": "G19",
@@ -50795,19 +52512,13 @@
           ]
         }
       ],
-      "continuation": {
-        "disposition": "active",
-        "taskIds": [
-          "GLXR-L3"
-        ],
-        "action": "独立专业能力实际采纳，仍待 PPT 编辑备注与媒体范围、原件重存等未通过项，第三层未签收。"
-      },
+      "continuation": null,
       "authorizationRef": "2026-12-17 用户明确批准五层递归方案，见 docs/development-plan/NEXT_EXECUTION.md",
       "contractHash": "2e2789087269d62af7a78ca8d9e2123bc551197479f730be4237eee4866872ee"
     },
     "G20": {
       "id": "G20",
-      "promise": "4.1–4.7 空白普通助手自然创作，人和新会话继续整稿改编",
+      "promise": "4.1–4.7 空白普通助手自然创作，作者或模拟作者与新会话继续整稿改编",
       "source": "docs/development-plan/GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md#modules",
       "kind": "capability",
       "status": "partial",
@@ -51074,12 +52785,112 @@
         },
         {
           "id": "joint",
-          "text": "同一自然首稿由人接手，保留未存修改，新会话完成整稿改编和正常交付",
-          "status": "pending",
+          "text": "同一自然首稿由作者或模拟作者接手，保留未存修改，新会话完成整稿改编和正常交付",
+          "status": "verified",
           "requires": [
             "acceptance"
           ],
-          "reviewRequired": true
+          "reviewRequired": true,
+          "target": [
+            {
+              "path": "output/glx-recursive-1217/live/runs/cloth-glx1-continue4/summary.json",
+              "sha256": "0ec59d1c8c7849e72edd85145bc66cd92ed5d9d8f3a5f5e0257022deecc32889"
+            },
+            {
+              "path": "output/glx-recursive-1217/judge/glx-source/README.md",
+              "sha256": "aa499839bc69a163ddc6f969139f783ea8b9cc79b1a2b95a30bc52214487016b"
+            },
+            {
+              "path": "output/glx-recursive-1217/live/runs/weekend-retest/before.glx",
+              "sha256": "e773ec89332b6a9782271efca66b7065e30027251abd4c07b606f4c9ec8d3acb"
+            },
+            {
+              "path": "output/glx-recursive-1217/live/runs/weekend-retest/manual.json",
+              "sha256": "fddaa3285961a527b9c6bc016b81531b708a1ea7f8d0de3529dfd57cc9229a00"
+            },
+            {
+              "path": "output/glx-recursive-1217/live/runs/weekend-retest/records.json",
+              "sha256": "b4a4d01e3cf5da4d5831b8195d586d32bfc5057d26c1c6d372b29d6d49555d41"
+            },
+            {
+              "path": "output/glx-recursive-1217/live/runs/weekend-retest/summary.json",
+              "sha256": "29152aa3e0595d51f1e9e47d8d42eca71c5de4864913e72d48d7e3eb4de3f54c"
+            },
+            {
+              "path": "output/glx-recursive-1217/judge/weekend-retest/验收.md",
+              "sha256": "71d7b86f1376788c1d1beebc54d779dec8551e608688de69db1d73dcfe24d575"
+            },
+            {
+              "path": "output/glx-recursive-1217/judge/weekend-retest/weekend-kPU5pN/report.json",
+              "sha256": "f45cad668ec26392abb296bc4cf47021b2e275d1db83681da4d5bb6188130357"
+            },
+            {
+              "path": "output/glx-recursive-1217/live/runs/weekend-retest/workspace/布巷档案馆·小策展人（周末版）.glx",
+              "sha256": "c64e2983e598dd5d60c4740a7344e6e2d37b36e3e000ba6df09d74837dd8146c"
+            },
+            {
+              "path": "output/glx-recursive-1217/live/runs/weekend-retest/workspace/布巷档案馆·周末家庭导览.html",
+              "sha256": "bb79490777c4b58afc8c7f9fc3c5cfff8ac18617ac85ab08f2c3a8c53cf6b544"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/glx-recursive-1217/judge/weekend-retest/resume.json",
+              "sha256": "cdb6df2e08f5490141b22b1dc3901210a18a62e67d7bf0e2b87c31caeb39d214",
+              "subjects": [
+                {
+                  "path": "output/glx-recursive-1217/live/runs/cloth-glx1-continue4/summary.json",
+                  "sha256": "0ec59d1c8c7849e72edd85145bc66cd92ed5d9d8f3a5f5e0257022deecc32889"
+                },
+                {
+                  "path": "output/glx-recursive-1217/judge/glx-source/README.md",
+                  "sha256": "aa499839bc69a163ddc6f969139f783ea8b9cc79b1a2b95a30bc52214487016b"
+                },
+                {
+                  "path": "output/glx-recursive-1217/live/runs/weekend-retest/before.glx",
+                  "sha256": "e773ec89332b6a9782271efca66b7065e30027251abd4c07b606f4c9ec8d3acb"
+                },
+                {
+                  "path": "output/glx-recursive-1217/live/runs/weekend-retest/manual.json",
+                  "sha256": "fddaa3285961a527b9c6bc016b81531b708a1ea7f8d0de3529dfd57cc9229a00"
+                },
+                {
+                  "path": "output/glx-recursive-1217/live/runs/weekend-retest/records.json",
+                  "sha256": "b4a4d01e3cf5da4d5831b8195d586d32bfc5057d26c1c6d372b29d6d49555d41"
+                },
+                {
+                  "path": "output/glx-recursive-1217/live/runs/weekend-retest/summary.json",
+                  "sha256": "29152aa3e0595d51f1e9e47d8d42eca71c5de4864913e72d48d7e3eb4de3f54c"
+                },
+                {
+                  "path": "output/glx-recursive-1217/judge/weekend-retest/验收.md",
+                  "sha256": "71d7b86f1376788c1d1beebc54d779dec8551e608688de69db1d73dcfe24d575"
+                },
+                {
+                  "path": "output/glx-recursive-1217/judge/weekend-retest/weekend-kPU5pN/report.json",
+                  "sha256": "f45cad668ec26392abb296bc4cf47021b2e275d1db83681da4d5bb6188130357"
+                },
+                {
+                  "path": "output/glx-recursive-1217/live/runs/weekend-retest/workspace/布巷档案馆·小策展人（周末版）.glx",
+                  "sha256": "c64e2983e598dd5d60c4740a7344e6e2d37b36e3e000ba6df09d74837dd8146c"
+                },
+                {
+                  "path": "output/glx-recursive-1217/live/runs/weekend-retest/workspace/布巷档案馆·周末家庭导览.html",
+                  "sha256": "bb79490777c4b58afc8c7f9fc3c5cfff8ac18617ac85ab08f2c3a8c53cf6b544"
+                }
+              ],
+              "kinds": [
+                "acceptance"
+              ],
+              "covers": [
+                "G20.joint"
+              ],
+              "review": {
+                "path": "output/glx-recursive-1217/sim/G20同稿复核.md",
+                "sha256": "1efe2c4813a243d894f040146863572754b9fed47015837eea99aea503f7ed05"
+              }
+            }
+          ]
         },
         {
           "id": "benefit",
@@ -51093,19 +52904,28 @@
         }
       ],
       "continuation": {
-        "disposition": "blocked",
+        "disposition": "active",
         "taskIds": [
           "GLXR-L4"
         ],
-        "reason": "缺目标使用者在自然稿接续、整件生产的记录，现有委托有适用原图，缺图自然采用场景尚未发生。",
-        "action": "保留首试与周末同题回验。实际有缺图需求时核实普通入口取得、实际采用与移交。用作者实际制作补全联合及成本判定。"
+        "action": "沿普通助手真实缺口验证材料、主视觉与默认成本。先修复已打开程序在属性和开发面板的错误空态，复核真实消费者后立即上返。"
       },
       "authorizationRef": "2026-12-17 用户明确批准五层递归方案，见 docs/development-plan/NEXT_EXECUTION.md",
-      "contractHash": "bab5a7365af53adb335176e3857c70e9dc25bcba1f3f9b1ad9648fea2827c526"
+      "contractHash": "5058b8bdeb82b4fd67ba27a67bf34eeababfce9d785728416cf968f1d89c58dc",
+      "contractChanges": [
+        {
+          "at": "2026-12-17T15:58:06.112Z",
+          "before": "bab5a7365af53adb335176e3857c70e9dc25bcba1f3f9b1ad9648fea2827c526",
+          "kind": "scope",
+          "reason": "用户明确允许用电脑操作或脚本模拟真人。验收角色及其可用证据随此调整。保留实际入口、原件、同稿、操作结果、独立复核和收益要求，不推算真人体验。",
+          "decisionRef": "docs/development-plan/GLX_RECURSIVE_EXECUTION_HANDOFF.md#当前执行口径",
+          "reviewRef": "output/glx-recursive-1217/sim/验收口径独审.md"
+        }
+      ]
     },
     "G21": {
       "id": "G21",
-      "promise": "5.1–5.6 交付物独立接手与两次不同改版，真实跨人使用并检验迁移",
+      "promise": "5.1–5.6 交付物独立接手与两次不同改版，实测跨人或独立模拟角色交接并检验迁移",
       "source": "docs/development-plan/GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md#modules",
       "kind": "capability",
       "status": "partial",
@@ -51274,21 +53094,253 @@
         },
         {
           "id": "human",
-          "text": "5.5 真人跨人发现、恢复和继续修改，按设备与环境实测",
-          "status": "pending",
+          "text": "5.5 跨人或独立模拟角色只持交付物发现入口、恢复、续改再交付，按设备与输入方式实测",
+          "status": "verified",
           "requires": [
             "acceptance"
           ],
-          "reviewRequired": true
+          "reviewRequired": true,
+          "target": [
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-A/复核.md",
+              "sha256": "ebda68399146a3f1c5926de79c72be993d98d9b0579f46fb9038803c33af61cb"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-A/过程-y3BAWA/操作.jsonl",
+              "sha256": "b243eb608a5e111fabcb2c5ea5dc6166e041cc1b7927417d6a7ce7bd6a0dea4f"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-A/断网-kGbDmS/记录.json",
+              "sha256": "bb6feef94e409064e41025efcfabbcdc5cc68d3dea8006291c7aab70881d7523"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-A/交接/周六布巷巡展.glx",
+              "sha256": "3f7363a6de4efaf1b2fcdc29c237e94e301df4442585f93fbfb4619bc1ea2b3c"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-A/交接/周六布巷巡展.html",
+              "sha256": "8e4de32354c41503e499ad09563ca355b5b125dda8e1120b826d2d5261830e0c"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-B/验收.md",
+              "sha256": "89f5ff45aeff83ef83d908a224be97f6d44d306b9a6dab9d294a4e2bf6ce6a2a"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/timing.json",
+              "sha256": "d95c888fbd6f454571c9c909cbbc05267c5add26d71d49d9fcee9bbc94c23798"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/接手后/布巷接手版.glx",
+              "sha256": "52e3e740e11990783102a80d484f47102b9ff4643fae15feeb30ac08697ac826"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/接手后/布巷接手版.html",
+              "sha256": "6afcc1144bc84b0d59bd31da769ca8d2e87d12a1e0d56b7e528ec2a3f79098ef"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/report.json",
+              "sha256": "c12992c0a769ca7e206d967e7fb93a47ecc027a2b9d6d7ac9fe42f68e067256b",
+              "subjects": [
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-A/复核.md",
+                  "sha256": "ebda68399146a3f1c5926de79c72be993d98d9b0579f46fb9038803c33af61cb"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-A/过程-y3BAWA/操作.jsonl",
+                  "sha256": "b243eb608a5e111fabcb2c5ea5dc6166e041cc1b7927417d6a7ce7bd6a0dea4f"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-A/断网-kGbDmS/记录.json",
+                  "sha256": "bb6feef94e409064e41025efcfabbcdc5cc68d3dea8006291c7aab70881d7523"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-A/交接/周六布巷巡展.glx",
+                  "sha256": "3f7363a6de4efaf1b2fcdc29c237e94e301df4442585f93fbfb4619bc1ea2b3c"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-A/交接/周六布巷巡展.html",
+                  "sha256": "8e4de32354c41503e499ad09563ca355b5b125dda8e1120b826d2d5261830e0c"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-B/验收.md",
+                  "sha256": "89f5ff45aeff83ef83d908a224be97f6d44d306b9a6dab9d294a4e2bf6ce6a2a"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/timing.json",
+                  "sha256": "d95c888fbd6f454571c9c909cbbc05267c5add26d71d49d9fcee9bbc94c23798"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/接手后/布巷接手版.glx",
+                  "sha256": "52e3e740e11990783102a80d484f47102b9ff4643fae15feeb30ac08697ac826"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/接手后/布巷接手版.html",
+                  "sha256": "6afcc1144bc84b0d59bd31da769ca8d2e87d12a1e0d56b7e528ec2a3f79098ef"
+                }
+              ],
+              "kinds": [
+                "acceptance"
+              ],
+              "covers": [
+                "G21.human"
+              ],
+              "review": {
+                "path": "output/glx-recursive-1217/sim/布巷交接独审.md",
+                "sha256": "906e3fced36894776d6ea03b2d39cc6997364bf2301b4aff38064c78543fd6e4"
+              }
+            }
+          ]
         },
         {
           "id": "joint",
-          "text": "同一自然首稿两次不同改版、独立接手及跨人再次交付，原手改保持",
-          "status": "pending",
+          "text": "同一自然首稿两次不同改版、独立接手及跨人或跨模拟角色再次交付，原手改保持，首次失败与补救分列",
+          "status": "verified",
           "requires": [
             "acceptance"
           ],
-          "reviewRequired": true
+          "reviewRequired": true,
+          "target": [
+            {
+              "path": "output/glx-recursive-1217/commission/首轮事实.json",
+              "sha256": "315f7ec728934e10095ddf8fd8ab4c2c5f07cc6f6ed003dc0c1151783a35ac2c"
+            },
+            {
+              "path": "output/glx-recursive-1217/live/runs/cloth-glx1-continue4/summary.json",
+              "sha256": "0ec59d1c8c7849e72edd85145bc66cd92ed5d9d8f3a5f5e0257022deecc32889"
+            },
+            {
+              "path": "output/glx-recursive-1217/live/runs/cloth-glx2/manual.json",
+              "sha256": "ed72b9ac6073e1c75a0b7562263d64fedd67006668ede105ad1cc0e47988fb55"
+            },
+            {
+              "path": "output/glx-recursive-1217/live/runs/cloth-glx2/summary.json",
+              "sha256": "942b0fcff35810a9974c011207e0b4e3c38f097257cde5caf8436cdaefeaaefa"
+            },
+            {
+              "path": "output/glx-recursive-1217/judge/glx2-source/README.md",
+              "sha256": "44de4dd5193a9819bcb7f73e0da616e7f740e324c7573b821e8a6bc3237dee01"
+            },
+            {
+              "path": "output/glx-recursive-1217/live/runs/cloth-glx3/before.glx",
+              "sha256": "27427043223446dfcc52178c07a1cf18c64dacb8d3849a6ccdf6ae7de35d1a1b"
+            },
+            {
+              "path": "output/glx-recursive-1217/live/runs/cloth-glx3/summary.json",
+              "sha256": "3b986fa3c7945c23375023436a5660aaf4c68a5681ed38eaa582bc8736328252"
+            },
+            {
+              "path": "output/glx-recursive-1217/judge/glx3-source/提取交付/条件回接/deliverKeys-vsgJWH/result.json",
+              "sha256": "894763ea42f4d24bda3db503cc7c40b0f1a609c2b2e9acdcd1efe76b7ab43816"
+            },
+            {
+              "path": "output/glx-recursive-1217/布巷巡展体验包/布巷巡展.glx",
+              "sha256": "79d5d2fa3d51c6b90d33affbf8c4725cd3fd8f598208605e6e30802891a909aa"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-A/交接/周六布巷巡展.glx",
+              "sha256": "3f7363a6de4efaf1b2fcdc29c237e94e301df4442585f93fbfb4619bc1ea2b3c"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/接手后/布巷接手版.glx",
+              "sha256": "52e3e740e11990783102a80d484f47102b9ff4643fae15feeb30ac08697ac826"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/接手后/布巷接手版.html",
+              "sha256": "6afcc1144bc84b0d59bd31da769ca8d2e87d12a1e0d56b7e528ec2a3f79098ef"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/report.json",
+              "sha256": "c12992c0a769ca7e206d967e7fb93a47ecc027a2b9d6d7ac9fe42f68e067256b"
+            },
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/45-revised.png",
+              "sha256": "a472de0326bdb59c4bb6571ca735119f548bffbef30260de9597c904961a5882"
+            },
+            {
+              "path": "output/glx-recursive-1217/commission/三轮累计.md",
+              "sha256": "17e4c92460d8b1476681a8fa723340dac93bb6f2bcec406bd835c6f064fb8b61"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/glx-recursive-1217/sim/cloth-B/验收.md",
+              "sha256": "89f5ff45aeff83ef83d908a224be97f6d44d306b9a6dab9d294a4e2bf6ce6a2a",
+              "subjects": [
+                {
+                  "path": "output/glx-recursive-1217/commission/首轮事实.json",
+                  "sha256": "315f7ec728934e10095ddf8fd8ab4c2c5f07cc6f6ed003dc0c1151783a35ac2c"
+                },
+                {
+                  "path": "output/glx-recursive-1217/live/runs/cloth-glx1-continue4/summary.json",
+                  "sha256": "0ec59d1c8c7849e72edd85145bc66cd92ed5d9d8f3a5f5e0257022deecc32889"
+                },
+                {
+                  "path": "output/glx-recursive-1217/live/runs/cloth-glx2/manual.json",
+                  "sha256": "ed72b9ac6073e1c75a0b7562263d64fedd67006668ede105ad1cc0e47988fb55"
+                },
+                {
+                  "path": "output/glx-recursive-1217/live/runs/cloth-glx2/summary.json",
+                  "sha256": "942b0fcff35810a9974c011207e0b4e3c38f097257cde5caf8436cdaefeaaefa"
+                },
+                {
+                  "path": "output/glx-recursive-1217/judge/glx2-source/README.md",
+                  "sha256": "44de4dd5193a9819bcb7f73e0da616e7f740e324c7573b821e8a6bc3237dee01"
+                },
+                {
+                  "path": "output/glx-recursive-1217/live/runs/cloth-glx3/before.glx",
+                  "sha256": "27427043223446dfcc52178c07a1cf18c64dacb8d3849a6ccdf6ae7de35d1a1b"
+                },
+                {
+                  "path": "output/glx-recursive-1217/live/runs/cloth-glx3/summary.json",
+                  "sha256": "3b986fa3c7945c23375023436a5660aaf4c68a5681ed38eaa582bc8736328252"
+                },
+                {
+                  "path": "output/glx-recursive-1217/judge/glx3-source/提取交付/条件回接/deliverKeys-vsgJWH/result.json",
+                  "sha256": "894763ea42f4d24bda3db503cc7c40b0f1a609c2b2e9acdcd1efe76b7ab43816"
+                },
+                {
+                  "path": "output/glx-recursive-1217/布巷巡展体验包/布巷巡展.glx",
+                  "sha256": "79d5d2fa3d51c6b90d33affbf8c4725cd3fd8f598208605e6e30802891a909aa"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-A/交接/周六布巷巡展.glx",
+                  "sha256": "3f7363a6de4efaf1b2fcdc29c237e94e301df4442585f93fbfb4619bc1ea2b3c"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/接手后/布巷接手版.glx",
+                  "sha256": "52e3e740e11990783102a80d484f47102b9ff4643fae15feeb30ac08697ac826"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/接手后/布巷接手版.html",
+                  "sha256": "6afcc1144bc84b0d59bd31da769ca8d2e87d12a1e0d56b7e528ec2a3f79098ef"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/report.json",
+                  "sha256": "c12992c0a769ca7e206d967e7fb93a47ecc027a2b9d6d7ac9fe42f68e067256b"
+                },
+                {
+                  "path": "output/glx-recursive-1217/sim/cloth-B/run-5m3uZo/45-revised.png",
+                  "sha256": "a472de0326bdb59c4bb6571ca735119f548bffbef30260de9597c904961a5882"
+                },
+                {
+                  "path": "output/glx-recursive-1217/commission/三轮累计.md",
+                  "sha256": "17e4c92460d8b1476681a8fa723340dac93bb6f2bcec406bd835c6f064fb8b61"
+                }
+              ],
+              "kinds": [
+                "acceptance"
+              ],
+              "covers": [
+                "G21.joint"
+              ],
+              "review": {
+                "path": "output/glx-recursive-1217/sim/布巷交接独审.md",
+                "sha256": "906e3fced36894776d6ea03b2d39cc6997364bf2301b4aff38064c78543fd6e4"
+              }
+            }
+          ]
         },
         {
           "id": "transfer",
@@ -51363,39 +53415,45 @@
         }
       ],
       "continuation": {
-        "disposition": "blocked",
+        "disposition": "later",
         "taskIds": [
           "GLXR-L5"
         ],
-        "reason": "尚无非制作者真人独立接收、修改、再次交付和等质完整生产的证据。",
-        "action": "用保留的布巷真实稿让新接收者完成独立改编，分别观察恢复、返工和完整生产。继续保留首交丢句和重出历史。"
+        "action": "第四层通过后，补足同等成果质量和可用预算下的累计净收益，保留各轮额外补交、人工补救和不等质时点。"
       },
       "authorizationRef": "2026-12-17 用户明确批准五层递归方案，见 docs/development-plan/NEXT_EXECUTION.md",
-      "contractHash": "8495ae9507e78c29061ad18efaf1b448eddaa14c8931be66d5c3f0377b8b88c4"
+      "contractHash": "38ff099bae7c21e2009ea770373936b3354663e23ac64a4ba44d1f1d77553ebe",
+      "contractChanges": [
+        {
+          "at": "2026-12-17T15:58:06.113Z",
+          "before": "8495ae9507e78c29061ad18efaf1b448eddaa14c8931be66d5c3f0377b8b88c4",
+          "kind": "scope",
+          "reason": "用户明确允许用电脑操作或脚本模拟真人。验收角色及其可用证据随此调整。保留实际入口、原件、同稿、操作结果、独立复核和收益要求，不推算真人体验。",
+          "decisionRef": "docs/development-plan/GLX_RECURSIVE_EXECUTION_HANDOFF.md#当前执行口径",
+          "reviewRef": "output/glx-recursive-1217/sim/验收口径独审.md"
+        }
+      ]
     }
   },
   "goalSetHash": "cb17f7f4e86bf5c4de2c886fd21b79edbfb8a08bebdd899214877c958f2b2d52",
   "lastCloseout": {
-    "at": "2026-12-17T09:46:37.621Z",
+    "at": "2026-12-17T16:13:58.826Z",
     "mode": "stage",
     "incompleteGoalIds": [
       "G02",
       "G16",
-      "G18",
-      "G19",
       "G20",
       "G21"
     ],
     "layer": {
-      "number": 1,
-      "goalId": "G17",
+      "number": 3,
+      "goalId": "G19",
       "refs": [
-        "G17.identity",
-        "G17.images",
-        "G17.data",
-        "G17.jobs",
-        "G17.joint",
-        "G17.benefit"
+        "G19.office",
+        "G19.resources",
+        "G19.files",
+        "G19.joint",
+        "G19.benefit"
       ],
       "passed": true,
       "gaps": []
