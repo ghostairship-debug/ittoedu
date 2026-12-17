@@ -1017,7 +1017,9 @@ export default function App() {
   const elementCardNavigation = useMemo(() => createComponentElementCardNavigation({ kernel: courseKernel, reportError: setError,
     activateDocument: id => useEditorStore.getState().activateCourseDocument(id), drainDocument: id => drainCourseDocument(id),
   }), [courseKernel, setError])
+  const originals = useRef<(() => void) | null>(null)
   const courseEditorActions = useMemo<CourseEditorActions>(() => ({
+    originals,
     replaceImage: () => { void mediaImportRef.current.selectAndImportImage('replace') },
     replaceVideo: () => { void mediaImportRef.current.replaceSelectedVideo() },
     transformImage: operations => transformCourseImageAtTarget(courseKernel, courseKernel.captureTarget(), operations),

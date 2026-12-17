@@ -7,9 +7,12 @@ import type { PropertiesContext } from './PropertiesContext'
 import { SlideNativePropertiesPanel } from './SlideNativePropertiesPanel'
 import { SpatialPropertiesPanel } from './SpatialPropertiesPanel'
 import { AuthorFieldPropertiesPanel } from './AuthorFieldPropertiesPanel'
+import { ProgramRootPanel } from '../ProgramRootPanel'
 
 export function PropertiesPanelRouter({ context }: { context: PropertiesContext }) {
   switch (context.kind) {
+    case 'program-root':
+      return <div className="properties-scroll" data-testid="properties-tab"><ProgramRootPanel rootInstanceId={context.rootInstanceId} /></div>
     case 'author-field':
       return <AuthorFieldPropertiesPanel context={context} />
     case 'flow-block':

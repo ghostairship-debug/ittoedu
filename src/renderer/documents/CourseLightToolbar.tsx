@@ -1,5 +1,6 @@
 import { MoreHorizontal, Save, SaveAll, Undo2, Redo2, Plus, MonitorPlay, PanelsTopLeft } from 'lucide-react'
-import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useCourseEditorActions } from './CourseEditorActionsContext'
 import { usePropertiesContext } from '../ui/properties/PropertiesContextAdapter'
 import { useEditorStore } from '../store/editorStore'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
@@ -150,6 +151,10 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
     const snapshot = useEditorStore.getState().courseView.snapshot
     if (snapshot && snapshot.documentId === props.documentId) setOriginals({ documentId: snapshot.documentId, epoch: snapshot.epoch })
   }
+  const editorActions = useCourseEditorActions()
+  useImperativeHandle(editorActions?.originals, () => () => {
+    if (editing && inspect && !props.busy) invoke(openOriginals)
+  })
   const audioToDocument = props.insertSurface === 'flow'
   const flowInsertMenu = props.insertSurface === 'flow' && props.editingScope === 'scene' ? props.flowInsertMenu : undefined
   const undoLatestAgent = props.undoLatestAgent

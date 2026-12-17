@@ -76,7 +76,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
       placeControls?.()
     })
   }
-  const onScroll = () => { if (!active) schedule() }
+  const onScroll = () => { if (!animation) schedule() }
   const dispose = () => {
     reset()
     if (pending) win.cancelAnimationFrame(pending)
@@ -94,39 +94,60 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     host = doc.createElement('div')
     host.dataset.programCamera = ''
     host.style.cssText = 'all:initial;position:' + (fullWindow ? 'fixed' : 'absolute') +
-      ';right:8px;top:50%;transform:translateY(-50%);z-index:2147483646;max-width:calc(100% - 16px)'
+      ';right:8px;top:50%;z-index:2147483646;max-width:calc(100% - 16px)'
     const shadow = host.attachShadow({ mode: 'open' })
     const style = doc.createElement('style')
     style.textContent = 'div{display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:#17382fee;box-shadow:0 2px 8px #0003;font:13px system-ui;color:white}button,select{padding:5px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}select{min-width:0;max-width:12em}option{color:#18382f;background:white}button:disabled{opacity:.4;cursor:default}button:enabled:hover,select:hover{background:#ffffff22}button[aria-expanded=false]~*{display:none}small{max-width:11em;line-height:1.5}small:empty{display:none}'
     const controls = doc.createElement('div')
     controls.setAttribute('role', 'group')
     controls.setAttribute('aria-label', '讲解镜头')
-    // In an embedded program the expanded controls can cover the very
-    // object being centred. Keep the middle half clear for the close-up.
+    // Only measure lines under the right-hand strip. A paragraph's block
+    // can span the whole frame even where its last line leaves room.
     placeControls = () => {
       if (!host) return
+      const box = host.getBoundingClientRect()
+      const area = fullWindow ? { top: 0, height: viewport.clientHeight } : viewport.getBoundingClientRect()
+      if (!box.height || !area.height) return
       const compact = controls.offsetWidth + 8 > viewport.clientWidth / 4
-      let top = compact ? '8px' : '50%'
-      // Keep the folded handle close to the middle, but leave the authored
-      // controls underneath it tappable as the document scrolls or reflows.
-      if (!compact && toggle.getAttribute('aria-expanded') === 'false') {
-        const box = host.getBoundingClientRect()
-        const area = fullWindow ? { top: 0, height: viewport.clientHeight } : viewport.getBoundingClientRect()
-        const mid = area.height / 2, half = box.height / 2
-        const tree = viewport.getRootNode() as Document | ShadowRoot
-        const hit = (x: number, y: number) => tree.elementsFromPoint(x, area.top + y).some(node =>
-          root.contains(node) && node.closest('button,a[href],input,textarea,select,summary,[role="button"],[tabindex],[contenteditable="true"]'))
-        const free = (y: number) => !hit(box.left + box.width / 2, y) &&
-          ![box.left + 2, box.right - 2].some(x => hit(x, y - half + 2) || hit(x, y + half - 2))
-        if (half && !free(mid)) {
-          for (let offset = box.height + 4; offset + half < mid; offset += box.height + 4) {
-            const y = [mid - offset, mid + offset].find(free)
-            if (y !== undefined) { top = y / area.height * 100 + '%'; break }
-          }
+      const end = area.height - box.height
+      const preferred = compact ? Math.min(8, end) : end / 2
+      const tree = viewport.getRootNode() as Document | ShadowRoot
+      const range = doc.createRange()
+      const lines: DOMRect[] = [], targets: DOMRect[] = []
+      const measured = new Set<Element>()
+      const inspect = (element: Element) => {
+        if (measured.has(element) || !root.contains(element)) return
+        measured.add(element)
+        if (element.matches('button,a[href],input,textarea,select,summary,[role="button"],[tabindex],[contenteditable="true"]'))
+          targets.push(...element.getClientRects())
+        for (const node of element.childNodes) {
+          if (node.nodeType !== 3 || !node.textContent?.trim()) continue
+          range.selectNodeContents(node)
+          lines.push(...range.getClientRects())
         }
       }
-      host.style.top = top
-      host.style.transform = compact ? 'none' : 'translateY(-50%)'
+      // Sample just the proposed location, then move past the actual line
+      // or button edge. A fixed stride can skip narrow gaps between lines.
+      const step = box.height / 2
+      let above = preferred, below = preferred, fallback: number | undefined
+      while (above >= 0 || below <= end) {
+        const top = above >= 0 && (below > end || preferred - above <= below - preferred) ? above : below
+        for (let x = box.left + 1; ; x = Math.min(box.right - 1, x + step)) {
+          for (const y of [2, step, box.height - 2])
+            tree.elementsFromPoint(x, area.top + top + y).forEach(inspect)
+          if (x >= box.right - 1) break
+        }
+        const overlaps = (rect: DOMRect) => rect.right > box.left && rect.left < box.right &&
+          rect.bottom > area.top + top && rect.top < area.top + top + box.height
+        // When every gap contains text, leave the authored buttons tappable.
+        const buttons = targets.filter(overlaps)
+        if (!buttons.length) fallback ??= top
+        const blocked = buttons.length ? buttons : lines.filter(overlaps)
+        if (!blocked.length) { fallback = top; break }
+        if (top === above) above = Math.min(...blocked.map(r => r.top)) - area.top - box.height - 1
+        if (top === below) below = Math.max(...blocked.map(r => r.bottom)) - area.top + 1
+      }
+      host.style.top = Math.max(0, fallback ?? preferred) / area.height * 100 + '%'
     }
     const button = (title: string, label: string, click: () => void) => {
       const item = doc.createElement('button')
@@ -144,14 +165,15 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
       toggle.textContent = open ? '›' : '镜头'
     })
     toggle.setAttribute('aria-expanded', 'false')
+    const choose = (id: string) => { active = id; show(); placeControls?.() }
     const step = (delta: number) => {
       const frame = frames[frames.findIndex(item => item.id === active) + delta]
-      if (frame) { active = frame.id; show() }
+      if (frame) choose(frame.id)
     }
     previous = button('上一个镜头', '←', () => step(-1))
     select = doc.createElement('select')
     select.setAttribute('aria-label', '选择镜头')
-    select.onchange = () => { active = select.value; show() }
+    select.onchange = () => choose(select.value)
     controls.append(select)
     next = button('下一个镜头', '→', () => step(1))
     button('退出镜头', '×', () => { active = ''; show(); toggle.click() })
@@ -165,7 +187,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     resize.observe(viewport)
     resize.observe(controls)
     changes = new win.MutationObserver(() => {
-      if (!active || frames.some(frame => frame.id === active && frame.kind === 'follow')) schedule()
+      if (!animation || frames.some(frame => frame.id === active && frame.kind === 'follow')) schedule()
     })
     doc.addEventListener('scroll', onScroll, true)
     changes.observe(root, { childList: true, attributes: true, characterData: true, subtree: true })

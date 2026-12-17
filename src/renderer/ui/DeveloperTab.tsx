@@ -1,5 +1,7 @@
 import { componentContainers } from '../../shared/contracts/component-platform/project'
 import { FitRow } from './FitRow'
+import { ProgramRootPanel } from './ProgramRootPanel'
+import { resolveWorkspaceRoute } from './workspaces/WorkspaceRouteContext'
 import { Braces, Code2, CopyPlus, Play, ShieldCheck, WandSparkles } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ComponentEdit, ComponentInstance, CourseProjectV10 } from '../../shared/contracts/component-platform'
@@ -368,7 +370,13 @@ export function DeveloperTab() {
   const interactions = project && surfaceId ? componentInteractionView(project, surfaceId, scope === 'global') : null
   const rules = interactions?.rules ?? []
   useEffect(() => { if (!rules.some(rule => rule.id === ruleId)) setRuleId(rules[0]?.id ?? '') }, [rules, ruleId])
-  if (!project || !documentId || !surfaceId) return <div className="developer-tab" data-testid="developer-tab"><p>请先打开课件。</p></div>
+  if (!project || !documentId) return <div className="developer-tab" data-testid="developer-tab"><p>请先打开课件。</p></div>
+  if (!surfaceId) {
+    const route = resolveWorkspaceRoute(view)
+    return <div className="developer-tab" data-testid="developer-tab">
+      {route.kind === 'program' ? <ProgramRootPanel rootInstanceId={route.rootInstanceId} /> : <p>{view.error ?? '请重新选择当前页面。'}</p>}
+    </div>
+  }
   const instance = view.editingProject?.instances[view.selectedInstanceId ?? ''] ?? project.instances[view.selectedInstanceId ?? '']
   const definition = instance && project.definitions[instance.definitionId]
   const implementation = instance?.implementationOverride ?? definition?.implementation

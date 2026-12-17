@@ -47,6 +47,7 @@ import { planXlsxTableRefresh, refreshTableTrial } from '../xlsxTableRefresh'
 import { inspectComponentInputRules, configureComponentInputRules } from '../../../components/input/authoring'
 import { chartDataSchema } from '../../../components/chart/data'
 import { useCourseEditorActions } from '../../documents/CourseEditorActionsContext'
+import { resolveWorkspaceRoute } from '../../ui/workspaces/WorkspaceRouteContext'
 import { componentClickNavigationEdits, componentClickNavigationView } from '../../../shared/componentInteractionData'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { componentWorkNavigationScenes } from '../../interactions/componentInteractionAuthoring'
@@ -799,7 +800,12 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   if (selectedContext) return selectedContext
   if (read.selectedInstanceIds.length) return { kind: 'stale-target', reason: read.error ?? '所选组件已不存在。' }
   const surface = read.surface
-  if (!surface || !read.project) return { kind: 'stale-target', reason: read.error ?? '当前没有打开的课件。' }
+  if (!read.project || !read.documentId) return { kind: 'stale-target', reason: read.error ?? '当前没有打开的课件。' }
+  if (!surface) {
+    const route = resolveWorkspaceRoute(useEditorStore.getState().courseView)
+    return route.kind === 'program' ? { kind: 'program-root', rootInstanceId: route.rootInstanceId }
+      : { kind: 'stale-target', reason: read.error ?? '请重新选择当前页面。' }
+  }
   const baseSurface = (read.baseProject == null ? undefined : componentContainers(read.baseProject).find(value => value.id === surface.id)) ?? surface
   const background = baseSurface.background
   const activeState = baseSurface.presentation?.states.find(value => value.id === read.activeStateId) ?? null

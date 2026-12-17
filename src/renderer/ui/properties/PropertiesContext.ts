@@ -14,5 +14,6 @@ export type PropertiesContext =
   | CourseGlobalPropertiesContext
   | MultiSelectionPropertiesContext
   | EmptyScenePropertiesContext
+  | { readonly kind: 'program-root'; readonly rootInstanceId: string }
   | { readonly kind: 'empty-surface' }
   | { readonly kind: 'stale-target'; readonly reason: string }
