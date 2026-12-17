@@ -105,6 +105,17 @@ function workspace() {
   } catch (error) { return { checkedAt: now(), unavailable: String(error.message).slice(0, 500) } }
 }
 
+// A Git status scan can take longer than another writer's entire lock wait.
+// Capture the advisory snapshot before serializing checkpoint mutations.
+function updateWithWorkspace(change) {
+  const observed = workspace()
+  return update(state => {
+    const next = change(state)
+    if (!next.workspace?.checkedAt || next.workspace.checkedAt <= observed.checkedAt) next.workspace = observed
+    return next
+  })
+}
+
 function task(state, id) {
   state.tasks[id] ??= { id, status: 'pending', modifiedFiles: [], changes: [], tests: [], blockers: [], nextAction: '' }
   return state.tasks[id]
@@ -132,7 +143,7 @@ async function supervise(specFile) {
     terminal = true; clearInterval(heartbeat); clearTimeout(timeout)
     const result = { jobId: spec.jobId, taskId: spec.taskId, label: spec.label, status: timedOut ? 'timed_out' : error ? 'failed' : exitCode === 0 ? 'passed' : 'failed', exitCode, signal, error: error ? String(error.message ?? error) : undefined, finishedAt: now(), log: spec.log }
     atomicJson(statusFile, result)
-    await update(state => {
+    await updateWithWorkspace(state => {
       const run = state.runs[spec.jobId]
       Object.assign(run, result, { lastHeartbeatAt: now() })
       const item = task(state, spec.taskId)
@@ -141,7 +152,6 @@ async function supervise(specFile) {
       item.nextAction = result.status === 'passed' ? (spec.nextAction ?? 'Review command evidence, then verify the task or continue its next unit.') : `Inspect ${spec.log}; reconcile effects before a retry.`
       if (result.status !== 'passed') item.status = 'blocked'
       if (result.status === 'passed') state.lastSuccessfulOperation = result
-      state.workspace = workspace()
       return state
     })
     fs.closeSync(log)
@@ -230,7 +240,7 @@ async function resolveRun(inputFile) {
     || !Array.isArray(input.evidence) || !input.evidence.length || !input.evidence.every(value => typeof value === 'string' && value.trim())) {
     throw new Error('Run resolution requires jobId, a nonempty note and evidence references.')
   }
-  return update(state => {
+  return updateWithWorkspace(state => {
     const run = state.runs[input.jobId]
     if (!run || !['starting', 'running', 'orphaned'].includes(run.status)) throw new Error('Only an unresolved run can be explicitly resolved.')
     requireStopped(run)
@@ -244,13 +254,12 @@ async function resolveRun(inputFile) {
     // Independent receipt survives a failed checkpoint write; never overwrite result.json.
     atomicJson(resolutionPath(run), resolution)
     applyResolution(state, run, resolution)
-    state.workspace = workspace()
     return state
   })
 }
 
 async function reconcile() {
-  return update(state => {
+  return updateWithWorkspace(state => {
     for (const run of Object.values(state.runs)) {
       if (!['starting', 'running', 'orphaned'].includes(run.status)) continue
       const resultPath = path.resolve(root, run.statusFile)
@@ -272,7 +281,6 @@ async function reconcile() {
         item.nextAction = `Inspect recorded process ${run.childPid ?? 'unknown'} and ${run.log}; outcome unknown, never auto-replay.`
       }
     }
-    state.workspace = workspace()
     return state
   })
 }
@@ -287,14 +295,13 @@ try {
     if (!patch.id || !states.has(patch.status)) throw new Error('Task patch needs id and pending/in_progress/verified/blocked status.')
     if (patch.status === 'verified') requireTaskEvidence(root, patch.evidence)
     let firstVerification = false
-    const state = await update(state => {
+    const state = await updateWithWorkspace(state => {
       if (patch.status === 'verified' && Object.values(state.runs).some(r => r.taskId === patch.id && ['starting', 'running', 'orphaned'].includes(r.status))) throw new Error('Cannot verify with an unresolved process.')
       if (state.goals && !patch.supportOnly && !(patch.goalRefs ?? state.tasks[patch.id]?.goalRefs)?.length) throw new Error('New task updates must preserve linked goals, or explicitly declare supportOnly.')
       const item = task(state, patch.id)
       firstVerification = patch.status === 'verified' && item.status !== 'verified'
       Object.assign(item, patch, { updatedAt: now() })
       if (state.goals) validateGoals(state, root, { evidence: false })
-      state.workspace = workspace()
       if (patch.status === 'verified') state.lastSuccessfulOperation = { taskId: patch.id, status: 'verified', at: now(), evidence: patch.evidence }
       return state
     })
@@ -320,7 +327,7 @@ try {
   } else if (command === 'closeout') {
     if (!['stage', 'product'].includes(input)) throw new Error('closeout needs stage or product')
     let checked
-    const state = await update(state => {
+    const state = await updateWithWorkspace(state => {
       if (Object.values(state.runs).some(r => ['starting', 'running', 'orphaned'].includes(r.status))) throw new Error('Cannot close a stage with an unresolved process.')
       if (!state.goals) throw new Error('Seed confirmed goals before closeout.')
       checked = input === 'stage' && goalSummary(state).currentLayer !== undefined
@@ -333,7 +340,6 @@ try {
         [...checked.incompleteGoalIds, ...(checked.currentLayer ? ['layer ' + checked.currentLayer.number] : [])].join(', '))
       const layer = checked.layer ?? state.lastCloseout?.layer
       state.lastCloseout = { at: now(), mode: input, incompleteGoalIds: checked.incompleteGoalIds, ...(layer && { layer }) }
-      state.workspace = workspace()
       return state
     })
     console.log(JSON.stringify({ closeout: state.lastCloseout, ...checked, ...goalSummary(state) }))

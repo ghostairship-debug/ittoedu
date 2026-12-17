@@ -1,8 +1,8 @@
-# GLXR-L2 同页混排和程序接手
+# GLXR-L2 目标使用者自主接手
 
-- Status / Owner: active / 主集成者
-- Outcome / Evidence: 同页区域与程序可直接编辑、运行和交付，output/glx-recursive-1217/mixed
-- Write scope: 主集成者独写助手读取当前选区、源码回写、共编及交付。独立复查陌生程序、专业原件与真人操作分开留证。提前验证第三层的专用试算、设计、表格轴、PPT 及音视频按模块划分，构建和共用文件由主集成者协调。
-- Write locks: workspace-shell, authoring-interaction, store-course
-- Acceptance: 2.1–2.8 的同页行为、迁移与真人接手分列，保留程序根、原有手势和真实引用
-- Validation: 空白、旧稿和普通程序开工，改动后沿当前稿回验目录、交互、冷开、读者与开发者交接
+- Status / Owner: blocked / 主集成者
+- Outcome / Evidence: 第二层同稿技术验收已完成，缺目标使用者独立操作记录。见 NEXT_EXECUTION.md
+- Write scope: 暂无代码写入。保留海岸观察与布巷稿件，接收实际试用副本和反馈。
+- Write locks: none
+- Acceptance: 真人自主完成关键操作，能够说明改动影响，误选、求助和恢复过程可追踪
+- Validation: 由目标使用者按体验副本中的任务自行操作，核实实际交接文件与过程，不把脚本记录计为真人
