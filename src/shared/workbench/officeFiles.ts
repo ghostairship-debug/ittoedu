@@ -148,7 +148,7 @@ function pptxEditSchemas<P extends z.ZodString | z.ZodOptional<z.ZodString>, V e
 const { part, partVersion } = pptxObjectTarget.shape
 const { pptxObjectEdit, pptxAdvancedEdit } = pptxEditSchemas(part.unwrap(), partVersion.unwrap())
 const agentPptx = pptxEditSchemas(part, partVersion)
-export type PptxObjectEdit = z.infer<typeof pptxObjectEdit>
+export type PptxObjectEdit = z.infer<typeof pptxObjectEdit> | Extract<PptxAdvancedEdit, { type: 'chartValue' }>
 export type PptxTextStyle = z.infer<typeof pptxTextStyle>
 export interface OfficeHistoryEntry { id: string; actor: 'human' | 'ai'; label: string; at: string }
 export interface OfficeHistorySnapshot { undoDepth: number; redoDepth: number; entries: OfficeHistoryEntry[]; notice?: string }

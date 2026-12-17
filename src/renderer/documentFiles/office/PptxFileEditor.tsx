@@ -578,8 +578,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   }
   const editor = session.current?.editor
   const focus = editor && page ? pptxFocus(editor, page, tableProperties) : null
-  const objectName = focus?.shapeIds.length === 1 ? props.snapshot.inspection?.slides.find(slide => slide.part === focus.part)
-    ?.shapes.find(shape => shape.shapeId === focus.shapeIds[0])?.name : undefined
+  const selectedObject = focus?.shapeIds.length === 1 ? props.snapshot.inspection?.slides.find(slide => slide.part === focus.part)
+    ?.shapes.find(shape => shape.shapeId === focus.shapeIds[0]) : undefined
   const textSelection = selection.kind === 'text' && (selection.anchor.p !== selection.focus.p
     || selection.anchor.r !== selection.focus.r || selection.anchor.off !== selection.focus.off) ? selection : null
   const textObject = textSelection && editor?.effectiveElement(textSelection.id)
@@ -593,7 +593,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     : single?.src.kind === 'table' && selection.kind === 'elements' ? [{ row: 0, column: 0 }] : undefined
   const selectionLabel = tableCells ? pptxTableCellsLabel(tableCells) + (textSelection ? ' · 所选文字' : '')
     : textSelection ? '所选文字' : tableSelection ? '表格选区'
-    : selectedIds.length === 1 ? objectName || '所选对象' : `${selectedIds.length} 个对象`
+    : selectedIds.length === 1 ? selectedObject?.name || '所选对象' : `${selectedIds.length} 个对象`
   const hasObjectReference = Boolean(focus?.shapeIds.length && focus.shapeIds.length === selectedIds.length)
   const officeSelection: OfficeSelection | null = focus && focus.page >= 0 && selectedIds.length > 0 ? {
       scope: hasObjectReference ? 'object' : 'page', focus: hasObjectReference ? focus : { page: focus.page, part: focus.part },
@@ -643,8 +643,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     } catch (reason) { if (alive.current) setError(message(reason)) }
     finally { if (alive.current) setConverting(false) }
   }
-  async function toggleProperties() {
-    if (propertyTarget) { setPropertyTarget(null); return }
+  async function toggleProperties(openSelected = false) {
+    if (propertyTarget && !openSelected) { setPropertyTarget(null); return }
     const current = session.current, slideId = view.current?.slideId
     if (!current || !slideId) return
     const ids = pptxSelectionIds(current.editor, slideId)
@@ -730,7 +730,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const fieldSpan = editableText?.rendered.length === 1 ? editableText.spans[0] : undefined
   const actions = <>
     {!playing && <OfficeFieldButton disabled={!canEdit || saving} table={focus?.part && focus.shapeIds.length === 1 && rangeCells ? {
-      label: '第 ' + (focus.page + 1) + ' 页 · ' + (objectName || '表格 #' + focus.shapeIds[0]),
+      label: '第 ' + (focus.page + 1) + ' 页 · ' + (selectedObject?.name || '表格 #' + focus.shapeIds[0]),
       target: { format: 'pptx', part: focus.part, shapeId: focus.shapeIds[0],
         row: Math.min(...rangeCells.map(cell => cell.row)), column: Math.min(...rangeCells.map(cell => cell.column)) },
     } : undefined} target={focus?.shapeIds.length === 1 && !tableSelection
@@ -923,6 +923,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       viewport={() => viewport.current} measure={measureSelection} aboveOffset={32} selectionKey={JSON.stringify([page, selection])} placementKey={sequence.current + '/' + zoom}
       suspended={!canEdit || Boolean(contextMenu) || composing.current}
       selection={officeSelection}>
+      {props.onEdit && selectedObject?.chart?.series.some(series => series.values.length) &&
+        <QuickBarButton label="编辑图表数据" text="编辑数据" icon={<Table2 size={14} />}
+          pressed={propertyObject === selectedObject} onClick={() => void toggleProperties(propertyObject !== selectedObject)} />}
       {runProps && (['b','i','u'] as const).map((flag, at) => <QuickBarButton key={flag} label={['加粗','斜体','下划线'][at]}
         icon={<span className={'pptx-editor__format-' + flag}>{['B','I','U'][at]}</span>}
         pressed={runProps[flag].mixed ? 'mixed' : Boolean(runProps[flag].value)}

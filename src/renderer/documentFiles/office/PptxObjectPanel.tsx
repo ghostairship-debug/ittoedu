@@ -24,6 +24,7 @@ function valueFor(object: PptxObjectInspection, scope: Scope) {
     fontFamily: style.fontFamily ?? '', color: style.color ?? '', fill: object.fill === null ? 'none' : object.fill ?? 'inherit', stroke: object.stroke === null ? 'none' : object.stroke ?? 'inherit',
     left: String(object.crop?.left ?? 0), top: String(object.crop?.top ?? 0), right: String(object.crop?.right ?? 0), bottom: String(object.crop?.bottom ?? 0),
     cells: object.cells?.map(row => [...row]) ?? [],
+    chartValues: object.chart?.series.map(series => series.values.map(point => String(point.value))) ?? [],
   }
 }
 type Draft = ReturnType<typeof valueFor>
@@ -93,6 +94,18 @@ export function PptxObjectPanel({ object, slide, disabled, onApply, onDirtyChang
       left: Number(draft.left), top: Number(draft.top), right: Number(draft.right), bottom: Number(draft.bottom) })
     if (changed('cells')) for (let row = 0; row < draft.cells.length; row++) for (let column = 0; column < draft.cells[row].length; column++)
       if (draft.cells[row][column] !== baseline.cells[row]?.[column]) edits.push({ ...target(), type: 'tableCell', row, column, text: draft.cells[row][column] })
+    const chart = object.chart
+    if (chart && changed('chartValues')) {
+      for (const [row, series] of chart.series.entries()) for (const [column, point] of series.values.entries()) {
+        const input = draft.chartValues[row][column]
+        if (input === baseline.chartValues[row][column]) continue
+        if (!input.trim() || !Number.isFinite(Number(input))) { setError('请填写有效的图表数值。'); return }
+        // OOXML indices may have gaps. Keep the exact source series and point
+        // identities so the chart owner can update the workbook and its cache.
+        edits.push({ ...target(), type: 'chartValue', chartPart: chart.part, chartVersion: chart.partVersion,
+          series: series.index, point: point.index, value: Number(input) })
+      }
+    }
     if (edits.length) await commit(edits)
   }
   const replaceImage = (file: File | undefined) => {
@@ -110,10 +123,27 @@ export function PptxObjectPanel({ object, slide, disabled, onApply, onDirtyChang
   }
   const numeric = (key: 'x' | 'y' | 'width' | 'height' | 'rotation' | 'left' | 'top' | 'right' | 'bottom', label: string) => <label key={key}>{label}<input type="number" step="any" value={draft[key]} onChange={event => update(key, event.target.value)} /></label>
   return <aside className="pptx-object-panel" aria-label="演示文稿对象编辑">
-    <header><strong>{object.name || kinds[object.kind]}</strong><span>{kinds[object.kind]}</span></header>
+    <header><strong>{object.name || kinds[object.kind]}</strong><span>{object.chart ? '图表数据' : kinds[object.kind]}</span></header>
     {stale && <p role="alert">原件中的这个对象已更新。当前输入保留，应用前请核对。</p>}
     {error && <p role="alert">{error}</p>}
     <fieldset disabled={disabled || applying}>
+      {object.chart && (object.chart.series.some(series => series.values.length) ? <>
+        {object.chart.embeddedWorkbook && <p>应用修改时一并更新内嵌工作簿。</p>}
+        {object.chart.series.map((series, row) => {
+          const name = series.name || `系列 ${series.index + 1}`
+          return series.values.length > 0 && <section key={row}>
+            <h4>{name}</h4>
+            {series.values.map((point, column) => {
+              const category = series.categories?.[point.index] || `第 ${point.index + 1} 项`
+              return <label key={column}>{category}
+                <input type="number" step="any" aria-label={`${name} · ${category}`} value={draft.chartValues[row]?.[column] ?? ''}
+                  onChange={event => update('chartValues', draft.chartValues.map((values, r) => r === row
+                    ? values.map((value, c) => c === column ? event.target.value : value) : values))} />
+              </label>
+            })}
+          </section>
+        })}
+      </> : <p>未找到可直接修改的普通数值系列。</p>)}
       {can('text') && <section>
         <label>文字范围<select aria-label="文字范围" value={scope} onChange={event => {
           if (dirty) { setError('请先应用或取消当前修改，再切换文字范围'); return }
