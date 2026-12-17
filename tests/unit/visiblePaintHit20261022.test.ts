@@ -114,23 +114,23 @@ it('descends only into the visible nested document', async () => {
   expect(result).toEqual({ covered: false, shown: 'Nested' })
 })
 
-it('hits a scaled SVG through a hollow frame while retaining its painted edges and opaque foreground', async () => {
+it.each([0, 13])('hits through a hollow frame inset by %i px while retaining its painted edges and opaque foreground', async inset => {
   await html(`<style>#stage {background:navy;transform:scale(.8);transform-origin:top left}
-    #stage::after {content:'';position:absolute;inset:0;pointer-events:none;border:5px solid red;box-shadow:inset 0 0 24px #081f4233}
+    #stage::after {content:'';position:absolute;inset:${inset}px;pointer-events:none;border:5px solid red;box-shadow:inset 0 0 24px #081f4233}
     #stage.cover::after {background:white}</style>
     <div class="box" id="stage"><svg width="240" height="120"><rect width="240" height="120"/>
       <text x="120" y="70" text-anchor="middle" fill="white">距离 45 米</text></svg></div>`)
-  const result = await page.evaluate(() => {
+  const result = await page.evaluate(inset => {
     const factory = new Function(`return ${(window as any).HitLab.domAuthoringFactorySource()}`)()
     const author = factory(document.documentElement, { records: () => ({}) })
     const field = document.querySelector('text')!, stage = document.getElementById('stage')!
     const rect = field.getBoundingClientRect(), x = rect.x + rect.width / 2, y = rect.y + rect.height / 2
-    const edge = author.paintedElementAt(21, y)?.id
+    const edge = author.paintedElementAt(21 + .8 * inset, y)?.id
     const hit = author.hit(x, y)?.initialValue, visible = author.painted(field.firstChild!)
     stage.className = 'box cover'
     const covered = author.hit(x, y)?.initialValue, hidden = !author.painted(field.firstChild!)
     author.dispose(); return { edge, hit, visible, covered, hidden }
-  })
+  }, inset)
   expect(result).toEqual({ edge: 'stage', hit: '距离 45 米', visible: true, covered: undefined, hidden: true })
 })
 

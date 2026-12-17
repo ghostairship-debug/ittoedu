@@ -264,7 +264,8 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
   /** A layout box can survive below another page or modal. Read the same paint
    * stack as hit(), including pointer-events:none decorations, without letting
    * the editor's own hint layer become an occluder. */
-  const painted = (node: Node, region?: PaintRect): boolean => {
+  const painted = (node: Node, region?: PaintRect, sample?: (x: number, y: number) => void,
+    exposed?: readonly { x: number; y: number }[]): boolean => {
     const bounds = visibleBounds(node)
     if (!bounds) return false
     if (typeof doc.elementsFromPoint !== 'function') return true
@@ -278,19 +279,25 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
       if (clipped && region) clipped = intersectRect(clipped, region)
       return clipped ? [clipped] : []
     })
+    let found = false
     const seen = new Set<string>()
     while (pending.length) {
       const box = pending.pop()!, key = `${box.x},${box.y},${box.width},${box.height}`
       if (seen.has(key)) continue
       seen.add(key)
       const dx = Math.min(.5, box.width / 4), dy = Math.min(.5, box.height / 4)
-      const points = [[box.x + box.width / 2, box.y + box.height / 2], [box.x + dx, box.y + dy],
+      const points = exposed ? exposed.filter(({ x, y }) => x >= box.x && x < box.x + box.width
+        && y >= box.y && y < box.y + box.height).map(({ x, y }) => [x, y])
+        : [[box.x + box.width / 2, box.y + box.height / 2], [box.x + dx, box.y + dy],
         [box.x + box.width - dx, box.y + dy], [box.x + dx, box.y + box.height - dy], [box.x + box.width - dx, box.y + box.height - dy]]
       const blockers = new Set<Element>()
       for (const [x, y] of points) {
         const top = paintStack(root, x!, y!, paintIgnore, shadowOf, paintScope)[0]
-        if (top === element || top && graphic(node) && node.contains(top)) return true
-        if (top) blockers.add(top)
+        if (top === element || top && graphic(node) && node.contains(top)) {
+          if (!sample) return true
+          sample(x!, y!)
+          found = true
+        } else if (top && !exposed) blockers.add(top)
       }
       // Follow the actual occluder's edges rather than dropping a partially
       // visible line just because its centre (or a fixed inset) is covered.
@@ -304,7 +311,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
         if (oy < bottom) pending.push({ x: box.x, y: oy, width: box.width, height: bottom - oy })
       }
     }
-    return false
+    return found
   }
   const contextValueOf = (element: Container) => {
     if (lookup?.contexts.has(element)) return lookup.contexts.get(element)!
@@ -1194,7 +1201,20 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
     /** Paint visibility only; hidden source content and its author records remain intact. */
     visible,
     withReadScope,
-    painted(node: Node, region?: PaintRect) { return withReadScope(() => painted(node, region)) },
+    /** Follow only a record that still resolves to its own live object. */
+    boundTarget(key: string) {
+      const node = statuses.get(key) === 'bound' && active.get(key)?.node
+      return node && within(node) ? node : undefined
+    },
+    painted(node: Node, region?: PaintRect, sample?: (x: number, y: number) => void) {
+      return withReadScope(() => painted(node, region, sample))
+    },
+    paintedAt(key: string, points: { x: number; y: number }[]) {
+      return withReadScope(() => {
+        const node = observedNodes.get(key)
+        return Boolean(node && describe(node)?.authorKey === key && painted(node, undefined, undefined, points))
+      })
+    },
     /** Discovery enumerates content only; callers request binding and geometry for consumed targets. */
     targets(scope: Node = root): Target[] {
       if (scope === doc) scope = root
@@ -1202,6 +1222,17 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
       return (scope === root ? nodesWithin(root) : [scope, ...nodesWithin(scope)]).filter(eligible)
     },
     describe,
+    /** The source owner edited this exact original Text in place. Script
+     * replacement and redraw still follow the normal binding resolution. */
+    advanceSourceText(node: Text, before: string) {
+      const previous = descriptions.get(node)
+      if (!previous) return
+      const { observation } = previous
+      const { authorKey, record } = observation
+      if (options.records()[authorKey] || record.binding.baseline !== before || observedNodes.get(authorKey) !== node) return
+      descriptions.set(node, { scope: previous.scope, observation: { ...observation, initialValue: node.data,
+        record: { ...record, binding: { ...record.binding, baseline: node.data } } } })
+    },
     bindTextContext(node: Node, baseline: string, context: NonNullable<ComponentAuthorBinding['context']>) {
       const current = describe(node)
       if (!current || current.record.binding.baseline !== baseline || options.records()[current.authorKey]) return

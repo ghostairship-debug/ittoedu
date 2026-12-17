@@ -1,0 +1,180 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeAll, expect, it } from 'vitest'
+import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
+import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
+import { changeProgramRoute, programRouteSources } from '../../src/renderer/course/programRouteCommands'
+import { reorderProgramChapter } from '../../src/renderer/course/programRouteChapters'
+import { programSections } from '../../src/renderer/course/programSections'
+import { useEditorStore } from '../../src/renderer/store/editorStore'
+import { buildCourseTreeView, planCourseTreeReorder, ScenePanel } from '../../src/renderer/ui/ScenePanel'
+import { DOCUMENT_BLOCK_DEFINITION } from '../../src/components/document-block'
+import { TEXT_DEFINITION } from '../../src/components/text/adapters'
+import { createTextComponentData } from '../../src/components/text/data'
+import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
+import { createV10StoreHost } from '../helpers/courseV10StoreHost'
+
+const store = useEditorStore.getState
+beforeAll(async () => { await loadBuiltinComponentSource('guoling.html-program') })
+afterEach(() => { cleanup(); store().courseBridge.dispose() })
+
+const html = `<main></main>
+<script>
+const stops = [
+  {id:'a',title:'入口',feedback:'未领取'},
+  {id:'b',title:'售票处',feedback:'未领取'},
+  {id:'c',title:'展厅',feedback:'已领取'}
+]
+let active=0, passengers=0
+function move(i) {
+  if (passengers < 3) return
+  active = i
+  document.querySelector('main').textContent=stops[active].title
+}
+function forward(){ move(active+1) }
+function tickets(){ move(1) }
+</script>`
+
+async function setup(input = html) {
+  const project = createBlankProgramProject('售票处'), id = project.rootIds[0]
+  project.instances[id].data = { html: input }
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  render(<ScenePanel />)
+  return { host, id, source: () => programRouteSources(store().courseView)[0] }
+}
+
+it('writes the current program once per edit and rebuilds the directory on history and source changes', async () => {
+  const { host, source } = await setup()
+  const apply = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: '应用' })) })
+  expect(screen.getAllByLabelText(/^拖动页面/)).toHaveLength(3)
+  await act(async () => { await changeProgramRoute(store().courseView, source(), { kind: 'order', ids: ['a', 'c', 'b'] }) })
+  expect(screen.getAllByLabelText(/^拖动页面/)[1]).toHaveAttribute('aria-label', '拖动页面「展厅」')
+  expect(screen.getByRole('combobox')).toHaveValue('b')
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'c' } })
+  await apply()
+  expect(source().routes!.fixed[0].target).toBe('c')
+  expect(host.first.read().undoDepth).toBe(2)
+  await act(async () => { await store().courseBridge.undo(host.first.documentId) })
+  expect(screen.getByRole('combobox')).toHaveValue('b')
+  expect(source().routes!.pages.map(p => p.id)).toEqual(['a', 'c', 'b'])
+  fireEvent.click(screen.getByLabelText('编辑页面「售票处」'))
+  fireEvent.change(screen.getByLabelText('反馈'), { target: { value: '请领票' } })
+  await apply()
+  expect(source().routes!.pages.map(p => p.fields.find(f => f.key === 'feedback')?.value)).toEqual(['未领取', '已领取', '请领票'])
+  fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '5' } })
+  await apply()
+  expect(source().html).toContain('passengers < 5')
+  expect(host.first.read().undoDepth).toBe(3)
+})
+
+it('preserves a pending suggestion when another writer changes its source', async () => {
+  const { host, id, source } = await setup()
+  fireEvent.click(screen.getByLabelText('编辑页面「售票处」'))
+  fireEvent.change(screen.getByLabelText('反馈'), { target: { value: '请领票' } })
+  const value = html.replace('售票处', '取票台')
+  await act(async () => { await store().courseBridge.edit([{ type: 'data.set', instanceId: id, path: ['html'], value }]) })
+  expect(screen.getByLabelText('未应用的修改')).toHaveValue('请领票')
+  expect(screen.getByLabelText('编辑页面「取票台」')).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: '放弃这次修改' }))
+  expect(screen.getByLabelText('编辑页面「取票台」')).toBeEnabled()
+  expect(host.first.read().undoDepth).toBe(1)
+  expect(source().html).toBe(value)
+})
+
+it('exposes editable data separately from navigation and keeps derived calculations in the script', async () => {
+  const { host, source } = await setup(`<main></main><script>
+    const trips=[{name:'湖畔',capacity:14,booked:8},{name:'林间',capacity:16,booked:6}]
+      .map(t=>({...t,left:t.capacity-t.booked}))
+    document.querySelector('main').textContent=trips.map(t=>t.name+t.left).join('/')
+  </script>`)
+  expect(screen.queryByLabelText('程序页序与交互')).not.toBeInTheDocument()
+  const list = source().list!
+  expect(screen.getByLabelText('拖动数据「湖畔」')).toBeEnabled()
+  await act(async () => { await changeProgramRoute(store().courseView, source(), {
+    kind: 'order', group: list.key, ids: list.rows.map(row => row.id).reverse(),
+  }) })
+  expect(source().list!.rows[0].title).toBe('林间')
+  fireEvent.click(screen.getByLabelText('编辑数据「湖畔」'))
+  fireEvent.change(screen.getByLabelText('容量'), { target: { value: '17' } })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '应用' })) })
+  expect(source().list!.rows[1].fields.find(f => f.key === 'capacity')?.value).toBe(17)
+  expect(source().html).toContain('left:t.capacity-t.booked')
+  expect(host.first.read().undoDepth).toBe(2)
+})
+
+it('retains an unapplied list field across a moved script and the removal of the entire data group', async () => {
+  const input = `<main></main><script>
+    const trips=[{name:'湖畔',capacity:14},{name:'林间',capacity:16}]
+    document.querySelector('main').textContent=trips.map(t=>t.name).join('/')
+  </script>`
+  const { host, id } = await setup(input)
+  fireEvent.click(screen.getByLabelText('编辑数据「湖畔」'))
+  fireEvent.change(screen.getByLabelText('容量'), { target: { value: '17' } })
+  for (const value of ['<header>改版</header>' + input, '<main>暂停预约</main>']) {
+    await act(async () => { await store().courseBridge.edit([{ type: 'data.set', instanceId: id, path: ['html'], value }]) })
+    expect(screen.getByLabelText('未应用的修改')).toHaveValue('17')
+    expect(screen.queryByRole('button', { name: '应用' })).toBeNull()
+    expect(host.model().project.instances[id].data).toMatchObject({ html: value })
+  }
+})
+
+it.each(['program', 'interactive-page'])('moves complete HTML chapters in %s with local geometry, nested order and bookmarks', async kind => {
+  const program = createBlankProgramProject(), id = program.rootIds[0]
+  const project = kind === 'program' ? program : createBlankCourseProjectV10()
+  if (kind !== 'program') {
+    Object.assign(project.definitions, program.definitions)
+    project.instances[id] = { ...program.instances[id], frame: { width: 800, height: 600, transform: [1, 0, 0, 1, 0, 0] } }
+    project.instances[project.rootIds[0]].childIds = [id]
+  }
+  const first = '<section id="a"><h2>乙</h2><article><h3>子项</h3></article></section>'
+  const last = '<section id="b"><h2>乙</h2></section>'
+  const input = '<main>' + first + '<hr>' + last + '</main>'
+  project.instances[id].data = { html: input }
+  project.instances[id].authoring = { programBookmarks: [{ id: 'id:a', title: '讲解' }],
+    records: { first: { kind: 'text', binding: { kind: 'dom', baseline: '乙', path: [
+      { tag: 'body', index: 1 }, { tag: 'main', index: 0 }, { tag: 'section', index: 0, attributes: { id: 'a' } }, { tag: 'h2', index: 0 },
+    ] }, overrides: { geometry: { translateX: 12 } } } } }
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  render(<ScenePanel />)
+  expect(screen.getAllByLabelText('拖动章节「乙」')).toHaveLength(2)
+  const [a, child, b] = programSections(input)
+  expect(child.chapter).toBeUndefined()
+  await act(async () => {
+    expect(await reorderProgramChapter(store().courseView, id, a.chapter!, b.chapter!)).toBe(true)
+  })
+  const item = host.model().project.instances[id]
+  expect(item.data).toMatchObject({ html: '<main>' + last + '<hr>' + first + '</main>' })
+  expect(item.authoring?.records?.first.binding.path[2].index).toBe(2)
+  expect(item.authoring?.records?.first.overrides.geometry?.translateX).toBe(12)
+  expect(item.authoring?.programBookmarks).toEqual(project.instances[id].authoring?.programBookmarks)
+  expect(host.first.read().undoDepth).toBe(1)
+  await act(async () => { await store().courseBridge.undo(host.first.documentId) })
+  expect(host.model().project.instances[id].authoring?.records?.first.binding.path[2].index).toBe(0)
+})
+
+it('reorders only sibling Flow sections, keeping their contents and the other paragraph in place', async () => {
+  const chapter = (id: string, childIds: string[]) => ({ id, definitionId: DOCUMENT_BLOCK_DEFINITION.id,
+    data: { type: 'section', title: { inlines: [{ type: 'text', text: id }] }, collapsedByDefault: false }, childIds })
+  const paragraph = (id: string) => ({ id, definitionId: TEXT_DEFINITION.id, data: JSON.parse(JSON.stringify(createTextComponentData(id))) })
+  const project = createTestProjectFromLegacy({ schemaVersion: 10, id: 'guide', revision: 0, title: '导览',
+    definitions: { [DOCUMENT_BLOCK_DEFINITION.id]: DOCUMENT_BLOCK_DEFINITION, [TEXT_DEFINITION.id]: TEXT_DEFINITION },
+    instances: { intro: chapter('intro', ['note']), note: chapter('note', ['detail']), detail: paragraph('detail'),
+      pause: paragraph('pause'), end: chapter('end', ['summary']), summary: paragraph('summary') },
+    surfaces: [{ id: 'flow', kind: 'flow', title: '导览', childIds: ['intro', 'pause', 'end'] }],
+    global: { underlay: [], overlay: [] }, assets: {} })
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  render(<ScenePanel />)
+  const pages = buildCourseTreeView(project).pages
+  expect(screen.getByLabelText('拖动“intro”')).toBeEnabled()
+  expect(planCourseTreeReorder(project, pages, 'intro', 'note')).toBeNull()
+  const plan = planCourseTreeReorder(project, pages, 'intro', 'end')
+  if (plan?.kind !== 'chapters') throw new Error('Expected a chapter reorder')
+  await act(async () => { store().reorderNodes(plan.sectionIds); await store().courseBridge.drain() })
+  const moved = host.model().project.instances
+  expect(moved.flow.childIds).toEqual(['end', 'pause', 'intro'])
+  expect(moved.intro.childIds).toEqual(['note'])
+  expect(moved.note.childIds).toEqual(['detail'])
+  expect(host.first.read().undoDepth).toBe(1)
+})

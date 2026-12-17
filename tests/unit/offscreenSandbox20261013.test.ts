@@ -141,7 +141,14 @@ it('filters a marquee against foreground paint rather than including the old pag
         + '<span style="position:absolute;left:18px;top:20px">旧标</span>'
         + '<iframe id="old" style="position:absolute;top:80px" srcdoc="<p>旧页面</p>"></iframe>'
         + '<section style="position:absolute;inset:0;background:white"><button value="late"><span>夜读</span><time>20:45</time></button></section>'
-        + '<iframe id="now" style="position:absolute;top:80px;left:320px" srcdoc="<p>当前页面</p>"></iframe></body>' } }
+        + '<iframe id="now" style="position:absolute;top:80px;left:320px;border:0;transform-origin:0 0;transform:scale(.8)"'
+        + ' srcdoc="<p>当前页面</p><button style=\'position:absolute;top:60px;left:20px;border:0;padding:0;font:20px sans-serif\'>'
+        + '<span>可见边缘</span><time>20:50</time></button><p style=\'position:absolute;top:100px;left:20px;margin:0\'>遮住的内容</p>'
+        + '<span style=\'position:absolute;top:30px;left:160px;font:20px sans-serif\'>两侧遮挡</span>'
+        + '<div style=\'position:absolute;top:24px;left:156px;width:46px;height:40px;background:white\'></div>"></iframe>'
+        + '<div style="position:absolute;left:478px;top:98px;background:white;width:48px;height:42px"></div>'
+        + '<div style="position:absolute;left:320px;top:120px;background:white;width:68px;height:32px;pointer-events:none"></div>'
+        + '<div style="position:absolute;left:320px;top:154px;background:white;width:150px;height:38px"></div></body>' } }
       q.spots = new Map()
       q.prepared = await api.prepareSandboxComponent({ format: 'esm', code: api.webContentRealmSource(), css: '', diagnostics: [] }, q.abort.signal,
         { builtinKey: 'guoling.html-program', nativeDocument: true, htmlAuthoring: true, state: () => ({}), targets: () => [] })
@@ -151,13 +158,59 @@ it('filters a marquee against foreground paint rather than including the old pag
           return () => q.spots.delete(spot.initialValue)
         } } })
     })
-    await expect.poll(() => f.page.evaluate(() => (window as any).__offscreenSandbox.spots.size)).toBe(5)
+    await expect.poll(() => f.page.evaluate(() => (window as any).__offscreenSandbox.spots.size)).toBe(9)
     const selected = await f.page.evaluate(async () => {
       const q = (window as any).__offscreenSandbox, api = (window as any).OffscreenSandbox
       const hit = await api.requestComponentAuthorHit(document.getElementById('source'), { x: 0, y: 0 }, [...q.spots.values()])
       return [...q.spots.entries()].filter(([, key]) => hit.paintedKeys.includes(key)).map(([name]) => name)
     })
-    expect(selected).toEqual(['夜读', '20:45', '当前页面'])
+    expect(selected).toEqual(['夜读', '20:45', '当前页面', '可见边缘', '20:50'])
+    expect(f.errors).toEqual([])
+  } finally { await f.close() }
+}, 20000)
+
+it('keeps user input in the live workbook program when only a static title changes', async () => {
+  const f = await fixture()
+  try {
+    await f.page.evaluate(async () => {
+      const q = (window as any).__offscreenSandbox, api = (window as any).OffscreenSandbox
+      q.instance = { id: 'source', definitionId: 'web', data: { html: '<!doctype html><body><h1>报名人数</h1><input>'
+        + '<button onclick="this.textContent=Number(this.textContent)+1">0</button><output></output>'
+        + '<script>document.querySelector("output").textContent=workbook.sheet("活动").cell("B3")</script></body>' },
+        authoring: { workbookSnapshot: JSON.stringify({ name: '活动', cells: { B3: 37 } }) } }
+      q.prepared = await api.prepareSandboxComponent({ format: 'esm', code: api.webContentRealmSource(), css: '', diagnostics: [] }, q.abort.signal,
+        { builtinKey: 'guoling.html-program', nativeDocument: true, htmlAuthoring: true, state: () => ({}), targets: () => [] })
+      q.mounted = await q.prepared.implementation.mount({ root: document.getElementById('source'), instance: q.instance, scope: q.scope,
+        authoring: { register(spot: any) {
+          if (spot.sourceRegion && spot.initialValue === '报名人数') q.beforeTitle = spot.authorKey
+          if (spot.sourceRegion && spot.initialValue === '活动报名') q.afterTitle = spot.authorKey
+          return () => {}
+        } } })
+    })
+    const frame = f.page.frameLocator('#source iframe')
+    await frame.locator('input').fill('荷叶小队')
+    await frame.locator('button').click()
+    expect(await frame.locator('output').textContent()).toBe('37')
+    await expect.poll(() => f.page.evaluate(() => (window as any).__offscreenSandbox.beforeTitle)).toBeTruthy()
+    const applied = await f.page.evaluate(async () => {
+      const q = (window as any).__offscreenSandbox
+      q.activityChange({ active: true, visible: true, playing: false })
+      const updated = { ...q.instance, data: { html: q.instance.data.html.replace('报名人数', '活动报名') } }
+      return [
+        await q.mounted.tryUpdateAuthorText({ ...updated, authoring: { workbookSnapshot: q.instance.authoring.workbookSnapshot.replace('37', '38') } }),
+        await q.mounted.tryUpdateAuthorText(updated),
+      ]
+    })
+    expect(applied).toEqual([false, true])
+    expect(await frame.locator('h1').textContent()).toBe('活动报名')
+    expect(await frame.locator('input').inputValue()).toBe('荷叶小队')
+    expect(await frame.locator('button').textContent()).toBe('1')
+    expect(await frame.locator('output').textContent()).toBe('37')
+    await expect.poll(() => f.page.evaluate(() => (window as any).__offscreenSandbox.afterTitle)).toBeTruthy()
+    expect(await f.page.evaluate(() => {
+      const q = (window as any).__offscreenSandbox
+      return q.beforeTitle === q.afterTitle
+    })).toBe(true)
     expect(f.errors).toEqual([])
   } finally { await f.close() }
 }, 20000)

@@ -2,13 +2,23 @@ import type { ComponentAuthorBinding, ComponentAuthorLocation, ComponentAuthorRo
 import type { createDomAuthoring } from './authoringDom'
 
 // Only the local program analyzer issues a route. A serialized project, DOM
-// report, or stale directory entry cannot authorize a sequence of actions.
+// report, or stale directory entry cannot supply a scene preview.
 type TextContext = { path: number[]; text: string; context: NonNullable<ComponentAuthorBinding['context']> }
-type AuthorPlan = ComponentAuthorRoute & { fields?: TextContext[] }
+export interface AuthorScenePart {
+  path: number[]
+  tag: string
+  id: string
+  children?: string
+  className?: string | null
+  disabled?: boolean
+  hidden?: string | null
+  transform?: string
+}
+type AuthorPlan = ComponentAuthorRoute & { fields?: TextContext[]; preview: AuthorScenePart[] }
 const routes = new WeakMap<ComponentAuthorRoute, { html: string; plan: AuthorPlan }>()
-export function verifiedAuthorRoute<T extends ComponentAuthorRoute>(html: string, route: T, fields?: TextContext[]): T {
+export function verifiedAuthorRoute<T extends ComponentAuthorRoute>(html: string, route: T, preview: AuthorScenePart[], fields?: TextContext[]): T {
   const { reset, steps, expected } = route
-  routes.set(route, { html, plan: structuredClone({ reset, steps, expected, ...(fields?.length ? { fields } : {}) }) })
+  routes.set(route, { html, plan: structuredClone({ reset, steps, expected, preview, ...(fields?.length ? { fields } : {}) }) })
   return route
 }
 
@@ -17,10 +27,11 @@ export function authorRouteForSource(html: string | undefined, route: ComponentA
   return entry && entry.html === html ? entry.plan : undefined
 }
 
-/** Serialized into the live editor realm. The original program owns its back
- * stack and rendering. No source HTML, substitute DOM or reader state is written. */
+/** Serialized into the live editor realm. Preview only the display fields
+ * observed in the disposable copy. Retain the actual nodes and their event
+ * handlers for playback, without touching the program's answers or history. */
 export async function revealWebAuthorLocation(location: ComponentAuthorLocation, dom: ReturnType<typeof createDomAuthoring>,
-  activate: (button: HTMLButtonElement) => void): Promise<boolean> {
+  scene: { restore?: () => void }): Promise<boolean> {
   const normalize = (text?: string | null) => text?.replace(/\s+/g, ' ').trim()
   const at = (path: number[]) => path.reduce<Node | undefined>((node, index) => node?.childNodes[index], document.body)
   const matches = (node: Node, text: string) => normalize(node.textContent) === normalize(text)
@@ -29,18 +40,52 @@ export async function revealWebAuthorLocation(location: ComponentAuthorLocation,
   const { route, authorKey, elementId, tag, index, text } = location
   let destination: Element | null | undefined
   if (route) {
-    for (const step of [route.reset, ...route.steps]) {
-      const button = at(step.path)
-      if (!(button instanceof HTMLButtonElement) || button.disabled || button.form) return false
-      const label = step.labelPath ? at(step.labelPath) : dom.targets(button).find(node =>
-        node.nodeType === Node.TEXT_NODE && !node.parentElement?.closest('[aria-hidden="true"]'))
-      if (!label || !button.contains(label) || !matches(label, step.label)) return false
-      activate(button)
+    const { preview, fields } = route as AuthorPlan
+    if (!preview?.length) return false
+    scene.restore?.()
+    const changes: (() => void)[] = [], undo: (() => void)[] = []
+    for (const part of preview) {
+      const el = at(part.path)
+      if (!(el instanceof HTMLElement) || el.localName !== part.tag || el.id !== part.id) return false
+      if (part.children !== undefined) {
+        if (el.matches('script,style,template,noscript')) return false
+        // Dynamic markup is display data. A template is inert until adopted.
+        // Do not mount active elements or resource references from the probe.
+        const fragment = document.createElement('template')
+        fragment.innerHTML = part.children
+        for (const child of fragment.content.querySelectorAll('*')) {
+          if (!/^(?:button|div|span|small|strong|em|b|i|p|h[1-6]|br|li|ul|ol|mark|sup|sub)$/.test(child.localName)) return false
+          for (const { name, value } of child.attributes) {
+            if (name === 'style' ? /[\\()@]/.test(value) : !/^(?:id$|class$|hidden$|disabled$|role$|type$|title$|lang$|aria-|data-)/.test(name)) return false
+          }
+        }
+        const children = [...el.childNodes]
+        changes.push(() => el.replaceChildren(fragment.content))
+        undo.push(() => el.replaceChildren(...children))
+      }
+      for (const [name, value] of [['class', part.className], ['hidden', part.hidden], ['disabled', part.disabled]] as const) {
+        if (value === undefined) continue
+        const original = el.getAttribute(name)
+        const set = (v: string | null | boolean) => v === null || v === false ? el.removeAttribute(name) : el.setAttribute(name, v === true ? '' : v)
+        changes.push(() => set(value))
+        undo.push(() => set(original))
+      }
+      if (part.transform !== undefined) {
+        const original = el.style.transform
+        changes.push(() => { el.style.transform = part.transform! })
+        undo.push(() => { el.style.transform = original })
+      }
     }
+    scene.restore = () => {
+      scene.restore = undefined
+      for (const restore of undo) restore()
+      dom.refresh()
+    }
+    for (const apply of changes) apply()
     dom.refresh()
     const expected = at(route.expected.path)
-    if (!expected || !matches(expected, route.expected.text)) return false
-    for (const field of (route as AuthorPlan).fields ?? []) {
+    if (!expected || !matches(expected, route.expected.text)) { scene.restore(); return false }
+    for (const field of fields ?? []) {
       const node = at(field.path)
       if (node?.nodeType === Node.TEXT_NODE) dom.bindTextContext(node, field.text, field.context)
     }
@@ -77,7 +122,7 @@ export async function revealWebAuthorLocation(location: ComponentAuthorLocation,
     const nodes = dom.withReadScope(() => dom.targets().filter(node => node.nodeType === Node.TEXT_NODE && matches(node, text)))
     destination = nodes.length === 1 ? elementOf(nodes[0]) : undefined
   }
-  if (!destination?.getClientRects().length) return false
+  if (!destination?.getClientRects().length) { if (route) scene.restore?.(); return false }
   destination.scrollIntoView({ behavior: 'instant', block: tag && /^h[1-6]$/i.test(tag) ? 'start' : 'center', inline: 'nearest' })
   // A newly displayed ending can start at opacity zero. Observe it after its
   // finite entrance so selection has the painted bounds, even on a fixed page.

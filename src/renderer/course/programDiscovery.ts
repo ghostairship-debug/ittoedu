@@ -133,9 +133,10 @@ function groupFields(group: Occurrence[]) {
 function locationsFor(html: string, { states, reset }: ObservedProgram, sources: Map<string, ProgramLiteral>) {
   const paths = states.map(state => new Map(state.texts.map(t => [pathId(t.path), t.text])))
   const result: ProgramLocation[] = []
+  const previews = new Map<ProgramLocation, ObservedProgramState['preview']>()
   const groups = new Map<string, Occurrence[]>()
   const byAddress = new Map<string, ProgramLocation>()
-  for (const [index, { steps, texts, completion, anchors }] of states.entries()) {
+  for (const [index, { steps, texts, completion, anchors, preview }] of states.entries()) {
     const route = address(steps)
     const changed = texts.filter(field => {
       const key = pathId(field.path)
@@ -172,10 +173,11 @@ function locationsFor(html: string, { states, reset }: ObservedProgram, sources:
       group.push({ field, scene: location, anchors }); groups.set(key, group)
     }
     result.push(location)
+    previews.set(location, preview)
     byAddress.set(route, location)
   }
   for (const group of groups.values()) if (group.length > 1) groupFields(group)
-  for (const scene of result) verifiedAuthorRoute(html, scene, scene.texts.flatMap(({ path, text, context }) =>
+  for (const scene of result) verifiedAuthorRoute(html, scene, previews.get(scene)!, scene.texts.flatMap(({ path, text, context }) =>
     context ? [{ path, text, context }] : []))
   return result.length > 1 ? result : []
 }

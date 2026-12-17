@@ -1,6 +1,15 @@
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import { readGlxTrialFigure } from '../documentFiles/html/glxTrialFigure'
 
+/** Source spans are transient, valid only against the inspected HTML. */
+export interface ProgramChapter {
+  start: number
+  end: number
+  group: string
+  index: number
+  depth: number
+}
+
 export interface ProgramSection {
   id: string
   title: string
@@ -8,6 +17,7 @@ export interface ProgramSection {
   texts: string[]
   detail?: string
   stable?: boolean
+  chapter?: ProgramChapter
   location: { elementId?: string; tag?: string; text?: string; index?: number }
 }
 
@@ -54,7 +64,7 @@ function trialEntry(html: string, node: Element, target: Destination): ProgramSe
 /** Derive navigation from this source revision only. Tag ordinals include hidden
  * and peripheral elements because the mounted document counts them too. */
 export function programSections(html: string): ProgramSection[] {
-  const doc = parse(html)
+  const doc = parse(html, { sourceCodeLocationInfo: /<(?:section|article)\b/i.test(html) })
   const counts = new Map<string, number>(), ordinal = new Map<Element, number>()
   const ids = new Map<string, Element | null>()
   let main: Element | undefined
@@ -97,6 +107,18 @@ export function programSections(html: string): ProgramSection[] {
         .map(el => el ? content(el) : '').join(' ')
       const title = clean(labelled) || clean(attr(node, 'aria-label') || attr(node, 'title') || attr(node, 'id') || '')
       current = { ...destination(node), title, kind: 'section', texts: [] }
+      // A heading alone does not own subsequent paragraphs. Only a complete
+      // section or article can take its children with it, including a nested
+      // chapter. Never rearrange inline scripts or the stylesheet cascade.
+      const span = node.sourceCodeLocation, parent = node.parentNode
+      if (span?.endTag && parent && 'tagName' in parent && (tag === 'section' || tag === 'article')
+        && !/<(?:script|style|link)\b/i.test(html.slice(span.startOffset, span.endOffset))) {
+        const siblings = parent.childNodes.filter(child => 'tagName' in child)
+        let depth = 1
+        for (let ancestor: Element = parent; ancestor.tagName !== 'body' && ancestor.parentNode && 'tagName' in ancestor.parentNode; ancestor = ancestor.parentNode) depth++
+        current.chapter = { start: span.startOffset, end: span.endOffset, index: siblings.indexOf(node), depth,
+          group: tag + ':' + parent.tagName + ':' + ordinal.get(parent) }
+      }
       result.push(current)
       const region = { item: current, hasHeading: false }
       for (const child of node.childNodes) visit(child, region)
@@ -142,5 +164,8 @@ export function programSections(html: string): ProgramSection[] {
     item.id = `position:${item.location.tag}:${item.location.index}`
     item.stable = false
   }
+  const groups = new Map<string, number>()
+  for (const item of items) if (item.chapter) groups.set(item.chapter.group, (groups.get(item.chapter.group) ?? 0) + 1)
+  for (const item of items) if (item.chapter && groups.get(item.chapter.group) === 1) delete item.chapter
   return items
 }

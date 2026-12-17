@@ -1,0 +1,55 @@
+.bottom-scene-card:has(.program-route__shortcut) { flex-basis: min(256px, 100%); }
+.bottom-scene-card:has(.program-route__shortcut) .bottom-scene-card__identity small { overflow: hidden; text-overflow: ellipsis; }
+.program-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 3px 0 8px 6px;
+  padding: 3px 0 6px 7px;
+  border-left: 2px solid var(--accent-edge);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.program-route small, .program-route__number {
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.program-route fieldset {
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.program-route .course-page-tree__label { font-size: 12px; }
+.program-route .course-page-tree__label:disabled { opacity: .8; }
+.program-route__links > summary { padding: 6px 0; cursor: pointer; color: var(--green-deep); font-weight: 500; }
+.program-route__fields {
+  padding: 7px;
+  margin: 3px 0 7px;
+  background: var(--surface-muted);
+  border-radius: 6px;
+}
+.program-route__control { margin-top: 7px; }
+.program-route__control label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.program-route__control label > span { color: var(--text-secondary); }
+.program-route__control :is(input, textarea, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 5px;
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+}
+.program-route__control textarea { resize: vertical; line-height: 1.5; }
+.program-route__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+}
+.program-route__actions button { min-height: 26px; padding: 3px 9px; font-size: 12px; }

@@ -228,7 +228,7 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
   onDoubleClick?(point: ComponentAuthorPointerInput): void
   onSelection?(selection: { authorKey: string; anchor: number; focus: number; word?: boolean }): void
   onHover?(authorKey: string | undefined): void
-  paintedElementAt?(x: number, y: number): Element | undefined
+  rootAdapter?(): ReturnType<typeof createDomAuthoring> | undefined
   caret?: typeof authoringCaretOffset
   input?: typeof installAuthoringInputArbitration
   channel?: string
@@ -376,7 +376,8 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
   }
   const hit = async (x: number, y: number): Promise<string | undefined> => {
     if (ended || !state.observe) return
-    const top = consumer ? consumer.paintedElementAt(x, y) : options.paintedElementAt ? options.paintedElementAt(x, y) : document.elementsFromPoint(x, y)[0]
+    const adapter = consumer ?? options.rootAdapter?.()
+    const top = adapter ? adapter.paintedElementAt(x, y) : document.elementsFromPoint(x, y)[0]
     if (top instanceof HTMLIFrameElement && frames().includes(top)) {
       const child = children.get(top), matrix = child && frameMatrix(top, child), local = matrix && inversePoint(matrix, x, y)
       if (!local) return
@@ -386,6 +387,33 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
       })
     }
     return consumer?.hit(x, y)?.authorKey
+  }
+  // A marquee selects a painted run, not the label chosen by a button click.
+  // Pass only points exposed through every ancestor, in child viewport pixels.
+  type Sample = { x: number; y: number }
+  const painted = async (authorKey: string, samples?: Sample[]): Promise<string | undefined> => {
+    const adapter = consumer ?? options.rootAdapter?.()
+    if (ended || !state.observe || !adapter) return
+    for (const [frame, child] of children) {
+      const field = child.reports.find(report => report.authoring.authorKey === authorKey)
+      if (!field) continue
+      const matrix = frameMatrix(frame, child)
+      if (!matrix) return
+      const points: Sample[] = []
+      const add = (x: number, y: number) => {
+        const point = inversePoint(matrix, x, y)
+        if (point) points.push(point)
+      }
+      if (samples) {
+        for (const { x, y } of samples) if (adapter.paintedElementAt(x, y) === frame) add(x, y)
+      } else adapter.painted(frame, frameFacts.transformRect(field.rect, matrix), add)
+      if (!points.length) return
+      return new Promise(resolve => {
+        const requestId = ++sequence; pending.set(requestId, { frame, resolve })
+        post(frame, { type: 'guoling.authoring.hit', requestId, authorKey, points })
+      })
+    }
+    return samples && adapter.paintedAt(authorKey, samples) ? authorKey : undefined
   }
   const reveal = async (authorKey: string): Promise<string | undefined> => {
     if (ended || !state.observe) return
@@ -433,9 +461,12 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
     if (documentPath && event.source === parent) {
       if (options.channel && data.channel !== options.channel) return
       if (data.type === 'guoling.authoring.update' && data.state) { state = data.state; stateReady = true; update() }
-      else if (data.type === 'guoling.authoring.hit') void hit(Number(data.x), Number(data.y)).then(authorKey => {
-        if (!ended) parentMessage({ type: 'guoling.authoring.hit-result', requestId: data.requestId, authorKey })
-      })
+      else if (data.type === 'guoling.authoring.hit') {
+        const result = Array.isArray(data.points) ? painted(data.authorKey, data.points) : hit(Number(data.x), Number(data.y))
+        void result.then(authorKey => {
+          if (!ended) parentMessage({ type: 'guoling.authoring.hit-result', requestId: data.requestId, authorKey })
+        })
+      }
       else if (data.type === 'guoling.authoring.reveal') void reveal(data.authorKey).then(authorKey => {
         if (!ended) parentMessage({ type: 'guoling.authoring.reveal-result', requestId: data.requestId, authorKey })
       })
@@ -532,5 +563,5 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
   if (documentPath) document.addEventListener('dblclick', dblclick, true)
   window.addEventListener('pagehide', dispose, { once: true })
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready, { once: true }); else ready()
-  return { update, reports, hit, reveal, preview, input, dispose, pointer }
+  return { update, reports, hit, painted, reveal, preview, input, dispose, pointer }
 }

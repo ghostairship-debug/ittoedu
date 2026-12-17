@@ -12,6 +12,7 @@ import { useEditorStore } from '../store/editorStore'
 import { LAST_COURSE_PAGE_REASON } from '../store/slices/courseStructureSlice'
 import { ConfirmDialog } from './ConfirmDialog'
 import { directoryRows } from './ProgramDirectory'
+import { ProgramRouteShortcut } from './ProgramRoutePanel'
 import { buildCourseTreeView, type CourseTreeNode } from './ScenePanel'
 import { SceneStateButtons } from './SceneStateStrip'
 import { SceneThumbnail } from './SceneThumbnail'
@@ -314,6 +315,7 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
                 <strong>{card.page.label}</strong>
               </span>
             </button>}
+          {!collapsed && active && canvasMode !== 'run' && <ProgramRouteShortcut />}
           {!collapsed && <button type="button" className="bottom-scene-card__delete" aria-label={`删除${deleteScopeName(card)}：${card.page.label}`}
             title={project.rootIds.length <= 1 ? LAST_COURSE_PAGE_REASON : `删除${deleteScopeName(card)}及${deleteScopeContents(card)}`}
             disabled={authorBlocked || project.rootIds.length <= 1} onClick={() => requestDelete(card)}>

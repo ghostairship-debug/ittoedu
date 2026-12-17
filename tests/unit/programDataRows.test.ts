@@ -1,0 +1,74 @@
+import { expect, it } from 'vitest'
+import { applyProgramDataEdit, inspectProgramDataRows } from '../../src/shared/html/programDataRows'
+
+const play = (html: string) => Function([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n') + '\nreturn {options,pick}')()
+
+it('reorders literal records before a derived map and writes a typed field without freezing the calculation', () => {
+  const html = `<script>
+const tracks=[{title:'开放',capacity:12,used:2},{title:'开放',capacity:9,used:6}]
+  .map(row=>({...row,remaining:row.capacity-row.used}))
+let selected = -1
+const options=tracks.map((row,index)=>()=>selected=index)
+const pick=()=>tracks[selected].remaining
+</script>`
+  const [list] = inspectProgramDataRows(html)
+  expect(list.orderIssue).toBeUndefined()
+  const moved = applyProgramDataEdit(html, { kind: 'order', group: list.key, ids: list.rows.map(row => row.id).reverse() })!
+  const [next] = inspectProgramDataRows(moved)
+  const changed = applyProgramDataEdit(moved, { kind: 'field', group: next.key, id: next.rows[0].id, key: 'used', value: 5 })!
+  const ui = play(changed)
+  ui.options[0]()
+  expect(ui.pick()).toBe(4)
+  ui.options[1]()
+  expect(ui.pick()).toBe(10)
+  expect(changed).toContain('remaining:row.capacity-row.used')
+})
+
+it('follows a nested list across scripts and keeps other namesakes, immutable keys and field types', () => {
+  const html = `<script>const board = {items:[{key:1,name:'甲',on:true},{key:2,name:'乙',on:false}]}</script>
+<script>const state={chosen:null},options=[]
+board.items.forEach((item,i)=>options.push(()=>state.chosen=i))
+function shadow(board){return board.items[0]}
+const pick=()=>board.items[state.chosen]
+</script>`
+  const [list] = inspectProgramDataRows(html)
+  expect(list.name).toBe('board.items')
+  const proposed = { kind: 'field', group: list.key, id: list.rows[1].id, key: 'name', value: '新</script>' } as const
+  expect(applyProgramDataEdit(html, { ...proposed, key: 'key', value: 3 })).toBeUndefined()
+  expect(applyProgramDataEdit(html, { ...proposed, key: 'on', value: 'true' })).toBeUndefined()
+  const changed = applyProgramDataEdit(html, proposed)!
+  expect(changed.match(/<\/script>/g)).toHaveLength(2)
+  const moved = applyProgramDataEdit(changed, { kind: 'order', group: list.key, ids: list.rows.map(row => row.id).reverse() })!
+  const ui = play(moved)
+  ui.options[0]()
+  expect(ui.pick()).toEqual({ key: 2, name: proposed.value, on: false })
+})
+
+it('does not move a pinned record or guess a duplicate key, but allows independent edits', () => {
+  const source = 'const tabs=[{id:"a",label:"第一"},{id:"b",label:"第二"}];tabs.map(t=>t.label);'
+  for (const usage of ['tabs[0]', 'const pin=1; tabs[pin]', 'const state={pin:0}; tabs[state.pin]', 'const alias=tabs; alias[1]',
+    'function byIndex(i){ return tabs[i] }; byIndex(1)', 'let chosen=-1; if(chosen===1) tabs[chosen]']) {
+    const html = '<script>' + source + usage + '</script>'
+    const [group] = inspectProgramDataRows(html)
+    expect(group.orderIssue, usage).toBeTruthy()
+    expect(applyProgramDataEdit(html, { kind: 'order', group: group.key, ids: group.rows.map(row => row.id).reverse() })).toBeUndefined()
+    expect(applyProgramDataEdit(html, { kind: 'field', group: group.key, id: group.rows[1].id, key: 'label', value: '另一处' }))
+      .toBe(html.replace('第二', '另一处'))
+  }
+  expect(inspectProgramDataRows('<script>' + source.replace('id:"b"', 'id:"a"') + '</script>')).toEqual([])
+  expect(inspectProgramDataRows('<script>' + source + '</script>', 'tabs')).toEqual([])
+})
+
+it('keeps a parallel column paired with each row while allowing independent field edits', () => {
+  const base = 'const rows=[{name:"One"},{name:"Two"}];const fee=[20,30];'
+  for (const read of ['rows.map((row,i)=>row.name+fee[i])', 'rows.forEach((row,i)=>show(row,fee.at(i)))']) {
+    const html = '<script>' + base + read + '</script>'
+    const [list] = inspectProgramDataRows(html)
+    expect(list.orderIssue).toContain('另一组数据')
+    expect(applyProgramDataEdit(html, { kind: 'order', group: list.key, ids: list.rows.map(r => r.id).reverse() })).toBeUndefined()
+    expect(applyProgramDataEdit(html, { kind: 'field', group: list.key, id: list.rows[1].id, key: 'name', value: 'New' }))
+      .toBe(html.replace('Two', 'New'))
+  }
+  const html = '<script>' + base + 'rows.map((row,i)=>rows[i].name);fee.map((f,i)=>fee[i])</script>'
+  expect(inspectProgramDataRows(html)[0].orderIssue).toBeUndefined()
+})

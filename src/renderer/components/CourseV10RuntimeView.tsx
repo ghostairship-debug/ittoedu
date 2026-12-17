@@ -28,12 +28,15 @@ import { createComponentModelProjection } from '../../player/componentPlatform/m
 import type { ComponentPlayerProjection } from '../../player/componentPlatform/ModelPlayer'
 import { reportRendererDiagnostic } from '../diagnostics/installRendererDiagnostics'
 
-// Projects embed the actual Web module. Adding programBookmarks to its bundled
-// schema changed that module, while the earlier built-in has the same handlers.
-const previousWebModule = 'e7b4d7b33c61febaf514d6927a2c769aaa7cddcda1bba3dcc339c7b62d4ae5d3'
+// These embedded Web modules predate the bookmark and camera schema fields.
+// Their handlers are unchanged. Do not extend this to arbitrary user modules.
+const previousWebModules = new Set([
+  'e7b4d7b33c61febaf514d6927a2c769aaa7cddcda1bba3dcc339c7b62d4ae5d3',
+  '96042ef0c9a1e6067e05572735be472ea3e307b1c5980bd14a541f17984590af',
+])
 async function builtinWebRouteSource(source?: string) {
   if (!source) return false
-  return source === (await loadBuiltinComponentSource('guoling.web'))?.source || componentRuntimeSourceIdentity(source) === previousWebModule
+  return source === (await loadBuiltinComponentSource('guoling.web'))?.source || previousWebModules.has(componentRuntimeSourceIdentity(source))
 }
 
 /** Temporary reading/observation state for an editor scope, never author content. */

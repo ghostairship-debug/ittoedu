@@ -17,6 +17,8 @@
 .program-directory .add-search input { font-size: 12px; }
 .program-directory__status { padding: 6px; color: var(--text-muted); font-size: 12px; }
 .program-directory__place {
+  min-width: 0;
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 6px;

@@ -1,0 +1,113 @@
+import { parse, type AnyNode } from 'acorn'
+import { scanHtmlSource, type HtmlAttributeSpan } from './htmlSourceScanner'
+
+type Input = { code: string; offset: number; attribute?: HtmlAttributeSpan; label?: string }
+export type Script = Input & { root: AnyNode; module: boolean }
+export const string = (node?: AnyNode | null) =>
+  node?.type === 'Literal' && typeof node.value === 'string' ? node.value
+    : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : undefined
+export function number(node?: AnyNode | null) {
+  if (node?.type === 'Literal' && typeof node.value === 'number') return node.value
+  if (node?.type === 'UnaryExpression' && node.operator === '-' && node.argument.type === 'Literal'
+    && typeof node.argument.value === 'number') return -node.argument.value
+}
+export const property = (node: AnyNode, computed: boolean) =>
+  node.type === 'Identifier' && !computed ? node.name : string(node)
+export const isFunction = (node?: AnyNode) => node?.type === 'FunctionDeclaration' || node?.type === 'FunctionExpression'
+  || node?.type === 'ArrowFunctionExpression'
+
+// Read the author script and event attributes without mounting the program or
+// performing a click. Keep attribute offsets in decoded JS until final encoding.
+export function scripts(html: string) {
+  const inputs: Script[] = []
+  const labels = new Map<string, string>()
+  const { tokens } = scanHtmlSource(html)
+  const read = (input: Input, module = false) => {
+    try {
+      inputs.push({ ...input, module, root: parse(input.code, {
+        ecmaVersion: 'latest', sourceType: module ? 'module' : 'script', allowReturnOutsideFunction: !!input.attribute,
+      }) })
+    } catch { /* Preserve scripts the editor cannot parse. */ }
+  }
+  for (const [i, token] of tokens.entries()) {
+    if (token.rawKind === 'script') {
+      const attrs = tokens[i - 1].attributes ?? []
+      const type = attrs.find(a => a.name === 'type')?.decodedValue?.toLowerCase().trim()
+      if (attrs.some(a => a.name === 'src') || type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/.test(type)) continue
+      read({ code: html.slice(token.span.start, token.span.end), offset: token.span.start }, type === 'module')
+    }
+    if (token.kind !== 'start-tag') continue
+    const id = token.attributes?.find(a => a.name === 'id')?.decodedValue
+    const label = token.attributes?.find(a => a.name === 'aria-label')?.decodedValue
+      || (tokens[i + 1]?.kind === 'text' && html.slice(token.span.end, tokens[i + 1].span.end).trim()) || id
+    if (id && label) labels.set(id, labels.has(id) ? '' : label)
+    for (const attribute of token.attributes ?? []) {
+      if (!/^on[a-z]+$/.test(attribute.name) || !attribute.valueSpan || !attribute.decodedValue) continue
+      read({ code: attribute.decodedValue, offset: attribute.valueSpan.start, attribute, label })
+    }
+  }
+  return { inputs, labels }
+}
+
+/** Track a variable by its lexical declaration. A loop counter, a click
+ * parameter and the page cursor often all have the same one-letter name. */
+export function syntax(inputs: Script[]) {
+  const nodes: AnyNode[] = []
+  const parents = new Map<AnyNode, AnyNode>()
+  const scripts = new Map<AnyNode, Script>()
+  type Scope = Map<string, AnyNode | null>
+  const global: Scope = new Map()
+  const scopes = new Map<AnyNode, Scope>()
+  function walk(script: Script, node: AnyNode, parent?: AnyNode, frame = global) {
+    if (parent) parents.set(node, parent)
+    scripts.set(node, script)
+    nodes.push(node)
+    const add = (scope: Scope, id: AnyNode) => {
+      if (id.type === 'Identifier') scope.set(id.name, scope.has(id.name) ? null : id)
+    }
+    if (node.type === 'VariableDeclarator') add(frame, node.id)
+    if (node.type === 'FunctionDeclaration' && node.id) add(frame, node.id)
+    if (isFunction(node) || node.type === 'BlockStatement' || node.type === 'ForStatement'
+      || node.type === 'Program' && (script.module || script.attribute)) frame = new Map()
+    if (isFunction(node)) {
+      for (const param of node.params) add(frame, param.type === 'AssignmentPattern' ? param.left : param)
+      if (node.type === 'FunctionExpression' && node.id) add(frame, node.id)
+    }
+    scopes.set(node, frame)
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) { for (const child of value) if (child?.type) walk(script, child, node, frame) }
+      else if (value?.type) walk(script, value, node, frame)
+    }
+  }
+  for (const script of inputs) walk(script, script.root)
+  function binding(node: AnyNode) {
+    if (node.type !== 'Identifier') return
+    let current: AnyNode | undefined = node
+    while (current) {
+      const scope = scopes.get(current)!
+      if (scope.has(node.name)) return scope.get(node.name)
+      current = parents.get(current)
+    }
+    return global.get(node.name)
+  }
+  function ref(node: AnyNode): string | undefined {
+    if (node.type === 'Identifier') {
+      const id = binding(node)
+      if (id) return scripts.get(id)!.offset + ':' + id.start
+    } else if (node.type === 'MemberExpression') {
+      const owner = ref(node.object), key = property(node.property, node.computed)
+      if (owner && key) return owner + '/' + JSON.stringify(key)
+    }
+  }
+  const script = (node: AnyNode) => scripts.get(node)!
+  const source = (node: AnyNode) => script(node).code.slice(node.start, node.end)
+  const key = (node: AnyNode) => script(node).offset + ':' + node.start
+  const parent = (node: AnyNode) => parents.get(node)
+  function enclosing(node: AnyNode) {
+    let current = parent(node)
+    while (current && !isFunction(current) && current.type !== 'Program') current = parent(current)
+    return current
+  }
+  return { nodes, ref, script, source, key, parent, enclosing }
+}
+export type Syntax = ReturnType<typeof syntax>

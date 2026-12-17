@@ -1,0 +1,99 @@
+import { ArrowDown, ArrowUp, Camera, Crosshair, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import { componentIsLocked, type ProgramCamera } from '../../shared/contracts/component-platform/project'
+import { equalComponentValue } from '../../shared/componentValue'
+import { useEditorStore } from '../store/editorStore'
+import { readRuntimeAuthorSpots, runtimeAuthorWorld, useRuntimeAuthorSpots } from '../composition/runtime/runtimeLightEditCommands'
+import { selectionMatchesSpot } from '../documents/interactionSelection'
+import { programCameraEdits, programCameraOrder } from '../course/programCameras'
+import { currentPageProgram } from '../course/currentPageProgram'
+import './programCamera.css'
+
+export function ProgramCameraPanel({ documentId, rootInstanceId }: { documentId: string | null; rootInstanceId: string }) {
+  const view = useEditorStore(state => state.courseView)
+  if (!view.editingProject || !documentId) return null
+  const id = currentPageProgram(view.editingProject, rootInstanceId, view.selectedInstanceId)
+  return id ? <CameraList key={id} documentId={documentId} instanceId={id} /> : null
+}
+
+function CameraList({ documentId, instanceId }: { documentId: string; instanceId: string }) {
+  const view = useEditorStore(state => state.courseView)
+  const editing = useEditorStore(state => state.canvasMode === 'edit')
+  const spots = useRuntimeAuthorSpots(documentId, instanceId)
+  const [rename, setRename] = useState<{ id: string; title: string; previous: string } | null>(null)
+  const project = view.editingProject
+  const instance = project?.instances[instanceId]
+  if (!project || !instance) return null
+  const frames = instance.authoring?.programCameras ?? []
+  const blocked = !editing || view.snapshot?.humanEditingBlocked || componentIsLocked(project, instanceId)
+  const selected = spots.find(spot => selectionMatchesSpot(view.interactionSelection, spot) && spot.readingState !== 'hidden')
+  const canFollow = selected?.authorKey && selected.bindingStatus === 'bound' && !selected.scope?.['document:path']
+  const commit = (next: ProgramCamera[] | ProgramCamera['kind'], replace?: ProgramCamera) => {
+    const state = useEditorStore.getState()
+    void state.navigateCourseView(async doc => {
+      const current = state.courseBridge.read(), source = current.editingProject
+      if (doc !== documentId || current.rootInstanceId !== view.rootInstanceId || current.snapshot?.epoch !== view.snapshot?.epoch ||
+        current.activeStateId !== view.activeStateId || current.surfaceId !== view.surfaceId || current.snapshot?.humanEditingBlocked ||
+        useEditorStore.getState().canvasMode !== 'edit' || !source?.instances[instanceId] || componentIsLocked(source, instanceId) ||
+        !equalComponentValue(source.instances[instanceId].authoring?.programCameras ?? [], frames))
+        throw new Error('镜头目录已变化，请重新选择。')
+      if (typeof next !== 'string') return void await state.courseBridge.edit([programCameraOrder(instanceId, next)], undefined, doc)
+      const target = next !== 'overview' && selected ? readRuntimeAuthorSpots(doc, instanceId).find(spot =>
+        spot.id === selected.id && spot.mountGeneration === selected.mountGeneration && selectionMatchesSpot(current.interactionSelection, spot)) : undefined
+      const box = runtimeAuthorWorld(doc)?.targetElement(instanceId)
+      const viewport = box && { width: box.clientWidth, height: box.clientHeight }
+      await state.courseBridge.edit(programCameraEdits(source, instanceId, next, target, viewport, replace), undefined, doc)
+    })
+  }
+  const move = (from: number, delta: number) => {
+    const ordered = [...frames]
+    ordered.splice(from + delta, 0, ...ordered.splice(from, 1))
+    commit(ordered)
+  }
+  return <details className="program-cameras" data-testid="program-cameras">
+    <summary><Camera size={14} /> 程序镜头{frames.length ? ' · ' + frames.length : ''}</summary>
+    <p>选中文字或图片添加近景。在试运行或离线网页右侧展开「镜头」切换视角。</p>
+    <div className="program-cameras__actions">
+      <button type="button" disabled={blocked} onClick={() => commit('overview')}>加全景</button>
+      <button type="button" disabled={blocked || !selected} title="固定在画面中的这个位置" onClick={() => commit('fixed')}>固定近景</button>
+      <button type="button" disabled={blocked || !canFollow} title="移动对象后仍以它为中心" onClick={() => commit('follow')}>跟随近景</button>
+    </div>
+    {selected && !canFollow && <p>此处暂不能唯一跟随，可用固定近景。</p>}
+    {frames.map((frame, index) => {
+      const title = frame.title
+      const ordinal = index + 1
+      const missing = frame.kind === 'follow' && !spots.some(spot => spot.authorKey === frame.authorKey && spot.bindingStatus === 'bound' && spot.readingState !== 'hidden')
+      const focus = frame.kind !== 'overview' && (frame.kind === 'fixed' ? Boolean(selected) : Boolean(canFollow))
+      return <div key={frame.id} className="program-cameras__row">
+        <span>{ordinal}</span>
+        {rename?.id === frame.id ? <input autoFocus aria-label="镜头名称" value={rename.title}
+          onChange={event => setRename({ ...rename, title: event.target.value })}
+          onKeyDown={event => {
+            event.stopPropagation()
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Escape') setRename(null)
+            if (event.key === 'Enter') event.currentTarget.blur()
+          }} onBlur={() => {
+            setRename(null)
+            if (title !== rename.previous) { useEditorStore.getState().setError('镜头名称已变化，请重新命名。'); return }
+            const value = rename.title.trim()
+            if (value && value !== title) commit(frames.map(item => item === frame ? { ...item, title: value } : item))
+          }} /> : <button type="button" className="program-cameras__name" title={'重命名 ' + title} disabled={blocked}
+            onClick={() => setRename({ id: frame.id, title, previous: title })}>{title}</button>}
+        <button type="button" title="前移镜头" aria-label={'前移镜头 ' + ordinal} disabled={blocked || index === 0} onClick={() => move(index, -1)}><ArrowUp size={13} /></button>
+        <button type="button" title="后移镜头" aria-label={'后移镜头 ' + ordinal} disabled={blocked || ordinal === frames.length} onClick={() => move(index, 1)}><ArrowDown size={13} /></button>
+        <button type="button" title="删除镜头" aria-label={'删除镜头 ' + ordinal} disabled={blocked} onClick={() => commit(frames.filter(item => item !== frame))}><Trash2 size={13} /></button>
+        {frame.kind !== 'overview' && <div className="program-cameras__zoom">
+          {frame.kind === 'fixed' ? '固定位置' : '跟随对象'}
+          <select aria-label={'放大倍数 ' + ordinal} value={frame.zoom} disabled={blocked}
+            onChange={event => commit(frames.map(item => item === frame ? { ...frame, zoom: Number(event.target.value) } : item))}>
+            {[1.25, 1.5, 2, 2.5, 3, 4].map(value => <option key={value} value={value}>{value}×</option>)}
+          </select>
+          <button type="button" disabled={blocked || !focus} title="重新对准所选对象" aria-label={'重新对准所选对象 ' + ordinal}
+            onClick={() => commit(frame.kind, frame)}><Crosshair size={13} /></button>
+        </div>}
+        {missing && <p>当前画面未找到跟随对象。请切回对应状态，或选择对象重新对准。</p>}
+      </div>
+    })}
+  </details>
+}

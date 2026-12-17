@@ -1,0 +1,149 @@
+import type { ProgramCamera } from '../../shared/contracts/component-platform/project'
+
+/** Runs in both the live program document and the compiled reader. The host
+ * serializes this function into the iframe. Keep its dependencies explicit. */
+export function mountProgramCamera(root: HTMLElement, read: () => readonly ProgramCamera[] | undefined,
+  boundTarget: (key: string) => Node | undefined) {
+  const doc = root.ownerDocument, win = doc.defaultView!
+  let host: HTMLElement | undefined, select: HTMLSelectElement, message: HTMLElement
+  let previous: HTMLButtonElement, next: HTMLButtonElement
+  let active = '', frames: readonly ProgramCamera[] = []
+  let animation: Animation | undefined, crop: Animation | undefined, pending = 0
+  let resize: ResizeObserver | undefined, changes: MutationObserver | undefined
+  const fullWindow = root === doc.body
+  const viewport = fullWindow ? doc.documentElement : root.parentElement!
+  const reset = () => {
+    animation?.cancel()
+    crop?.cancel()
+    animation = undefined
+    crop = undefined
+  }
+  const show = () => {
+    reset()
+    if (!host) return
+    const index = frames.findIndex(frame => frame.id === active)
+    const frame = frames[index]
+    select.value = frame?.id ?? ''
+    previous.disabled = index <= 0
+    next.disabled = index === frames.length - 1
+    message.textContent = ''
+    if (!frame || frame.kind === 'overview') return
+    const width = viewport.clientWidth, height = viewport.clientHeight
+    if (!width || !height) return
+    // Enlarging the document would otherwise add a second scrollbar, shift
+    // the center of the image and allow scrolling into empty transformed space.
+    // Keep the original gutter so responsive content stays at its old width.
+    const clip = { overflow: 'hidden', ...(fullWindow && width < win.innerWidth && { scrollbarGutter: 'stable' }) }
+    crop = viewport.animate([clip, clip], { duration: 0, fill: 'forwards' })
+    const area = viewport.getBoundingClientRect()
+    const left = fullWindow ? 0 : area.left, top = fullWindow ? 0 : area.top
+    const sx = fullWindow ? 1 : area.width / width || 1, sy = fullWindow ? 1 : area.height / height || 1
+    let x: number, y: number
+    if (frame.kind === 'fixed') {
+      x = frame.x * (fullWindow ? win.innerWidth : width)
+      y = frame.y * (fullWindow ? win.innerHeight : height)
+    } else {
+      const node = boundTarget(frame.authorKey)
+      const element = node?.nodeType === 1 ? node as Element : node?.parentElement
+      const rect = node && element && root.contains(node) && win.getComputedStyle(element).visibility === 'visible'
+        ? node.nodeType === 1 ? element.getBoundingClientRect() : (() => {
+          const range = doc.createRange()
+          range.selectNodeContents(node)
+          return range.getBoundingClientRect()
+        })() : undefined
+      if (!rect?.width || !rect.height) {
+        reset()
+        message.textContent = '当前画面找不到唯一的跟随对象，已显示全景'
+        return
+      }
+      x = (rect.left + rect.width / 2 - left) / sx
+      y = (rect.top + rect.height / 2 - top) / sy
+    }
+    // A presentation effect leaves the authored transform, DOM, event targets
+    // and inputs intact. Cancel it on exit, edit mode or a lost binding.
+    const box = root.getBoundingClientRect()
+    const origin = win.getComputedStyle(root).transformOrigin.split(' ').map(parseFloat)
+    const tx = width / 2 - x * frame.zoom + ((box.left - left) / sx + origin[0]) * (frame.zoom - 1)
+    const ty = height / 2 - y * frame.zoom + ((box.top - top) / sy + origin[1]) * (frame.zoom - 1)
+    const pose = { translate: tx + 'px ' + ty + 'px', scale: String(frame.zoom) }
+    animation = root.animate([pose, pose], { duration: 0, fill: 'forwards' })
+  }
+  const schedule = () => {
+    if (!pending && active) pending = win.requestAnimationFrame(() => { pending = 0; show() })
+  }
+  const dispose = () => {
+    reset()
+    if (pending) win.cancelAnimationFrame(pending)
+    pending = 0
+    resize?.disconnect()
+    changes?.disconnect()
+    host?.remove()
+    host = undefined
+    frames = []
+    active = ''
+  }
+  const mount = () => {
+    host = doc.createElement('div')
+    host.dataset.programCamera = ''
+    host.style.cssText = 'all:initial;position:' + (fullWindow ? 'fixed' : 'absolute') +
+      ';right:8px;top:50%;transform:translateY(-50%);z-index:2147483646;max-width:calc(100% - 16px)'
+    const shadow = host.attachShadow({ mode: 'open' })
+    const style = doc.createElement('style')
+    style.textContent = 'div{display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:#17382fee;box-shadow:0 2px 8px #0003;font:13px system-ui;color:white}button,select{padding:5px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}select{min-width:0;max-width:12em}option{color:#18382f;background:white}button:disabled{opacity:.4;cursor:default}button:enabled:hover,select:hover{background:#ffffff22}button[aria-expanded=false]~*{display:none}small{max-width:11em;line-height:1.5}small:empty{display:none}'
+    const controls = doc.createElement('div')
+    controls.setAttribute('role', 'group')
+    controls.setAttribute('aria-label', '讲解镜头')
+    const button = (title: string, label: string, click: () => void) => {
+      const item = doc.createElement('button')
+      item.type = 'button'
+      item.textContent = label
+      item.title = title
+      item.setAttribute('aria-label', title)
+      item.onclick = click
+      controls.append(item)
+      return item
+    }
+    const toggle = button('展开或收起镜头', '镜头', () => {
+      const open = toggle.getAttribute('aria-expanded') !== 'true'
+      toggle.setAttribute('aria-expanded', String(open))
+      toggle.textContent = open ? '›' : '镜头'
+    })
+    toggle.setAttribute('aria-expanded', 'false')
+    const step = (delta: number) => {
+      const frame = frames[frames.findIndex(item => item.id === active) + delta]
+      if (frame) { active = frame.id; show() }
+    }
+    previous = button('上一个镜头', '←', () => step(-1))
+    select = doc.createElement('select')
+    select.setAttribute('aria-label', '选择镜头')
+    select.onchange = () => { active = select.value; show() }
+    controls.append(select)
+    next = button('下一个镜头', '→', () => step(1))
+    button('退出镜头', '×', () => { active = ''; show(); toggle.click() })
+    message = doc.createElement('small')
+    message.setAttribute('role', 'status')
+    controls.append(message)
+    for (const event of ['pointerdown', 'pointerup', 'click', 'keydown', 'change']) controls.addEventListener(event, e => e.stopPropagation())
+    shadow.append(style, controls)
+    viewport.append(host)
+    resize = new win.ResizeObserver(schedule)
+    resize.observe(viewport)
+    changes = new win.MutationObserver(() => {
+      if (frames.some(frame => frame.id === active && frame.kind === 'follow')) schedule()
+    })
+    changes.observe(root, { childList: true, attributes: true, characterData: true, subtree: true })
+  }
+  const refresh = () => {
+    const current = read()
+    if (!current?.length) { if (host) dispose(); return }
+    if (frames === current) { schedule(); return }
+    if (!host) mount()
+    frames = current
+    if (!frames.some(frame => frame.id === active)) active = ''
+    select.replaceChildren(new win.Option('原画面', ''), ...frames.map((frame, index) =>
+      new win.Option((index + 1) + ' · ' + frame.title, frame.id)))
+    show()
+  }
+  refresh()
+  return { refresh, dispose }
+}

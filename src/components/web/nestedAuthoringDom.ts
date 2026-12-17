@@ -203,6 +203,16 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
       return result
     },
     documents() { sync(); return [...entries.keys()] },
+    boundTarget(key) {
+      sync()
+      for (const entry of entries.values()) {
+        const node = entry.adapter.boundTarget(key)
+        if (node) return node
+      }
+    },
+    paintedAt(key, points) {
+      return withReadScope(() => [...entries.values()].some(entry => entry.adapter.paintedAt(key, points)))
+    },
     roots() { sync(); return [...entries.values()].flatMap(entry => entry.adapter.roots()) },
     visible(node) { return withReadScope(() => Boolean(node.ownerDocument && toEntry(node.ownerDocument) && entries.get(node.ownerDocument)?.adapter.visible(node))) },
     painted(node, region) { return withReadScope(() => {
@@ -222,6 +232,7 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
     }) },
     refresh() { sync(); for (const entry of entries.values()) entry.adapter.refresh() },
     describe(node) { return withReadScope(() => observation(entries.get(node.ownerDocument!)?.adapter.describe(node))) },
+    advanceSourceText(node, before) { entries.get(node.ownerDocument)?.adapter.advanceSourceText(node, before) },
     bindTextContext(node, baseline, context) { entries.get(node.ownerDocument!)?.adapter.bindTextContext(node, baseline, context) },
     geometry(node) { return withReadScope(() => geometry(node)) },
     textStyle(node) { return withReadScope(() => {

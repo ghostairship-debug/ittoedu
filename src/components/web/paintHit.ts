@@ -57,14 +57,21 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
       if (css.content === '""' && css.inset === '0px' && /^(absolute|fixed)$/.test(css.position)
         && css.mixBlendMode !== 'normal' && Number(css.opacity) < 1) { frame = true; continue }
       if (win.getComputedStyle(element).position === 'static') return false
-      if (css.content !== '""' || css.position !== 'absolute' || css.inset !== '0px' || css.margin !== '0px'
+      if (css.content !== '""' || css.position !== 'absolute' || css.margin !== '0px'
         || color(css.backgroundColor) || css.backgroundImage !== 'none' || css.borderImageSource !== 'none'
         || css.transform !== 'none' || css.translate !== 'none' || css.rotate !== 'none' || css.scale !== 'none'
         || css.filter !== 'none' || css.backdropFilter !== 'none') return false
       // A solid or stacked inset shadow can itself be an opaque overlay.
       if (css.boxShadow !== 'none' && !/^rgba\([^)]*,\s*0?\.\d+\) [^,]+ inset$/.test(css.boxShadow)) return false
-      if (px < parseFloat(css.borderLeftWidth) || element.clientWidth - px < parseFloat(css.borderRightWidth)
-        || py < parseFloat(css.borderTopWidth) || element.clientHeight - py < parseFloat(css.borderBottomWidth)) return false
+      // A hollow frame may be inset from its owner's padding box. Measure the
+      // pseudo's own inner edges rather than treating its owner as a solid cover.
+      const left = parseFloat(css.left) + parseFloat(css.borderLeftWidth)
+      const top = parseFloat(css.top) + parseFloat(css.borderTopWidth)
+      const width = parseFloat(css.width) + (css.boxSizing === 'border-box'
+        ? -parseFloat(css.borderLeftWidth) - parseFloat(css.borderRightWidth) : parseFloat(css.paddingLeft) + parseFloat(css.paddingRight))
+      const height = parseFloat(css.height) + (css.boxSizing === 'border-box'
+        ? -parseFloat(css.borderTopWidth) - parseFloat(css.borderBottomWidth) : parseFloat(css.paddingTop) + parseFloat(css.paddingBottom))
+      if (!(px >= left && px < left + width && py >= top && py < top + height)) return false
       frame = true
     }
     return frame

@@ -32,6 +32,7 @@ import {webContentRealmSource} from '../../components/web/contentRealmImplementa
 import {hasWebContentData} from '../../components/web/sourcePreparation'
 import {resolveWebResourceBindings,refreshWebResourceReferences} from '../../components/web/resources'
 import {createDomAuthoring} from '../../components/web/authoringDom'
+import {mountProgramCamera} from '../../components/web/programCamera'
 import {DomTextOverrides} from '../lightEdit/domTextOverrides'
 import type {WebRuntimeData} from '../../components/web/moduleGraph'
 import {createPlaybackNavigationContent,mountPlaybackNavigationChrome} from './playbackNavigationChrome'
@@ -186,12 +187,13 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
    matchesResource:(reference,liveUrl)=>assetLease.matches(reference,liveUrl,bindings()),
    resourceReference:url=>assetLease.reverse(url,bindings())??Object.entries(bindings()).find(([,id])=>world.resourceUrls()[id]===url)?.[0]??Object.entries(world.resourceUrls()).find(([,value])=>value===url)?.[0],
    report:(authorKey,status)=>{if(status==='unresolved')report(`${read().id} 内部作者对象 ${authorKey} 当前无法唯一重绑定；原内容与作者修改已保留，尚未应用`)}})
+  const camera=web&&read().authoring?.programCameras?.length?mountProgramCamera(root,()=>read().authoring?.programCameras,author.boundTarget):undefined
   const refresh=()=>{
    pageText?.setRules((read().data as unknown as WebRuntimeData).textOverrides??[])
-   refreshWebResourceReferences(resourceRoot,urls(),bindings());author.refresh()
+   refreshWebResourceReferences(resourceRoot,urls(),bindings());author.refresh();camera?.refresh()
   }
   refresh()
-  return{refresh,dispose(){author.dispose();pageText?.destroy()}}
+  return{refresh,dispose(){camera?.dispose();author.dispose();pageText?.destroy()}}
  }
  const nativeSnapshots=():SandboxRuntimeSnapshots=>({readerPng:true,state:()=>world.stateSnapshot(),targetChanges:true,targets:profile=>world.targetSnapshots(profile),targetTransport: profile => world.targetSnapshotTransport(profile),teacherController:teacher,authorHtml:sourceAuthorHtml,themeCss:()=>world.themeCss(id=>(assetSources[id]??world.assetUrl(id))?webRuntimeResourceAddress(id):undefined),resources:nativeResourceUrls,resourceBlobs:nativeResourceBlobs,resourceTransport:nativeResourceBlobs,connectOrigins:()=>original.logic?.network?.connectOrigins??[]})
  const connectFragments=(context:import('../../shared/contracts/component-platform').ComponentRuntimeContext,root:HTMLElement)=>{

@@ -32,6 +32,7 @@ import { authorRouteForSource, revealWebAuthorLocation } from '../../../componen
 import type { ComponentAuthorLocation } from '../../../shared/contracts/component-platform/runtime'
 import { installOwnedDocumentAuthoring, installAuthoringInputArbitration, authoringCaretOffset, type OwnedDocumentBlobCarriers } from '../../../components/web/ownedDocumentAuthoring'
 import { createAuthoringFrameGeometry } from '../../../components/web/authoringFrame'
+import { mountProgramCamera } from '../../../components/web/programCamera'
 import { ownedDocumentExecutionSource } from '../../../components/web/ownedDocumentIdentity'
 import { domTextOverrideRealmSource, type DomTextOverrideController } from '../../lightEdit/domTextOverrides'
 import type { LightEditTextOverride } from '../../../shared/contracts/runtime/lightEdit'
@@ -71,7 +72,7 @@ export function componentAuthorPaintAtPoint(root: Element, x: number, y: number)
 }
 
 /** Serialized trusted bridge only. Author code arrives through its dedicated port. */
-function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof createPresenterKeys; restoreResources: typeof restoreSerializedResourcePool; navigationBinder: typeof createNavigationControlBinder; resourceFactory: typeof createWebResourceUrlLease; navigationReady: typeof installCourseNavigationReady; connectLesson: typeof connectLessonPages; progressReady: typeof installCourseProgressReady; isMeasured: typeof isMeasuredWebFragmentBox; extent: typeof measuredFragmentExtent; refreshResources: typeof refreshWebResourceReferences; fragments: typeof createComponentFragmentProjection; authoring: typeof createDomAuthoring; reveal: typeof revealWebAuthorLocation; paintAt: typeof componentAuthorPaintAtPoint; clientMatrix: typeof componentClientMatrix; ownedAuthoring: typeof installOwnedDocumentAuthoring; input: typeof installAuthoringInputArbitration; caret: typeof authoringCaretOffset; frameGeometry: typeof createAuthoringFrameGeometry; textOverrides(roots: readonly Node[], rules: readonly LightEditTextOverride[]): DomTextOverrideController }, authoredDocument?: { release(): void; resourceLease?: ReturnType<typeof createWebResourceUrlLease>; blobCarriers?: OwnedDocumentBlobCarriers; transportFragment?: boolean; setActivity?(value: { active: boolean; visible: boolean; playing: boolean }): void; onDiagnostic?(listener: (message: string) => void): () => void }) {
+function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof createPresenterKeys; restoreResources: typeof restoreSerializedResourcePool; navigationBinder: typeof createNavigationControlBinder; resourceFactory: typeof createWebResourceUrlLease; navigationReady: typeof installCourseNavigationReady; connectLesson: typeof connectLessonPages; progressReady: typeof installCourseProgressReady; isMeasured: typeof isMeasuredWebFragmentBox; extent: typeof measuredFragmentExtent; refreshResources: typeof refreshWebResourceReferences; fragments: typeof createComponentFragmentProjection; authoring: typeof createDomAuthoring; reveal: typeof revealWebAuthorLocation; paintAt: typeof componentAuthorPaintAtPoint; clientMatrix: typeof componentClientMatrix; programCamera: typeof mountProgramCamera; ownedAuthoring: typeof installOwnedDocumentAuthoring; input: typeof installAuthoringInputArbitration; caret: typeof authoringCaretOffset; frameGeometry: typeof createAuthoringFrameGeometry; textOverrides(roots: readonly Node[], rules: readonly LightEditTextOverride[]): DomTextOverrideController }, authoredDocument?: { release(): void; resourceLease?: ReturnType<typeof createWebResourceUrlLease>; blobCarriers?: OwnedDocumentBlobCarriers; transportFragment?: boolean; setActivity?(value: { active: boolean; visible: boolean; playing: boolean }): void; onDiagnostic?(listener: (message: string) => void): () => void }) {
   let resourceLease = authoredDocument?.resourceLease ?? fragmentBox.resourceFactory(window)
   const retiredResourceLeases = new Set<ReturnType<typeof createWebResourceUrlLease>>()
   const navigationReady = fragmentBox.navigationReady(window)
@@ -114,6 +115,8 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
     if (typeof next.active !== 'boolean' || typeof next.visible !== 'boolean' || typeof next.playing !== 'boolean') return
     const becameVisible = next.visible && activity?.visible !== true
     activity = { active: next.active, visible: next.visible, playing: next.playing }
+    if (next.playing) authorScene.restore?.()
+    programCamera?.refresh()
     if (!next.active || !next.visible || next.playing) { editingAuthorKey = undefined; contentAuthoring?.suppressText(); ownedAuthoring?.input() }
     if (authoredDocument) authoredDocument.setActivity?.(activitySnapshot()!)
     else window.dispatchEvent(new CustomEvent('__runtime.activity', { detail: activitySnapshot() }))
@@ -258,6 +261,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
   let patchAuthorText: ((handle: string, before: string, encoded: string, html: string) => boolean) | undefined
   const reportedAuthorKeys = new Set<string>()
   let contentAuthoring: ReturnType<typeof createDomAuthoring> | undefined
+  let programCamera: ReturnType<typeof mountProgramCamera> | undefined
   let ownedAuthoring: ReturnType<typeof installOwnedDocumentAuthoring> | undefined
   let mountedHtml: string | undefined
   let sourcePageText: DomTextOverrideController | undefined, refreshSourceText = () => {}
@@ -287,13 +291,13 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
       shiftKey: pointer.shiftKey, altKey: pointer.altKey, ctrlKey: pointer.ctrlKey, metaKey: pointer.metaKey }
   }
   let hoveredAuthorKey: string | undefined
-  let routeEvent: MouseEvent | undefined
+  const authorScene: { restore?: () => void } = {}
   const installInput = () => {
     // document.open removes listeners while Chromium may retain the same
     // Document object. Every real parser bootstrap installs a fresh owner.
     releaseInput()
     releaseInput = fragmentBox.input(document, {
-      editing: event => (!routeEvent || event !== routeEvent) && active && observeHtml && activity?.active === true && activity.visible && !activity.playing,
+      editing: () => active && observeHtml && activity?.active === true && activity.visible && !activity.playing,
       contentEditing: point => editingAuthorKey !== undefined && hitAuthor(point.x, point.y) === editingAuthorKey,
       select: (point, event) => {
         const authorKey = hitAuthor(point.x, point.y), caretOffset = caretAuthor(point.x, point.y, authorKey)
@@ -586,7 +590,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
             scope.events.emit('component.diagnostic', { instanceId: instance.id, message: '原 HTML 使用兼容排版模式；当前内容环境使用标准模式，原源码已保留' })
         }
         if (root) {
-          const clicked = (event?: Event) => { if (!event || event !== routeEvent) send({ type: 'interaction.clicked' }) }
+          const clicked = () => send({ type: 'interaction.clicked' })
           const clickRoot = sourceViewport ? document : root
           clickRoot.addEventListener('click', clicked, true); cleanups.add(() => clickRoot.removeEventListener('click', clicked, true))
           if (message.readerPng) {
@@ -911,7 +915,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
         // consumers. Editor target observation below is a separate concern.
         if (root) {
           ownedAuthoring = fragmentBox.ownedAuthoring(`__guoling_parser_${nonce.replace(/-/g, '_')}`, '', fragmentBox.authoring, {
-            paintedElementAt: (x, y) => contentAuthoring?.paintedElementAt(x, y),
+            rootAdapter: () => contentAuthoring,
             records: () => instance.authoring?.records ?? {}, resources: () => resourceLease.sources, bindings: currentBindings,
             runtimeResources: () => resourceUrls,
             resolveResource: (reference, bindings) => resourceLease.resolve(reference, bindings),
@@ -946,6 +950,11 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
             },
           })
           cleanups.add(() => { contentAuthoring?.dispose(); contentAuthoring = undefined })
+          if (webContent) {
+            programCamera = fragmentBox.programCamera(root, () => activity?.playing ? instance.authoring?.programCameras : undefined,
+              key => contentAuthoring?.boundTarget(key))
+            cleanups.add(() => { programCamera?.dispose(); programCamera = undefined })
+          }
         }
         if (root && webContent) {
           if (teacherController && message.lessonPages) {
@@ -981,6 +990,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
             // must not reclassify a script's redrawn placeholders as static.
             capturedHtml = html
             node.data = value
+            contentAuthoring?.advanceSourceText(node, before)
             return true
           }
           const pathFor = (element: Element) => {
@@ -1155,13 +1165,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
         const location = message.location as ComponentAuthorLocation
         let revealed = false
         if (active && observeHtml && contentAuthoring && generation === message.generation && activity?.active && !activity.playing) {
-          // Only the specific event for an analyzed display step passes through
-          // editor capture. Do not invoke browser defaults or host interactions.
-          revealed = await fragmentBox.reveal(location, contentAuthoring, button => {
-            routeEvent = new MouseEvent('click', { bubbles: true, cancelable: true })
-            routeEvent.preventDefault()
-            try { button.dispatchEvent(routeEvent) } finally { routeEvent = undefined }
-          })
+          revealed = await fragmentBox.reveal(location, contentAuthoring, authorScene)
           if (!revealed && !location.route && location.authorKey) revealed = await ownedAuthoring?.reveal(location.authorKey) === location.authorKey
           collectHtml()
         }
@@ -1173,11 +1177,9 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
           const adapter = contentAuthoring, candidates = new Set(message.candidates)
           const paintedKeys = adapter.withReadScope(() => adapter.scan().flatMap(({ node, authorKey }) =>
             candidates.has(authorKey) && adapter.painted(node) ? [authorKey] : []))
-          // A nested document owns both its CSS paint order and its fields.
-          // Its ordinary hit walks the frame chain, including parent overlays.
           const nested = ownedAuthoring?.reports().filter(report => candidates.has(report.authoring.authorKey)) ?? []
-          await Promise.all(nested.map(async ({ rect, authoring }) => {
-            const key = await ownedAuthoring?.hit(rect.x + rect.width / 2, rect.y + rect.height / 2)
+          await Promise.all(nested.map(async ({ authoring }) => {
+            const key = await ownedAuthoring?.painted(authoring.authorKey)
             if (key === authoring.authorKey) paintedKeys.push(key)
           }))
           send({ type: 'authoring.hit-result', requestId: message.requestId, paintedKeys })
@@ -1215,6 +1217,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
         refreshSourceText()
         refreshCurrentResources()
         contentAuthoring?.refresh()
+        programCamera?.refresh()
         ownedAuthoring?.update()
         collectHtml()
         if (edit) { reply(message.id, undefined, { accepted: true }); return }
@@ -1292,6 +1295,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
           writeCourseTheme(message.themeCss)
           refreshCurrentResources()
           contentAuthoring?.refresh()
+          programCamera?.refresh()
           ownedAuthoring?.update()
         }
         return
@@ -1304,6 +1308,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
           resourceUrls = resourceLease.update(message.value as Record<string, string> ?? {})
           refreshCurrentResources()
           contentAuthoring?.refresh()
+          programCamera?.refresh()
           ownedAuthoring?.update()
           for (const frame of document.querySelectorAll<HTMLIFrameElement>('iframe[srcdoc]')) frame.contentWindow?.postMessage({
             type: 'guoling.resources.refresh', token: `__guoling_parser_${nonce.replace(/-/g, '_')}`, resources: message.value,
@@ -1439,7 +1444,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   // The author module still arrives over a dedicated port and is loaded by the child.
   const realmClientMatrix = componentClientMatrixRealmSource()
   const bridge = (programs?: import('../../../components/web/authoredDocumentBootstrap').AuthoredDocumentPrograms) =>
-    `(function(){${programs ? `const authored=${authoredDocumentProgramsSource(programs)};` : ''}(${contentRealmBridge.toString()})(${JSON.stringify(nonce)}, {presenterKeys:(${createPresenterKeys.toString()}),restoreResources:(${restoreSerializedResourcePool.toString()}),navigationBinder:(${createNavigationControlBinder.toString()}),resourceFactory:(${createWebResourceUrlLease.toString()}),navigationReady:(${installCourseNavigationReady.toString()}),connectLesson:(${connectLessonPages.toString()}),progressReady:(${installCourseProgressReady.toString()}),isMeasured:(${isMeasuredWebFragmentBox.toString()}),extent:(${measuredFragmentExtent.toString()}),fragments:${componentFragmentProjectionSource()},refreshResources:(${refreshWebResourceReferences.toString()}),authoring:${domAuthoringFactorySource()},reveal:(${revealWebAuthorLocation.toString()}),paintAt:(root,x,y)=>(${componentPaintStack.toString()})(root,x,y).length>0,clientMatrix:${realmClientMatrix},ownedAuthoring:(${installOwnedDocumentAuthoring.toString()}),input:(${installAuthoringInputArbitration.toString()}),caret:(${authoringCaretOffset.toString()}),frameGeometry:(${createAuthoringFrameGeometry.toString()}),textOverrides:(roots,rules)=>{${domTextOverrideRealmSource()}return createPageTextOverrides(roots,rules)}}${programs ? ',authored' : ''})})()`
+    `(function(){${programs ? `const authored=${authoredDocumentProgramsSource(programs)};` : ''}(${contentRealmBridge.toString()})(${JSON.stringify(nonce)}, {presenterKeys:(${createPresenterKeys.toString()}),restoreResources:(${restoreSerializedResourcePool.toString()}),navigationBinder:(${createNavigationControlBinder.toString()}),resourceFactory:(${createWebResourceUrlLease.toString()}),navigationReady:(${installCourseNavigationReady.toString()}),connectLesson:(${connectLessonPages.toString()}),progressReady:(${installCourseProgressReady.toString()}),isMeasured:(${isMeasuredWebFragmentBox.toString()}),extent:(${measuredFragmentExtent.toString()}),fragments:${componentFragmentProjectionSource()},refreshResources:(${refreshWebResourceReferences.toString()}),authoring:${domAuthoringFactorySource()},reveal:(${revealWebAuthorLocation.toString()}),paintAt:(root,x,y)=>(${componentPaintStack.toString()})(root,x,y).length>0,clientMatrix:${realmClientMatrix},programCamera:(${mountProgramCamera.toString()}),ownedAuthoring:(${installOwnedDocumentAuthoring.toString()}),input:(${installAuthoringInputArbitration.toString()}),caret:(${authoringCaretOffset.toString()}),frameGeometry:(${createAuthoringFrameGeometry.toString()}),textOverrides:(roots,rules)=>{${domTextOverrideRealmSource()}return createPageTextOverrides(roots,rules)}}${programs ? ',authored' : ''})})()`
   let runtimeBuiltinKey = snapshots.builtinKey, sourceWebDocument = false
   let useResourceTransport = false
   let deliveredResources: SandboxResourceTable | undefined
@@ -2309,11 +2314,11 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
             restore: destination => { if (!disposed) port.postMessage({ type: 'lesson.restore', destination }) },
           }))
         }
+        const readings = (item?: ComponentInstance) => item?.authoring?.workbookProgram?.values ?? item?.authoring?.workbookSnapshot
         const update = async (instance: ComponentInstance, authorText?: { handle: string; before: string; encoded: string }) => {
           const previousData = authorInstance?.data, nextData = instance.data
           const preserveHtml = !!authorText || (sourceWebDocument || ['guoling.web', 'guoling.html-program'].includes(runtimeBuiltinKey ?? ''))
-            && (authorInstance?.authoring?.workbookProgram?.values ?? authorInstance?.authoring?.workbookSnapshot) ===
-              (instance.authoring?.workbookProgram?.values ?? instance.authoring?.workbookSnapshot)
+            && readings(authorInstance) === readings(instance)
             && hasWebContentData(previousData) && hasWebContentData(nextData)
             && ownedDocumentExecutionSource(previousData.html) === ownedDocumentExecutionSource(nextData.html)
           const previousInstance = authorInstance
@@ -2332,7 +2337,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
           tryUpdateAuthorText: web && authoring && snapshots.htmlAuthoring && snapshots.hostAdapter?.locateTarget
             ? async (instance: ComponentInstance) => {
               const before = readAuthorHtml(authorInstance), after = readAuthorHtml(instance)
-              if (!before || !after || activity?.playing || instance.authoring?.workbookProgram || instance.authoring?.workbookSnapshot) return false
+              if (!before || !after || activity?.playing || readings(authorInstance) !== readings(instance)) return false
               // The same source locator used for editing proves the exact
               // interval. Anything outside it still takes the parser path.
               let first = 0

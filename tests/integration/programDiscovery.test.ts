@@ -105,6 +105,37 @@ it('follows reversible choices in an isolated frame, traces real shared literals
     expect(await discover(branch.replace("show('')", "show('s')"))).toEqual([])
     expect(await page.locator('body').innerText()).toBe('Editor')
     expect(await page.locator('iframe').count()).toBe(0)
+    const visit = await page.evaluate(async source => {
+      const scenes = await Reflect.get(window, 'discover')(source) as ProgramLocation[]
+      const parsed = new DOMParser().parseFromString(source, 'text/html')
+      document.body.innerHTML = parsed.body.innerHTML
+      const script = document.createElement('script')
+      script.textContent = parsed.querySelector('script')!.textContent
+      document.body.append(script)
+      const dom = Reflect.get(window, 'createDomAuthoring')(document.documentElement, { records: () => ({}) })
+      const state = () => [document.querySelector('#card')?.textContent, document.querySelector('#progress')?.textContent,
+        document.querySelector<HTMLElement>('#summary')?.hidden]
+      const buttons = document.querySelectorAll<HTMLButtonElement>('[data-key]')
+      let clicks = 0
+      document.addEventListener('click', () => clicks++, true)
+      buttons[1]!.click()
+      const current = state(), view: { restore?: () => void } = {}
+      const preview = []
+      for (const scene of [scenes[4], scenes[0], scenes[1]]) {
+        const route = Reflect.get(window, 'authorRouteForSource')(source, scene)
+        if (!await Reflect.get(window, 'revealWebAuthorLocation')({ route }, dom, view)) throw new Error('Missing preview')
+        preview.push(state())
+      }
+      view.restore!()
+      const restored = state()
+      buttons[2]!.click()
+      dom.dispose()
+      return { current, preview, restored, after: state(), clicks }
+    }, collection)
+    expect(visit).toEqual({ current: ['B', '1 of 3', true],
+      preview: [['C', '3 of 3', false], ['Pick', '0 of 3', true], ['A', '1 of 3', true]],
+      restored: ['B', '1 of 3', true], after: ['C', '2 of 3', true], clicks: 2 })
+    await page.reload()
     const result = await page.evaluate(async source => {
       const scenes = await Reflect.get(window, 'discover')(source) as ProgramLocation[]
       const parsed = new DOMParser().parseFromString(source, 'text/html')
@@ -115,9 +146,10 @@ it('follows reversible choices in an isolated frame, traces real shared literals
       let records: Record<string, ComponentAuthorRecord> = {}
       const mount = () => Reflect.get(window, 'createDomAuthoring')(document.documentElement, { records: () => records })
       let dom = mount()
+      const view: { restore?: () => void } = {}
       const go = async (scene: ProgramLocation) => {
         const route = Reflect.get(window, 'authorRouteForSource')(source, scene)
-        if (!await Reflect.get(window, 'revealWebAuthorLocation')({ route }, dom, (button: HTMLButtonElement) => button.click()))
+        if (!await Reflect.get(window, 'revealWebAuthorLocation')({ route }, dom, view))
           throw new Error('Could not reach ' + scene.id)
       }
       await go(scenes[1]!)
@@ -127,6 +159,7 @@ it('follows reversible choices in an isolated frame, traces real shared literals
       }
       dom.refresh()
       const edited = document.getElementById('detail')!.textContent
+      view.restore!()
       dom.dispose()
       records = JSON.parse(JSON.stringify(records))
       dom = mount()
@@ -137,16 +170,24 @@ it('follows reversible choices in an isolated frame, traces real shared literals
         shown.push({ detail: document.getElementById('detail')!.textContent, option: document.querySelector('#choices button')?.textContent,
           baseline: dom.describe(message.querySelector('strong')?.firstChild ?? message.firstChild).record.binding.baseline })
       }
+      view.restore!()
+      document.querySelector<HTMLButtonElement>('#choices button')!.click()
+      dom.refresh()
+      const resumed = document.getElementById('detail')!.textContent
       dom.dispose()
-      return { edited, records, shown }
+      return { edited, resumed, records, shown }
     }, branch)
     expect(result.edited).toBe('North only')
+    expect(result.resumed).toBe('North only')
     expect(result.shown.map(r => r.detail)).toEqual(['North only', 'Same copy', 'North only', 'North only', 'Same copy', 'Same copy'])
     expect(result.shown.slice(0, 2).map(r => r.option)).toEqual(['Both routes', 'Both routes'])
     expect(result.shown.slice(0, 2).map(r => r.baseline)).toEqual(['High mountain', 'Low valley'])
     const projected = projectLocations(routes, { id: 'a', definitionId: 'p', data: {}, authoring: { records: result.records } })
     expect(projected.filter(p => p.texts.includes('North only')).map(p => p.id)).toEqual(['start/n', 'start/n/left', 'start/n/right'])
     const places = projectLocations(cards, { id: 'a', definitionId: 'p', data: {} })
+    const common = cards[1]!.texts.find(t => t.text === '1 of 3')!
+    expect(observedScene(places, [{ kind: 'text', binding: { kind: 'dom',
+      path: common.elementPath!.map(index => ({ tag: 'span', index })), baseline: common.text, textIndex: common.textIndex } }])).toBeUndefined()
     const visible = [cards[3]!, cards[4]!].flatMap(card => card.texts.map(t => ({ kind: 'text' as const,
       binding: { kind: 'dom' as const, path: t.elementPath!.map(index => ({ tag: 'p', index })), baseline: t.text, textIndex: t.textIndex } })))
     expect(observedScene(places, visible)?.title).toBe('收束')

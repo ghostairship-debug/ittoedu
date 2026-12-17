@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { componentDefinitionBuiltinKey, type ComponentInstance, type ProgramBookmark } from '../../shared/contracts/component-platform/project'
+import type { ComponentInstance, ProgramBookmark } from '../../shared/contracts/component-platform/project'
 import type { ComponentAuthorBinding, ComponentAuthorLocation, ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import { readRuntimeAuthorSpots, runtimeAuthorWorld, useRuntimeAuthorSpots } from '../composition/runtime/runtimeLightEditCommands'
 import { useEditorStore } from '../store/editorStore'
-import { programSections } from './programSections'
+import { programSections, type ProgramChapter } from './programSections'
 import { programBookmarkEdit, readProgramBookmarks } from './programBookmarks'
+import { currentPageProgram } from './currentPageProgram'
+import type { CourseV10ViewState } from '../documents/CourseV10DocumentBridge'
 import type { ProgramLocation, ProgramLocationText } from './programDiscovery'
 
 export interface ProgramPlace {
@@ -15,6 +17,7 @@ export interface ProgramPlace {
   parentId?: string
   stable?: boolean
   detail?: string
+  chapter?: ProgramChapter
 }
 interface Target extends ProgramPlace { location: ComponentAuthorLocation; scene?: ProgramLocation }
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -76,7 +79,10 @@ function directory() {
       const signal = (controller = new AbortController()).signal
       const sections = programSections(html)
       const busy = /<script\b/i.test(html) && /<button\b/i.test(html)
-      change({ html, sections, scenes: [], busy })
+      // A positional id names one revision only. Never move a bookmark or
+      // current selection to whatever now happens to occupy that slot.
+      const keep = sections.some(p => p.id === snapshot.currentId && p.stable !== false)
+      change({ html, sections, scenes: [], busy, currentId: keep ? snapshot.currentId : null })
       if (busy) void import('./programDiscovery').then(m => m.discoverProgramLocations(html, signal))
         .then(scenes => { if (!signal.aborted) change({ busy: false, scenes }) })
         .catch(() => { if (!signal.aborted) change({ busy: false }) })
@@ -93,8 +99,8 @@ function shared(key: string) {
 export function scrollToProgramSpot(documentId: string, spot: ComponentAuthorSpot) {
   const world = runtimeAuthorWorld(documentId)
   if (!spot.authorKey || !world) return
-  void world.revealAuthorLocation(spot.instanceId, { authorKey: spot.authorKey }).catch(() => {
-    if (runtimeAuthorWorld(documentId) === world) useEditorStore.getState().setError('画面已变化，未能滚动到该字段。')
+  void world.revealAuthorLocation(spot.instanceId, { authorKey: spot.authorKey }).catch(() => false).then(ok => {
+    if (!ok && runtimeAuthorWorld(documentId) === world) useEditorStore.getState().setError('画面已变化，未能滚动到该字段。')
   })
 }
 
@@ -109,23 +115,28 @@ export function observedScene(places: Target[], spots: readonly Pick<ComponentAu
     // Completion contains only newly visible content. The final visited
     // card may remain completely visible underneath it.
     if (scene.completion && count) return place
-    const rank = count && count / scene.texts.length + count / (1 + count) * .01
-    if (rank > score) { best = place; score = rank }
+    // A shared readout alone cannot distinguish two cards. Fewer other
+    // fields on a card is not evidence that it is the one being displayed.
+    if (count > score) { best = place; score = count }
+    else if (count === score) best = undefined
   }
   return best
+}
+
+function activeProgram(view: CourseV10ViewState, id: string) {
+  return !!view.editingProject && !!view.rootInstanceId && currentPageProgram(view.editingProject, view.rootInstanceId, view.selectedInstanceId) === id
 }
 
 export function useProgramLocations(documentId: string | null, rootInstanceId: string | null) {
   const root = rootInstanceId ?? ''
   const item = useEditorStore(s => {
-    const v = s.courseView, p = v.editingProject
-    const r = p?.instances[root]
-    return documentId && v.activeDocumentId === documentId && v.rootInstanceId === root && r && p &&
-      componentDefinitionBuiltinKey(p.definitions[r.definitionId]) === 'guoling.html-program' ? r : undefined
+    const v = s.courseView
+    return documentId && v.activeDocumentId === documentId && activeProgram(v, root) ? v.editingProject?.instances[root] : undefined
   })
   const key = JSON.stringify([documentId, root])
   const entry = useMemo(() => shared(key), [key])
   const cache = useSyncExternalStore(entry.subscribe, entry.get)
+  const editing = useEditorStore(s => s.canvasMode === 'edit')
   const live = useRuntimeAuthorSpots(documentId, root)
   const html = sourceOf(item)
   useEffect(() => {
@@ -138,13 +149,14 @@ export function useProgramLocations(documentId: string | null, rootInstanceId: s
     [...cache.sections, ...projectLocations(cache.scenes, item)], [item, html, cache.sections, cache.scenes, cache.html])
   const observed = useMemo(() => observedScene(places, live), [places, live])
   const current = places.find(p => p.id === cache.currentId)
-  const currentId = current?.kind === 'scene' || !current ? observed?.id ?? current?.id ?? null : current.id
+  // The reader's progress can differ from the last author preview.
+  const currentId = !editing ? null : current?.kind === 'scene' || !current ? observed?.id ?? current?.id ?? null : current.id
   const marks = item ? readProgramBookmarks(item) : []
   const setMarks = async (next: readonly ProgramBookmark[]) => {
     const state = useEditorStore.getState()
     await state.navigateCourseView(async doc => {
       const v = state.courseBridge.read(), instance = v.editingProject?.instances[root]
-      if (doc !== documentId || v.rootInstanceId !== root || !instance || !item ||
+      if (doc !== documentId || !activeProgram(v, root) || !instance || !item ||
         JSON.stringify(readProgramBookmarks(instance)) !== JSON.stringify(marks)) throw new Error('讲解路线已变化，请重新打开。')
       await state.courseBridge.edit([programBookmarkEdit(instance, next)], undefined, doc)
     })
@@ -157,7 +169,7 @@ export function useProgramLocations(documentId: string | null, rootInstanceId: s
       const world = runtimeAuthorWorld(doc)
       const active = () => {
         const view = state.courseBridge.read()
-        return doc === documentId && view.rootInstanceId === root && runtimeAuthorWorld(doc) === world
+        return doc === documentId && activeProgram(view, root) && runtimeAuthorWorld(doc) === world
           && useEditorStore.getState().canvasMode === 'edit' && sourceOf(view.editingProject?.instances[root]) === html
       }
       if (!world || !active()) return
@@ -167,8 +179,14 @@ export function useProgramLocations(documentId: string | null, rootInstanceId: s
       entry.select(id)
       const needle = norm(query || place.title)
       const trial = place.kind === 'trial'
-      const spots = readRuntimeAuthorSpots(doc, root).filter(spot => spot.kind === 'text'
-        && (!trial || spot.scope?.['document:path']))
+      const spots = readRuntimeAuthorSpots(doc, root).filter(spot => {
+        if (spot.kind !== 'text') return false
+        if (trial) return !!spot.scope?.['document:path']
+        if (!place.scene) return true
+        const binding = spot.binding
+        return binding && !spot.scope?.['document:path'] && place.scene.texts.some(field =>
+          textAddress(field) === bindingAddress(binding) && field.text === binding.baseline)
+      })
       const value = (spot: ComponentAuthorSpot) => norm(spot.displayText ?? String(spot.initialValue))
       const matches = spots.filter(x => value(x).includes(needle))
       const exact = matches.filter(x => value(x) === needle)
@@ -181,7 +199,7 @@ export function useProgramLocations(documentId: string | null, rootInstanceId: s
       if (field) {
         state.courseBridge.selectAuthorSpot(doc, field)
         if (query && place.kind !== 'trial') scrollToProgramSpot(doc, field)
-      } else state.courseBridge.selectInstances(doc, place.kind === 'trial' ? [root] : [])
+      } else state.courseBridge.selectInstances(doc, place.kind === 'trial' || state.courseBridge.read().rootInstanceId !== root ? [root] : [])
     })
   }
   const sharedPlaces = (spot: ComponentAuthorSpot | undefined | null) => {

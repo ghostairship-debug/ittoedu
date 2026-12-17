@@ -36,6 +36,7 @@ const workbookProgram = z.strictObject({ assetId: id, sheet: id, read: z.array(i
   aliases: ownRecordSchema(z.string(), id).optional(), sheetAlias: id.optional() })
 const workspaceSourceLink = z.strictObject({ path: documentRelativePathSchema, mode: z.enum(['live', 'manual', 'pinned']),
   version: id, commit: id.optional() })
+const programCamera = { id, title: z.string(), zoom: finite.positive() }
 export const componentAuthoringSchema = z.object({ records: componentAuthorRecordsSchema.optional(),
   programLink: workspaceSourceLink.extend({ paths: z.array(documentRelativePathSchema), adopted: id,
     managedAssetIds: z.array(id).optional() }).optional(),
@@ -50,6 +51,11 @@ export const componentAuthoringSchema = z.object({ records: componentAuthorRecor
   workbookProgram: z.union([workbookProgram.extend({ input: id, range: id, read: z.array(id) }), workbookProgram]).optional(),
   workbookSnapshot: z.string().optional(),
   programBookmarks: z.array(z.object({ id, title: z.string() }).strict()).optional(),
+  programCameras: z.array(z.discriminatedUnion('kind', [
+    z.strictObject({ ...programCamera, kind: z.literal('overview'), zoom: z.literal(1) }),
+    z.strictObject({ ...programCamera, kind: z.literal('fixed'), x: finite, y: finite }),
+    z.strictObject({ ...programCamera, kind: z.literal('follow'), authorKey: id }),
+  ])).optional(),
   resourceBindings: ownRecordSchema(z.string(), id).optional() }).strict()
 
 export const componentFrameSchema = z.object({

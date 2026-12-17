@@ -1,4 +1,5 @@
 import type { ComponentAuthorBinding, ComponentAuthorRouteStep } from '../../shared/contracts/component-platform/runtime'
+import type { AuthorScenePart } from '../../components/web/authoringLocation'
 
 export interface ObservedProgramText { path: number[]; text: string; heading: boolean; control: boolean; elementPath: number[]; textIndex: number }
 type ObservedStep = ComponentAuthorRouteStep & { key?: string }
@@ -7,6 +8,7 @@ export interface ObservedProgramState {
   texts: ObservedProgramText[]
   anchors: NonNullable<ComponentAuthorBinding['context']>
   completion?: boolean
+  preview: AuthorScenePart[]
 }
 export interface ObservedProgram {
   reset: ComponentAuthorRouteStep
@@ -104,12 +106,24 @@ export function observeProgram(nonce: string) {
     const opening = textsIn(document.body), baseline = signature(opening)
     const first = choices.map(stepOf), identity = JSON.stringify(first)
     const restored = () => signature(textsIn(document.body)) === baseline && JSON.stringify(next().map(stepOf)) === identity
+    // Only the isolated document receives choices. Remember which parts its
+    // handlers actually redraw, including initially empty or hidden feedback.
+    // Paths are relative to the stable opening, never to a recreated button.
+    const paths = new Map(Array.from(document.body.querySelectorAll('*'), el => [el, pathOf(el)] as const))
+    const observer = new MutationObserver(() => {})
+    observer.observe(document.body, { attributes: true, childList: true, subtree: true })
+    const views: Node[] = []
+    const states: ObservedProgramState[] = []
+    const remember = (steps: ObservedStep[], texts: ObservedProgramText[], completion?: boolean) => {
+      states.push({ steps, texts, completion, anchors: anchorsOf(texts), preview: [] })
+      views.push(document.body.cloneNode(true))
+    }
+    remember([], opening)
     // A candidate must restore the observed opening from a changed state, and
     // from every subsequent destination. Status announcements are transient.
     if (!first.some(step => click(step) && !restored())) return
     const reset = remaining.map(stepOf).find(step => click(step) && restored())
     if (!reset) return
-    const states: ObservedProgramState[] = [{ steps: [], texts: opening, anchors: anchorsOf(opening) }]
     const queue = first.map(step => [step])
     let persistent = true
     for (let probes = 0; queue.length && probes < 24; probes++) {
@@ -121,7 +135,7 @@ export function observeProgram(nonce: string) {
       const fixed = options.every((button, i) => button === choices[i]) && JSON.stringify(actions) === identity
       if (steps.length === 1 && !fixed) persistent = false
       if (signature(texts) !== baseline) {
-        states.push({ steps, texts, anchors: anchorsOf(texts) })
+        remember(steps, texts)
         if (!fixed && steps.length < 3 && actions.length <= 8) for (const action of actions) queue.push([...steps, action])
       }
       if (!click(reset) || !restored()) return
@@ -129,10 +143,38 @@ export function observeProgram(nonce: string) {
     if (persistent && first.every(click)) {
       const texts = textsIn(document.body)
       const known = new Set(states.flatMap(s => s.texts.map(t => t.path.join('/'))))
-      if (texts.some(t => !t.control && !known.has(t.path.join('/')))) states.push({ steps: first, texts, anchors: anchorsOf(texts), completion: true })
+      if (texts.some(t => !t.control && !known.has(t.path.join('/')))) remember(first, texts, true)
       if (!click(reset) || !restored()) return
     }
-    if (!error && states.length > 1) return { reset, states }
+    if (error || states.length < 2) return
+    const changed = new Map<Element, Set<string>>()
+    for (const record of observer.takeRecords()) {
+      const el = record.target as Element
+      if (el === document.body) return
+      if (!paths.has(el)) continue
+      const fields = changed.get(el) ?? new Set<string>()
+      fields.add(record.attributeName ?? 'children')
+      changed.set(el, fields)
+    }
+    observer.disconnect()
+    for (const [el, fields] of changed) {
+      let parent = el.parentElement
+      while (parent && !changed.get(parent)?.has('children')) parent = parent.parentElement
+      if (parent || !el.isConnected) continue
+      const path = paths.get(el)!
+      for (const [i, state] of states.entries()) {
+        const node = path.reduce<Node | undefined>((n, index) => n?.childNodes[index], views[i])
+        if (!(node instanceof HTMLElement) || node.localName !== el.localName || node.id !== el.id) return
+        const part: AuthorScenePart = { path, tag: node.localName, id: node.id }
+        if (fields.has('children')) part.children = node.innerHTML
+        if (fields.has('class')) part.className = node.getAttribute('class')
+        if (fields.has('disabled')) part.disabled = node.hasAttribute('disabled')
+        if (fields.has('hidden')) part.hidden = node.getAttribute('hidden')
+        if (fields.has('style')) part.transform = node.style.transform
+        state.preview.push(part)
+      }
+    }
+    return { reset, states }
   }
   window.addEventListener('DOMContentLoaded', () => {
     let result: ObservedProgram | undefined

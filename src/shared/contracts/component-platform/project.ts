@@ -64,6 +64,14 @@ export interface BehaviorAttachment {
 /** A place in the owning program, resolved from its current source on each visit. */
 export type ProgramBookmark = { id: string; title: string }
 
+/** Program positions are fractions of the viewport. A tracked stop resolves
+ * the same object record as a manual drag. It never replays a program action. */
+export type ProgramCamera = { id: string; title: string } & (
+  | { kind: 'overview'; zoom: 1 }
+  | { kind: 'fixed'; zoom: number; x: number; y: number }
+  | { kind: 'follow'; zoom: number; authorKey: string }
+)
+
 export type WorkbookView = { assetId: string; sheet: string; range: string }
 /** Word uses inclusive, one-based paragraph numbers. A slide follows its
  * OOXML part across reordering. Only this view is included in the Web copy. */
@@ -101,6 +109,7 @@ export interface ComponentAuthoring {
   records?: Record<string, ComponentAuthorRecord>
   resourceBindings?: Record<string, string>
   programBookmarks?: ProgramBookmark[]
+  programCameras?: ProgramCamera[]
   workbook?: WorkbookView
   workbookProgram?: WorkbookProgram
   /** An unlinked program keeps its previously visible readings without retaining a source. */

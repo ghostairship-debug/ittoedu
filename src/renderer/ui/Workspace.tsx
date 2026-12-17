@@ -136,6 +136,8 @@ function ProgramEditHint({ documentId, rootId, spot }: {
     {menu.element}
   </>
   if (authorInlineGraphic(spot)) return <span role="status" className="program-edit-hint">拖动整图，拉动角点缩放，切到试运行操作图形</span>
+  if (spot?.kind === 'image' && spot.binding?.kind === 'dom' && !spot.sourceRegion)
+    return <span role="status" className="program-edit-hint">拖动移位，双击换图。其他画面若复用同一对象，位置也会同步</span>
   if (spot?.geometry?.textBlock) return <span role="status" className="program-edit-hint">拖动整块，双击只改这一处文字，按 Esc 完成编辑</span>
   return <span role="status" className="program-edit-hint">从空白处拖动框选，拖动对象移位，双击编辑，按 Esc 完成编辑</span>
 }
