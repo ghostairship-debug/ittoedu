@@ -1267,6 +1267,33 @@ it('binds an editable XLSX and the program as one first draft before saving and 
   expect(await h.exists('晚场余位.html')).toBe(true)
 }, 25000)
 
+it('keeps ordinary playtesting and repairs available after an opening program delivery', async () => {
+  const h = await fixture(() => { throw new Error('Unexpected worker') }, {
+    openingCall: { name: 'workflow', input: { action: 'start', program: {
+      create: '开场.glx', from: '入口.html', offline: '开场.html' } } },
+    onExport: async request => { expect(request.snapshot.model.kind).toBe('course-v10') },
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }),
+  })
+  await h.seed('入口.html', '<!doctype html><button>换位</button>')
+  const result = await h.run({ tasks: [] }, true, (request, turn) => {
+    const names = request.tools!.map(tool => tool.name)
+    expect(names).toEqual(expect.arrayContaining(['project.read', 'project.apply', 'file.save', 'document.export',
+      'programmatic.execute', 'programmatic.read', 'file.observe', 'file.reconcile', 'tools.load']))
+    expect(names).not.toContain('delegate.agent')
+    const schema = JSON.stringify(request.tools!.find(tool => tool.name === 'workflow')!.inputSchema)
+    if (turn === 1) {
+      expect(schema).toContain('status')
+      expect(schema).not.toContain('plan')
+      return { calls: [{ name: 'tools.load', input: { names: ['workflow'] } }] }
+    }
+    expect(schema).toContain('plan')
+    return {}
+  })
+  expect(result.status, JSON.stringify(result.failure)).toBe('completed')
+  expect(h.parentRequests).toBe(3)
+}, 20000)
+
 it('accepts just the manuscript from opening chat and saves next to an existing namesake', async () => {
   const h = await fixture(() => { throw new Error('Unexpected worker') }, {
     openingCall: { name: 'workflow', input: { html: '<title>亲子 &amp; 春游</title><main>出发吧</main>' } },

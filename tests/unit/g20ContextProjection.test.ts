@@ -34,6 +34,16 @@ it('keeps a complete source available across unrelated operations until its own 
   messages.splice(-2)
   pair('project.apply', { receipt, targets: [{ path, commit: 'committed' }] })
   expect(projectExecutionContext('r', messages, 0).messages[1]?.content).toContain('archivedContext')
+  messages.splice(-2)
+  const callId = 'apply:ptc:2'
+  pair('programmatic.execute', { read: { callId: 'apply' }, children: [{ callId, name: 'project.apply' }],
+    value: { receipt, path, commit: 'committed' } })
+  expect(projectExecutionContext('r', messages, 0).messages[1]).toBe(messages[1])
+  const submitted = projectExecutionContext('r', messages, 0, 2, undefined, undefined, undefined, undefined,
+    [{ callId, call: { name: 'project.apply', input: {} }, result: { kind: 'read', data: {
+      receipt, commit: 'committed', insertedIds: [], operations: [{ kind: 'read', data: { path, commit: 'committed' } }],
+    } } }])
+  expect(submitted.messages[1]?.content).toContain('archivedContext')
 })
 
 it('projects catalog discovery as a source-backed delta while retaining current outcomes and full original receipts', () => {

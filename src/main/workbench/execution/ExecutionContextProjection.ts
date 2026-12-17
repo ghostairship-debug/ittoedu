@@ -212,7 +212,7 @@ export function projectFinalDeliveryContext(runId: string, messages: readonly Mo
 // Only these named envelopes need business receipt interpretation. Stored native
 // history retains the previous opaque spelling; recognize it here without
 // renaming calls or making old/approximate aliases executable.
-const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.save', 'document.export', 'task.delivery', 'task.note',
+const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.save', 'document.export', 'task.delivery', 'task.note', 'programmatic.execute',
   'view.observe', 'view.navigate', 'view.click', 'view.input', 'view.check',
   'job.status', 'job.wait', 'job.cancel', 'delegate.agent', 'delegate.resume', 'delegate.readonly', 'delegate.start', 'local.run',
   ...htmlActionToolCatalog.map(tool => tool.name)].flatMap(name => [
@@ -325,21 +325,37 @@ export function contextSourceIndex(sourceId: string): { runId: string; index: nu
 
 // A program edit may span several reads and an unrelated workbook change.
 // Keep the actual, versioned read, never synthesize an updated source or edit target.
-function workingProgramReads(messages: readonly ModelChatMessage[], tools: ReadonlyMap<number, string>, initialCount: number) {
+function workingProgramReads(messages: readonly ModelChatMessage[], tools: ReadonlyMap<number, string>, initialCount: number,
+  journal: readonly ProgrammaticJournalEntry[]) {
   const pending = new Map<string, { index: number; revision: number }>()
+  type Change = { commit?: string; path?: string; currentPath?: string }
+  const release = (data: Change & { receipt?: { documentId?: string }; targets?: Change[] }) => {
+    const documentId = data.receipt?.documentId
+    for (const target of Array.isArray(data.targets) ? data.targets : [data]) {
+      if (target?.commit !== 'committed') continue
+      if (target.path) pending.delete(JSON.stringify([documentId, target.path]))
+      if (target.currentPath) pending.delete(JSON.stringify([documentId, target.currentPath]))
+    }
+  }
+  const writes = new Map(journal.filter(entry => entry.call.name === 'project.apply').map(entry => [entry.callId, entry.result]))
   for (const [index, name] of tools) {
-    if (index < initialCount || (name !== 'project.read' && name !== 'project.apply')) continue
+    if (index < initialCount || (name !== 'project.read' && name !== 'project.apply'
+      && !(name === 'programmatic.execute' && pending.size && writes.size))) continue
     const content = messages[index]?.content
     if (typeof content !== 'string') continue
     try {
       const data = JSON.parse(content)?.data
       if (!data) continue
-      if (name === 'project.apply') {
-        const documentId = data.receipt?.documentId
-        for (const target of Array.isArray(data.targets) ? data.targets : [data]) {
-          if (target?.commit !== 'committed') continue
-          if (target.path) pending.delete(JSON.stringify([documentId, target.path]))
-          if (target.currentPath) pending.delete(JSON.stringify([documentId, target.currentPath]))
+      if (name === 'project.apply') release(data)
+      else if (name === 'programmatic.execute') {
+        // Child results are journaled separately. The script's return value
+        // is neither a receipt nor a reason to retain new source text.
+        for (const child of data.children ?? []) {
+          if (!child.callId?.startsWith(data.read?.callId + ':ptc:')) continue
+          const result = writes.get(child.callId)
+          if (result?.kind !== 'read') continue
+          const applied = projectContentApplyNavigation(result, child.callId)
+          if (applied.kind === 'read') release(applied.data as Parameters<typeof release>[0])
         }
       } else if (data.path && data.type === 'source' && data.programMember && data.basis === 'current' && data.documentId) {
         const key = JSON.stringify([data.documentId, data.path])
@@ -353,7 +369,8 @@ function workingProgramReads(messages: readonly ModelChatMessage[], tools: Reado
 }
 
 /** A disposable model working view. Original messages and native tool pairing remain owned by RunStore. */
-export function projectExecutionContext(runId: string, messages: readonly ModelChatMessage[], initialCount: number, retainToolTurns = 2, textLimit?: number, historicalMessageIndexes: ReadonlySet<number> = new Set(), hostMessageIndexes: ReadonlySet<number> = new Set(), metadata?: ContextProjectionMetadata) {
+export function projectExecutionContext(runId: string, messages: readonly ModelChatMessage[], initialCount: number, retainToolTurns = 2, textLimit?: number, historicalMessageIndexes: ReadonlySet<number> = new Set(), hostMessageIndexes: ReadonlySet<number> = new Set(), metadata?: ContextProjectionMetadata,
+  journal: readonly ProgrammaticJournalEntry[] = []) {
   // A newly requested observation batch must reach the next model turn intact.
   // Older working images are cached by individual image, not by a message that may contain six pages.
   const lastAssistant = messages.map(message => message.role).lastIndexOf('assistant')
@@ -397,7 +414,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   })
   const workingMessages = retireSupersededObservationMessages(runId, messages, protectedStart)
   const programReads = retainToolTurns > 0 && textLimit === undefined
-    ? workingProgramReads(workingMessages, messageTools, initialCount) : undefined
+    ? workingProgramReads(workingMessages, messageTools, initialCount, journal) : undefined
   const sourceExcerpts = new Map<number, ModelChatMessage>()
   const latestNoteIndex = [...messageTools].findLast(([, name]) => name === 'task.note')?.[0]
   let imagesArchived = 0, encodedImageBytesRemoved = 0, toolBytesRemoved = 0

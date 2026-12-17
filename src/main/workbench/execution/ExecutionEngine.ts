@@ -350,7 +350,11 @@ const SELECTION_PREVIEW_CHARS = 4000
 // compact directory. Discovering or authoring a helper need not disclose every
 // unrelated definition. Keep newly created web and GLX drafts in this context.
 const draftProjectTools = ['project.list', 'project.read', 'project.apply', 'document.export']
-const openingTools = new Set([LOAD_TOOLS, 'file.list', 'file.search', 'file.read', 'file.mkdir', 'file.write', 'file.patch', 'file.open',
+function openingProgram(record: ExecutionRunRecord) {
+  return record.tools.some(t => t.call.name === 'workflow' && t.result?.kind === 'read' && inlineProgramStart.safeParse(t.call.input).success)
+}
+const openingTools = new Set([LOAD_TOOLS, 'workflow', 'file.list', 'file.search', 'file.read', 'file.mkdir', 'file.write', 'file.patch', 'file.open',
+  'file.observe', 'file.reconcile',
   'image.generate', 'image.edit', 'image.status', 'image.preview', 'image.search', 'image.fetch',
   'file.create', 'file.copy', 'file.trash', 'context.read', 'task.note', 'text.replace', ...draftProjectTools,
   'material.read', 'material.list', 'skills.read', 'skills.list', 'programmatic.execute', 'programmatic.read',
@@ -358,6 +362,8 @@ const openingTools = new Set([LOAD_TOOLS, 'file.list', 'file.search', 'file.read
 function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, active?: ActiveRun,
   attachments = active?.record.input.inputContext?.attachments): ModelToolDefinition[] {
   const quick = new Set(['file.list', 'file.read', 'file.write', 'file.patch', 'file.open', 'programmatic.execute', LOAD_TOOLS, 'workflow'])
+  const delivered = active?.record.workflow?.status === 'completed'
+  if (delivered) for (const name of ['programmatic.read', 'file.observe', 'file.reconcile']) quick.add(name)
   const project = active && [...active.documentNames.values()].some(isNativeProjectFilename)
   if (active?.documentNames.size) {
     quick.add('file.save')
@@ -378,13 +384,16 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
   const requested = (name: string) => active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? '')
   const compute = tools.some(tool => tool.name === 'compute.run')
   return tools.filter(tool => quick.has(tool.name) || requested(tool.name)).map(tool => {
+    if (tool.name === 'workflow' && delivered && !requested(tool.name)) return { ...tool,
+      description: '交稿流程已完成。status 查原回执。试玩后再改请用 file.save 和 document.export，勿重复启动。完整参数用 tools.load 展开。',
+      inputSchema: z.toJSONSchema(z.object({ action: z.literal('status') }).strict()) as ModelJsonObject }
     if (tool.name === 'programmatic.execute' && !requested(tool.name)) return { ...tool,
-      description: '用异步 JavaScript 组合工具，await tools.describe(["名称"]) 查参数，await tools.call(名称,参数) 调用，读结果取 .data（file.read 正文取 .data.text）。return 所需结果。无 Node 或网络，沿本任务权限执行。' }
+      description: '用异步 JavaScript 组合工具，const [定义]=await tools.describe(["名称"]) 查参数，await tools.call(名称,参数) 调用，读结果取 .data（file.read 正文取 .data.text）。return 所需结果。无 Node 或网络，沿本任务权限执行。' }
     if (tool.name === 'workflow' && !project && !requested(tool.name)) return { ...tool,
       description: '交稿并保存可编辑 GLX。用 {html:完整网页} 或 {from:工作空间网页入口相对路径}，同时要离线网页加 offline:true。软件装配依赖、另存并返回实际回执，保留原文件。需随原表更新时可用 workbook 内嵌并开放指定读数。',
       inputSchema: z.toJSONSchema(webManuscript) as ModelJsonObject }
     if (tool.name === LOAD_TOOLS) return { ...tool,
-      description: '新建互动作品与网页交稿已有 workflow 直接可用。独立 HTML 用 file.open 打开后可用 document.export 导出 html-offline。其他工具按 names 展开，空调用查目录。' + imageHint
+      description: (delivered ? '' : '新建互动作品与网页交稿已有 workflow 直接可用。') + '独立 HTML 用 file.open 打开后可用 document.export 导出 html-offline。其他工具按 names 展开，空调用查目录。' + imageHint
         + (compute ? 'compute.run 运行 Python、按需装库，空查询可发现工作区 tools/ 脚本。' : '')
         + tools.filter(t => !quick.has(t.name) && !requested(t.name) && t.name !== 'compute.run'
           && !['image.generate', 'image.edit'].includes(t.name)).map(t => t.name).join('、') }
@@ -1945,7 +1954,8 @@ export class ExecutionEngine {
     if (active.openingCatalog && !active.record.tools.length && !active.record.steering?.length) return
     const catalog = await this.runTools(active.record.runId, active.permission, active.record.input.workspaceRoot,
       active.programCatalog ? 'glx' : executionContextToolProfile(active.record.input), active.loadedHostFamilies, active.loadedHostNames, active.record.input.fileContext?.officeCard)
-    const discovering = active.openingCatalog && !active.record.steering?.length && !active.record.workflow
+    const discovering = active.openingCatalog && !active.record.steering?.length
+      && (!active.record.workflow || active.record.workflow.status === 'completed' && openingProgram(active.record))
       && [...active.documentNames].every(([id, name]) => /\.html?$/i.test(name) || isNativeProjectFilename(name)
         && active.record.tools.some(t => t.call.name === 'file.create' && fileCreated(t.call.name, t.result)
           && t.result?.kind === 'read' && (t.result.data as { documentId?: string }).documentId === id))
@@ -3968,7 +3978,7 @@ export class ExecutionEngine {
     const historySources = preparation.historySources
     const historyIndexes = new Set(historySources.keys())
     const hostDataIndexes = new Set(record.hostDataMessageIndexes ?? [])
-    const projection = projectExecutionContext(record.runId, record.messages, record.initialMessageCount, 2, undefined, historyIndexes, hostDataIndexes, preparation.metadata)
+    const projection = projectExecutionContext(record.runId, record.messages, record.initialMessageCount, 2, undefined, historyIndexes, hostDataIndexes, preparation.metadata, record.tools)
     const textOnly = needsVisualAssistance(record.input)
     if (textOnly) projection.messages = projectImagesForTextModel(projection.messages)
     const boundedThrough = record.compacted?.boundedThroughMessage
@@ -4646,7 +4656,7 @@ export class ExecutionEngine {
                   active.documentNames.set(outcome.opened.documentId, baseName(outcome.opened.name))
                   // A blank chat starts with the general tool profile. Request
                   // the connected draft tools even if only file.create was loaded.
-                  if (active.openingCatalog && !record.workflow && name === 'file.create' && opened.kind === 'course-v10'
+                  if (active.openingCatalog && (!record.workflow || openingProgram(record)) && name === 'file.create' && opened.kind === 'course-v10'
                     && draftProjectTools.some(key => !active.tools.some(tool => tool.name === key)))
                     await this.options.gateway.loadToolFamilies(record.runId, [], draftProjectTools)
                   await this.refreshTools(active)
