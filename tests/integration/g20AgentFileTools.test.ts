@@ -11,6 +11,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { AgentFileMissingParent, AgentFileOutcomeUnknown, type AgentFileContext, type AgentFileService as AgentFilePort } from '../../src/core/tools/AgentFileTools'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ModelEvent, ModelProvider, ModelRequest } from '../../src/shared/workbench/modelProvider'
@@ -44,46 +45,58 @@ describe('general agent file tools', () => {
     await expect(h.files.execute(context, 'file.patch', { path: filename, oldText: '外部', newText: '覆盖' }, 'reference-write')).rejects.toThrow()
     expect(await readFile(filename, 'utf8')).toBe('外部')
   })
-  it.each([
-    { sameRound: true, name: 'saves the plan with mkdir and write in one tool round' },
-    { sameRound: false, name: 'refuses missing parent until mkdir and the same real write' },
-  ])('$name', async ({ sameRound }) => {
-    const h = await fixture(), input = { path: 'new-lesson/plan.md', mode: 'create', content: '教学策划' }
+  it.each(['mkdir', 'programmatic'] as const)('creates a nested workspace file in one tool round (%s)', async mode => {
+    const h = await fixture(), input = { path: mode === 'mkdir' ? 'new-lesson/plan.md' : '导览制作/插图/晾衣绳.svg',
+      mode: 'create', content: mode === 'mkdir' ? '教学策划' : '<svg xmlns="http://www.w3.org/2000/svg"/>' }
     const filename = path.join(h.workspace, input.path)
-    await expect(h.files.preflightMutation(h.context, 'file.write', input)).rejects.toMatchObject({ pendingCreationPath: filename })
-    await expect(h.files.preflightMutation({ ...h.context, permission: 'read-only' }, 'file.write', input)).rejects.not.toBeInstanceOf(AgentFileMissingParent)
-    await expect(h.files.execute(h.context, 'file.write', input, 'direct-missing')).rejects.toBeInstanceOf(AgentFileMissingParent)
+    await expect(h.files.preflightMutation(h.context, 'file.write', input)).resolves.toMatchObject({ paths: [filename], outside: false })
+    await expect(stat(path.dirname(filename))).rejects.toMatchObject({ code: 'ENOENT' })
     let turn = 0, dispatches = 0
     const actualExecute = h.files.execute.bind(h.files)
     h.files.execute = async (...args) => { dispatches++; return actualExecute(...args) }
     const create = { name: 'file.write', input }
     const directory = { name: 'file.mkdir', input: { name: 'new-lesson', path: '.' } }
-    const steps = sameRound ? [[directory, create]] : [[create], [directory], [create]]
+    const steps = mode === 'mkdir' ? [[directory, create]] : [[{ name: 'programmatic.execute', input: { code: 'write artwork' } }]]
+    const programmatic = new ProgrammaticToolRunner({ execute: async runtime => {
+      await runtime.call('file.write', input)
+      return { status: 'completed', value: 'ok' }
+    } })
     const provider: ModelProvider = { async *stream(request) {
       const step = steps[turn++]
       const calls = (step ?? []).map((call, index) => ({ id: `step-${turn}-${index}`, type: 'function' as const,
         function: { name: call.name, arguments: JSON.stringify(call.input) } }))
       yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: `r${turn}`, actualModel: 'fixture', nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop',
-        toolCalls: calls.map(call => ({ id: call.id, name: call.function.name, argumentsText: call.function.arguments })), assistant: { role: 'assistant', content: calls.length ? '' : '已创建所需目录，并把教学策划写入 new-lesson/plan.md。', ...(calls.length ? { tool_calls: calls } : {}) } }
+        toolCalls: calls.map(call => ({ id: call.id, name: call.function.name, argumentsText: call.function.arguments })), assistant: { role: 'assistant', content: calls.length ? '' : '已创建所需文件。', ...(calls.length ? { tool_calls: calls } : {}) } }
     } }
-    const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider, files: h.files,
+    const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider, files: h.files, programmatic,
       runs: new ExecutionRunStore(path.join(h.root, 'create-runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'create-events') }) })
     const started = await engine.start({ conversationId: 'c', taskId: 'create', instruction: '新建教学策划', documents: [], workspaceRoot: h.workspace,
       selection: { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture',
         auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } } })
     const result = await engine.wait(started.runId)
-    if (sameRound) {
-      expect(result.tools.map(tool => tool.call.name)).toEqual(['file.mkdir', 'file.write'])
-      expect(result.tools[1]).toMatchObject({ requestId: result.tools[0]!.requestId, result: { kind: 'read', data: { saved: true } } })
-      expect(result.requests).toHaveLength(2)
-    } else {
-      expect(result.tools[0]).toMatchObject({ rejectedCreationPath: filename, result: { kind: 'error', code: 'file-tool-failed' } })
-      expect(result.tools[0]!.effectPaths).toBeUndefined()
-    }
-    expect(dispatches).toBe(2)
+    expect(result.tools.map(tool => tool.call.name)).toEqual([mode === 'mkdir' ? 'file.mkdir' : 'programmatic.execute', 'file.write'])
+    expect(result.tools[0]!.result?.kind).toBe('read')
+    expect(result.tools[1]).toMatchObject({ requestId: result.tools[0]!.requestId, effectPaths: [filename],
+      result: { kind: 'read', data: { saved: true } } })
+    expect(result.requests).toHaveLength(2)
+    expect(dispatches).toBe(mode === 'mkdir' ? 2 : 1)
     expect(result.status).toBe('completed')
     expect(await readFile(filename, 'utf8')).toBe(input.content)
     await expect(h.files.execute(h.context, 'file.write', { ...input, path: path.join(h.outside, 'out.md') }, 'outside')).rejects.toThrow()
+  })
+  it('does not prepare missing parents for read-only, stopped, invalid, external or replace writes', async () => {
+    const h = await fixture(), input = { path: 'lesson/new/plan.md', mode: 'create', content: '正文' }
+    await expect(h.files.execute({ ...h.context, permission: 'read-only' }, 'file.write', input, 'read-only')).rejects.toThrow('只读')
+    await expect(h.files.execute({ ...h.context, permission: 'full', readOnlyRoots: [path.join(h.workspace, 'lesson')] },
+      'file.write', input, 'protected')).rejects.toThrow()
+    await expect(h.files.execute({ ...h.context, assertActive() { throw new Error('任务已停止') } },
+      'file.write', input, 'stopped')).rejects.toThrow('任务已停止')
+    await expect(h.files.execute(h.context, 'file.write', { ...input, path: 'lesson/new/plan.glx' }, 'invalid')).rejects.toThrow()
+    await expect(h.files.execute(h.context, 'file.write', { ...input, mode: 'replace' }, 'replace')).rejects.toThrow()
+    await expect(stat(path.join(h.workspace, 'lesson/new'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(h.files.execute(h.context, 'file.write', { ...input, path: '../outside/new/plan.md' }, 'external'))
+      .rejects.toBeInstanceOf(AgentFileMissingParent)
+    await expect(stat(path.join(h.outside, 'new'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
   it('creates explicit formats without suffixes at the same preflight path and reports the actual initial course', async () => {
     const h = await fixture()

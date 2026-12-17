@@ -5,6 +5,7 @@ import type { OfficeDocumentSnapshot } from '../../../shared/workbench/officeDoc
 import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
 import { xlsxTrialInputs } from '../../../shared/workbench/xlsxTrialSeries'
 import { displayCell } from '../../../shared/workbench/officeCellValue'
+import { normalizeWorkbookAddress, splitWorkbookAddress, workbookAddress } from '../../../shared/workbench/workbookRuntime'
 import { position, rangeContains } from '../../../shared/workbench/xlsxCoordinates'
 import { parseXlsxSelectionRange } from '../../../shared/workbench/xlsxSelection'
 import type { WorkbookSourcePanel } from '../../composition/embeddedWorkbookLinks'
@@ -26,6 +27,13 @@ export interface EmbeddedWorkbookContext {
 
 const address = (value: string) => value.trim().replaceAll('$', '').toUpperCase()
 const explain = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+// Keep the original whitespace-separated A1 shorthand. A worksheet prefix
+// can include spaces, and quoted worksheet names can also contain commas.
+function readAddresses(text: string, primary: string) {
+  const items = text.match(/\$?[a-z]{1,3}\$?\d+(?=$|[\s,，、])|(?:'(?:''|[^'])*'|[^\s!,，、][^!,，、]*)\s*!\s*[^\s,，、]*|[^\s,，、]+/gi) ?? []
+  return [...new Set(items.map(item => normalizeWorkbookAddress(item, primary)))]
+}
 
 function RangeFields({ sheets, value, onChange, label, showRange = true }: {
   sheets: Worksheet[]; value: { sheet: string; range: string }
@@ -103,6 +111,7 @@ export function ProgramSettings({ context, sheets, program }: {
   const [area, setArea] = useState({ sheet: linked?.sheet ?? context.view.sheet, range: linked?.range ?? context.view.range })
   const [input, select] = useState(linked?.input ?? '')
   const [cells, read] = useState(linked?.read.join(', ') ?? '')
+  const [picker, pickSheet] = useState('')
   const [busy, wait] = useState(false)
   const [issue, report] = useState('')
   const sheet = sheets.find(item => item.name === area.sheet)
@@ -111,7 +120,9 @@ export function ProgramSettings({ context, sheets, program }: {
     : !!choices.length && !!sheet?.cells.some(cell => cell.formula && displayCell(sheet, cell)))
   const selected = choices.find(item => item.input === input) ?? choices[0]
   const range = address(area.range)
-  const refs = [...new Set(address(cells).split(/[\s,，、]+/).filter(Boolean))]
+  const refs = readAddresses(cells, area.sheet)
+  const pickFrom = sheets.find(item => item.name === picker) ?? sheet
+  const locations = refs.map(ref => ({ ref, ...splitWorkbookAddress(ref, area.sheet) }))
   const sameSheet = linked?.sheet === area.sheet
   const reference = (cell: string) => sameSheet ? linked?.aliases?.[cell] ?? cell : cell
   const problem = useMemo(() => {
@@ -119,14 +130,20 @@ export function ProgramSettings({ context, sheets, program }: {
     try { return JSON.parse(linked.values).error as string | undefined }
     catch { return '联动数据无法读取，请重新关联。' }
   }, [linked?.values])
-  const unchanged = linked && sameSheet && linked.read.join() === refs.join() &&
+  const unchanged = linked && sameSheet && linked.read.length === refs.length && linked.read.every((ref, i) => ref === refs[i]) &&
     (trial ? linked.input === selected?.input && linked.range === range : !linked.input)
-  const invalid = refs.find(ref => !position(ref))
-  const hidden = sheet && refs.find(ref => {
-    const at = position(ref)
-    return at && (sheet.hiddenRows?.includes(at.row) || sheet.hiddenColumns?.some(col => col.min <= at.column && at.column <= col.max))
-  })
-  const warning = invalid ? '请把“' + invalid + '”改为单个单元格地址。' : hidden ? hidden + ' 在隐藏行或列中，请选择可见单元格。' : ''
+  let warning = ''
+  for (const { ref, sheet: name, cell } of locations) {
+    const at = position(cell)
+    const source = sheets.find(item => item.name === name && !item.state)
+    if (!at) warning = '请把“' + ref + '”改为单个单元格地址。'
+    else if (!source) warning = '找不到可见工作表「' + name + '」，请核对 ' + ref + '。'
+    else if (source.hiddenRows?.includes(at.row) || source.hiddenColumns?.some(col => col.min <= at.column && at.column <= col.max))
+      warning = ref + ' 在隐藏行或列中，请选择可见单元格。'
+    if (warning) break
+  }
+  const originalSheet = sameSheet && linked?.sheetAlias || area.sheet
+  const examples = locations.filter((entry, i) => i < 3 || locations.findIndex(other => other.sheet === entry.sheet) === i)
   const output = useMemo(() => {
     if (!trial || !sheet) return
     try {
@@ -160,7 +177,7 @@ export function ProgramSettings({ context, sheets, program }: {
       </select>
     </label>
     <RangeFields label={trial ? '试算结果' : '读取'} showRange={trial} sheets={sheets} value={area}
-      onChange={next => { setArea(next); report('') }} />
+      onChange={next => { if (next.sheet !== area.sheet) pickSheet(''); setArea(next); report('') }} />
     {trial && !selected ? <p className="property-hint">此表没有可试算的输入格。可改为「读取单元格」，或在 Excel 中为输入格设置最多 101 档的整数范围。</p> : <>
       {trial && selected && <label className="form-field">开放试算的输入格
         <select className="form-input" value={selected.input} onChange={e => select(e.target.value)}>
@@ -169,21 +186,32 @@ export function ProgramSettings({ context, sheets, program }: {
           </option>)}
         </select>
       </label>}
-      {sheet && <CellPicker sheet={sheet} refs={refs} disabled={busy} add={cell => {
-        if (refs.includes(cell)) return
-        read([...refs, cell].join(', '))
+      {sheets.length > 1 && <label className="form-field">选格工作表
+        <select className="form-input" value={pickFrom?.name} disabled={busy} onChange={e => pickSheet(e.target.value)}>
+          {sheets.map(item => <option key={item.name} value={item.name}>{item.name}{item.name === area.sheet && '（主表）'}</option>)}
+        </select>
+      </label>}
+      {pickFrom && <CellPicker sheet={pickFrom} refs={locations.filter(item => item.sheet === pickFrom.name).map(item => item.cell)} disabled={busy} add={cell => {
+        const ref = workbookAddress(pickFrom.name, cell, area.sheet)
+        if (refs.includes(ref)) return
+        read([...refs, ref].join(', '))
         report('')
       }} />}
       <label className="form-field">{trial ? '另供网页读取的单元格' : '网页读取的单元格'}
         <input className="form-input" value={cells} placeholder="例如 B2, C2" onChange={e => { read(e.target.value); report('') }} />
       </label>
       {warning && <p role="alert" className="property-hint">{warning}</p>}
+      {sheets.length > 1 && <p className="property-hint">未写表名的地址取自「{area.sheet}」。切换选格工作表可追加其他表的读数，如 {workbookAddress(sheets.find(item => item.name !== area.sheet)!.name, 'B2', area.sheet)}。</p>}
       <p className="property-hint">{trial ? '导出的网页会带上这些读数和各档试算结果。' :
         '从表中选择或用逗号分隔输入地址。网页只读取选定单元格的值，空单元格返回 null。'}</p>
       {!refs.length && !trial && <p className="property-hint">例如，选中 B2 后可在网页中这样读取。</p>}
       {!warning && <code style={{ display: 'block', overflowWrap: 'anywhere', marginBottom: 8 }}>
-        const s = workbook.sheet({JSON.stringify(area.sheet)})<br />
-        {refs.slice(0, 3).map(ref => <span key={ref}>s.cell('{reference(ref)}')<br /></span>)}
+        const s = workbook.sheet({JSON.stringify(originalSheet)})<br />
+        {examples.map(({ ref, sheet }) => {
+          const original = splitWorkbookAddress(reference(ref), originalSheet)
+          const reader = sheet === area.sheet ? 's' : 'workbook.sheet(' + JSON.stringify(original.sheet) + ')'
+          return <span key={ref}>{reader}.cell('{original.cell}')<br /></span>
+        })}
         {!refs.length && !trial && <>s.cell('B2')</>}
         {trial && selected && <>s.trial({'{ ' + reference(selected.input) + ': ' + selected.original + ' }'}){output && '.' + reference(output)}</>}
       </code>}

@@ -13,6 +13,7 @@ import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import type { XlsxTrialSelection } from '../../shared/workbench/xlsxTrialSeries'
 import { cellName, position } from '../../shared/workbench/xlsxCoordinates'
 import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
+import { normalizeWorkbookAddress, splitWorkbookAddress, workbookAddress } from '../../shared/workbench/workbookRuntime'
 import { courseInsertionFrame, hasExplicitCourseInsertionPosition, placeCourseInsertionFrames } from './courseInsertionGeometry'
 import { courseAuthorData, definitionInsertionEdits, resolveCourseInsertionPlacement, type CourseInsertionOptions } from './courseElementInsertion'
 import { adoptSource, insertedSourceLink, planSourceLink, requireUsedOriginal, usedOriginalIds,
@@ -143,20 +144,41 @@ export async function planWorkbookView(model: Model, instanceId: string, view: P
 
 function programValues(link: WorkbookProgram, result: EmbeddedWorkbookResult) {
   const { snapshot, series } = result
-  const sheet = visibleSheet(snapshot, link.sheet)
+  const primary = visibleSheet(snapshot, link.sheet)
   const originalName = (address: string) => link.aliases?.[address] ?? address
   const refs = new Set(link.read)
   if (link.input !== undefined) refs.add(link.input)
   const cells: Record<string, unknown> = {}
+  const additional = new Map<string, { name: string; originalName?: string; cells: Record<string, unknown> }>()
   for (const ref of refs) {
-    const at = position(ref)
+    const address = splitWorkbookAddress(ref, link.sheet)
+    const sheet = address.sheet === link.sheet ? primary : visibleSheet(snapshot, address.sheet)
+    const at = position(address.cell)
     if (!at || hidden(sheet, at.column) || sheet.hiddenRows?.includes(at.row))
       throw new Error('无法开放隐藏或无效的单元格 ' + ref)
     const key = originalName(ref)
-    if (Object.hasOwn(cells, key)) throw new Error('插入或移动行列后，两格共用了网页原地址 ' + key + '，请只保留其中一格。')
-    cells[key] = sheet.cells.find(entry => entry.cell === ref)?.value ?? null
+    const original = splitWorkbookAddress(key, link.sheetAlias ?? link.sheet)
+    let target = cells
+    if (sheet !== primary) {
+      let group = additional.get(sheet.name)
+      if (!group) {
+        group = { name: sheet.name, cells: {} }
+        additional.set(sheet.name, group)
+      }
+      if (original.sheet !== sheet.name) group.originalName = original.sheet
+      target = group.cells
+    }
+    if (Object.hasOwn(target, original.cell)) throw new Error('插入或移动行列后，两格共用了网页原地址 ' + key + '，请只保留其中一格。')
+    target[original.cell] = sheet.cells.find(entry => entry.cell === address.cell)?.value ?? null
   }
-  const readings = { name: link.sheet, originalName: link.sheetAlias, cells }
+  const readings = { name: link.sheet, originalName: link.sheetAlias, cells,
+    ...(additional.size && { additional: [...additional.values()] }) }
+  const names = new Set<string>()
+  for (const item of [readings, ...additional.values()]) {
+    const name = item.originalName ?? item.name
+    if (names.has(name)) throw new Error('两张表共用了网页原表名 ' + name + '，请确认要读取的工作表。')
+    names.add(name)
+  }
   if (link.input === undefined) return JSON.stringify(readings)
   if (!series) throw new Error(result.trialError || '当前工作簿无法按此范围试算。')
   const columns = Object.fromEntries(series.cells.map(col => [originalName(col.cell), col.values]))
@@ -191,7 +213,7 @@ export async function planProgramWorkbook(model: Model, source: { assetId: strin
   const { id, edits, result } = await prepareWorkbook(model, source, run, trial)
   const same = previous && previous.assetId === id && previous.sheet === selection.sheet
   const link: WorkbookProgram = { assetId: id, ...(trial ?? { sheet: selection.sheet }),
-    read: [...new Set(read.map(ref => ref.trim().replaceAll('$', '').toUpperCase()))],
+    read: [...new Set(read.map(ref => normalizeWorkbookAddress(ref, selection.sheet)))],
     ...(same && previous.aliases && { aliases: previous.aliases }),
     ...(same && previous.sheetAlias && { sheetAlias: previous.sheetAlias }), values: '' }
   link.values = programValues(link, result)
@@ -212,15 +234,18 @@ export function planWorkbookUnbinding(model: Model, address: EmbeddedSourceAddre
 }
 
 function shiftProgram(link: WorkbookProgram, content: OfficeEditContent): WorkbookProgram {
-  let sheet = link.sheet
+  const primary = shiftEmbeddedWorkbookRef({ sheet: link.sheet, range: '' }, content)
+  if (!primary) throw new Error('已删除程序联动的主工作表。')
+  const { sheet } = primary
   const aliases: Record<string, string> = {}
   const shift = (range: string) => {
-    const next = shiftEmbeddedWorkbookRef({ sheet: link.sheet, range }, content)
+    const address = splitWorkbookAddress(range, link.sheet)
+    const next = shiftEmbeddedWorkbookRef({ sheet: address.sheet, range: address.cell }, content)
     if (!next) throw new Error('程序引用的单元格 ' + range + ' 已删除。')
-    sheet = next.sheet
+    const current = address.sheet === link.sheet ? next.range : workbookAddress(next.sheet, next.range)
     const original = link.aliases?.[range] ?? range
-    if (original !== next.range) aliases[next.range] = original
-    return next.range
+    if (original !== current) aliases[current] = original
+    return current
   }
   const read = link.read.map(shift)
   const next = { ...link, read, aliases }

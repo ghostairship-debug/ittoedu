@@ -1,5 +1,5 @@
 {
-  "description": "修改已读工程路径，可撤销并进入恢复稿，不自动存盘。小改文字或JSON用{path,edits:[{old:已读唯一短原文,new:替换短原文}]}，省略intent。content/from/edits三选一，edits是字段，同项全部替换成功才提交。普通content保留原对象frame、顺序及邻居。style改外观/CSS，redo重做明确范围。 多幕成稿用{path:\"pages\",intent:\"surface.add\",firstPage,pagesFrom:\"作品/02-呈现脚本.md\",assetBase:\"素材目录\"}。各幕标题下用html围栏，共用css一次，围栏外说明留在原稿。也可顶层pages给content/from，共用sharedCss。firstPage用file.create首个空白页path。assetBase是相对素材所在目录，软件保存依赖。from可用计算或子任务同组来源。 独立场景用命名页，场内变化用命名状态。按钮data-guoling-nav=\"step.next\"或\"step.previous\"沿状态和页序推进。pages项可给reveals:[{title:\"查阅来源\",show:[\"馆方图注\"]}]，show匹配独立对象aria-label或作者名称。单根静态流式页可用data-guoling-fit=\"page\"按高试排。等分周期用data-guoling-repeat=\"总格数\"包一轮静态子元素。 insert添加HTML/CSS/SVG，软件测量grid/flex。向页面insert的from为.xlsx时内嵌原表，project.read其路径获取改表、联动用法。tools/*.py 可直接新建工程脚本。原生文字/表/图/选择题用有CSS尺寸的<guoling-native>及JSON {nativeType:text/table/chart/choice,inputs:{text:…/table:…/chart:…/choice:…}}。choice给options:[{text,correct:true},{text}]和feedback:{success,failure}，已有题干省prompt。原生标题用text加appearance:{fontSize,bold,color}，h1/h2按能力转换。 对象草稿用{kind:\"objects\",objects:[{definitionId,data}或{builtinKey,data?}]}。builtinKey支持guoling.text/formula/shape/table/chart/input，省略data取默认，提供时须完整。frame为{width,height,transform}，children为子稿。无frame原生group可用grid/flex。精确定位用batch内object.insert/update。 跨场景连续时钟或相机且无需分场编辑时用entry.html + intent:program.set，不作creation Workflow正式页面目标。主Source enhance追加导出函数的JS/TS模块，完整组件用content，.modules/路径局改单个模块。实例覆盖只改当前实例，共享定义影响全部引用。设置/主题/正文/旅程/容器用project.json/theme.css/body/spatial.json/container.json。 operations批改已有路径，可用项一次提交撤销，普通失败保留兄弟项，必要候选链失败不提交该链。按operationIndex查committed/not_committed/unknown，只修失败项。unknown沿原operationId结算不重放，staleSnapshot重读。canonical batch规划失败全批不提交。成功files给路径和提交版本，complete区分全文与目录。 surface.add/surface.title的targets[]给surfaceId、path和整页target。source.imports用imports:{导入名称:已读components共享Source主入口路径或null}连接或解除指定绑定。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。",
+  "description": "修改已读工程路径，可撤销并进入恢复稿，不自动存盘。小改文字或JSON用{path,edits:[{old:已读唯一短原文,new:替换短原文}]}，省略intent。content/from/edits三选一，edits是字段，同项全部替换成功才提交。普通content保留原对象frame、顺序及邻居。style改外观/CSS，redo重做明确范围。 多幕成稿用{path:\"pages\",intent:\"surface.add\",firstPage,pagesFrom:\"作品/02-呈现脚本.md\",assetBase:\"素材目录\"}。各幕标题下用html围栏，共用css一次，围栏外说明留在原稿。也可顶层pages给content/from，共用sharedCss。firstPage用file.create首个空白页path。assetBase是相对素材所在目录，软件保存依赖。from可用计算或子任务同组来源。 独立场景用命名页，场内变化用命名状态。按钮data-guoling-nav=\"step.next\"或\"step.previous\"沿状态和页序推进。pages项可给reveals:[{title:\"查阅来源\",show:[\"馆方图注\"]}]，show匹配独立对象aria-label或作者名称。单根静态流式页可用data-guoling-fit=\"page\"按高试排。等分周期用data-guoling-repeat=\"总格数\"包一轮静态子元素。 insert添加HTML/CSS/SVG，软件测量grid/flex。insert的from为.xlsx时内嵌原表。向页面插入显示表格，向entry.html或.content.html插入时content给JSON字符串{\"sheet\":\"表名\",\"read\":[\"B2\",\"另一表!C3\"]}，仅开放所选读数，用workbook.sheet(\"表名\").cell(\"B2\")或workbook.sheet(\"另一表\").cell(\"C3\")。project.read回执所给workbook路径可改原表。tools/*.py 可直接新建工程脚本。原生文字/表/图/选择题用有CSS尺寸的<guoling-native>及JSON {nativeType:text/table/chart/choice,inputs:{text:…/table:…/chart:…/choice:…}}。choice给options:[{text,correct:true},{text}]和feedback:{success,failure}，已有题干省prompt。原生标题用text加appearance:{fontSize,bold,color}，h1/h2按能力转换。 对象草稿用{kind:\"objects\",objects:[{definitionId,data}或{builtinKey,data?}]}。builtinKey支持guoling.text/formula/shape/table/chart/input，省略data取默认，提供时须完整。frame为{width,height,transform}，children为子稿。无frame原生group可用grid/flex。精确定位用batch内object.insert/update。 跨场景连续时钟或相机且无需分场编辑时用entry.html + intent:program.set，不作creation Workflow正式页面目标。主Source enhance追加导出函数的JS/TS模块，完整组件用content，.modules/路径局改单个模块。实例覆盖只改当前实例，共享定义影响全部引用。设置/主题/正文/旅程/容器用project.json/theme.css/body/spatial.json/container.json。 operations批改已有路径，可用项一次提交撤销，普通失败保留兄弟项，必要候选链失败不提交该链。按operationIndex查committed/not_committed/unknown，只修失败项。unknown沿原operationId结算不重放，staleSnapshot重读。canonical batch规划失败全批不提交。成功files给路径和提交版本，complete区分全文与目录。 surface.add/surface.title的targets[]给surfaceId、path和整页target。source.imports用imports:{导入名称:已读components共享Source主入口路径或null}连接或解除指定绑定。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -11,6 +11,38 @@
         "type": "string"
       },
       "__schema10": {
+        "type": "number"
+      },
+      "__schema11": {
+        "enum": [
+          "content",
+          "insert",
+          "style",
+          "redo",
+          "enhance"
+        ],
+        "type": "string"
+      },
+      "__schema12": {
+        "$ref": "#/$defs/__schema13",
+        "description": "edits局改通常省略本字段，默认修改内容；修改样式才用style。"
+      },
+      "__schema13": {
+        "enum": [
+          "content",
+          "style"
+        ],
+        "type": "string"
+      },
+      "__schema14": {
+        "description": "局部文字或JSON改动用edits；省略intent即修改内容。只传变化片段，不重抄完整data及选项ID；edits不是intent值。",
+        "items": {
+          "$ref": "#/$defs/__schema15"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "__schema15": {
         "additionalProperties": false,
         "properties": {
           "new": {
@@ -29,11 +61,11 @@
         ],
         "type": "object"
       },
-      "__schema11": {
+      "__schema16": {
         "minLength": 1,
         "type": "string"
       },
-      "__schema12": {
+      "__schema17": {
         "anyOf": [
           {
             "minLength": 1,
@@ -44,7 +76,7 @@
           }
         ]
       },
-      "__schema13": {
+      "__schema18": {
         "items": {
           "additionalProperties": false,
           "properties": {
@@ -66,14 +98,36 @@
         },
         "type": "array"
       },
-      "__schema14": {
+      "__schema19": {
         "$ref": "#/$defs/__schema1",
         "description": "可传 file.create 返回的首个空白页 path，用它承载第一个首稿；省略则所有页面均新增。首条类型须与该页一致。"
       },
-      "__schema15": {
+      "__schema2": {
+        "additionalProperties": false,
+        "properties": {
+          "attachmentId": {
+            "$ref": "#/$defs/__schema3"
+          },
+          "from": {
+            "$ref": "#/$defs/__schema5"
+          },
+          "read": {
+            "$ref": "#/$defs/__schema6"
+          },
+          "sheet": {
+            "$ref": "#/$defs/__schema4"
+          }
+        },
+        "required": [
+          "sheet",
+          "read"
+        ],
+        "type": "object"
+      },
+      "__schema20": {
         "type": "string"
       },
-      "__schema16": {
+      "__schema21": {
         "additionalProperties": false,
         "properties": {
           "before": {
@@ -95,10 +149,10 @@
             "type": "string"
           },
           "region": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema8"
           },
           "reveals": {
-            "$ref": "#/$defs/__schema13"
+            "$ref": "#/$defs/__schema18"
           },
           "title": {
             "type": "string"
@@ -109,7 +163,27 @@
         ],
         "type": "object"
       },
-      "__schema2": {
+      "__schema3": {
+        "$ref": "#/$defs/__schema4"
+      },
+      "__schema4": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema5": {
+        "$ref": "#/$defs/__schema4",
+        "minLength": 1,
+        "pattern": "\\.xlsx$",
+        "type": "string"
+      },
+      "__schema6": {
+        "items": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "__schema7": {
         "anyOf": [
           {
             "additionalProperties": false,
@@ -118,13 +192,13 @@
                 "type": "string"
               },
               "intent": {
-                "$ref": "#/$defs/__schema6"
+                "$ref": "#/$defs/__schema11"
               },
               "path": {
                 "$ref": "#/$defs/__schema1"
               },
               "region": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema8"
               }
             },
             "required": [
@@ -144,13 +218,13 @@
                 "type": "string"
               },
               "intent": {
-                "$ref": "#/$defs/__schema6"
+                "$ref": "#/$defs/__schema11"
               },
               "path": {
                 "$ref": "#/$defs/__schema1"
               },
               "region": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema8"
               }
             },
             "required": [
@@ -163,16 +237,16 @@
             "additionalProperties": false,
             "properties": {
               "edits": {
-                "$ref": "#/$defs/__schema9"
+                "$ref": "#/$defs/__schema14"
               },
               "intent": {
-                "$ref": "#/$defs/__schema7"
+                "$ref": "#/$defs/__schema12"
               },
               "path": {
                 "$ref": "#/$defs/__schema1"
               },
               "region": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema8"
               }
             },
             "required": [
@@ -183,42 +257,42 @@
           }
         ]
       },
-      "__schema3": {
-        "$ref": "#/$defs/__schema4",
+      "__schema8": {
+        "$ref": "#/$defs/__schema9",
         "description": "一次新内容放置范围；width/height 是局部测量视口，transform 将局部坐标映射到父容器。采用后由正式 frame 持有；已有对象 content/redo 保当前外框，改变外框用 object.update。省略时沿用当前目标和默认视口。"
       },
-      "__schema4": {
+      "__schema9": {
         "additionalProperties": false,
         "properties": {
           "height": {
-            "$ref": "#/$defs/__schema5",
+            "$ref": "#/$defs/__schema10",
             "exclusiveMinimum": 0
           },
           "transform": {
             "prefixItems": [
               {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema10"
               },
               {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema10"
               },
               {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema10"
               },
               {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema10"
               },
               {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema10"
               },
               {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema10"
               }
             ],
             "type": "array"
           },
           "width": {
-            "$ref": "#/$defs/__schema5",
+            "$ref": "#/$defs/__schema10",
             "exclusiveMinimum": 0
           }
         },
@@ -228,38 +302,6 @@
           "transform"
         ],
         "type": "object"
-      },
-      "__schema5": {
-        "type": "number"
-      },
-      "__schema6": {
-        "enum": [
-          "content",
-          "insert",
-          "style",
-          "redo",
-          "enhance"
-        ],
-        "type": "string"
-      },
-      "__schema7": {
-        "$ref": "#/$defs/__schema8",
-        "description": "edits局改通常省略本字段，默认修改内容；修改样式才用style。"
-      },
-      "__schema8": {
-        "enum": [
-          "content",
-          "style"
-        ],
-        "type": "string"
-      },
-      "__schema9": {
-        "description": "局部文字或JSON改动用edits；省略intent即修改内容。只传变化片段，不重抄完整data及选项ID；edits不是intent值。",
-        "items": {
-          "$ref": "#/$defs/__schema10"
-        },
-        "minItems": 1,
-        "type": "array"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -369,6 +411,9 @@
           },
           "project": {
             "$ref": "#/$defs/__schema0"
+          },
+          "workbook": {
+            "$ref": "#/$defs/__schema2"
           }
         },
         "required": [
@@ -398,6 +443,9 @@
           },
           "project": {
             "$ref": "#/$defs/__schema0"
+          },
+          "workbook": {
+            "$ref": "#/$defs/__schema2"
           }
         },
         "required": [
@@ -412,7 +460,7 @@
         "properties": {
           "operations": {
             "items": {
-              "$ref": "#/$defs/__schema2"
+              "$ref": "#/$defs/__schema7"
             },
             "minItems": 1,
             "type": "array"
@@ -431,11 +479,11 @@
         "properties": {
           "imports": {
             "additionalProperties": {
-              "$ref": "#/$defs/__schema12"
+              "$ref": "#/$defs/__schema17"
             },
             "description": "局部连接：键为源码中 import 的原始名称，值为已读取的 components 共享 Source 主入口路径；null 解除该名称的显式连接，恢复原工作区解析。由软件维护身份，不接收 definitionId/ownerId。",
             "propertyNames": {
-              "$ref": "#/$defs/__schema11"
+              "$ref": "#/$defs/__schema16"
             },
             "type": "object"
           },
@@ -464,7 +512,7 @@
             "type": "string"
           },
           "intent": {
-            "$ref": "#/$defs/__schema6"
+            "$ref": "#/$defs/__schema11"
           },
           "path": {
             "$ref": "#/$defs/__schema1"
@@ -473,7 +521,7 @@
             "$ref": "#/$defs/__schema0"
           },
           "region": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema8"
           }
         },
         "required": [
@@ -493,7 +541,7 @@
             "type": "string"
           },
           "intent": {
-            "$ref": "#/$defs/__schema6"
+            "$ref": "#/$defs/__schema11"
           },
           "path": {
             "$ref": "#/$defs/__schema1"
@@ -502,7 +550,7 @@
             "$ref": "#/$defs/__schema0"
           },
           "region": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema8"
           }
         },
         "required": [
@@ -515,13 +563,13 @@
         "additionalProperties": false,
         "properties": {
           "edits": {
-            "$ref": "#/$defs/__schema9"
+            "$ref": "#/$defs/__schema14"
           },
           "finish": {
             "type": "boolean"
           },
           "intent": {
-            "$ref": "#/$defs/__schema7"
+            "$ref": "#/$defs/__schema12"
           },
           "path": {
             "$ref": "#/$defs/__schema1"
@@ -530,7 +578,7 @@
             "$ref": "#/$defs/__schema0"
           },
           "region": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema8"
           }
         },
         "required": [
@@ -573,10 +621,10 @@
             "$ref": "#/$defs/__schema0"
           },
           "region": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema8"
           },
           "reveals": {
-            "$ref": "#/$defs/__schema13"
+            "$ref": "#/$defs/__schema18"
           },
           "title": {
             "type": "string"
@@ -597,7 +645,7 @@
             "description": "内联页面 content 和 sharedCss 中图片、字体等相对资源的授权目录，可填工作区相对路径，如 assets。from 仍使用源文件所在目录。"
           },
           "firstPage": {
-            "$ref": "#/$defs/__schema14"
+            "$ref": "#/$defs/__schema19"
           },
           "intent": {
             "const": "surface.add",
@@ -606,7 +654,7 @@
           },
           "pages": {
             "items": {
-              "$ref": "#/$defs/__schema16"
+              "$ref": "#/$defs/__schema21"
             },
             "minItems": 1,
             "type": "array"
@@ -619,7 +667,7 @@
             "$ref": "#/$defs/__schema0"
           },
           "sharedCss": {
-            "$ref": "#/$defs/__schema15",
+            "$ref": "#/$defs/__schema20",
             "description": "本组 HTML 首稿共用的 CSS；每页仍可自由布局并用自己的规则覆盖。from HTML 中的相对资源沿该页源文件解析。"
           }
         },
@@ -638,7 +686,7 @@
             "description": "画面引用相对素材时默认从呈现脚本所在目录读取；若本作使用其他已授权素材目录，在这里指定。"
           },
           "firstPage": {
-            "$ref": "#/$defs/__schema14"
+            "$ref": "#/$defs/__schema19"
           },
           "intent": {
             "const": "surface.add",

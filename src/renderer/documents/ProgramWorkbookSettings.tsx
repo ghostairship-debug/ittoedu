@@ -3,6 +3,7 @@ import { nanoid } from 'nanoid'
 import { planProgramWorkbook, planWorkbookUnbinding } from '../../core/course/embeddedWorkbook'
 import { componentIsLocked, type ComponentInstance, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
+import { splitWorkbookAddress } from '../../shared/workbench/workbookRuntime'
 import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import type { captureOfficePlacement } from '../composition/XlsxCourseTables'
 import { readWorkbookBytes, useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
@@ -23,6 +24,8 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
   const [issue, report] = useState('')
   const binding = instance.authoring?.workbookProgram
   const current = binding && project.assets[binding.assetId]
+  const readSheets = binding && new Set([...binding.read, ...(binding.input ? [binding.input] : [])]
+    .map(ref => splitWorkbookAddress(ref, binding.sheet).sheet))
   const books = Object.values(project.assets).filter(asset => asset.workbookVersion)
   const locked = componentIsLocked(project, instance.id)
   async function choose(file: string | File) {
@@ -60,10 +63,15 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
   const assetId = book && 'assetId' in book.source ? book.source.assetId : ''
   return <details className="controller-property-details"
     onToggle={e => { if (e.currentTarget.open && current && !book && !disabled && !locked) void choose(current.id) }}>
-    <summary>网页读取 Excel{current && ' · ' + current.filename}</summary>
+    <summary>网页读取 Excel{current && ' · ' + current.filename}
+      {readSheets && readSheets.size > 1 && ' · ' + readSheets.size + ' 张表'}</summary>
     <fieldset disabled={disabled || locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <p className="property-hint">{locked ? '请先解锁这段网页程序。' :
         '整本表保存在工程中。只有选定的读数和试算结果会交给读者。网页需在脚本中读取这些值，原有文案保持不变。'}</p>
+      {current && binding && <p className="property-hint" style={{ overflowWrap: 'anywhere' }}>
+        当前主表「{binding.sheet}」{binding.read.length > 0 && '，已开放 ' + binding.read.join('、')}
+        {binding.input && '，试算 ' + binding.input + ' → ' + binding.range}。
+      </p>}
       {!!books.length && <label className="form-field">工程内工作簿
         <select className="form-input" value={assetId} onChange={e => void choose(e.target.value)}>
           <option value="">选择共享原件</option>

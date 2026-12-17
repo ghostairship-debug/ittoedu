@@ -64,6 +64,7 @@ it('embeds a workbook directly in a continuous program without placing a table o
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const book = new ExcelJS.Workbook(), sheet = book.addWorksheet('报名')
   sheet.addRows([['计划', '已报', '剩余', '内部备注'], [20, 14, { formula: 'A2-B2', result: -1 }, '私人名单']])
+  book.addWorksheet('展厅').addRows([['编号', '净宽'], [1, 106]])
   await book.xlsx.writeFile(join(root, '排期.xlsx'))
   const host = new DocumentHostService(join(root, 'state'))
   const initial = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10(),
@@ -76,10 +77,10 @@ it('embeds a workbook directly in a continuous program without placing a table o
   await tool('project.read', { path })
   const before = await current()
   const { workbook } = await tool('project.apply', { path, intent: 'insert', from: '排期.xlsx',
-    content: JSON.stringify({ sheet: '报名', read: ['C2'] }) })
+    content: JSON.stringify({ sheet: '报名', read: ['C2', '展厅!B2'] }) })
   const after = await current(), id = model(after).project.entry!.rootInstanceId
   expect(after.undoDepth).toBe(before.undoDepth + 1)
-  expect(projectEntryDirectory(after.model)?.workbook).toMatchObject({ path: workbook, sheet: '报名', read: ['C2'] })
+  expect(projectEntryDirectory(after.model)?.workbook).toMatchObject({ path: workbook, sheet: '报名', read: ['C2', '展厅!B2'] })
   expect(Object.keys(model(after).project.instances)).toEqual([id])
   const originals = currentEmbeddedSources(model(after))
   expect(originals.find(item => item.format === 'xlsx')).toMatchObject({ name: '排期.xlsx', views: [], readers: [{ id }] })
@@ -99,7 +100,7 @@ it('embeds a workbook directly in a continuous program without placing a table o
   await host.internalAPI.save(initial.documentId, saved)
   const cold = model(await new DocumentHostService(join(root, 'cold')).internalAPI.open(saved))
   const entry = cold.project.instances[id]
-  expect(JSON.parse(entry.authoring!.workbookProgram!.values)).toEqual({ name: '报名', cells: { C2: 2 } })
+  expect(JSON.parse(entry.authoring!.workbookProgram!.values)).toEqual({ name: '报名', cells: { C2: 2 }, additional: [{ name: '展厅', cells: { B2: 106 } }] })
   expect(entry.data).toMatchObject({ html })
   const files = unzipSync((await packProgramWithCanvas(cold, id)).bytes)
   expect(Object.keys(files)).toEqual(['index.html'])
@@ -110,6 +111,7 @@ it('embeds a workbook directly in a continuous program without placing a table o
     const script = /<script[^>]*>(.*?)<\/script>/s.exec(output)![1]
     const reader = runInNewContext(script + ';window.workbook.sheet("报名")', { window: {} })
     expect(reader.cell('C2')).toBe(2)
+    expect(runInNewContext(script + ';window.workbook.sheet("展厅").cell("B2")', { window: {} })).toBe(106)
     expect(() => reader.cell('D2')).toThrow('没有开放')
     expect(output).not.toMatch(/私人名单|内部备注|排期\.xlsx|workbooks\//)
   }

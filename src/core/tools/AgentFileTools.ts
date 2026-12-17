@@ -61,7 +61,7 @@ const fileDescriptors = (Object.keys(agentFileSchemas) as AgentFileToolName[]).m
     'file.versions': '按工作空间相对路径查这份文件保存过的本地版本。按版本名称和实际日期核对，无法唯一确认请用户选择。路径用 / 分隔。',
     'file.archive': '把已明确选定的本地历史文件另存为新 ZIP。commit 和 paths 取自 file.versions，仅收录用户要交付的完整文件，destination 用工作空间相对路径。保留当前文件，不对外发送。',
     'file.grep': '按字面量搜索文件或目录内的 UTF-8 正文，返回行、列、上下文及实际扫描/排除/失败范围；截断时用 cursor 续读。',
-    'file.write': '直接写入完整普通 UTF-8 内容（含 Markdown、HTML 和代码）。mode=create 新建并保存文件，要求路径不存在，无需先 file.create。mode=replace 覆盖文件当前内容，无需先 file.read；如携带 expectedVersion 则校验版本一致后再写入，不一致时报版本冲突。替换已打开文件只提交文档事务，不自动保存。以返回的 saved 确认落盘。',
+    'file.write': '直接写入完整普通 UTF-8 内容（含 Markdown、HTML 和代码）。mode=create 新建并保存文件，工作空间内自动补齐父目录，已有文件不覆盖，无需先 file.create。mode=replace 覆盖文件当前内容，无需先 file.read；如携带 expectedVersion 则校验版本一致后再写入，不一致时报版本冲突。替换已打开文件只提交文档事务，不自动保存。以返回的 saved 确认落盘。',
     'file.patch': '按唯一 oldText 或明确 range 局部修改 UTF-8 文件，expectedVersion 可省略；提供时仍校验版本。原文不存在、匹配不唯一或版本冲突时，先读当前内容修正，勿重复旧补丁。已打开文件只提交文档事务。',
     'file.mkdir': '在工作空间或已明确授权的位置新建文件夹，目标已存在时失败。path 指定父文件夹，name 只填写单独的文件夹名称；path 省略时放在工作空间根目录。',
     'file.copy': '把 sources 复制到已有文件夹 destination，保留原名，逐项返回结果，目标已存在时不覆盖。单个源可用 name 指定副本名称（含后缀，不含路径）。同目录改编可直接传 {"sources":["母稿.glx"],"destination":".","name":"改编稿.glx"}。sourceVersion=disk（默认）复制磁盘版本，未保存的源在 outcome 标记 copied=disk-version。sourceVersion=current 序列化当前已提交的编辑草稿，源文件保持未保存，不先保存源文件。flushFirst=true 等价 current。',

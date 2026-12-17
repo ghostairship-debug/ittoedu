@@ -29,13 +29,14 @@ import { ImageGenerationService } from '../../src/main/workbench/images/ImageGen
 
 const cleanups: (() => Promise<unknown>)[] = []
 
-it('returns the shared missing-parent diagnostic over MCP without invoking or granting a write', async () => {
+it('creates missing parents only inside the authorized workspace over MCP', async () => {
   const f = await fixture(), client = await f.connect('missing-parent')
   const input = { path: 'new-lesson/plan.md', mode: 'create', content: '策划' }
-  const failed = await callTool(client, 'file.write', input)
+  const outside = path.join(f.second, input.path)
+  const failed = await callTool(client, 'file.write', { ...input, path: outside })
   expect(failed.isError).toBe(true)
-  expect(failed.structuredContent.result).toMatchObject({ kind: 'error', code: 'tool-failed', data: { pendingCreationPath: path.join(f.root, input.path) } })
-  expect((await callTool(client, 'file.mkdir', { name: 'new-lesson', path: '.' })).isError).toBe(false)
+  expect(failed.structuredContent.result).toMatchObject({ kind: 'error', code: 'tool-failed', data: { pendingCreationPath: outside } })
+  await expect(realpath(path.dirname(outside))).rejects.toMatchObject({ code: 'ENOENT' })
   const written = await callTool(client, 'file.write', input)
   expect(written.isError).toBe(false)
   expect(written.structuredContent.result).toMatchObject({ kind: 'read', data: { path: path.join(f.root, input.path), saved: true } })

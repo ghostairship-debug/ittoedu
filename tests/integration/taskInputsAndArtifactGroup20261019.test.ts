@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { expect, it, vi } from 'vitest'
 import { freezeTaskInputs, freezeComputeInputs, type TaskInputFreezePorts } from '../../src/main/workbench/delegation/freezeTaskInputs'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
+import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
+import type { ComputeBackend } from '../../src/main/workbench/compute/ComputeBackend'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { artifactGroupInput } from '../../src/core/tools/artifactGroup'
@@ -51,6 +53,42 @@ it('freezes current V10 formal projection and resources, while explicit disk sel
   const disk = await freezeTaskInputs(['course.glx'], owner, { sourceVersion: 'disk' })
   expect(new TextDecoder().decode(disk[0]!.bytes)).toBe('disk')
   expect(opened).toHaveBeenCalledTimes(1)
+  const compute = await freezeComputeInputs(['course.glx'], (sources, options) => freezeTaskInputs(sources, owner, options))
+  expect(compute.map(file => file.name)).toEqual(current.map(file => file.name))
+  expect(compute.some(file => file.resourceOf)).toBe(false)
+})
+
+it.each(['same', 'different'] as const)('passes only explicit source arguments and keeps the %s SVG version relative to the current page', async mode => {
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'compute-relative-'))
+  const start = vi.fn<ComputeBackend['start']>(async () => ({
+    done: Promise.resolve({ exitCode: 0, stdout: '', stderr: '', truncated: false, cancelled: false }),
+    cancel: async () => true,
+  }))
+  try {
+    const compute = new ComputeJobService({ directory: root, backend: {
+      kind: 'native-python', availability: async () => ({ available: true }), start,
+    } })
+    const authored = '<main>未存稿<img src="图片.svg"><script src="js/app.js"></script></main>'
+    const owner = ports({
+      opened: async file => file.endsWith('原稿.html') ? snapshot({ kind: 'text', source: authored, resources: {
+        assets: { '图片.svg': encode('page image'), 'js/app.js': encode('current JS') }, components: {},
+      } }) : undefined,
+      disk: async file => ({ name: path.basename(file), version: 'disk',
+        bytes: encode(file === '图片.svg' && mode === 'same' ? 'page image' : 'disk ' + file) }),
+    })
+    const sources = ['重出.py', '表格.xlsx', '原稿.html', '图片.svg']
+    const inputs = await freezeComputeInputs(sources, (files, options) => freezeTaskInputs(files, owner, options))
+    await compute.start({ runId: 'draft', jobId: 'rebuild', language: 'python', code: 'pass', inputs, inputArgs: true })
+    expect(await compute.wait('draft', 'rebuild', 5000)).toMatchObject({ status: 'ready' })
+    const request = start.mock.calls[0]![0]
+    const prefix = mode === 'same' ? '' : '原稿.html.current/'
+    expect(request.argv).toEqual(['__main__.py', '重出.py', '表格.xlsx', prefix + '原稿.html', '图片.svg'].map(name => '/job/input/' + name))
+    const read = (file: string) => fs.readFile(path.join(request.directory, 'input', file), 'utf8')
+    expect(await read(prefix + '原稿.html')).toBe(authored)
+    expect(await read(prefix + 'js/app.js')).toBe('current JS')
+    expect(await read(prefix + '图片.svg')).toBe('page image')
+    expect(await read('图片.svg')).toBe(mode === 'same' ? 'page image' : 'disk 图片.svg')
+  } finally { await fs.rm(root, { recursive: true, force: true }) }
 })
 
 it('retains the complete attachment original separately from its bounded model representation and supports cancellation', async () => {

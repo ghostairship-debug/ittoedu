@@ -68,6 +68,45 @@ it('keeps standalone readings usable, then supersedes the exported snapshot when
   expect(portableWorkbookHtml(html, '{"error":"已删除"}').html).toBe(markup)
 })
 
+it('keeps two visible sheets of one workbook separate across a rename, row insertion and offline export', async () => {
+  const { model, page } = await example()
+  const book = new ExcelJS.Workbook()
+  book.addWorksheet(sheet).getCell('B2').value = 52
+  const hall = book.addWorksheet('Hall West')
+  hall.getCell('B2').value = 106
+  hall.getCell('D2').value = '内部数据'
+  hall.getColumn('D').hidden = true
+  const inserted = await planWorkbookInsertion(model, page, { bytes: new Uint8Array(await book.xlsx.writeBuffer()) }, run)
+  const prepared = apply(model, inserted.edits)
+  const bind = (refs: string[]) => planWorkbookBinding(prepared, inserted.instanceId, 'reader', { sheet }, refs, run)
+  await expect(bind(['B2', "'Hall West'!D2"])).rejects.toThrow('隐藏')
+  const otherOnly = apply(prepared, await bind(["'Hall West'!B2"]))
+  const rename = await planEmbeddedWorkbookEdit(otherOnly, inserted.instanceId, { format: 'xlsx', edits: [
+    { type: 'sheetRename', sheet, name: '集合' },
+  ] }, run)
+  const renamed = apply(otherOnly, rename.edits).project.instances.reader!.authoring!.workbookProgram!
+  expect(renamed.sheet).toBe('集合')
+  expect(renamed.sheetAlias).toBe(sheet)
+  const other = portableWorkbookHtml('<output></output>', renamed.values).html
+  const otherScript = /<script [^>]*>(.*?)<\/script>/s.exec(other)![1]
+  expect(runInNewContext(otherScript + ';window.workbook.sheet("Hall West").cell("B2")', { window: {} })).toBe(106)
+  const linked = apply(prepared, await bind(['B2', "'Hall West'!$b$2"]))
+  const shifted = await planEmbeddedWorkbookEdit(linked, inserted.instanceId, { format: 'xlsx', edits: [
+    { type: 'sheetRename', sheet: 'Hall West', name: '展厅' }, { type: 'insertRows', sheet: '展厅', index: 2, count: 1 },
+    { sheet: '展厅', cell: 'B2', value: 11 }, { sheet: '展厅', cell: 'B3', value: 108 },
+    { sheet, cell: 'B2', value: 53 },
+  ] }, run)
+  const reopened = driver.load(driver.serialize(apply(linked, shifted.edits))) as Course
+  const link = reopened.project.instances.reader!.authoring!.workbookProgram!
+  expect(link.read).toEqual(['B2', '展厅!B3'])
+  const { html } = portableWorkbookHtml('<output></output>', link.values)
+  const source = /<script [^>]*>(.*?)<\/script>/s.exec(html)![1]
+  const api = runInNewContext(source + ';window.workbook', { window: {} })
+  expect(api.sheet('活动').cell('B2')).toBe(53)
+  expect(api.sheet('Hall West').cell('B2')).toBe(108)
+  expect(() => api.sheet('Hall West').cell('D2')).toThrow('没有开放')
+  expect(html).not.toContain('内部数据')
+})
 it('reads a regular sheet without an integer input, recalculates formulas and keeps old HTML names after moving cells', async () => {
   const { model, view } = await example()
   const bind = (read: string[]) => planWorkbookBinding(model, view, 'reader', { sheet }, read, run)

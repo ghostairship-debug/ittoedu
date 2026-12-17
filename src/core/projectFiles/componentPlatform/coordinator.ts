@@ -170,6 +170,7 @@ async function inspectWorkbook(snapshot: ComponentProjectSnapshot, file: Compone
   })
   const usage = 'project.apply 同一路径，content 传 JSON 字符串。改表用 {"edits":[{"sheet":"表名","cell":"A1","value":12}]}，公式值为 {"formula":"SUM(B2:B5)"}。' +
     '网页取可见读数用 {"program":"网页的 .content.html 路径","sheet":"表名","read":["B2"]}，网页用 workbook.sheet("表名").cell("B2")。' +
+    (sheets.length > 1 ? '跨表在同一次 read 中加入“另一表!C3”，网页用 workbook.sheet("另一表").cell("C3")。' : '') +
     (sheets.some(sheet => sheet.inputs.length) ? '要试算时同时加 input（从 inputs 选整数输入格）和 range（公式区域），用 .trial({输入格:整数}) 取公式格的显示值，以及 .minimum、.maximum、.original。' : '') +
     '解除用 {"program":"网页的 .content.html 路径","unlink":true}，保留读数快照。重新连接会替换快照。向页面 insert 时，from 用此路径可复用同一工作簿，content 给 {"sheet":"表名","range":"A1:C3"}。'
   const office = scope.kind === 'document' && !scope.state ? Object.values(snapshot.model.project.assets).flatMap(asset =>

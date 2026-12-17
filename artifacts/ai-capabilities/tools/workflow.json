@@ -366,6 +366,38 @@
                 "minLength": 1,
                 "pattern": "\\.html$",
                 "type": "string"
+              },
+              "workbook": {
+                "additionalProperties": false,
+                "description": "单一程序可内嵌 Excel 原件。用附件 attachmentId 或工作空间相对路径 from，指定 sheet 与 read（如 [\"B2\",\"另一表!C3\"]）。网页分别用 workbook.sheet(\"表名\").cell(\"B2\")、workbook.sheet(\"另一表\").cell(\"C3\") 读取，原表改动后会重算。仅开放选定读数。",
+                "properties": {
+                  "attachmentId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "from": {
+                    "minLength": 1,
+                    "pattern": "\\.xlsx$",
+                    "type": "string"
+                  },
+                  "read": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "sheet": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sheet",
+                  "read"
+                ],
+                "type": "object"
               }
             },
             "required": [

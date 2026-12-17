@@ -25,7 +25,7 @@ export const programWorkbookSchema = z.strictObject({
 export const manuscriptSource = {
   html: z.union([inlineHtml, z.array(inlineHtml).min(1)]).optional().describe('完整 HTML 或按页排列的 HTML 数组。与 from 二选一。'),
   from: relativePath.regex(/\.html?$/i).optional().describe('已有多文件网页只交工作空间中的 HTML 入口相对路径，连同引用文件保存为可编辑工程。'),
-  workbook: programWorkbookSchema.optional().describe('单一程序可内嵌 Excel 原件。用附件 attachmentId 或工作空间相对路径 from，指定 sheet 与 read（如 ["B2"]）。网页用 workbook.sheet("表名").cell("B2") 读取，原表改动后会重算。仅开放选定读数。'),
+  workbook: programWorkbookSchema.optional().describe('单一程序可内嵌 Excel 原件。用附件 attachmentId 或工作空间相对路径 from，指定 sheet 与 read（如 ["B2","另一表!C3"]）。网页分别用 workbook.sheet("表名").cell("B2")、workbook.sheet("另一表").cell("C3") 读取，原表改动后会重算。仅开放选定读数。'),
 }
 export const hasOneManuscript = ({ html, from }: { html?: string | string[]; from?: string }) =>
   (html === undefined) !== (from === undefined)

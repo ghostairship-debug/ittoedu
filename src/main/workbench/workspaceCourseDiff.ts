@@ -1,3 +1,4 @@
+import { describeWorkbookCells } from '../../shared/workbench/workbookRuntime'
 import { openCourseProjectV10Archive, type CourseProjectV10ArchiveData } from '../../core/drivers/codecs/courseProjectV10Archive'
 import { imageSourceAssetId } from '../../core/course/embeddedImage'
 import { equalComponentValue as equal } from '../../shared/componentValue'
@@ -245,7 +246,7 @@ function range({ authoring }: ComponentInstance) {
   if (office?.format === 'pptx') return '幻灯片 · ' + office.slidePart.split('/').pop()
   const program = authoring?.workbookProgram, view = authoring?.workbook ?? program
   if (!view) return authoring?.workbookSnapshot ? '保留断开时的表格读数' : ''
-  if (program && !program.input) return '读取 ' + program.sheet + '!' + program.read.join('、')
+  if (program && !program.input) return '读取 ' + describeWorkbookCells(program)
   return view.sheet + '!' + view.range + (program ? ' · 输入 ' + program.input + ' · 读取 ' + program.read.join('、') : '')
 }
 

@@ -996,6 +996,107 @@
                 },
                 "type": "array"
               },
+              "programCameras": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "overview",
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "zoom": {
+                          "const": 1,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "title",
+                        "zoom",
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "fixed",
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "x": {
+                          "type": "number"
+                        },
+                        "y": {
+                          "type": "number"
+                        },
+                        "zoom": {
+                          "exclusiveMinimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "title",
+                        "zoom",
+                        "kind",
+                        "x",
+                        "y"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "authorKey": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "id": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "follow",
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "zoom": {
+                          "exclusiveMinimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "title",
+                        "zoom",
+                        "kind",
+                        "authorKey"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
               "programLink": {
                 "additionalProperties": false,
                 "properties": {
@@ -1147,6 +1248,19 @@
                             "type": "object"
                           },
                           "type": "array"
+                        },
+                        "imageSource": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "unresolved": {
+                              "const": true,
+                              "type": "boolean"
+                            },
+                            "version": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
                         },
                         "jsxLiteral": {
                           "const": true,
@@ -1890,6 +2004,107 @@
                                     },
                                     "type": "array"
                                   },
+                                  "programCameras": {
+                                    "items": {
+                                      "oneOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "id": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "kind": {
+                                              "const": "overview",
+                                              "type": "string"
+                                            },
+                                            "title": {
+                                              "type": "string"
+                                            },
+                                            "zoom": {
+                                              "const": 1,
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "id",
+                                            "title",
+                                            "zoom",
+                                            "kind"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "id": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "kind": {
+                                              "const": "fixed",
+                                              "type": "string"
+                                            },
+                                            "title": {
+                                              "type": "string"
+                                            },
+                                            "x": {
+                                              "type": "number"
+                                            },
+                                            "y": {
+                                              "type": "number"
+                                            },
+                                            "zoom": {
+                                              "exclusiveMinimum": 0,
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "id",
+                                            "title",
+                                            "zoom",
+                                            "kind",
+                                            "x",
+                                            "y"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "authorKey": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "id": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "kind": {
+                                              "const": "follow",
+                                              "type": "string"
+                                            },
+                                            "title": {
+                                              "type": "string"
+                                            },
+                                            "zoom": {
+                                              "exclusiveMinimum": 0,
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "id",
+                                            "title",
+                                            "zoom",
+                                            "kind",
+                                            "authorKey"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
+                                    },
+                                    "type": "array"
+                                  },
                                   "programLink": {
                                     "additionalProperties": false,
                                     "properties": {
@@ -2041,6 +2256,19 @@
                                                 "type": "object"
                                               },
                                               "type": "array"
+                                            },
+                                            "imageSource": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "unresolved": {
+                                                  "const": true,
+                                                  "type": "boolean"
+                                                },
+                                                "version": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "type": "object"
                                             },
                                             "jsxLiteral": {
                                               "const": true,

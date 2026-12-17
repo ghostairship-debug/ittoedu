@@ -39,6 +39,7 @@ export function shiftEmbeddedWorkbookRef(source: Source, content: OfficeEditCont
     if (!('type' in edit) || !('sheet' in edit) || edit.sheet !== sheet) continue
     if (edit.type === 'sheetRename') sheet = edit.name
     if (edit.type === 'sheetDelete') return
+    if (!range) continue
     if (edit.type === 'insertRows' || edit.type === 'deleteRows' || edit.type === 'insertColumns' || edit.type === 'deleteColumns') {
       range = shiftA1Range(range, xlsxAxisChange(edit))
       if (range === '#REF!') return

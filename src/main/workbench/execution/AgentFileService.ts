@@ -220,7 +220,7 @@ export class AgentFileService implements AgentFilePort {
     const { directory } = await this.directory(context, input.path, true)
     return { directory, outside: !this.inWriteRoot(context, directory) }
   }
-  async preflightMutation(context: AgentFileContext, name: AgentFileMutationName, raw: unknown): Promise<{ paths: string[]; outside: boolean }> {
+  async preflightMutation(context: AgentFileContext, name: AgentFileMutationName, raw: unknown): Promise<{ paths: string[]; outside: boolean; prepareParent?: true }> {
     if (context.permission === 'read-only') throw new Error('只读任务不能修改文件')
     let paths: string[]
     if (name === 'file.create') {
@@ -239,9 +239,13 @@ export class AgentFileService implements AgentFilePort {
         const wanted = path.resolve(context.workspaceRoot, input.path)
         try { paths = [path.join((await this.directory(context, path.dirname(wanted), true)).directory, path.basename(input.path))] }
         catch (error) {
-          if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')
+          if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
+          if (!isInsideRoot(context.workspaceRoot, wanted))
             throw new AgentFileMissingParent(error instanceof Error ? error.message : String(error), wanted)
-          throw error
+          const directory = await scopedArtifactParent(context.workspaceRoot, path.dirname(wanted))
+          paths = [path.join(directory, path.basename(wanted))]
+          await this.requireMutationScope(context, paths)
+          return { paths, outside: false, prepareParent: true }
         }
       } else paths = [await this.filename(context, input.path, 'write', true)]
     } else if (name === 'file.reconcile') {
@@ -741,7 +745,7 @@ export class AgentFileService implements AgentFilePort {
       const scope = await this.preflightMutation(context, name, input)
       await this.requireMutationScope(context, scope.paths)
       return this.text.write(context, scope.paths[0]!, input.content, input.mode,
-        input.mode === 'replace' ? input.expectedVersion : undefined, operationId)
+        input.mode === 'replace' ? input.expectedVersion : undefined, operationId, scope.prepareParent)
     }
     if (name === 'file.patch') {
       const input = agentFileSchemas[name].parse(raw)

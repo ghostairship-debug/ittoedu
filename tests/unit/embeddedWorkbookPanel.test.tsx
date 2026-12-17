@@ -66,6 +66,50 @@ it('connects a continuous HTML program to a file through the originals dialog wi
   expect(currentEmbeddedSources(host.model()).map(item => item.format)).toEqual(['html'])
 })
 
+it('picks two B2 cells independently, preserves worksheet spelling and checks hidden rows on their own tab', async () => {
+  Object.assign(HTMLDialogElement.prototype, { showModal(this: HTMLDialogElement) { this.open = true }, close() {} })
+  vi.stubGlobal('desktopAPI', { embeddedWorkbook: projectEmbeddedWorkbook })
+  await loadBuiltinComponentSource('guoling.html-program')
+  const project = createBlankProgramProject('场馆'), id = project.rootIds[0]
+  project.instances[id].data = { html: '<p>预约表</p>' }
+  const host = await createV10StoreHost(project, undefined, false)
+  await state().connectCourseDocuments(host.api)
+  const inspect = async () => ({ projectId: project.id, revision: host.first.read().revision, internal: currentEmbeddedSources(host.model()) })
+  const book = new ExcelJS.Workbook()
+  book.addWorksheet('户外').getCell('B2').value = 18
+  const hall = book.addWorksheet('Hall West')
+  hall.getCell('B2').value = 7
+  hall.getCell('B3').value = 42
+  hall.getRow(3).hidden = true
+  book.addWorksheet("O'Brien, East").getCell('D4').value = 8
+  const file = new File([], '场次.xlsx')
+  file.arrayBuffer = async () => new Uint8Array(await book.xlsx.writeBuffer()).buffer
+  render(<CourseOriginalsDialog documentId={host.first.documentId} epoch={host.first.read().epoch} inspect={inspect} place={false} close={vi.fn()} />)
+  const settings = await screen.findByText('网页读取 Excel')
+  fireEvent.click(settings.parentElement!.parentElement!.closest('details')!.querySelector('summary')!)
+  fireEvent.click(settings)
+  fireEvent.change(screen.getByLabelText('选择网页读取的 XLSX'), { target: { files: [file] } })
+  const add = await screen.findByLabelText('从表中添加单元格')
+  fireEvent.change(add, { target: { value: 'B2' } })
+  fireEvent.change(screen.getByLabelText('选格工作表'), { target: { value: 'Hall West' } })
+  expect(screen.getByRole('option', { name: 'B2 · 7' })).toBeEnabled()
+  fireEvent.change(add, { target: { value: 'B2' } })
+  const input = screen.getByLabelText('网页读取的单元格')
+  expect(input).toHaveValue("B2, 'Hall West'!B2")
+  expect(screen.getByText(`workbook.sheet("Hall West").cell('B2')`)).toBeVisible()
+  fireEvent.change(input, { target: { value: "B2, 'Hall West'!B3" } })
+  expect(screen.getByText(/B3 在隐藏行或列/)).toBeVisible()
+  expect(screen.getByRole('button', { name: '联动网页' })).toBeDisabled()
+  fireEvent.change(input, { target: { value: "$b$2 Hall West!b2，'O''Brien, East'!$d$4、户外!B2" } })
+  fireEvent.click(screen.getByRole('button', { name: '联动网页' }))
+  expect(await screen.findByText(/网页读取 Excel.*3 张表/)).toBeVisible()
+  const link = host.model().project.instances[id].authoring!.workbookProgram!
+  expect(link.read).toEqual(['B2', "'Hall West'!B2", "'O''Brien, East'!D4"])
+  expect(JSON.parse(link.values)).toEqual({ name: '户外', cells: { B2: 18 },
+    additional: [{ name: 'Hall West', cells: { B2: 7 } }, { name: "O'Brien, East", cells: { D4: 8 } }] })
+  expect(host.first.read().undoDepth).toBe(1)
+})
+
 it('selects plain visible cells, preserves the last readings on detach and switches to and from trial mode', async () => {
   Object.assign(HTMLDialogElement.prototype, { showModal(this: HTMLDialogElement) { this.open = true }, close() {} })
   const project = createBlankCourseProjectV10()

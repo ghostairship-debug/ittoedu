@@ -11,7 +11,8 @@ export interface ComputeJobInput {
   argv?: readonly string[]
   /** Pass the frozen input paths to an ordinary command-line script. */
   inputArgs?: boolean
-  inputs?: readonly { name: string; bytes: Uint8Array }[]
+  /** resourceOf is the frozen source's file name. Its relative dependencies are files, not additional CLI arguments. */
+  inputs?: readonly { name: string; bytes: Uint8Array; resourceOf?: string }[]
   outputNames?: readonly string[]
 }
 export interface ComputeArtifact {

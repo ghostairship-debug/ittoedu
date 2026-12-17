@@ -8,6 +8,7 @@ import { resourceContentSha256 } from '../../shared/resourceContent'
 import { readDesignArchive } from '../../shared/workbench/designArchive'
 import type { DocumentModel, DocumentResources } from '../../shared/workbench/document'
 import type { EmbeddedOfficeField } from '../../shared/workbench/embeddedOffice'
+import { describeWorkbookCells } from '../../shared/workbench/workbookRuntime'
 import { workbookAreas, type WorkspaceEmbeddedSource, type WorkspaceSourceFormat } from '../../shared/workbench/workspaceLinks'
 import { wordTargetKey } from '../../shared/workbench/workspaceOfficeLinks'
 import { wordSources } from '../../shared/workbench/wordSources'
@@ -272,7 +273,7 @@ function embeddedSources(project: CourseProjectV10, read: ReadOriginals): Source
     programs.push(page)
     if (program && book) {
       const fields = program.input ? ['试算 ' + program.sheet + '!' + program.input + ' → ' + program.range] : []
-      if (program.read.length) fields.unshift('读取 ' + program.sheet + '!' + program.read.join('、'))
+      if (program.read.length) fields.unshift('读取 ' + describeWorkbookCells(program))
       book.readers.push({ id: instanceId, name, format: 'html', location, fields, areas: workbookAreas(program) })
     }
   }

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "76e15950df982ff56f0659ad7193db671a7b53397887470e4cb92b0505df9ab9",
+  "semanticVersion": "e6eab54991832f6e7734e5e059e4ca05f693607b4787bc18efabe128052f08ac",
   "entries": [
     {
       "id": "artifact.save",
@@ -261,7 +261,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传整件 project 句柄时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程内素材或 .program/ 原稿路径）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]，inputArgs:true 依次传入 sys.argv[1:]。当前目录即 GUOLING_OUTPUT_DIR。ready 成果的 source 可直接传给 project.apply 的 from，或用 artifact.save 另存。"
+      "summary": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传整件 project 句柄时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程内素材或 .program/ 原稿路径）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]，inputArgs:true 按序传入 sys.argv[1:]，源稿随附资源保留相对路径，不占额外参数。资源冲突时稿件分目录，以实参路径为准。当前目录即 GUOLING_OUTPUT_DIR。ready 成果的 source 可直接传给 project.apply 的 from，或用 artifact.save 另存。"
     },
     {
       "id": "course-project-v11",
@@ -652,7 +652,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "将已授权课件的当前内容导出；省略 format 默认离线单 HTML，保留互动并可直接运行。也可明确选择 html-online、web-package、pptx、pdf 或 Flow 讲义 docx；PPTX/PDF/DOCX 是静态格式，不承载自编程序互动。相对 destination 使用任务工作空间根目录。消费与人工导出相同的 V10 格式生产器。返回 generated 或 written 的真实状态。同任务同文档的既有导出未被修改时可原位更新；新一轮修改也可通过明确 destination 更新当前仍打开文档的原导出，软件核实文件归属与版本。其他同名文件或已外改文件不覆盖。"
+      "summary": "用文档 target 导出当前稿，默认 html-offline。独立 HTML 只支持此格式，软件把引用的本地图片等依赖打包成单文件网页，保留原稿。GLX 还支持 html-online、web-package、pptx、pdf 或 Flow 讲义 docx。PPTX/PDF/DOCX 是静态格式。相对 destination 使用任务工作空间根目录。返回 generated 或 written 的真实状态。同任务同文档的既有导出未被修改时可原位更新，新一轮修改也可通过明确 destination 更新当前仍打开文档的原导出，软件核实文件归属与版本。其他同名文件或已外改文件不覆盖。"
     },
     {
       "id": "file.archive",
@@ -905,7 +905,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "读取工作空间普通 UTF-8 文件，打开时取未保存稿。正文在 data.text，整份可给 limit=64000。将 nextCursor 传给 cursor 续页，修改后重新读取。工程内虚拟路径用 project.read。"
+      "summary": "读取工作空间普通 UTF-8 文件，打开时取未保存稿。正文在 data.text，整份可给 limit=64000。HTML 可选 view:\"author\" 只读创作源码和手改信息，略去果铃运行脚本。将 nextCursor 传给 cursor 续页，修改后重新读取。工程内虚拟路径用 project.read。"
     },
     {
       "id": "file.reconcile",
@@ -1066,7 +1066,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "直接写入完整普通 UTF-8 内容（含 Markdown、HTML 和代码）。mode=create 新建并保存文件，要求路径不存在，无需先 file.create。mode=replace 覆盖文件当前内容，无需先 file.read；如携带 expectedVersion 则校验版本一致后再写入，不一致时报版本冲突。替换已打开文件只提交文档事务，不自动保存。以返回的 saved 确认落盘。"
+      "summary": "直接写入完整普通 UTF-8 内容（含 Markdown、HTML 和代码）。mode=create 新建并保存文件，工作空间内自动补齐父目录，已有文件不覆盖，无需先 file.create。mode=replace 覆盖文件当前内容，无需先 file.read；如携带 expectedVersion 则校验版本一致后再写入，不一致时报版本冲突。替换已打开文件只提交文档事务，不自动保存。以返回的 saved 确认落盘。"
     },
     {
       "id": "html.click",
@@ -2170,7 +2170,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "修改已读工程路径，可撤销并进入恢复稿，不自动存盘。小改文字或JSON用{path,edits:[{old:已读唯一短原文,new:替换短原文}]}，省略intent。content/from/edits三选一，edits是字段，同项全部替换成功才提交。普通content保留原对象frame、顺序及邻居。style改外观/CSS，redo重做明确范围。 多幕成稿用{path:\"pages\",intent:\"surface.add\",firstPage,pagesFrom:\"作品/02-呈现脚本.md\",assetBase:\"素材目录\"}。各幕标题下用html围栏，共用css一次，围栏外说明留在原稿。也可顶层pages给content/from，共用sharedCss。firstPage用file.create首个空白页path。assetBase是相对素材所在目录，软件保存依赖。from可用计算或子任务同组来源。 独立场景用命名页，场内变化用命名状态。按钮data-guoling-nav=\"step.next\"或\"step.previous\"沿状态和页序推进。pages项可给reveals:[{title:\"查阅来源\",show:[\"馆方图注\"]}]，show匹配独立对象aria-label或作者名称。单根静态流式页可用data-guoling-fit=\"page\"按高试排。等分周期用data-guoling-repeat=\"总格数\"包一轮静态子元素。 insert添加HTML/CSS/SVG，软件测量grid/flex。向页面insert的from为.xlsx时内嵌原表，project.read其路径获取改表、联动用法。tools/*.py 可直接新建工程脚本。原生文字/表/图/选择题用有CSS尺寸的<guoling-native>及JSON {nativeType:text/table/chart/choice,inputs:{text:…/table:…/chart:…/choice:…}}。choice给options:[{text,correct:true},{text}]和feedback:{success,failure}，已有题干省prompt。原生标题用text加appearance:{fontSize,bold,color}，h1/h2按能力转换。 对象草稿用{kind:\"objects\",objects:[{definitionId,data}或{builtinKey,data?}]}。builtinKey支持guoling.text/formula/shape/table/chart/input，省略data取默认，提供时须完整。frame为{width,height,transform}，children为子稿。无frame原生group可用grid/flex。精确定位用batch内object.insert/update。 跨场景连续时钟或相机且无需分场编辑时用entry.html + intent:program.set，不作creation Workflow正式页面目标。主Source enhance追加导出函数的JS/TS模块，完整组件用content，.modules/路径局改单个模块。实例覆盖只改当前实例，共享定义影响全部引用。设置/主题/正文/旅程/容器用project.json/theme.css/body/spatial.json/container.json。 operations批改已有路径，可用项一次提交撤销，普通失败保留兄弟项，必要候选链失败不提交该链。按operationIndex查committed/not_committed/unknown，只修失败项。unknown沿原operationId结算不重放，staleSnapshot重读。canonical batch规划失败全批不提交。成功files给路径和提交版本，complete区分全文与目录。 surface.add/surface.title的targets[]给surfaceId、path和整页target。source.imports用imports:{导入名称:已读components共享Source主入口路径或null}连接或解除指定绑定。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
+      "summary": "修改已读工程路径，可撤销并进入恢复稿，不自动存盘。小改文字或JSON用{path,edits:[{old:已读唯一短原文,new:替换短原文}]}，省略intent。content/from/edits三选一，edits是字段，同项全部替换成功才提交。普通content保留原对象frame、顺序及邻居。style改外观/CSS，redo重做明确范围。 多幕成稿用{path:\"pages\",intent:\"surface.add\",firstPage,pagesFrom:\"作品/02-呈现脚本.md\",assetBase:\"素材目录\"}。各幕标题下用html围栏，共用css一次，围栏外说明留在原稿。也可顶层pages给content/from，共用sharedCss。firstPage用file.create首个空白页path。assetBase是相对素材所在目录，软件保存依赖。from可用计算或子任务同组来源。 独立场景用命名页，场内变化用命名状态。按钮data-guoling-nav=\"step.next\"或\"step.previous\"沿状态和页序推进。pages项可给reveals:[{title:\"查阅来源\",show:[\"馆方图注\"]}]，show匹配独立对象aria-label或作者名称。单根静态流式页可用data-guoling-fit=\"page\"按高试排。等分周期用data-guoling-repeat=\"总格数\"包一轮静态子元素。 insert添加HTML/CSS/SVG，软件测量grid/flex。insert的from为.xlsx时内嵌原表。向页面插入显示表格，向entry.html或.content.html插入时content给JSON字符串{\"sheet\":\"表名\",\"read\":[\"B2\",\"另一表!C3\"]}，仅开放所选读数，用workbook.sheet(\"表名\").cell(\"B2\")或workbook.sheet(\"另一表\").cell(\"C3\")。project.read回执所给workbook路径可改原表。tools/*.py 可直接新建工程脚本。原生文字/表/图/选择题用有CSS尺寸的<guoling-native>及JSON {nativeType:text/table/chart/choice,inputs:{text:…/table:…/chart:…/choice:…}}。choice给options:[{text,correct:true},{text}]和feedback:{success,failure}，已有题干省prompt。原生标题用text加appearance:{fontSize,bold,color}，h1/h2按能力转换。 对象草稿用{kind:\"objects\",objects:[{definitionId,data}或{builtinKey,data?}]}。builtinKey支持guoling.text/formula/shape/table/chart/input，省略data取默认，提供时须完整。frame为{width,height,transform}，children为子稿。无frame原生group可用grid/flex。精确定位用batch内object.insert/update。 跨场景连续时钟或相机且无需分场编辑时用entry.html + intent:program.set，不作creation Workflow正式页面目标。主Source enhance追加导出函数的JS/TS模块，完整组件用content，.modules/路径局改单个模块。实例覆盖只改当前实例，共享定义影响全部引用。设置/主题/正文/旅程/容器用project.json/theme.css/body/spatial.json/container.json。 operations批改已有路径，可用项一次提交撤销，普通失败保留兄弟项，必要候选链失败不提交该链。按operationIndex查committed/not_committed/unknown，只修失败项。unknown沿原operationId结算不重放，staleSnapshot重读。canonical batch规划失败全批不提交。成功files给路径和提交版本，complete区分全文与目录。 surface.add/surface.title的targets[]给surfaceId、path和整页target。source.imports用imports:{导入名称:已读components共享Source主入口路径或null}连接或解除指定绑定。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
     },
     {
       "id": "project.list",

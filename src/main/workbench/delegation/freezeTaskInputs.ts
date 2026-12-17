@@ -4,6 +4,7 @@ import { webAuthorChanges } from '../../../core/course/webAuthorContent'
 import { prepareComponentProjectFileSource, type ComponentProjectFile } from '../../../core/projectFiles/componentPlatform/projection'
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { PreparedTaskSource } from '../../../shared/workbench/toolPorts'
+import type { ComputeJobInput } from '../../../shared/workbench/compute'
 import { sourceResourceFiles } from '../documentSourceResources'
 import { MODEL_DELIVERY_BYTES, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import { coursewarePlanningStage, type TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
@@ -180,9 +181,17 @@ export async function freezeTaskInputs(sources: readonly string[], ports: TaskIn
 
 /** Computation consumes the same complete source capture, with no text-extraction work. */
 export async function freezeComputeInputs(sources: readonly string[], freeze: (sources: readonly string[], options: TaskInputFreezeOptions) => Promise<readonly PreparedTaskSource[]>,
-  signal?: AbortSignal): Promise<readonly { name: string; bytes: Uint8Array }[]> {
+  signal?: AbortSignal): Promise<NonNullable<ComputeJobInput['inputs']>> {
   const inputs = await freeze(sources, { signal, sourceVersion: 'current', modelRepresentation: false })
   signal?.throwIfAborted()
   if (new Set(inputs.map(input => input.name)).size !== inputs.length) throw new Error('计算输入文件重名；请先选择不同文件名')
-  return inputs.map(({ name, bytes }) => ({ name, bytes }))
+  // Only resources of an explicitly named source are implicit. Directory
+  // members and the existing multi-file GLX projection keep their own paths.
+  const requested = new Set(sources)
+  const entries = new Map(inputs.filter(input => requested.has(input.source)).map(input => [input.source, input.name]))
+  return inputs.map(({ name, bytes, source }) => {
+    const at = source.lastIndexOf('#resource:')
+    const resourceOf = at < 0 || requested.has(source) ? undefined : entries.get(source.slice(0, at))
+    return { name, bytes, ...(resourceOf && { resourceOf }) }
+  })
 }

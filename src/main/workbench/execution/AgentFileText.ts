@@ -11,6 +11,7 @@ import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/wo
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
+import { scopedArtifactParent } from './HostArtifactDeliveryService'
 
 type Page = { runId: string; filename: string; version: string; offset: number; time: number; view?: 'author' }
 type Source = { source: string; version: string; dirty: boolean; snapshot?: DocumentSnapshot }
@@ -91,11 +92,14 @@ export class AgentFileText {
   async searchable(filename: string): Promise<Source> { return this.source(filename) }
 
   async write(context: AgentFileContext, filename: string, content: string, mode: 'create' | 'replace', expectedVersion: string | undefined,
-    operationId: string): Promise<AgentFileOutcome> {
+    operationId: string, prepareParent = false): Promise<AgentFileOutcome> {
     if (context.permission === 'read-only') throw new Error('只读任务不能写入文件')
     this.assertText(filename, content)
     if (mode === 'create') {
-      const root = await this.host.files.registerRoot(path.dirname(filename))
+      const directory = path.dirname(filename)
+      if (prepareParent) await scopedArtifactParent(context.workspaceRoot, directory, () => context.assertActive?.())
+      const root = await this.host.files.registerRoot(directory)
+      if (!samePath(root.resolvedPath, directory)) throw new Error('目标文件夹已改变，请重新确认')
       context.assertActive?.()
       const receipt = await this.host.files.createFile({ operationId, workspaceId: root.workspaceId,
         targetDirectoryId: root.rootEntryId, name: path.basename(filename), format: 'file', bytes: Buffer.from(content, 'utf8') }, context.assertActive)

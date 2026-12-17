@@ -545,6 +545,7 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
       const ref = (cell: string) => program.aliases?.[cell] ?? cell
       const read = [...new Set((program.input ? [...program.read, program.input] : program.read).map(ref))]
       const note = `引用 ${project.assets[program.assetId]?.path} 的 ${program.sheet}${program.range ? '!' + program.range : ''}。运行时提供 workbook.sheet(${JSON.stringify(program.sheetAlias ?? program.sheet)})，用 .cell(地址) 取读数（${read.join('、')}）。` +
+        (read.some(cell => cell.includes('!')) ? '表名!地址表示改用 workbook.sheet(该表名).cell(地址)。' : '') +
         (program.input ? `用 .trial({${ref(program.input)}:整数}) 取各公式格的显示值。` : '') + '修改程序保留联动。'
       entry = files[firstFile] = copyComponentProjectFile(entry, { note })
     } else if (instance.authoring?.workbookSnapshot) {

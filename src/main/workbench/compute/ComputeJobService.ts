@@ -20,6 +20,52 @@ function safeName(name: string): string {
   if (parts.some(part => !part || part === '.' || part === '..' || part.endsWith('.') || part.endsWith(' ') || forbidden.test(part))) throw new Error('作业文件名无效')
   return parts.join('/')
 }
+
+/** A script may resolve a sibling from its own path. Put the whole current
+ * source beside the other arguments when possible, otherwise retain the
+ * source's private directory and pass that exact entry path. */
+function commandInputs(files: NonNullable<ComputeJobInput['inputs']>) {
+  if (!files.some(file => file.resourceOf)) return files
+  const key = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name
+  const parents = (name: string) => {
+    const parts = name.split('/')
+    return parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/'))
+  }
+  const occupied = new Map(files.map(file => [key(file.name), file.bytes]))
+  const directories = new Set(files.flatMap(file => parents(key(file.name))))
+  const entries = new Map(files.map(file => [file.name, file]))
+  const groups = new Map<string, typeof files[number][]>()
+  for (const file of files) {
+    if (!file.resourceOf) continue
+    const owner = entries.get(file.resourceOf)
+    if (!owner) continue
+    const group = groups.get(owner.name) ?? [owner]
+    group.push(file)
+    groups.set(owner.name, group)
+  }
+  const placed = new Map<string, string | null>()
+  for (const [owner, group] of groups) {
+    const prefix = path.posix.dirname(owner) + '/'
+    const moves = group.map(file => ({ file, name: file.name.slice(prefix.length) }))
+    if (moves.some(({ file, name }) => {
+      if (!file.name.startsWith(prefix)) return true
+      const target = key(name), existing = occupied.get(target)
+      if (target === '__main__.py' || directories.has(target)
+        || parents(target).some(parent => parent === '__main__.py' || occupied.has(parent))) return true
+      return existing && (!file.resourceOf || Buffer.compare(existing, file.bytes) !== 0)
+    })) continue
+    for (const { file, name } of moves) {
+      const target = key(name)
+      placed.set(file.name, occupied.has(target) ? null : name)
+      occupied.set(target, file.bytes)
+      for (const parent of parents(target)) directories.add(parent)
+    }
+  }
+  return files.flatMap(file => {
+    const name = placed.get(file.name)
+    return name === null ? [] : [{ ...file, name: name ?? file.name }]
+  })
+}
 function mime(name: string): string {
   switch (path.extname(name).toLowerCase()) {
     case '.json': return 'application/json'
@@ -117,13 +163,15 @@ export class ComputeJobService {
   private request(input: ComputeJobInput) {
     if (!input.runId || !input.jobId || input.language !== 'python' || typeof input.code !== 'string' && !input.program)
       throw new ComputeJobError('invalid-input', '计算任务缺少运行身份、Python 源码或程序')
-    const inputs = (input.inputs ?? []).map(file => ({ name: safeName(file.name), bytes: Uint8Array.from(file.bytes) }))
+    const frozen = (input.inputs ?? []).map(file => ({ name: safeName(file.name), bytes: Uint8Array.from(file.bytes), resourceOf: file.resourceOf }))
     const outputNames = (input.outputNames ?? []).map(safeName)
-    if (new Set(inputs.map(file => file.name)).size !== inputs.length
-      || new Set(outputNames).size !== outputNames.length || inputs.some(file => file.name === '__main__.py'))
+    if (new Set(frozen.map(file => file.name)).size !== frozen.length
+      || new Set(outputNames).size !== outputNames.length || frozen.some(file => file.name === '__main__.py'))
       throw new ComputeJobError('invalid-input', '计算输入或输出声明重名')
+    const files = input.inputArgs ? commandInputs(frozen) : frozen
+    const inputs = files.map(({ name, bytes }) => ({ name, bytes }))
     const program = input.program ?? 'python3', argv = [...(input.argv ?? (input.code !== undefined ? ['/job/input/__main__.py'] : []))]
-    if (input.inputArgs) argv.push(...inputs.map(file => '/job/input/' + file.name))
+    if (input.inputArgs) argv.push(...files.filter(file => !file.resourceOf).map(file => '/job/input/' + file.name))
     if (input.dependencies?.length && this.backend.kind !== 'native-python')
       throw new ComputeJobError('unsupported-dependencies', '当前计算后端不支持项目依赖，请选择原生 Python。')
     const environment = input.dependencies ? { dependencies: [...input.dependencies],

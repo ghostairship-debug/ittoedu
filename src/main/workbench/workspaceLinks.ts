@@ -7,6 +7,7 @@ import { isLinkableProgram, programContentVersion } from '../../core/course/embe
 import { webAssetIds } from '../../core/components/library/references'
 import { usedOriginalIds } from '../../core/course/embeddedSourceLink'
 import { documentRelativePathSchema } from '../../shared/document/resources'
+import { describeWorkbookCells } from '../../shared/workbench/workbookRuntime'
 import { workbookAreas, workspaceFormatMatches, workspaceSourceName, type WorkspaceSourceFormat } from '../../shared/workbench/workspaceLinks'
 import { officeSourceLabel } from '../../shared/workbench/officeFields'
 import { courseProjectV10Schema } from '../../shared/contracts/component-platform/schema'
@@ -155,7 +156,7 @@ export async function workspaceSourceUses(name: string, bytes: Uint8Array): Prom
       placed.add(assetId)
       if (image && files['resource-index.json']) versions ??= JSON.parse(strFromU8(files['resource-index.json'])).paths
       const local = image ? versions?.[asset.path] : embeddedSourceVersion(asset)
-      const area = image ? '图片' : book ? book.sheet + '!' + (book.range ?? instance.authoring?.workbookProgram?.read.join('、'))
+      const area = image ? '图片' : book ? book.range ? book.sheet + '!' + book.range : describeWorkbookCells(instance.authoring!.workbookProgram!)
         : !office ? '分层画板'
         : office.format === 'docx' ? (office.start || office.end ? '第 ' + (office.start ?? 1) + ' 至 ' + (office.end ?? '末') + ' 段' : '全文')
         : '幻灯片 · ' + path.posix.basename(office.slidePart, '.xml')

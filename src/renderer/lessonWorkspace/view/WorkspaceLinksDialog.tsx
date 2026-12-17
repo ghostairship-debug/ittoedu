@@ -6,6 +6,7 @@ import type { EmbeddedWorkbookOrigin } from '../../../shared/contracts/component
 import type { RegisteredWorkspaceRoot, WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
 import type { WorkspaceEmbeddedSource, WorkspaceLinkInspection, WorkspaceLinkTarget, WorkspaceReference } from '../../../shared/workbench/workspaceLinks'
 import { parsedMergedRanges, position, rangeContains } from '../../../shared/workbench/xlsxCoordinates'
+import { splitWorkbookAddress } from '../../../shared/workbench/workbookRuntime'
 import './WorkspaceLinksDialog.css'
 
 const modeLabel = { live: '实时跟随', manual: '手动刷新', pinned: '固定版本' }
@@ -14,10 +15,13 @@ const formats = { xlsx: 'Excel', pptx: 'PPT', docx: 'Word', 'design.json': '设�
 
 function matchesArea({ areas }: Pick<WorkspaceReference, 'areas'>, keyword: string) {
   if (!areas || !keyword) return false
-  const boundary = keyword.lastIndexOf('!')
-  if (boundary >= 0 && keyword.slice(0, boundary) !== areas.sheet.toLowerCase()) return false
-  const point = position(keyword.slice(boundary + 1).replaceAll('$', ''))
-  return !!point && parsedMergedRanges(areas.ranges).some(area => rangeContains(area, point))
+  const query = splitWorkbookAddress(keyword, '')
+  const point = position(query.cell)
+  return !!point && areas.ranges.some(ref => {
+    const area = splitWorkbookAddress(ref, areas.sheet)
+    return (!query.sheet || area.sheet.toLowerCase() === query.sheet.toLowerCase())
+      && parsedMergedRanges([area.cell]).some(range => rangeContains(range, point))
+  })
 }
 
 export function matchesSource(item: WorkspaceEmbeddedSource, keyword: string, dependencies?: readonly string[]) {
