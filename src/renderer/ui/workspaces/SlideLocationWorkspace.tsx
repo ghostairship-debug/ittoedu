@@ -44,9 +44,11 @@ import { ImageSafeAreaGuides } from './ImageSafeAreaGuides'
 import { CanvasEditableOutlines } from './CanvasEditableOutlines'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { authorFieldIdentity, interactionSelectionIdentity, selectionMatchesSpot, type CourseInteractionSelection } from '../../documents/interactionSelection'
-import { resolveGroupSelectionIntent } from '../../documents/containerEditingContext'
+import { inlineFlowRegion, resolveGroupSelectionIntent } from '../../documents/containerEditingContext'
 import type { ComponentAuthorPointerEventDetail } from '../../../shared/contracts/component-platform/runtime'
 import { flowContentClientMatrix } from '../flow/flowParagraphLayout'
+import { FlowWorkspace } from '../FlowWorkspace'
+import { flushFlowWorkspace } from '../../document/flowWorkspaceRegistry'
 
 export type SlideCanvasMode = 'edit' | 'run'
 export type SlideLineDrawTool = 'line' | 'elbow-arrow' | null
@@ -171,7 +173,7 @@ function SlideInstance({ id, project, surfaceId, preview, ports, renderRoots, cl
   </div>
 }
 const emptyPreview = (): SlideWorkspaceAuthoringResult => ({ preview: {}, guides: [], marquee: null })
-const controls = '.canvas-mode-switch,.canvas-view-bar,.command-menu,.selection-quick-bar,.text-edit-overlay,.text-edit-toolbar,[data-component-professional-editor]'
+const controls = '.canvas-mode-switch,.canvas-view-bar,.command-menu,.selection-quick-bar,.text-edit-overlay,.text-edit-toolbar,[data-component-professional-editor],[data-inline-flow],.document-block-handle'
 const outsideStage = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest(controls))
 const wholeNativeKey = (key: string | null | undefined) =>
   ['guoling.text', 'guoling.formula', 'guoling.table', 'guoling.chart', 'guoling.image'].includes(key ?? '')
@@ -369,6 +371,24 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   }, [Boolean(project)])
   const baseGestureContext=JSON.stringify([snapshot.documentId,snapshot.epoch,snapshot.rootInstanceId,snapshot.editingContainerId,snapshot.surfaceId,snapshot.activeStateId,snapshot.canvasMode,snapshot.editingScope])
   const office = useEmbeddedOfficeEditor(outlineHost, baseGestureContext)
+  const [body, setBody] = useState<{ id: string; at: GeometryPoint & { scrollTop?: number; scrollLeft?: number } } | null>(null)
+  const selectedBody = inlineFlowRegion(project, snapshot.surfaceId, snapshot.selectedInstanceIds.length === 1 ? snapshot.selectedInstanceIds[0] : null)
+  useLayoutEffect(() => { setBody(null) }, [baseGestureContext])
+  // File drops, undo and layer selection can change the outer target without a
+  // canvas press. Retire the local editor as soon as another object owns input.
+  useLayoutEffect(() => {
+    if (body && body.id !== selectedBody?.id) setBody(null)
+  }, [body, selectedBody?.id])
+  const editContainer = (id: string, client: GeometryPoint) => {
+    const { ports } = latest.current, current = ports.read()
+    if (!inlineFlowRegion(current.project, current.surfaceId, id)) {
+      void ports.enterContainer?.(id)
+      return
+    }
+    const scroll = outlineHost(id)?.querySelector<HTMLElement>('[data-flow-paper-scroll]')
+    ports.select([id])
+    setBody({ id, at: { ...client, scrollTop: scroll?.scrollTop, scrollLeft: scroll?.scrollLeft } })
+  }
   const priorBaseGestureContext=useRef(baseGestureContext)
   useEffect(() => {
     const sameBase=priorBaseGestureContext.current===baseGestureContext;priorBaseGestureContext.current=baseGestureContext
@@ -713,7 +733,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         if (componentIsLocked(current.project, id)) return
         if (hasEmbeddedDocumentView(instance)) { latest.current.ports.select([id]); office.open(instance, client); return }
         if (builtin === 'guoling.group') { latest.current.ports.select([id]); return }
-        if (current.project.instances[id]?.container) { void latest.current.ports.enterContainer?.(id); return }
+        if (current.project.instances[id]?.container) { editContainer(id, client); return }
         if (builtin === 'guoling.image') {
           latest.current.ports.select([id])
           if (current.documentId && current.epoch) requestImageEdit({ documentId: current.documentId, epoch: current.epoch, itemId: id })
@@ -893,7 +913,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     documentId: snapshot.documentId ?? '', selectedInstanceIds: snapshot.selectedInstanceIds, editingScope: 'global' }) : freeSurfaceTargets(effectiveProject, surface.id)
   const selected = selectedFreeTargets(targets, snapshot.selectedInstanceIds)
   const editableSelected = selected.filter(target => !componentIsLocked(project, target.instanceId))
-  const selectedContent = selected.filter(target => !isViewportComponent(project, target.instanceId))
+  const activeBody = body && body.id === selectedBody?.id ? body : null
+  const selectedContent = selected.filter(target => target.instanceId !== activeBody?.id && !isViewportComponent(project, target.instanceId))
   const hudTargets = targets.filter(target => isViewportComponent(project, target.instanceId)
     && isComponentVisibleAtSurface(project.instances[target.instanceId], surface.id))
   const selectedHud = selected.filter(target => hudTargets.some(value => value.instanceId === target.instanceId))
@@ -956,6 +977,11 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       plainSpotPointer.current = null
       nativeInlinePress.current = null
       if (outsideStage(event.target)) return
+      if (activeBody && snapshot.documentId) {
+        const ready = flushFlowWorkspace(snapshot.documentId)
+        if (!ready.ok) { stop(event); ports.report(ready.reason ?? '请先完成当前正文输入'); return }
+        setBody(null)
+      }
       if (event.button === 1 || (event.button === 0 && (hand || space.current))) {
         cancelPreviewMove(); gestureContext.current = pointerContext(latest.current.ports.read())
         stop(event); pan.current = { id: event.pointerId, start: { x: event.clientX, y: event.clientY }, x: view.x, y: view.y }
@@ -1243,9 +1269,11 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
             .catch(error => ports.report(String(error)))
         return
       }
-      void authoring.current!.pointerUp({ x: event.clientX, y: event.clientY, shiftKey: event.shiftKey, altKey: event.altKey }, mapping()).then(setPreview)
-      // Remove the transient preview immediately; ACK projection owns subsequent values.
-      setPreview(emptyPreview())
+      // Keep the drop visible while the preceding field edit and this move are
+      // acknowledged. A later gesture already owns its own preview.
+      const intent = inputIntent.current
+      void authoring.current!.pointerUp({ x: event.clientX, y: event.clientY, shiftKey: event.shiftKey, altKey: event.altKey }, mapping())
+        .then(result => { if (intent === inputIntent.current) setPreview(result) })
     }}
     onPointerCancelCapture={event => {
       nativeInlinePress.current = null; nativeInlineClick.current = null
@@ -1366,7 +1394,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       if (hasEmbeddedDocumentView(project.instances[id])) { ports.select([id]); office.open(project.instances[id], client); return }
       const builtin = componentDefinitionBuiltinKey(project.definitions[project.instances[id]?.definitionId])
       if (builtin === 'guoling.group') { ports.select([id]); return }
-      if (project.instances[id]?.container) { event.preventDefault(); event.stopPropagation(); void ports.enterContainer?.(id); return }
+      if (project.instances[id]?.container) { editContainer(id, client); return }
       if (['guoling.text', 'guoling.formula', 'guoling.table', 'guoling.chart'].includes(builtin ?? '')) {
         ports.select([id])
         if (nativeText.begin(id, at, client)) return
@@ -1395,7 +1423,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       }
     }}>
     <NativeSelectionContext authorSpot={selectedInternal?.spot} authorBounds={selectedFieldBounds} documentId={snapshot.documentId} revision={project.revision} locationId={surface.id} itemIds={snapshot.selectedInstanceIds}
-      stateId={snapshot.activeStateId} sceneItemIds={surface.childIds} enabled={snapshot.canvasMode === 'edit'} textEditing={Boolean(snapshot.contentEdit || office.editor)}
+      stateId={snapshot.activeStateId} sceneItemIds={surface.childIds} enabled={snapshot.canvasMode === 'edit'} textEditing={Boolean(snapshot.contentEdit || office.editor || activeBody)}
       bounds={id => {
         if (snapshot.selectedInstanceIds.length === 1 && selectedInternal?.spot.instanceId === id) {
           const points = frameCorners(selectedInternal.frame).map(point => transformPoint(mapping(), point))
@@ -1416,6 +1444,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     {viewBar.render(<div className="canvas-view-bar">
       <div className={'canvas-label' + (snapshot.editingScope === 'global' ? ' canvas-label--global' : '')}>
         <span title={caption}>{caption}</span>
+        {snapshot.canvasMode === 'edit' && selectedBody && <button type="button" className="canvas-label__hidden" data-testid="container-edit-enter"
+          title="单独展开正文区，调整阅读宽度和布局" onClick={() => ports.enterContainer?.(selectedBody.id)}>展开正文</button>}
         {snapshot.canvasMode === 'edit' && hidden.length > 0 && <button type="button" className="canvas-label__hidden" onClick={event => {
           const rect = event.currentTarget.getBoundingClientRect(); canvasMenu.open({ x: rect.left, y: rect.bottom + 4 }, '隐藏的对象', hiddenMenu())
         }}>{hidden.length} 个隐藏对象</button>}
@@ -1438,11 +1468,16 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           {(project.rootIds.includes(surface.id) || snapshot.editingScope === 'global' ? project.global.underlay : []).map(id => <SlideInstance key={id} id={id} project={stageDisplayProject!} surfaceId={surface.id} preview={stagePreview} ports={ports} renderRoots={renderRoots.current} clipCanvas={canvas} authorGuides={snapshot.canvasMode === 'edit'} />)}
           {(project.rootIds.includes(surface.id) ? componentSurfaces(project) : [surface]).filter(value => value.kind === 'slide' && (value.id === surface.id || visitedSurfaces.has(value.id))).map(value => <div key={value.id} hidden={globalEditing || value.id !== surface.id} style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate' }}>
             <ComponentBackgroundPaint background={resolveComponentSurfaceBackground(project, value)} resolveAsset={id => snapshot.assetUrls[id]} />
-            {value.childIds.map(id => <SlideInstance key={id} id={id} project={project} surfaceId={value.id} preview={stagePreview} ports={ports} renderRoots={renderRoots.current} authorGuides={snapshot.canvasMode === 'edit'} />)}
+            {value.childIds.map(id => id !== activeBody?.id && <SlideInstance key={id} id={id} project={project} surfaceId={value.id} preview={stagePreview} ports={ports} renderRoots={renderRoots.current} authorGuides={snapshot.canvasMode === 'edit'} />)}
           </div>)}
           {(project.rootIds.includes(surface.id) || snapshot.editingScope === 'global' ? project.global.overlay : []).map(id => <SlideInstance key={id} id={id} project={stageDisplayProject!} surfaceId={surface.id} preview={stagePreview} ports={ports} renderRoots={renderRoots.current} clipCanvas={canvas} authorGuides={snapshot.canvasMode === 'edit'} />)}
         </div>
         {snapshot.canvasMode === 'edit' && <div data-slide-authoring-hit-plane="" style={{ position: 'absolute', inset: 0, zIndex: 10, pointerEvents: 'auto' }} />}
+        {activeBody && snapshot.documentId && <div key={activeBody.id} data-component-instance={activeBody.id}
+          style={{ ...componentFrameStyle(project.instances[activeBody.id].frame), zIndex: 11, overflow: 'hidden' }}>
+          <FlowWorkspace documentId={snapshot.documentId} project={project} surfaceId={activeBody.id} inline={activeBody.at}
+            onSelectImageAsset={onSelectImageAsset} onStatus={ports.report} />
+        </div>}
         {snapshot.canvasMode === 'edit' && <CanvasEditableOutlines project={project} surfaceId={surface.id}
           outlineHost={outlineHost} surfaceElement={stageRef}
           targets={targets.map(target => isViewportComponent(project, target.instanceId) ? { ...target, frame: stageFrame(target.instanceId, target.frame) } : target)}

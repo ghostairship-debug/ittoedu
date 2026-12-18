@@ -8,7 +8,8 @@ import type { CapturedComponentOperation, CapturedCourseTarget } from '../docume
 import { useProgramLocations } from '../course/programLocations'
 import { currentPageProgram } from '../course/currentPageProgram'
 import { ContextMenu, useContextMenu, type MenuCommand, type MenuPoint } from '../editing/commands/CommandMenu'
-import { newPageCommands, pageCardCommands, type NewPageKind } from '../editing/commands/pageCommands'
+import { pageCardCommands, type NewPageKind } from '../editing/commands/pageCommands'
+import { AddCourseContentMenu } from './AddCourseContentMenu'
 import { useEditorStore } from '../store/editorStore'
 import { LAST_COURSE_PAGE_REASON } from '../store/slices/courseStructureSlice'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -216,7 +217,7 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
   const addPage = (kind: NewPageKind, surfaceId?: string) => {
     const state = liveStore(true)
     if (!state) return
-    void state.addCourseContent(kind, { surfaceId: surfaceId ?? view.surfaceId ?? undefined })
+    void state.addCourseContent(kind, { surfaceId: surfaceId ?? view.rootInstanceId ?? view.surfaceId ?? undefined })
   }
   const requestDelete = (card: NavigatorCard) => {
     const state = liveStore(true)
@@ -352,10 +353,7 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
       </li>
     })}
   </ol>
-  <button type="button" disabled={authorBlocked} className="bottom-scene-nav__add-button" aria-label="新建页面" title="新建页面" aria-haspopup="menu" onClick={event => {
-      const rect = event.currentTarget.getBoundingClientRect()
-      menu.open({ x: rect.left, y: rect.top - 4, above: true }, '新建页面', newPageCommands(kind => addPage(kind)))
-    }}><Plus size={18} aria-hidden="true" /></button>
+  <AddCourseContentMenu compact disabled={authorBlocked} onAdd={addPage} />
   <button type="button" className="bottom-scene-nav__toggle" title={toggleLabel} aria-label={toggleLabel} aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)}>
     {collapsed ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
   </button>

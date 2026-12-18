@@ -93,6 +93,15 @@ export function subscribePropertiesDrafts(listener: () => void): () => void {
 export function hasPropertiesDrafts(documentId?: string): boolean {
   return [...pendingPropertyDrafts].some(entry => belongsToDocument(entry, documentId) && entry.dirty())
 }
+/** Observe writes already started by focus leaving a field, without submitting any other draft. */
+export function pendingPropertyWrites(documentId: string): Promise<boolean>[] {
+  const writes: Promise<boolean>[] = []
+  for (const entry of pendingPropertyDrafts) {
+    const pending = entry.pending?.()
+    if (pending && belongsToDocument(entry, documentId)) writes.push(pending)
+  }
+  return writes
+}
 export function preservePropertiesDrafts(documentId: string): PropertyDraftRecovery[] {
   return [...pendingPropertyDrafts].filter(entry => belongsToDocument(entry, documentId) && entry.dirty())
     .flatMap(entry => { const draft = entry.read(); return draft ? [draft] : [] })

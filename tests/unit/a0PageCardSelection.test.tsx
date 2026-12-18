@@ -56,7 +56,7 @@ it('selects the page from card padding while retaining child controls, menus, dr
   const addCamera = vi.fn(async () => undefined), renameCamera = vi.fn(async () => undefined), deleteCamera = vi.fn(async () => undefined)
   refresh({ editingScope: 'global', spatialViewStates: {}, courseBridge: bridge, setEditingScope, setError: error,
     navigateCourseView: (select: (id: string) => void) => select(documentId),
-    activateSpatialCameraFrame: camera, activateFlowHeading: vi.fn(), renameCourseSurface: rename,
+    activateSpatialCameraFrame: camera, activateFlowHeading: vi.fn(), renameCourseLocation: rename,
     reorderCourseSurfaces: reorder, addCourseContent: add, addPresentationState: addState, deletePresentationState: deleteState,
     addSpatialCameraFrameFromSession: addCamera, renameSpatialCameraFrame: renameCamera, deleteSpatialCameraFrame: deleteCamera })
   const before = bridge.read().snapshot!
@@ -124,9 +124,8 @@ it('selects the page from card padding while retaining child controls, menus, dr
   expect(reorder).toHaveBeenCalledExactlyOnceWith(['second', firstId, 'space'])
   expect(selectSurface).not.toHaveBeenCalled()
 
-  fireEvent.click(screen.getByRole('button', { name: '新建页面' }))
-  await act(async () => { fireEvent.click(within(screen.getByRole('menu', { name: '新建页面' })).getByRole('menuitem', { name: '无限画布' })) })
-  expect(add).toHaveBeenCalledExactlyOnceWith('spatial-page', { surfaceId: 'space' })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建页面' })) })
+  expect(add).toHaveBeenCalledExactlyOnceWith('scene', { surfaceId: 'space' })
   expect(selectSurface).not.toHaveBeenCalled()
 
   const user = userEvent.setup()

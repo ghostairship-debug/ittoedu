@@ -10,6 +10,7 @@ import './courseToolbar.css'
 
 interface TopToolbarProps {
   busy: boolean
+  onNew?(): void
   onNewSpatial?(): void
   onNewFlow?(): void
   onNewProgram?(): void
@@ -25,7 +26,7 @@ interface TopToolbarProps {
 
 /** Project commands occupy a single menu in the course toolbar. */
 export function TopToolbar({
-  busy, onNewSpatial, onNewFlow, onNewProgram, onOpen, recentProjects, onOpenRecent,
+  busy, onNew, onNewSpatial, onNewFlow, onNewProgram, onOpen, recentProjects, onOpenRecent,
   healthSummary, onOpenHealth, onOpenRecipes, onOpenProductivity, onOpenMaterials,
 }: TopToolbarProps) {
   const menu = useRef<HTMLDetailsElement>(null)
@@ -65,14 +66,17 @@ export function TopToolbar({
           disabled={busy} onClick={() => setEditingTitle(true)}>
           <strong>{projectTitle || '未命名课件'}{dirty ? ' *' : ''}</strong><Pencil size={14} aria-hidden="true" />
         </button>}
+      {onNew && <button type="button" disabled={busy} onClick={() => choose(onNew)}>
+        <FilePlus2 size={16} />新建空白工程<small>Ctrl+N</small>
+      </button>}
       <button type="button" disabled={busy} onClick={() => choose(onOpen)}>
         <FolderOpen size={16} />打开工程<small>Ctrl+O</small>
       </button>
       {(onNewSpatial || onNewFlow || onNewProgram) && <details name="course-project-section">
-        <summary><FilePlus2 size={16} />新建其他类型<ChevronDown size={14} /></summary>
-        {onNewSpatial && <button type="button" disabled={busy} data-testid="new-spatial-project" onClick={() => choose(onNewSpatial)}>空白无限画布</button>}
-        {onNewFlow && <button type="button" disabled={busy} data-testid="new-flow-project" onClick={() => choose(onNewFlow)}>空白流式布局</button>}
-        {onNewProgram && <button type="button" disabled={busy} data-testid="new-program-project" onClick={() => choose(onNewProgram)}>空白 Web 程序</button>}
+        <summary><LayoutTemplate size={16} />更多创作方式<ChevronDown size={14} /></summary>
+        {onNewFlow && <button type="button" disabled={busy} data-testid="new-flow-project" onClick={() => choose(onNewFlow)}>编排长文</button>}
+        {onNewSpatial && <button type="button" disabled={busy} data-testid="new-spatial-project" onClick={() => choose(onNewSpatial)}>在无限画布上取景</button>}
+        {onNewProgram && <button type="button" disabled={busy} data-testid="new-program-project" onClick={() => choose(onNewProgram)}>编写独立网页</button>}
       </details>}
       <details name="course-project-section">
         <summary title="打开最近工程"><History size={16} />最近工程<ChevronDown size={14} /></summary>

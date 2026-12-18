@@ -17,6 +17,14 @@ export interface ContainerEditingContext {
 
 type GroupEditingProject = ContainerEditingProject & Pick<CourseProjectV10, 'definitions'>
 
+/** A direct reading region uses its existing frame on the current free canvas. */
+export function inlineFlowRegion(project: ContainerEditingProject | null, surfaceId: string | null, id?: string | null) {
+  if (!project || !surfaceId || !id) return
+  const page = project.instances[surfaceId], area = project.instances[id]
+  return page?.container?.kind === 'slide' && page.childIds?.includes(id)
+    && area?.container?.kind === 'flow' && area.frame && !area.implementationOverride ? area : undefined
+}
+
 /** The selection level is independent of whether its target owns a free frame. */
 export function editingLevelFromAncestry(instanceId: string, ancestors: readonly string[], activeGroupId: string | null = null, deep = false): string | null {
   const index = activeGroupId ? ancestors.indexOf(activeGroupId) : -1

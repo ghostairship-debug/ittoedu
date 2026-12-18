@@ -73,7 +73,8 @@
 .course-light-tools .course-light-tools__insert-menu { --command-width: 234px; }
 .course-light-tools .course-light-tools__more-menu { --command-width: 190px; }
 .add-content-menu > .add-content-menu__panel { --command-width: 178px; }
-.add-content-menu > .add-content-menu__toggle { height: 30px; font-size: 13px; white-space: nowrap; }
+.add-content-menu__cluster .add-content-menu__primary { height: 30px; font-size: 13px; white-space: nowrap; padding: 0 7px; }
+.add-content-menu > .add-content-menu__toggle { height: 30px; min-width: 22px; padding: 0 3px; }
 .add-content-menu .add-content-menu__panel button { min-height: 30px; font-size: 13px; }
 .add-content-menu .add-content-menu__panel button:is(:hover,:focus-visible),
 .course-light-tools :is(.course-light-tools__insert-menu,.course-light-tools__more-menu,.course-project-menu__panel) :is(button,summary):is(:hover,:focus-visible):not(:disabled) {

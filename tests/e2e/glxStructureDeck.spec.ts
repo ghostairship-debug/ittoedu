@@ -86,7 +86,7 @@ test('edit an authored rain lesson on the slide canvas, present the saved copy a
     expect(to.childIds.length).toBeGreaterThanOrEqual(from.childIds.length)
     expect(to.childIds.filter(key => from.childIds.includes(key))).toEqual([])
     expect(copied.instances[to.childIds[0]].data).toEqual(original.instances[from.childIds[0]].data)
-    await command(diagram, '在此页后新建演示页')
+    await command(diagram, '在此页后新建空白页')
     await expect.poll(async () => (await read()).project.rootIds.length).toBe(6)
     const insert = (await read()).project.rootIds[2]
     const beforeMove = [intro, diagram, insert, duplicate, quiz, field]

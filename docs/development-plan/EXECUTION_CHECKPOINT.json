@@ -31087,6 +31087,567 @@
         "output/ai-native-r01/live/runs/score-live/first-draft.html"
       ],
       "gitFiles": []
+    },
+    "AI-NATIVE-R02": {
+      "id": "AI-NATIVE-R02",
+      "status": "verified",
+      "modifiedFiles": [
+        "src/renderer/App.tsx",
+        "src/renderer/document/SharedDocumentEditor.tsx",
+        "src/renderer/documents/containerEditingContext.ts",
+        "src/renderer/editing/commands/pageCommands.ts",
+        "src/renderer/editing/quickbar/SelectionQuickBar.tsx",
+        "src/renderer/store/slices/courseStructureSlice.ts",
+        "src/renderer/ui/AddCourseContentMenu.tsx",
+        "src/renderer/ui/BottomSceneNavigator.tsx",
+        "src/renderer/ui/FlowWorkspace.tsx",
+        "src/renderer/ui/ScenePanel.tsx",
+        "src/renderer/ui/TopToolbar.tsx",
+        "src/renderer/ui/Workspace.tsx",
+        "src/renderer/ui/courseToolbar.css",
+        "src/renderer/ui/flow/flowWorkspaceLayout.css",
+        "src/renderer/ui/properties/PropertyControls.tsx",
+        "src/renderer/ui/workspaces/SlideLocationWorkspace.tsx",
+        "src/renderer/ui/workspaces/SlideWorkspaceConnector.tsx",
+        "tests/e2e/glxStructureDeck.spec.ts",
+        "tests/integration/draftSaveTransaction.test.tsx",
+        "tests/unit/a0PageCardSelection.test.tsx",
+        "tests/unit/addCourseContentMenu.test.tsx",
+        "tests/unit/auditGuiSharedToolbar.test.tsx",
+        "tests/unit/g20BottomSceneNavigator.test.tsx",
+        "tests/unit/glxContainerEditing20261020.test.tsx",
+        "tests/unit/glxProgramRootStructure.test.ts",
+        "docs/development-plan/CURRENT_STATUS.md",
+        "docs/development-plan/NEXT_EXECUTION.md",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json"
+      ],
+      "changes": [
+        "普通新建与加页单击进入空白页，保留旧稿布局入口和程序顺序。地图、标记、原生 XLSX、正文同页。正文区双击原位编辑，空点不写，换选移除编辑层，工具栏不再挤动画布。",
+        "无需模型或专用装配步骤。改表后立即拖动保留首次按下，文档内已发起写入先提交，撤销按手势逆序。实操东门 20 改 19，余位 3 变 2，西门仍 5。独立新进程冷开保存件，真公式与正文、连廊位置均正确。",
+        "独立复核与首次模拟接手完成。保留首次失败。R02-page 最后因辅助 ExcelJS 同样读不进原表而退出，R02-cold 接原件用命名空间感知解析核对。R02-entry 旧测试替身已由 R02-entry-card 修复复验。素材首次生成由 author2 补齐。未认领 F1 全部或整体收益。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "回到 G22/J01 的整页绕排与拖动，先还原等宽 33→0→33，再返回开放日副本。嵌套、空间层与独立程序深改仍需接回。 独立接手者在冷开后额外从 E2 点西门仍选 E2，按下方向键出现未保存提示，未写回。O1 专业换选核对焦点与箭头归属。",
+      "goalRefs": [
+        "G22"
+      ],
+      "updatedAt": "2026-12-18T13:48:56.827Z",
+      "evidence": [
+        "output/ai-native-r02/grid/trace-Z3dZTf/result.json",
+        "output/ai-native-r02/scene/capacity.xlsx",
+        "output/ai-native-r02/scene/night-map.svg",
+        "output/ai-native-r02/page-Kti47V/社区夜间开放日-首稿.glx",
+        "output/ai-native-r02/page-Kti47V/result.json",
+        "output/ai-native-r02/grid/trace-9hK8x8/result.json",
+        "output/ai-native-r02/grid/trace-rdaiyT/result.json",
+        "output/ai-native-r02/page-ZZBkdh/result.json",
+        "output/ai-native-r02/page-ZZBkdh/社区夜间开放日-首稿.glx",
+        "output/ai-native-r02/reopen-UMoXO0/result.json",
+        "output/ai-native-r02/reopen-UMoXO0/05-cold.png",
+        "output/ai-native-r02/reopen-UMoXO0/cold/社区夜间开放日.glx",
+        "output/ai-native-r02/independent-review.md",
+        "output/ai-native-r02/takeover/ui.log",
+        "output/ai-native-r02/takeover/screen/12-cold.png",
+        "output/ai-native-r01/dev-usage-through-r02.json",
+        "output/ai-native-r02/takeover/README.md"
+      ],
+      "commitMessage": "新建空白页后原位编辑正文、改表并直接拖动标记"
+    },
+    "R02-grid-firstdrag": {
+      "id": "R02-grid-firstdrag",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "旧稿副本编辑后首拖，修前撤销错序，修后单撤仅改位置。无效公式保留为草稿，能纠正。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797600628261-1c1eb8e2",
+          "taskId": "R02-grid-firstdrag",
+          "label": "Probe first drag after editing XLSX without enter",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:30:55.646Z",
+          "log": "output/execution-checkpoints/1797600628261-1c1eb8e2/command.log"
+        },
+        {
+          "jobId": "1797600667642-468977f6",
+          "taskId": "R02-grid-firstdrag",
+          "label": "Await the embedded workbook to finish loading then check first drag history",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:31:40.609Z",
+          "log": "output/execution-checkpoints/1797600667642-468977f6/command.log"
+        },
+        {
+          "jobId": "1797600720637-5f06b9b4",
+          "taskId": "R02-grid-firstdrag",
+          "label": "Check fast trusted drag before XLSX commit finishes",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:32:29.159Z",
+          "log": "output/execution-checkpoints/1797600720637-5f06b9b4/command.log"
+        },
+        {
+          "jobId": "1797600765546-9919be0a",
+          "taskId": "R02-grid-firstdrag",
+          "label": "Check fast ordered native drag and single undo around XLSX commit",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:33:16.553Z",
+          "log": "output/execution-checkpoints/1797600765546-9919be0a/command.log"
+        },
+        {
+          "jobId": "1797600936754-bcf049a9",
+          "taskId": "R02-grid-firstdrag",
+          "label": "Verify same native gesture, preview positions and undo order with merged renderer",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:36:06.220Z",
+          "log": "output/execution-checkpoints/1797600936754-bcf049a9/command.log"
+        },
+        {
+          "jobId": "1797600997292-6ea55b12",
+          "taskId": "R02-grid-firstdrag",
+          "label": "Verify rejected cell remains editable and first drag applies independently",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:37:05.149Z",
+          "log": "output/execution-checkpoints/1797600997292-6ea55b12/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R02 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T13:42:57.187Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797600628261-1c1eb8e2/command.log",
+        "output/execution-checkpoints/1797600667642-468977f6/command.log",
+        "output/execution-checkpoints/1797600720637-5f06b9b4/command.log",
+        "output/execution-checkpoints/1797600765546-9919be0a/command.log",
+        "output/execution-checkpoints/1797600936754-bcf049a9/command.log",
+        "output/execution-checkpoints/1797600997292-6ea55b12/command.log",
+        "output/ai-native-r02/grid/trace-Z3dZTf/result.json",
+        "output/ai-native-r02/grid/trace-9hK8x8/result.json",
+        "output/ai-native-r02/grid/trace-rdaiyT/result.json"
+      ],
+      "gitFiles": []
+    },
+    "R02-objects-svg": {
+      "id": "R02-objects-svg",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "从工作区拖入底图和标记，110% 下首拖和撤销只影响标记。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797600648075-88943a46",
+          "taskId": "R02-objects-svg",
+          "label": "文件树拖入底图及独立标记，缩放后首次拖动和撤销",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:31:12.069Z",
+          "log": "output/execution-checkpoints/1797600648075-88943a46/command.log"
+        },
+        {
+          "jobId": "1797600685301-bf46176c",
+          "taskId": "R02-objects-svg",
+          "label": "文件树拖入底图及独立标记，缩放后首次拖动和撤销",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:32:04.396Z",
+          "log": "output/execution-checkpoints/1797600685301-bf46176c/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R02 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T13:42:55.718Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797600648075-88943a46/command.log",
+        "output/execution-checkpoints/1797600685301-bf46176c/command.log",
+        "output/ai-native-r02/objects/drop-P0lRD4/facts.json"
+      ],
+      "gitFiles": []
+    },
+    "R02-scene-sheet-author1": {
+      "id": "R02-scene-sheet-author1",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797600654669-14317a48",
+          "taskId": "R02-scene-sheet-author1",
+          "label": "开放日容量原表",
+          "status": "failed",
+          "exitCode": 3221226505,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:31:02.321Z",
+          "log": "output/execution-checkpoints/1797600654669-14317a48/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797600654669-14317a48/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T13:31:02.539Z"
+    },
+    "R02-scene-sheet-author2": {
+      "id": "R02-scene-sheet-author2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "独立原表场次 A1:E3，名额、实报差值使用公式。保留首次素材生成失败记录。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797600684868-4b4a3855",
+          "taskId": "R02-scene-sheet-author2",
+          "label": "开放日容量原表",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:31:27.042Z",
+          "log": "output/execution-checkpoints/1797600684868-4b4a3855/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R02 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T13:42:58.674Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797600684868-4b4a3855/command.log",
+        "output/ai-native-r02/scene/capacity.xlsx"
+      ],
+      "gitFiles": []
+    },
+    "R02-entry": {
+      "id": "R02-entry",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797600758591-77fcf385",
+          "taskId": "R02-entry",
+          "label": "第二轮自由页 entry",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:32:55.959Z",
+          "log": "output/execution-checkpoints/1797600758591-77fcf385/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797600758591-77fcf385/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T13:32:56.158Z"
+    },
+    "R02-entry-card": {
+      "id": "R02-entry-card",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "首次入口组中 18 条已过，原卡片改名测试替身缺少当前 renameCourseLocation，修正该项后原项通过。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797600809175-c2d1c98b",
+          "taskId": "R02-entry-card",
+          "label": "第二轮自由页 entry-card",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:33:39.606Z",
+          "log": "output/execution-checkpoints/1797600809175-c2d1c98b/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R02 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T13:46:33.519Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797600809175-c2d1c98b/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R02-build": {
+      "id": "R02-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "开发版合并渲染构建成功。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797600906428-1c3b1264",
+          "taskId": "R02-build",
+          "label": "第二轮自由页 build",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:35:22.683Z",
+          "log": "output/execution-checkpoints/1797600906428-1c3b1264/command.log"
+        },
+        {
+          "jobId": "1797601071420-5bef63a6",
+          "taskId": "R02-build",
+          "label": "第二轮自由页 build",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:38:01.478Z",
+          "log": "output/execution-checkpoints/1797601071420-5bef63a6/command.log"
+        },
+        {
+          "jobId": "1797601305443-e979e0c6",
+          "taskId": "R02-build",
+          "label": "第二轮自由页 build",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:41:56.541Z",
+          "log": "output/execution-checkpoints/1797601305443-e979e0c6/command.log"
+        },
+        {
+          "jobId": "1797601326669-55efa75d",
+          "taskId": "R02-build",
+          "label": "第二轮自由页 build",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:42:16.712Z",
+          "log": "output/execution-checkpoints/1797601326669-55efa75d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R02 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T13:47:25.596Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797600906428-1c3b1264/command.log",
+        "output/execution-checkpoints/1797601071420-5bef63a6/command.log",
+        "output/execution-checkpoints/1797601305443-e979e0c6/command.log",
+        "output/execution-checkpoints/1797601326669-55efa75d/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R02-page": {
+      "id": "R02-page",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797601014055-4d12a737",
+          "taskId": "R02-page",
+          "label": "第二轮自由页 page",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:37:36.389Z",
+          "log": "output/execution-checkpoints/1797601014055-4d12a737/command.log"
+        },
+        {
+          "jobId": "1797601088482-b6fe32a3",
+          "taskId": "R02-page",
+          "label": "第二轮自由页 page",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:39:10.932Z",
+          "log": "output/execution-checkpoints/1797601088482-b6fe32a3/command.log"
+        },
+        {
+          "jobId": "1797601344803-e96829cc",
+          "taskId": "R02-page",
+          "label": "第二轮自由页 page",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:43:49.065Z",
+          "log": "output/execution-checkpoints/1797601344803-e96829cc/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797601344803-e96829cc/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T13:43:49.267Z"
+    },
+    "R02-types": {
+      "id": "R02-types",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "合并后 TypeScript 检查通过。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797601082187-140b43f8",
+          "taskId": "R02-types",
+          "label": "第二轮自由页 types",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:38:18.614Z",
+          "log": "output/execution-checkpoints/1797601082187-140b43f8/command.log"
+        },
+        {
+          "jobId": "1797601306687-5f317c0e",
+          "taskId": "R02-types",
+          "label": "第二轮自由页 types",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:42:02.936Z",
+          "log": "output/execution-checkpoints/1797601306687-5f317c0e/command.log"
+        },
+        {
+          "jobId": "1797601609301-f115f26f",
+          "taskId": "R02-types",
+          "label": "第二轮自由页 types",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:46:52.112Z",
+          "log": "output/execution-checkpoints/1797601609301-f115f26f/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R02 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T13:47:26.855Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797601082187-140b43f8/command.log",
+        "output/execution-checkpoints/1797601306687-5f317c0e/command.log",
+        "output/execution-checkpoints/1797601609301-f115f26f/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R02-old-body": {
+      "id": "R02-old-body",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "旧共享容器及长文投影继续保留内层身份、外框高度和预览运行归属。定向更新旧测试替身和布局归属断言。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797601372737-9f30326c",
+          "taskId": "R02-old-body",
+          "label": "第二轮自由页 old-body",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:43:05.362Z",
+          "log": "output/execution-checkpoints/1797601372737-9f30326c/command.log"
+        },
+        {
+          "jobId": "1797601442975-ccea406e",
+          "taskId": "R02-old-body",
+          "label": "第二轮自由页 old-body",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:44:14.298Z",
+          "log": "output/execution-checkpoints/1797601442975-ccea406e/command.log"
+        },
+        {
+          "jobId": "1797601492086-67ba2d63",
+          "taskId": "R02-old-body",
+          "label": "第二轮自由页 old-body",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:45:03.217Z",
+          "log": "output/execution-checkpoints/1797601492086-67ba2d63/command.log"
+        },
+        {
+          "jobId": "1797601549105-bba53594",
+          "taskId": "R02-old-body",
+          "label": "第二轮自由页 old-body",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:46:00.176Z",
+          "log": "output/execution-checkpoints/1797601549105-bba53594/command.log"
+        },
+        {
+          "jobId": "1797601591216-ba5b54bc",
+          "taskId": "R02-old-body",
+          "label": "第二轮自由页 old-body",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:46:42.418Z",
+          "log": "output/execution-checkpoints/1797601591216-ba5b54bc/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R02 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T13:47:28.113Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797601372737-9f30326c/command.log",
+        "output/execution-checkpoints/1797601442975-ccea406e/command.log",
+        "output/execution-checkpoints/1797601492086-67ba2d63/command.log",
+        "output/execution-checkpoints/1797601549105-bba53594/command.log",
+        "output/execution-checkpoints/1797601591216-ba5b54bc/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R02-cold": {
+      "id": "R02-cold",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "保留 ExcelJS 首次误报。仅读取原保存文件，独立复核内嵌工作表原公式和值。新进程只给单一 GLX，正文、图钉和余位完整。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797601530789-4f5b3182",
+          "taskId": "R02-cold",
+          "label": "第二轮自由页 cold",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T13:45:46.619Z",
+          "log": "output/execution-checkpoints/1797601530789-4f5b3182/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R02 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T13:46:34.787Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797601530789-4f5b3182/command.log",
+        "output/ai-native-r02/reopen-UMoXO0/result.json",
+        "output/ai-native-r02/reopen-UMoXO0/05-cold.png"
+      ],
+      "gitFiles": []
     }
   },
   "runs": {
@@ -49534,53 +50095,543 @@
       "exitCode": 0,
       "signal": null,
       "finishedAt": "2026-12-18T13:25:11.212Z"
+    },
+    "1797600628261-1c1eb8e2": {
+      "jobId": "1797600628261-1c1eb8e2",
+      "taskId": "R02-grid-firstdrag",
+      "label": "Probe first drag after editing XLSX without enter",
+      "status": "failed",
+      "requestedAt": "2026-12-18T13:30:28.313Z",
+      "specFile": "output/execution-checkpoints/1797600628261-1c1eb8e2/spec.json",
+      "log": "output/execution-checkpoints/1797600628261-1c1eb8e2/command.log",
+      "statusFile": "output/execution-checkpoints/1797600628261-1c1eb8e2/result.json",
+      "supervisorPid": 43096,
+      "childPid": 55168,
+      "startedAt": "2026-12-18T13:30:28.554Z",
+      "lastHeartbeatAt": "2026-12-18T13:30:55.849Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:30:55.646Z"
+    },
+    "1797600648075-88943a46": {
+      "jobId": "1797600648075-88943a46",
+      "taskId": "R02-objects-svg",
+      "label": "文件树拖入底图及独立标记，缩放后首次拖动和撤销",
+      "status": "failed",
+      "requestedAt": "2026-12-18T13:30:48.130Z",
+      "specFile": "output/execution-checkpoints/1797600648075-88943a46/spec.json",
+      "log": "output/execution-checkpoints/1797600648075-88943a46/command.log",
+      "statusFile": "output/execution-checkpoints/1797600648075-88943a46/result.json",
+      "supervisorPid": 40632,
+      "childPid": 90908,
+      "startedAt": "2026-12-18T13:30:48.379Z",
+      "lastHeartbeatAt": "2026-12-18T13:31:12.326Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:31:12.069Z"
+    },
+    "1797600654669-14317a48": {
+      "jobId": "1797600654669-14317a48",
+      "taskId": "R02-scene-sheet-author1",
+      "label": "开放日容量原表",
+      "status": "failed",
+      "requestedAt": "2026-12-18T13:30:54.725Z",
+      "specFile": "output/execution-checkpoints/1797600654669-14317a48/spec.json",
+      "log": "output/execution-checkpoints/1797600654669-14317a48/command.log",
+      "statusFile": "output/execution-checkpoints/1797600654669-14317a48/result.json",
+      "supervisorPid": 56964,
+      "childPid": 88424,
+      "startedAt": "2026-12-18T13:30:54.980Z",
+      "lastHeartbeatAt": "2026-12-18T13:31:02.539Z",
+      "exitCode": 3221226505,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:31:02.321Z"
+    },
+    "1797600667642-468977f6": {
+      "jobId": "1797600667642-468977f6",
+      "taskId": "R02-grid-firstdrag",
+      "label": "Await the embedded workbook to finish loading then check first drag history",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:31:07.697Z",
+      "specFile": "output/execution-checkpoints/1797600667642-468977f6/spec.json",
+      "log": "output/execution-checkpoints/1797600667642-468977f6/command.log",
+      "statusFile": "output/execution-checkpoints/1797600667642-468977f6/result.json",
+      "supervisorPid": 59520,
+      "childPid": 86936,
+      "startedAt": "2026-12-18T13:31:07.940Z",
+      "lastHeartbeatAt": "2026-12-18T13:31:40.837Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:31:40.609Z"
+    },
+    "1797600684868-4b4a3855": {
+      "jobId": "1797600684868-4b4a3855",
+      "taskId": "R02-scene-sheet-author2",
+      "label": "开放日容量原表",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:31:24.922Z",
+      "specFile": "output/execution-checkpoints/1797600684868-4b4a3855/spec.json",
+      "log": "output/execution-checkpoints/1797600684868-4b4a3855/command.log",
+      "statusFile": "output/execution-checkpoints/1797600684868-4b4a3855/result.json",
+      "supervisorPid": 33680,
+      "childPid": 32880,
+      "startedAt": "2026-12-18T13:31:25.162Z",
+      "lastHeartbeatAt": "2026-12-18T13:31:27.250Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:31:27.042Z"
+    },
+    "1797600685301-bf46176c": {
+      "jobId": "1797600685301-bf46176c",
+      "taskId": "R02-objects-svg",
+      "label": "文件树拖入底图及独立标记，缩放后首次拖动和撤销",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:31:25.354Z",
+      "specFile": "output/execution-checkpoints/1797600685301-bf46176c/spec.json",
+      "log": "output/execution-checkpoints/1797600685301-bf46176c/command.log",
+      "statusFile": "output/execution-checkpoints/1797600685301-bf46176c/result.json",
+      "supervisorPid": 45912,
+      "childPid": 62932,
+      "startedAt": "2026-12-18T13:31:25.598Z",
+      "lastHeartbeatAt": "2026-12-18T13:32:04.604Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:32:04.396Z"
+    },
+    "1797600720637-5f06b9b4": {
+      "jobId": "1797600720637-5f06b9b4",
+      "taskId": "R02-grid-firstdrag",
+      "label": "Check fast trusted drag before XLSX commit finishes",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:32:00.691Z",
+      "specFile": "output/execution-checkpoints/1797600720637-5f06b9b4/spec.json",
+      "log": "output/execution-checkpoints/1797600720637-5f06b9b4/command.log",
+      "statusFile": "output/execution-checkpoints/1797600720637-5f06b9b4/result.json",
+      "supervisorPid": 59504,
+      "childPid": 22992,
+      "startedAt": "2026-12-18T13:32:00.939Z",
+      "lastHeartbeatAt": "2026-12-18T13:32:29.372Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:32:29.159Z"
+    },
+    "1797600758591-77fcf385": {
+      "jobId": "1797600758591-77fcf385",
+      "taskId": "R02-entry",
+      "label": "第二轮自由页 entry",
+      "status": "failed",
+      "requestedAt": "2026-12-18T13:32:38.643Z",
+      "specFile": "output/execution-checkpoints/1797600758591-77fcf385/spec.json",
+      "log": "output/execution-checkpoints/1797600758591-77fcf385/command.log",
+      "statusFile": "output/execution-checkpoints/1797600758591-77fcf385/result.json",
+      "supervisorPid": 14616,
+      "childPid": 39396,
+      "startedAt": "2026-12-18T13:32:38.879Z",
+      "lastHeartbeatAt": "2026-12-18T13:32:56.158Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:32:55.959Z"
+    },
+    "1797600765546-9919be0a": {
+      "jobId": "1797600765546-9919be0a",
+      "taskId": "R02-grid-firstdrag",
+      "label": "Check fast ordered native drag and single undo around XLSX commit",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:32:45.599Z",
+      "specFile": "output/execution-checkpoints/1797600765546-9919be0a/spec.json",
+      "log": "output/execution-checkpoints/1797600765546-9919be0a/command.log",
+      "statusFile": "output/execution-checkpoints/1797600765546-9919be0a/result.json",
+      "supervisorPid": 30712,
+      "childPid": 54588,
+      "startedAt": "2026-12-18T13:32:45.863Z",
+      "lastHeartbeatAt": "2026-12-18T13:33:16.749Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:33:16.553Z"
+    },
+    "1797600809175-c2d1c98b": {
+      "jobId": "1797600809175-c2d1c98b",
+      "taskId": "R02-entry-card",
+      "label": "第二轮自由页 entry-card",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:33:29.376Z",
+      "specFile": "output/execution-checkpoints/1797600809175-c2d1c98b/spec.json",
+      "log": "output/execution-checkpoints/1797600809175-c2d1c98b/command.log",
+      "statusFile": "output/execution-checkpoints/1797600809175-c2d1c98b/result.json",
+      "supervisorPid": 85100,
+      "childPid": 62368,
+      "startedAt": "2026-12-18T13:33:29.652Z",
+      "lastHeartbeatAt": "2026-12-18T13:33:39.818Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:33:39.606Z"
+    },
+    "1797600906428-1c3b1264": {
+      "jobId": "1797600906428-1c3b1264",
+      "taskId": "R02-build",
+      "label": "第二轮自由页 build",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:35:06.482Z",
+      "specFile": "output/execution-checkpoints/1797600906428-1c3b1264/spec.json",
+      "log": "output/execution-checkpoints/1797600906428-1c3b1264/command.log",
+      "statusFile": "output/execution-checkpoints/1797600906428-1c3b1264/result.json",
+      "supervisorPid": 2428,
+      "childPid": 62412,
+      "startedAt": "2026-12-18T13:35:06.731Z",
+      "lastHeartbeatAt": "2026-12-18T13:35:22.885Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:35:22.683Z"
+    },
+    "1797600936754-bcf049a9": {
+      "jobId": "1797600936754-bcf049a9",
+      "taskId": "R02-grid-firstdrag",
+      "label": "Verify same native gesture, preview positions and undo order with merged renderer",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:35:36.809Z",
+      "specFile": "output/execution-checkpoints/1797600936754-bcf049a9/spec.json",
+      "log": "output/execution-checkpoints/1797600936754-bcf049a9/command.log",
+      "statusFile": "output/execution-checkpoints/1797600936754-bcf049a9/result.json",
+      "supervisorPid": 75000,
+      "childPid": 72800,
+      "startedAt": "2026-12-18T13:35:37.047Z",
+      "lastHeartbeatAt": "2026-12-18T13:36:06.432Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:36:06.220Z"
+    },
+    "1797600997292-6ea55b12": {
+      "jobId": "1797600997292-6ea55b12",
+      "taskId": "R02-grid-firstdrag",
+      "label": "Verify rejected cell remains editable and first drag applies independently",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:36:37.345Z",
+      "specFile": "output/execution-checkpoints/1797600997292-6ea55b12/spec.json",
+      "log": "output/execution-checkpoints/1797600997292-6ea55b12/command.log",
+      "statusFile": "output/execution-checkpoints/1797600997292-6ea55b12/result.json",
+      "supervisorPid": 77828,
+      "childPid": 24248,
+      "startedAt": "2026-12-18T13:36:37.592Z",
+      "lastHeartbeatAt": "2026-12-18T13:37:05.350Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:37:05.149Z"
+    },
+    "1797601014055-4d12a737": {
+      "jobId": "1797601014055-4d12a737",
+      "taskId": "R02-page",
+      "label": "第二轮自由页 page",
+      "status": "failed",
+      "requestedAt": "2026-12-18T13:36:54.111Z",
+      "specFile": "output/execution-checkpoints/1797601014055-4d12a737/spec.json",
+      "log": "output/execution-checkpoints/1797601014055-4d12a737/command.log",
+      "statusFile": "output/execution-checkpoints/1797601014055-4d12a737/result.json",
+      "supervisorPid": 30408,
+      "childPid": 656,
+      "startedAt": "2026-12-18T13:36:54.355Z",
+      "lastHeartbeatAt": "2026-12-18T13:37:36.630Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:37:36.389Z"
+    },
+    "1797601071420-5bef63a6": {
+      "jobId": "1797601071420-5bef63a6",
+      "taskId": "R02-build",
+      "label": "第二轮自由页 build",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:37:51.476Z",
+      "specFile": "output/execution-checkpoints/1797601071420-5bef63a6/spec.json",
+      "log": "output/execution-checkpoints/1797601071420-5bef63a6/command.log",
+      "statusFile": "output/execution-checkpoints/1797601071420-5bef63a6/result.json",
+      "supervisorPid": 13632,
+      "childPid": 52816,
+      "startedAt": "2026-12-18T13:37:51.735Z",
+      "lastHeartbeatAt": "2026-12-18T13:38:01.708Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:38:01.478Z"
+    },
+    "1797601082187-140b43f8": {
+      "jobId": "1797601082187-140b43f8",
+      "taskId": "R02-types",
+      "label": "第二轮自由页 types",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:38:02.244Z",
+      "specFile": "output/execution-checkpoints/1797601082187-140b43f8/spec.json",
+      "log": "output/execution-checkpoints/1797601082187-140b43f8/command.log",
+      "statusFile": "output/execution-checkpoints/1797601082187-140b43f8/result.json",
+      "supervisorPid": 58052,
+      "childPid": 54344,
+      "startedAt": "2026-12-18T13:38:02.493Z",
+      "lastHeartbeatAt": "2026-12-18T13:38:18.832Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:38:18.614Z"
+    },
+    "1797601088482-b6fe32a3": {
+      "jobId": "1797601088482-b6fe32a3",
+      "taskId": "R02-page",
+      "label": "第二轮自由页 page",
+      "status": "failed",
+      "requestedAt": "2026-12-18T13:38:08.538Z",
+      "specFile": "output/execution-checkpoints/1797601088482-b6fe32a3/spec.json",
+      "log": "output/execution-checkpoints/1797601088482-b6fe32a3/command.log",
+      "statusFile": "output/execution-checkpoints/1797601088482-b6fe32a3/result.json",
+      "supervisorPid": 48336,
+      "childPid": 81200,
+      "startedAt": "2026-12-18T13:38:08.746Z",
+      "lastHeartbeatAt": "2026-12-18T13:39:11.128Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:39:10.932Z"
+    },
+    "1797601305443-e979e0c6": {
+      "jobId": "1797601305443-e979e0c6",
+      "taskId": "R02-build",
+      "label": "第二轮自由页 build",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:41:45.506Z",
+      "specFile": "output/execution-checkpoints/1797601305443-e979e0c6/spec.json",
+      "log": "output/execution-checkpoints/1797601305443-e979e0c6/command.log",
+      "statusFile": "output/execution-checkpoints/1797601305443-e979e0c6/result.json",
+      "supervisorPid": 59792,
+      "childPid": 48408,
+      "startedAt": "2026-12-18T13:41:45.749Z",
+      "lastHeartbeatAt": "2026-12-18T13:41:56.777Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:41:56.541Z"
+    },
+    "1797601306687-5f317c0e": {
+      "jobId": "1797601306687-5f317c0e",
+      "taskId": "R02-types",
+      "label": "第二轮自由页 types",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:41:46.747Z",
+      "specFile": "output/execution-checkpoints/1797601306687-5f317c0e/spec.json",
+      "log": "output/execution-checkpoints/1797601306687-5f317c0e/command.log",
+      "statusFile": "output/execution-checkpoints/1797601306687-5f317c0e/result.json",
+      "supervisorPid": 85116,
+      "childPid": 57524,
+      "startedAt": "2026-12-18T13:41:46.992Z",
+      "lastHeartbeatAt": "2026-12-18T13:42:03.134Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:42:02.936Z"
+    },
+    "1797601326669-55efa75d": {
+      "jobId": "1797601326669-55efa75d",
+      "taskId": "R02-build",
+      "label": "第二轮自由页 build",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:42:06.726Z",
+      "specFile": "output/execution-checkpoints/1797601326669-55efa75d/spec.json",
+      "log": "output/execution-checkpoints/1797601326669-55efa75d/command.log",
+      "statusFile": "output/execution-checkpoints/1797601326669-55efa75d/result.json",
+      "supervisorPid": 52548,
+      "childPid": 53788,
+      "startedAt": "2026-12-18T13:42:06.968Z",
+      "lastHeartbeatAt": "2026-12-18T13:42:16.937Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:42:16.712Z"
+    },
+    "1797601344803-e96829cc": {
+      "jobId": "1797601344803-e96829cc",
+      "taskId": "R02-page",
+      "label": "第二轮自由页 page",
+      "status": "failed",
+      "requestedAt": "2026-12-18T13:42:24.859Z",
+      "specFile": "output/execution-checkpoints/1797601344803-e96829cc/spec.json",
+      "log": "output/execution-checkpoints/1797601344803-e96829cc/command.log",
+      "statusFile": "output/execution-checkpoints/1797601344803-e96829cc/result.json",
+      "supervisorPid": 75388,
+      "childPid": 64552,
+      "startedAt": "2026-12-18T13:42:25.099Z",
+      "lastHeartbeatAt": "2026-12-18T13:43:49.267Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:43:49.065Z"
+    },
+    "1797601372737-9f30326c": {
+      "jobId": "1797601372737-9f30326c",
+      "taskId": "R02-old-body",
+      "label": "第二轮自由页 old-body",
+      "status": "failed",
+      "requestedAt": "2026-12-18T13:42:52.793Z",
+      "specFile": "output/execution-checkpoints/1797601372737-9f30326c/spec.json",
+      "log": "output/execution-checkpoints/1797601372737-9f30326c/command.log",
+      "statusFile": "output/execution-checkpoints/1797601372737-9f30326c/result.json",
+      "supervisorPid": 35836,
+      "childPid": 25840,
+      "startedAt": "2026-12-18T13:42:53.043Z",
+      "lastHeartbeatAt": "2026-12-18T13:43:05.577Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:43:05.362Z"
+    },
+    "1797601442975-ccea406e": {
+      "jobId": "1797601442975-ccea406e",
+      "taskId": "R02-old-body",
+      "label": "第二轮自由页 old-body",
+      "status": "failed",
+      "requestedAt": "2026-12-18T13:44:03.029Z",
+      "specFile": "output/execution-checkpoints/1797601442975-ccea406e/spec.json",
+      "log": "output/execution-checkpoints/1797601442975-ccea406e/command.log",
+      "statusFile": "output/execution-checkpoints/1797601442975-ccea406e/result.json",
+      "supervisorPid": 87596,
+      "childPid": 30148,
+      "startedAt": "2026-12-18T13:44:03.271Z",
+      "lastHeartbeatAt": "2026-12-18T13:44:14.499Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:44:14.298Z"
+    },
+    "1797601492086-67ba2d63": {
+      "jobId": "1797601492086-67ba2d63",
+      "taskId": "R02-old-body",
+      "label": "第二轮自由页 old-body",
+      "status": "failed",
+      "requestedAt": "2026-12-18T13:44:52.140Z",
+      "specFile": "output/execution-checkpoints/1797601492086-67ba2d63/spec.json",
+      "log": "output/execution-checkpoints/1797601492086-67ba2d63/command.log",
+      "statusFile": "output/execution-checkpoints/1797601492086-67ba2d63/result.json",
+      "supervisorPid": 80664,
+      "childPid": 37808,
+      "startedAt": "2026-12-18T13:44:52.432Z",
+      "lastHeartbeatAt": "2026-12-18T13:45:03.415Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:45:03.217Z"
+    },
+    "1797601530789-4f5b3182": {
+      "jobId": "1797601530789-4f5b3182",
+      "taskId": "R02-cold",
+      "label": "第二轮自由页 cold",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:45:30.844Z",
+      "specFile": "output/execution-checkpoints/1797601530789-4f5b3182/spec.json",
+      "log": "output/execution-checkpoints/1797601530789-4f5b3182/command.log",
+      "statusFile": "output/execution-checkpoints/1797601530789-4f5b3182/result.json",
+      "supervisorPid": 54664,
+      "childPid": 46624,
+      "startedAt": "2026-12-18T13:45:31.094Z",
+      "lastHeartbeatAt": "2026-12-18T13:45:46.830Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:45:46.619Z"
+    },
+    "1797601549105-bba53594": {
+      "jobId": "1797601549105-bba53594",
+      "taskId": "R02-old-body",
+      "label": "第二轮自由页 old-body",
+      "status": "failed",
+      "requestedAt": "2026-12-18T13:45:49.167Z",
+      "specFile": "output/execution-checkpoints/1797601549105-bba53594/spec.json",
+      "log": "output/execution-checkpoints/1797601549105-bba53594/command.log",
+      "statusFile": "output/execution-checkpoints/1797601549105-bba53594/result.json",
+      "supervisorPid": 62600,
+      "childPid": 60592,
+      "startedAt": "2026-12-18T13:45:49.422Z",
+      "lastHeartbeatAt": "2026-12-18T13:46:00.374Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:46:00.176Z"
+    },
+    "1797601591216-ba5b54bc": {
+      "jobId": "1797601591216-ba5b54bc",
+      "taskId": "R02-old-body",
+      "label": "第二轮自由页 old-body",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:46:31.271Z",
+      "specFile": "output/execution-checkpoints/1797601591216-ba5b54bc/spec.json",
+      "log": "output/execution-checkpoints/1797601591216-ba5b54bc/command.log",
+      "statusFile": "output/execution-checkpoints/1797601591216-ba5b54bc/result.json",
+      "supervisorPid": 49308,
+      "childPid": 52696,
+      "startedAt": "2026-12-18T13:46:31.517Z",
+      "lastHeartbeatAt": "2026-12-18T13:46:42.614Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:46:42.418Z"
+    },
+    "1797601609301-f115f26f": {
+      "jobId": "1797601609301-f115f26f",
+      "taskId": "R02-types",
+      "label": "第二轮自由页 types",
+      "status": "passed",
+      "requestedAt": "2026-12-18T13:46:49.357Z",
+      "specFile": "output/execution-checkpoints/1797601609301-f115f26f/spec.json",
+      "log": "output/execution-checkpoints/1797601609301-f115f26f/command.log",
+      "statusFile": "output/execution-checkpoints/1797601609301-f115f26f/result.json",
+      "supervisorPid": 5076,
+      "childPid": 30372,
+      "startedAt": "2026-12-18T13:46:49.606Z",
+      "lastHeartbeatAt": "2026-12-18T13:46:52.311Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T13:46:52.112Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "AI-NATIVE-R01",
+    "taskId": "AI-NATIVE-R02",
     "status": "verified",
-    "at": "2026-12-18T13:26:51.432Z",
+    "at": "2026-12-18T13:48:56.831Z",
     "evidence": [
-      "output/ai-native-r01/INTEGRATION.md",
-      "output/ai-native-r01/comparison.md",
-      "output/ai-native-r01/independent-review-2.md",
-      "output/ai-native-r01/answer-MLQs8h/report.md",
-      "output/ai-native-r01/live/runs/score-live/summary.json",
-      "output/ai-native-r01/live/runs/score-live/steps.json",
-      "output/ai-native-r01/reader-review/revised/report.md",
-      "output/ai-native-r01/dev-usage-before-r01-signoff.json"
+      "output/ai-native-r02/grid/trace-Z3dZTf/result.json",
+      "output/ai-native-r02/scene/capacity.xlsx",
+      "output/ai-native-r02/scene/night-map.svg",
+      "output/ai-native-r02/page-Kti47V/社区夜间开放日-首稿.glx",
+      "output/ai-native-r02/page-Kti47V/result.json",
+      "output/ai-native-r02/grid/trace-9hK8x8/result.json",
+      "output/ai-native-r02/grid/trace-rdaiyT/result.json",
+      "output/ai-native-r02/page-ZZBkdh/result.json",
+      "output/ai-native-r02/page-ZZBkdh/社区夜间开放日-首稿.glx",
+      "output/ai-native-r02/reopen-UMoXO0/result.json",
+      "output/ai-native-r02/reopen-UMoXO0/05-cold.png",
+      "output/ai-native-r02/reopen-UMoXO0/cold/社区夜间开放日.glx",
+      "output/ai-native-r02/independent-review.md",
+      "output/ai-native-r02/takeover/ui.log",
+      "output/ai-native-r02/takeover/screen/12-cold.png",
+      "output/ai-native-r01/dev-usage-through-r02.json",
+      "output/ai-native-r02/takeover/README.md"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-18T13:26:51.228Z",
-    "head": "b7cdf478c7b168edda3eb3a7b3cee7bf637d20af",
+    "checkedAt": "2026-12-18T13:48:56.623Z",
+    "head": "5592a7f66450c4a2e4b8a624feb7fd3ea4ab4387",
     "status": [
       " M docs/development-plan/CURRENT_STATUS.md",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
       " M docs/development-plan/NEXT_EXECUTION.md",
-      " M docs/development-plan/ai-native/README.md",
-      " M src/main/workbench/execution/ExecutionDesktopService.ts",
-      " M src/main/workbench/execution/ExecutionEngine.ts",
-      " M src/main/workbench/external/acp/AcpExecutionController.ts",
-      " M src/player/htmlPreview/htmlPreviewAgent.ts",
-      " M src/renderer/app/LessonWorkspaceHost.tsx",
-      " M src/renderer/documentFiles/html/HtmlDocumentEditor.tsx",
-      " M src/renderer/documentFiles/html/HtmlPreviewPane.tsx",
-      " M src/renderer/documentFiles/html/htmlPreview.css",
-      " M src/renderer/workbench/ExecutionAssistant.tsx",
-      " M src/shared/html/htmlReplyCandidates.ts",
-      " M src/shared/workbench/executionTimelineReadModel.ts",
-      " M tests/e2e/ordinaryHtmlCoediting20261026.spec.ts",
-      " M tests/integration/directAuthorSubmission.test.ts",
-      " M tests/integration/g20M30NoDocumentJourney.test.ts",
-      " M tests/unit/acpExecutionController.test.ts",
-      " M tests/unit/htmlReplyCandidates.test.ts",
-      "?? src/main/workbench/execution/ordinaryReply.ts",
-      "?? src/main/workbench/external/acp/AcpHtmlEntry.ts",
-      "?? tests/integration/ordinaryReply.test.ts"
+      " M src/renderer/App.tsx",
+      " M src/renderer/document/SharedDocumentEditor.tsx",
+      " M src/renderer/documents/containerEditingContext.ts",
+      " M src/renderer/editing/commands/pageCommands.ts",
+      " M src/renderer/editing/quickbar/SelectionQuickBar.tsx",
+      " M src/renderer/store/slices/courseStructureSlice.ts",
+      " M src/renderer/ui/AddCourseContentMenu.tsx",
+      " M src/renderer/ui/BottomSceneNavigator.tsx",
+      " M src/renderer/ui/FlowWorkspace.tsx",
+      " M src/renderer/ui/ScenePanel.tsx",
+      " M src/renderer/ui/TopToolbar.tsx",
+      " M src/renderer/ui/Workspace.tsx",
+      " M src/renderer/ui/courseToolbar.css",
+      " M src/renderer/ui/flow/flowWorkspaceLayout.css",
+      " M src/renderer/ui/properties/PropertyControls.tsx",
+      " M src/renderer/ui/workspaces/SlideLocationWorkspace.tsx",
+      " M src/renderer/ui/workspaces/SlideWorkspaceConnector.tsx",
+      " M tests/e2e/glxStructureDeck.spec.ts",
+      " M tests/integration/draftSaveTransaction.test.tsx",
+      " M tests/unit/a0PageCardSelection.test.tsx",
+      " M tests/unit/addCourseContentMenu.test.tsx",
+      " M tests/unit/auditGuiSharedToolbar.test.tsx",
+      " M tests/unit/g20BottomSceneNavigator.test.tsx",
+      " M tests/unit/glxContainerEditing20261020.test.tsx",
+      " M tests/unit/glxProgramRootStructure.test.ts"
     ]
   },
-  "lastSavedAt": "2026-12-18T13:26:51.432Z",
+  "lastSavedAt": "2026-12-18T13:48:56.831Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -63140,7 +64191,7 @@
         "taskIds": [
           "AI-NATIVE-J01"
         ],
-        "action": "R01 普通单网页与文件首交后改标题已成立。回到 F1 新建页同稿放图、正文、容量表，接着拖改并保住交互，再验整页绕排、层级、源码与请求。"
+        "action": "R01 普通网页直接接稿、R02 原生表与正文直接接手已核验。回整页拖图、绕排、旧稿共页，保留首交互动，继续图层、程序映射、实发和外部比较边界。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
       "contractHash": "39b4d5717bda48e220ac9d6d73746019e92cda86720a1ee7c7e756331440d651"

@@ -18,6 +18,9 @@
   font-size: 13px;
 }
 .flow-workspace-format .shared-document-toolbar > * { flex: none; }
+/* Keep the preview's paper geometry. Existing contextual controls handle local formatting. */
+[data-inline-flow] > .flow-document-format-host > .shared-document-toolbar { display: none; }
+[data-inline-flow] .flow-paper { border: 0; box-shadow: none; }
 .flow-text-interactions { display:grid; gap:8px; box-sizing:border-box; width:min(270px, calc(100vw - 16px)); padding:8px; border:1px solid var(--border,#cbd5e1); border-radius:8px; background:var(--panel-bg,#fff); color:var(--ink,#17221d); font-size:12px; }
 .flow-text-interactions > label { display:grid; gap:3px; }
 .flow-text-interactions textarea { min-height:54px; resize:vertical; }

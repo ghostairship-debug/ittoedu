@@ -40,14 +40,14 @@ export function createCourseStructureSlice(kernel: EditorStoreKernel, ports: Cou
       const project = kernel.readDocument()
       const kind = action === 'flow-page' ? 'flow' : action === 'spatial-page' ? 'spatial' : 'slide'
       const surface = createCourseSurface(project, { kind, referenceSurfaceId: options.surfaceId })
-      const pages = componentSurfaces(project), currentIndex = pages.findIndex(page => page.id === options.surfaceId)
-      const index = action === 'scene' && currentIndex >= 0 ? currentIndex + 1 : pages.length
+      // The reference can be a standalone program. Count containers only up to
+      // the desired root position, since surface.insert takes a container index.
+      const reference = action === 'scene' && options.surfaceId ? project.rootIds.indexOf(options.surfaceId) : -1
+      const next = reference < 0 ? project.rootIds.length : reference + 1
+      const index = project.rootIds.slice(0, next).filter(id => project.instances[id].container).length
       const edits: ComponentEdit[] = [{ type: 'surface.insert', surface, index }]
-      // surface.insert counts container pages. A program can sit between two such pages.
-      if (action === 'scene' && currentIndex >= 0) {
-        const next = project.rootIds.indexOf(pages[currentIndex].id) + 1
-        if (project.rootIds[next] !== pages[index]?.id) edits.push({ type: 'instance.move', instanceId: surface.id, container: { kind: 'project' }, index: next })
-      }
+      if (next < project.rootIds.length && !project.instances[project.rootIds[next]].container)
+        edits.push({ type: 'instance.move', instanceId: surface.id, container: { kind: 'project' }, index: next })
       return commit(edits, '已新增页面', surface.id)
     },
     addScene(): Promise<CourseStructureResult> {

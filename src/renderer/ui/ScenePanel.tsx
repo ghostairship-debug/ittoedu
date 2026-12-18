@@ -6,8 +6,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { componentSurface, componentSurfaces, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { CapturedComponentOperation, CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { useContextMenu, type MenuCommand } from '../editing/commands/CommandMenu'
-import { pageCardCommands } from '../editing/commands/pageCommands'
-import type { CourseEditorLayoutResult } from '../course/courseEditorLayout'
+import { pageCardCommands, type NewPageKind } from '../editing/commands/pageCommands'
 import { currentPageProgram } from '../course/currentPageProgram'
 import { LAST_COURSE_PAGE_REASON } from '../store/slices/courseStructureSlice'
 import { flowBodyIds, projectFlowBlock } from '../componentPlatform/surfaces/flow/documentProjection'
@@ -101,14 +100,6 @@ export function planCourseTreeReorder(project: CourseProjectV10, pages: readonly
     if (previous >= 0 && next >= 0) return { kind: 'cameras', surfaceId: surface.id, frameIds: arrayMove(frames.map(frame => frame.id), previous, next) }
   }
   return null
-}
-
-function layoutForProject(project: CourseProjectV10, activeSurfaceId: string | null): CourseEditorLayoutResult {
-  const surface = activeSurfaceId ? componentSurface(project, activeSurfaceId) ?? componentSurfaces(project)[0] : componentSurfaces(project)[0]
-  const kinds = new Set(componentSurfaces(project).map(value => value.kind))
-  const action = surface?.kind === 'flow' ? 'flow-page' : surface?.kind === 'spatial' ? 'spatial-page' : 'scene'
-  return { kind: kinds.size === 1 ? surface?.kind ?? 'mixed' : 'mixed', primary: { action, surfaceId: surface?.id },
-    dropdown: (['slide-page', 'flow-page', 'spatial-page'] as const).filter(value => value !== (action === 'scene' ? 'slide-page' : action)), activeSurfaceId }
 }
 
 function SortableCourseTreeNode({ node, depth, row, nested }: { node: CourseTreeNode; depth: number; row: ReactNode; nested: ReactNode }) {
@@ -220,8 +211,7 @@ export function ScenePanel() {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
   const project = view.project
   const treeView = useMemo(() => project ? buildCourseTreeView(project) : null, [project])
-  const layout = useMemo(() => project ? layoutForProject(project, view.surfaceId) : null, [project, view.surfaceId])
-  if (!project || !treeView || !layout || !view.activeDocumentId) return null
+  if (!project || !treeView || !view.activeDocumentId) return null
   const documentId = view.activeDocumentId
   const activeCameraFrameId = spatialViews[documentId]?.[view.surfaceId ?? '']?.activeCameraFrameId ?? null
   const activate = async (node: CourseTreeNode) => {
@@ -240,7 +230,7 @@ export function ScenePanel() {
       else if (node.kind === 'spatial-page') state.activateSpatialCameraFrame(node.surfaceId, null)
     })
   }
-  const add = (action: 'scene' | 'slide-page' | 'flow-page' | 'spatial-page') => {
+  const add = (action: NewPageKind) => {
     const state = useEditorStore.getState()
     if (state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked) return
     void state.addCourseContent(action, { surfaceId: view.rootInstanceId ?? view.surfaceId ?? undefined })
@@ -279,10 +269,7 @@ export function ScenePanel() {
     <div className="global-layer-entry-wrap"><button type="button" disabled={authorBlocked} className={'global-layer-entry' + (editingScope === 'global' ? ' global-layer-entry--active' : '')} aria-pressed={editingScope === 'global'} data-testid="global-layer-entry" onClick={() => { void changeCourseEditingScope('global') }}>
       <span className="global-layer-entry__icon"><Globe2 size={19} /></span><span className="global-layer-entry__content"><strong>全局层（整课）</strong><small>{globalLayerCount} 个元素</small></span><Layers3 size={16} /></button></div>
     <div className="scene-panel__divider" role="separator" /><div className="panel-header panel-header--course-structure"><h2 className="panel-title">课程结构</h2>
-      <span inert={authorBlocked || undefined}><AddCourseContentMenu layout={layout} disabled={authorBlocked} onPrimary={() => add(layout.primary.action)}
-        onAddSlidePage={layout.dropdown.includes('slide-page') ? () => add('slide-page') : undefined}
-        onAddFlowPage={layout.dropdown.includes('flow-page') ? () => add('flow-page') : undefined}
-        onAddSpatialPage={layout.dropdown.includes('spatial-page') ? () => add('spatial-page') : undefined} /></span></div>
+      <AddCourseContentMenu disabled={authorBlocked} onAdd={add} /></div>
     <div className="course-page-tree" data-testid="course-page-tree"><DndContext sensors={sensors}
       collisionDetection={args => closestCenter({ ...args, droppableContainers: args.droppableContainers.filter(container =>
         container.data.current?.sectionGroup === args.active.data.current?.sectionGroup) })} onDragEnd={onDragEnd}>

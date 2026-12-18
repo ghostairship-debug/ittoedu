@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useAssetObjectUrls } from '../useAssetObjectUrls'
+import { pendingPropertyWrites } from '../properties/PropertyControls'
 import type { ImportedImageAsset } from '../../project/assetManager'
 import type { WorkspaceMediaDropHandler } from '../../lessonWorkspace/workspaceMediaDrop'
 import { selectActiveSlideContentEdit, useEditorStore } from '../../store/editorStore'
@@ -74,7 +75,14 @@ export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
       read, report,
       capture: documentId => state().courseBridge.captureTarget(documentId ?? runtime.documentId),
       captureGestureTarget: documentId => state().courseBridge.captureOwnedTarget(documentId ?? runtime.documentId),
-      commit: (edits, target, group) => state().courseBridge.editCaptured(state().courseBridge.capture(edits, target), group),
+      commit: async (edits, target, group) => {
+        const bridge = state().courseBridge, command = bridge.capture(edits, target)
+        // Pointerdown may still be applying a workbook edit. Preserve undo order
+        // while keeping the original gesture's target and conflict checks.
+        const earlier = pendingPropertyWrites(target.documentId)
+        if (earlier.length) await Promise.all(earlier)
+        return bridge.editCaptured(command, group)
+      },
       edit: (edits, group) => runtime.edit(edits, group),
       select: ids => runtime.selectInstances(ids),
       selectCanvas: (ids, groupId) => state().courseBridge.selectInstances(runtime.documentId, ids, undefined, groupId),

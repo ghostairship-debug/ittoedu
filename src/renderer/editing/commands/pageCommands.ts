@@ -1,6 +1,6 @@
 import type { MenuCommand } from './CommandMenu'
 
-export type NewPageKind = 'scene' | 'slide-page' | 'flow-page' | 'spatial-page'
+export type NewPageKind = 'scene' | 'flow-page' | 'spatial-page'
 
 export interface PageCardCommandInput {
   /** Each card is a work root. A program's internal locations are never cards. */
@@ -25,7 +25,7 @@ export function pageCardCommands(input: PageCardCommandInput, ports: PageCardCom
   const scene = input.kind === 'scene'
   const noun = scene ? '场景' : input.kind === 'program' ? '程序' : '页面'
   return [
-    ...(scene ? [{ id: 'page.new-scene', label: '在此页后新建演示页', group: 'create', run: ports.addScene }] : []),
+    { id: 'page.new-scene', label: '在此页后新建空白页', group: 'create', run: ports.addScene },
     { id: 'page.duplicate', label: '创建副本', group: 'create', run: ports.duplicate },
     { id: 'page.rename', label: '重命名', group: 'edit', run: ports.rename },
     { id: 'page.move-before', label: '前移', group: 'order', run: () => ports.move(-1), disabledReason: input.index <= 0 ? '已是第一项内容' : null },
@@ -34,12 +34,11 @@ export function pageCardCommands(input: PageCardCommandInput, ports: PageCardCom
   ]
 }
 
-/** One "new page" menu for both workbench and editor, with the three supported page types. */
-export function newPageCommands(add: (kind: Exclude<NewPageKind, 'scene'>) => void): MenuCommand[] {
+/** Separate explicit layout choices from the one-click blank page. */
+export function pageLayoutCommands(add: (kind: NewPageKind) => void): MenuCommand[] {
   return [
-    { id: 'page.add.slide', label: '演示页', group: 'page', run: () => add('slide-page') },
-    { id: 'page.add.flow', label: '流式页面', group: 'page', run: () => add('flow-page') },
-    { id: 'page.add.spatial', label: '无限画布', group: 'page', run: () => add('spatial-page') },
+    { id: 'page.add.flow', label: '编排长文', group: 'page', run: () => add('flow-page') },
+    { id: 'page.add.spatial', label: '在无限画布上取景', group: 'page', run: () => add('spatial-page') },
   ]
 }
 

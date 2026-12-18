@@ -1,32 +1,22 @@
 import { ChevronDown, Plus } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { CourseEditorDropdownAction, CourseEditorLayoutResult } from '../course/courseEditorLayout'
 import { CommandMenuItems, moveMenuFocus } from '../editing/commands/CommandMenu'
-import { newPageCommands } from '../editing/commands/pageCommands'
+import { pageLayoutCommands, type NewPageKind } from '../editing/commands/pageCommands'
 import './courseToolbar.css'
 
 export interface AddCourseContentMenuProps {
-  layout: CourseEditorLayoutResult
+  compact?: boolean
   disabled?: boolean
-  onPrimary(): void
-  onAddSlidePage?(): void
-  onAddFlowPage?(): void
-  onAddSpatialPage?(): void
+  onAdd(kind: NewPageKind): void
 }
 
-export function AddCourseContentMenu({ layout, disabled = false, onPrimary, onAddSlidePage, onAddFlowPage, onAddSpatialPage }: AddCourseContentMenuProps) {
+export function AddCourseContentMenu({ compact, disabled = false, onAdd }: AddCourseContentMenuProps) {
   const menuId = useId()
   const rootRef = useRef<HTMLDivElement>(null), panelRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   useEffect(() => { if (disabled) setOpen(false) }, [disabled])
   const [placement, setPlacement] = useState<'bottom' | 'top'>('bottom')
-  const primaryKind = layout.primary.action === 'scene' ? 'slide-page' : layout.primary.action
-  const handlers: Record<CourseEditorDropdownAction, (() => void) | undefined> = {
-    'slide-page': primaryKind === 'slide-page' ? onPrimary : onAddSlidePage,
-    'flow-page': primaryKind === 'flow-page' ? onPrimary : onAddFlowPage,
-    'spatial-page': primaryKind === 'spatial-page' ? onPrimary : onAddSpatialPage,
-  }
-  const items = newPageCommands(kind => handlers[kind]?.())
+  const items = pageLayoutCommands(onAdd)
 
   useEffect(() => {
     if (!open || !panelRef.current) return
@@ -53,13 +43,18 @@ export function AddCourseContentMenu({ layout, disabled = false, onPrimary, onAd
     }
   }, [open])
 
-  return <div ref={rootRef} className="add-content-menu__cluster">
-    <div className="add-content-menu" data-testid="add-content-menu">
-      <button type="button" className="secondary-button add-content-menu__toggle" data-testid="add-content-primary"
-        aria-label="新建页面" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} title="新建页面" disabled={disabled}
-        onClick={() => { setPlacement('bottom'); setOpen(value => !value) }}><Plus size={14} aria-hidden="true" />新建页面<ChevronDown size={14} aria-hidden="true" /></button>
+  return <div ref={rootRef} className="add-content-menu__cluster" data-testid={compact ? undefined : 'add-content-menu'}>
+    <button type="button" className={compact ? 'bottom-scene-nav__add-button' : 'secondary-button add-content-menu__primary'}
+      data-testid={compact ? undefined : 'add-content-primary'} aria-label="新建页面" title="新建空白页" disabled={disabled}
+      onClick={() => { setOpen(false); onAdd('scene') }}>
+      <Plus size={compact ? 18 : 14} aria-hidden="true" />{!compact && '新建页面'}
+    </button>
+    <div className="add-content-menu">
+      <button type="button" className="secondary-button add-content-menu__toggle"
+        aria-label="更多排版方式" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} title="更多排版方式" disabled={disabled}
+        onClick={() => { setPlacement(compact ? 'top' : 'bottom'); setOpen(value => !value) }}><ChevronDown size={14} aria-hidden="true" /></button>
       {open && <div ref={panelRef} id={menuId} className={`add-content-menu__panel add-content-menu__panel--${placement}`}
-        role="menu" aria-label="新建页面" onKeyDown={moveMenuFocus}>
+        role="menu" aria-label="更多排版方式" onKeyDown={moveMenuFocus}>
         <CommandMenuItems items={items} onRun={item => { setOpen(false); if (!disabled) item.run() }} />
       </div>}
     </div>

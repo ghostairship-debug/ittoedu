@@ -17,7 +17,7 @@ import { TextFormatControls } from '../editing/quickbar/TextFormatControls'
 import { PaletteButton } from '../editing/color/PaletteButton'
 import { ColorSwatchPanel } from '../editing/color/ColorSwatchPanel'
 import { FONT_FAMILY_OPTIONS } from '../../shared/fonts/fontFamilyCatalog'
-import type { QuickBarBounds, QuickBarRect } from '../editing/quickbar/placeQuickBar'
+import { visibleBounds, type QuickBarBounds, type QuickBarRect } from '../editing/quickbar/placeQuickBar'
 import { QuickBarAiButton, QuickBarButton, QuickBarColorButton, QuickBarPopoverButton, QuickBarSeparator, SelectionQuickBar } from '../editing/quickbar/SelectionQuickBar'
 import { usePointerGesture } from '../editing/quickbar/usePointerGesture'
 import { CommandMenuItems, useContextMenu, type MenuCommand } from '../editing/commands/CommandMenu'
@@ -165,6 +165,8 @@ export function readDocumentFormatting(state: EditorState, defaults?: DocumentIn
 export interface SharedDocumentEditorProps {
   active?: boolean
   toolbarHost?: HTMLElement | null
+  /** An in-place editor may float its selection tools outside the text in the surrounding canvas. */
+  quickBarViewport?: Element | null
   compactDocumentToolbar?: boolean
   lightTextFormatting?: boolean
   toolbarScope?: string
@@ -319,7 +321,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   /** Each newly published target; the quick bar closes its popovers when it changes. */
   const [targetGeneration, setTargetGeneration] = useState(0)
   const [dismissedGeneration, setDismissedGeneration] = useState(-1)
-  const [quickBarPlace, setQuickBarPlace] = useState<{ anchor: QuickBarRect; bounds: QuickBarBounds } | null>(null)
+  const [quickBarPlace, setQuickBarPlace] = useState<{ anchor: QuickBarRect; bounds: QuickBarBounds; avoid?: QuickBarRect } | null>(null)
   const [contextualInstruction, setContextualInstruction] = useState('')
   const instructionRef = useRef(''); instructionRef.current = contextualInstruction
   const manualTarget = useRef<DocumentContextSelection | null>(null)
@@ -433,11 +435,13 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     const position = () => {
       const editor = editorRoot.current
       if (!editor) return
-      const bounds = visibleEditorBounds(editor)
+      const bounds = props.quickBarViewport ? visibleBounds(props.quickBarViewport, 8) : visibleEditorBounds(editor)
       if (bounds.right - bounds.left < 1 || bounds.bottom - bounds.top < 1) { setQuickBarPlace(null); return }
+      const text = props.quickBarViewport && visibleBounds(editor)
+      const avoid = text ? { left: text.left, top: text.top, width: text.right - text.left, height: text.bottom - text.top } : undefined
       let anchor: QuickBarRect | null = null
       try { anchor = targetRect() } catch { /* Detached text during owner replacement has no screen position. */ }
-      const next = { anchor: anchor ?? { left: bounds.left, top: bounds.top, width: 1, height: 1 }, bounds }
+      const next = { anchor: anchor ?? { left: bounds.left, top: bounds.top, width: 1, height: 1 }, bounds, avoid }
       setQuickBarPlace(current => JSON.stringify(current) === JSON.stringify(next) ? current : next)
     }
     position()
@@ -449,7 +453,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       mutation?.observe(parent, { attributes: true, attributeFilter: ['style', 'class'] })
     }
     return () => { window.removeEventListener('scroll', position, true); window.removeEventListener('resize', position); observer?.disconnect(); mutation?.disconnect() }
-  }, [documentScope, contextualTarget, mode, localPin])
+  }, [documentScope, contextualTarget, mode, localPin, props.quickBarViewport])
   const fail = (message: string) => reportDiagnostics([{ message, offset: 0, endOffset: 0, line: 1, column: 1 }])
   const previewBlocked = () => setCommandError('正在生成的范围暂时只读。请先停止生成，再编辑这一处。')
   const pinPlugin = useMemo(() => pinnedSelectionPlugin(), [])
@@ -1466,7 +1470,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   })() : null
   // Component text/formula already has the full toolbar; document selections also need contextual actions.
   const quickBar = props.active !== false && documentScope && contextualTarget && !props.readOnly && !props.contextualCardSuppressed && quickBarPlace
-    && <SelectionQuickBar anchor={quickBarPlace.anchor} bounds={quickBarPlace.bounds} label="选中内容快捷工具" selectionKey={selectionKey}
+    && <SelectionQuickBar anchor={quickBarPlace.anchor} bounds={quickBarPlace.bounds} avoid={quickBarPlace.avoid} label="选中内容快捷工具" selectionKey={selectionKey}
       suspended={pointerGesture || dismissedGeneration === targetGeneration}>
       {props.lightTextFormatting && (textTools || cellTextTools) && <>
         <QuickBarButton label="当前选区加粗" icon={<Bold size={14} />} pressed={format.flags.bold} onClick={() => toggleStyle('bold')} />

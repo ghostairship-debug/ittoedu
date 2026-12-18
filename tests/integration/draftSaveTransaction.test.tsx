@@ -168,7 +168,7 @@ it('keeps a failed save recoverable, retries it, and admits the original draft b
   expect(textOf(savedProject(), id)).toBe('写盘失败仍保留')
   await typeDraft(id, '新建前原文保留')
   fireEvent.click(courseTools().getByLabelText('课件'))
-  fireEvent.click(courseTools().getByText('新建其他类型'))
+  fireEvent.click(courseTools().getByText('更多创作方式'))
   fireEvent.click(courseTools().getByTestId('new-flow-project'))
   await waitFor(() => expect(useEditorStore.getState().courseView.activeDocumentId).not.toBe(host.first.documentId))
   expect(textOf(formalProject(), id)).toBe('新建前原文保留'); expect(host.first.read().dirty).toBe(true)

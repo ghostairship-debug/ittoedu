@@ -1051,6 +1051,7 @@ export default function App() {
   const courseToolbar = <CourseLightToolbar
     projectMenu={<TopToolbar
       busy={busy || !!courseSnapshot?.humanEditingBlocked}
+      onNew={() => { void courseProjectLifecycle.newProject() }}
       onNewSpatial={courseProjectLifecycle.newSpatialProject}
       onNewFlow={courseProjectLifecycle.newFlowProject}
       onNewProgram={() => { void courseProjectLifecycle.newProjectFrom(async () => {

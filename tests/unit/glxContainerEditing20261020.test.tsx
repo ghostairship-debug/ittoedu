@@ -366,7 +366,9 @@ it('inspects visible shared containers under their actual plane and returns to t
   project.instances['shared-text'] = { id: 'shared-text', definitionId: 'content', data: { text: 'Shared base' } }
   const h = await createV10StoreHost(project), before = useEditorStore.getState(), id = h.first.documentId
   const stop = h.bridge.subscribe(() => useEditorStore.setState({ courseView: h.bridge.read() }))
-  useEditorStore.setState({ courseBridge: h.bridge, courseKernel: h.kernel, courseView: h.bridge.read(), editingScope: 'global', commitTextEdit: async () => {}, setEditingScope: editingScope => useEditorStore.setState({ editingScope }) })
+  useEditorStore.setState({ courseBridge: h.bridge, courseKernel: h.kernel, courseView: h.bridge.read(), editingScope: 'global',
+    navigateCourseView: async select => { await select(id); return true },
+    commitTextEdit: async () => {}, setEditingScope: editingScope => useEditorStore.setState({ editingScope }) })
   try {
     h.bridge.selectInstances(id, ['shared-a'])
     const ui = render(<Workspace onAddImage={() => {}} onAddVideo={() => {}} onSelectImageAsset={async () => null} />)
@@ -432,8 +434,9 @@ it('delegates Flow body containers to their common local projection without flat
   project.instances['region-b'].childIds = []; delete project.instances.b
   const h = await createV10StoreHost(project), previous = useEditorStore.getState()
   const renderContainer = vi.fn((id: string, current?: CourseProjectV10) => <div data-local-container-projection={id} data-projected-text={JSON.stringify(current?.instances.a?.data)} />), renderInstance = vi.fn(() => null), onElement = vi.fn(), onTargetElement = vi.fn()
-  const runtime = { resources: h.model().resources, selectedInstanceIds: [], selectInstances() {}, onElement, onTargetElement,
-    world: { beforeProjectionMutation() {}, afterProjectionMutation() {} }, renderInstance, renderContainer, navigation: { changed() {} }, registerObservation: () => () => {} }
+  const world = new ComponentPlatformRuntime('reading', { mode: 'edit', projectionManaged: true })
+  const runtime = { project, resources: h.model().resources, selectedInstanceIds: [], selectInstances() {}, onElement, onTargetElement, world,
+    renderInstance, renderContainer, navigation: { changed() {} }, registerObservation: () => () => {} }
   observationProbe.runtime = runtime as unknown as CourseV10RuntimePorts
   useEditorStore.setState({ courseBridge: h.bridge, courseKernel: h.kernel, courseView: h.bridge.read() })
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -444,19 +447,23 @@ it('delegates Flow body containers to their common local projection without flat
     expect(renderContainer.mock.calls.map(([id]) => id).sort()).toEqual(['region-a', 'region-b'])
     expect(renderInstance).not.toHaveBeenCalled()
     expect(onElement).not.toHaveBeenCalled()
-    expect(onTargetElement).not.toHaveBeenCalled()
+    // Reading owns the viewport. Neither child may be rebound as a separate runtime target.
+    const reading = ui.container.querySelector('[data-playback-content]')
+    expect(onTargetElement).toHaveBeenCalledExactlyOnceWith('reading', reading)
     const preview = ui.container.querySelector<HTMLElement>('[data-local-container-projection="region-a"]')!, host = preview.parentElement!.parentElement!
     expect(host.style.width).toBe('100%'); expect(host.style.height).toBe('100%'); expect(host.style.transform).toBe('none')
-    expect(host.parentElement!.style.height).toBe('320px')
-    expect(host.closest<HTMLElement>('[data-flow-block-id="region-a"]')!.style.height).toBe('auto')
+    expect(host.parentElement!.style.height).toBe('100%')
+    expect(host.closest<HTMLElement>('[data-component-flow-id="region-a"]')!.style.height).toBe('320px')
     expect(host.closest('figure')!.querySelector('figcaption')!.textContent).toBe('容器图注')
-    expect(ui.container.querySelector<HTMLElement>('[data-local-container-projection="region-b"]')!.parentElement!.parentElement!.parentElement!.style.height).toBe('250px')
+    expect(ui.container.querySelector<HTMLElement>('[data-component-flow-id="region-b"]')!.style.height).toBe('250px')
     const next = structuredClone(project); next.instances.a.data = { text: 'updated state' }
     ui.rerender(<FlowWorkspace documentId={h.first.documentId} project={next} surfaceId="reading" onSelectImageAsset={async () => null} />)
     await waitFor(() => expect(preview.dataset.projectedText).toContain('updated state'))
     expect(ui.container.querySelector('[data-local-container-projection="region-a"]')).toBe(preview)
     ui.unmount(); ui = undefined
     await act(async () => {})
-    expect(onElement).not.toHaveBeenCalled(); expect(onTargetElement).not.toHaveBeenCalled()
-  } finally { ui?.unmount(); useEditorStore.setState(previous, true); h.bridge.dispose(); vi.unstubAllGlobals() }
+    expect(onElement).not.toHaveBeenCalled()
+    expect(onTargetElement).toHaveBeenCalledTimes(2)
+    expect(onTargetElement).toHaveBeenLastCalledWith('reading', null, reading)
+  } finally { ui?.unmount(); await world.dispose(); useEditorStore.setState(previous, true); h.bridge.dispose(); vi.unstubAllGlobals() }
 })

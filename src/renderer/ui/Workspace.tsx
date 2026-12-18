@@ -11,7 +11,7 @@ import { SpatialWorkspaceConnector } from './workspaces/SpatialWorkspaceConnecto
 import { useWorkspaceRoute } from './workspaces/WorkspaceRouteContext'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { selectActiveSlideContentEdit, selectEditingScope, useEditorStore } from '../store/editorStore'
-import { containerEditingPath, globalContainerEditingLocation, isOrdinaryEditingGroup, resolveGroupSelectionIntent } from '../documents/containerEditingContext'
+import { containerEditingPath, globalContainerEditingLocation, inlineFlowRegion, isOrdinaryEditingGroup, resolveGroupSelectionIntent } from '../documents/containerEditingContext'
 import { componentDefinitionBuiltinKey, componentIsLocked, componentSurface, isComponentVisibleAtSurface, owningContainer } from '../../shared/contracts/component-platform/project'
 import type { ComponentFrame, CourseProjectV10 } from '../../shared/contracts/component-platform'
 import { useCourseV10Runtime } from '../components/CourseV10RuntimeView'
@@ -67,7 +67,10 @@ export function Workspace({
     return componentInstanceDisplayName(instance, instance ? view.project?.definitions[instance.definitionId] : undefined)
   })
   const scopeLabel = (editingPlane ? editingPlane === 'underlay' ? '共享底层 / ' : '共享浮层 / ' : '') + editingLabels.join(' / ')
-  const scopeControls = view.activeDocumentId && (view.editingContainerId || canEnterSelected) ? <nav aria-label="容器编辑位置" className="canvas-container-path">
+  // The canvas already offers the reading region's expanded view in its
+  // existing toolbar. A second row here would shift the pointer between clicks.
+  const inlineBody = inlineFlowRegion(view.project, view.surfaceId, selected?.id)
+  const scopeControls = view.activeDocumentId && (view.editingContainerId || canEnterSelected && !inlineBody) ? <nav aria-label="容器编辑位置" className="canvas-container-path">
     {view.editingContainerId && <button type="button" data-testid="container-edit-return" onClick={() => {
       const documentId = view.activeDocumentId!
       void useEditorStore.getState().navigateCourseView(() => {
@@ -78,7 +81,7 @@ export function Workspace({
       })
     }}>返回上层</button>}
     <span title={scopeLabel}>{scopeLabel}</span>
-    {canEnterSelected && selected && selected.id !== view.surfaceId && <button type="button" data-testid="container-edit-enter" onClick={() => {
+    {canEnterSelected && !inlineBody && selected && selected.id !== view.surfaceId && <button type="button" data-testid="container-edit-enter" onClick={() => {
       const documentId = view.activeDocumentId!, containerId = selected.id
       void useEditorStore.getState().navigateCourseView(() => {
         bridge.enterContainer(documentId, containerId); useEditorStore.getState().setEditingScope('scene')

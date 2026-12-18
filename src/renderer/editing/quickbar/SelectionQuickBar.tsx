@@ -26,6 +26,8 @@ export interface SelectionQuickBarProps {
   anchor: QuickBarRect | null
   /** Visible client area the bar stays inside. */
   bounds: QuickBarBounds | null
+  /** Prefer clearing the whole text area, falling back to the selection if it fills the viewport. */
+  avoid?: QuickBarRect
   label: string
   /** Hidden while the selection is dragged or resized, or another toolbar owns it. */
   suspended?: boolean
@@ -45,7 +47,7 @@ export function SelectionQuickBar(props: SelectionQuickBarProps) {
   return useContext(QuickBarHostVisible) ? <FloatingQuickBar {...props} /> : null
 }
 
-function FloatingQuickBar({ anchor, bounds, label, suspended = false, selectionKey, aboveOffset, children }: SelectionQuickBarProps) {
+function FloatingQuickBar({ anchor, bounds, avoid, label, suspended = false, selectionKey, aboveOffset, children }: SelectionQuickBarProps) {
   const [open, setOpen] = useState<string | null>(null)
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
   const container = useRef<HTMLDivElement | null>(null)
@@ -85,7 +87,8 @@ function FloatingQuickBar({ anchor, bounds, label, suspended = false, selectionK
   if (!anchor || !bounds) return null
   const measured = size ?? { width: 0, height: 34 }
   const offset = typeof aboveOffset === 'function' ? aboveOffset(anchor, bounds, measured) : aboveOffset
-  const position = placeQuickBar(anchor, bounds, measured, 8, offset)
+  const outside = avoid && placeQuickBar(avoid, bounds, measured)
+  const position = outside && outside.placement !== 'inside' ? outside : placeQuickBar(anchor, bounds, measured, 8, offset)
   // Popovers may leave the selection's editor; only the window limits them.
   const spaceAbove = position.top - 8, spaceBelow = window.innerHeight - position.top - measured.height - 8
   const direction = spaceBelow >= spaceAbove ? 'down' : 'up'
