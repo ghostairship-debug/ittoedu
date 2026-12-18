@@ -13,7 +13,7 @@ import { captureRendererTiming, type RendererTimingStamp } from '../../shared/wo
 import { ExecutionReplyContent, ReplyLink } from './ExecutionReplyContent'
 import { ExecutionHtmlReplyAction, type HtmlReplyTarget } from './ExecutionHtmlReplyAction'
 import { ExecutionDelegationCard, type ExecutionDelegationTimeline } from './ExecutionDelegationChildren'
-import { htmlDraftDocumentId, isExecutionDelegationItem } from '../../shared/workbench/executionTimelineReadModel'
+import { htmlDraftDocumentId, isExecutionDelegationItem, isHtmlDraftNotice } from '../../shared/workbench/executionTimelineReadModel'
 import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
 
 export interface ExecutionTimelineProps {
@@ -191,10 +191,10 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   if (item.type === 'tool' && item.source === 'builtin' && item.data.question) return <QuestionRecord item={item} ended={ended} />
   const incompleteAfterEnd = Boolean(ended && ['running', 'executing', 'pending', 'queued', 'stopping', 'waiting', 'approval'].includes(item.data.status ?? ''))
   const draftId = htmlDraftDocumentId(item)
-  if (draftId) return <article data-execution-item={`${item.runId}:${item.itemId}`} className="execution-timeline__card execution-timeline__card--document-commit" aria-label="网页草稿">
-    <header><strong>{readableExecutionData(item.data.label || '网页草稿已创建')}</strong></header>
+  if (draftId || isHtmlDraftNotice(item)) return <article data-execution-item={`${item.runId}:${item.itemId}`} className="execution-timeline__card execution-timeline__card--document-commit" aria-label={draftId ? '网页草稿' : '网页接收提示'}>
+    <header><strong>{readableExecutionData(item.data.label || (draftId ? '网页草稿已创建' : '未自动打开网页'))}</strong></header>
     <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} />
-    <OpenDraftButton documentId={draftId} name={item.data.documentName} onLocateDocument={onLocateDocument} />
+    {draftId && <OpenDraftButton documentId={draftId} name={item.data.documentName} onLocateDocument={onLocateDocument} />}
   </article>
   const displayedStatus = item.type === 'text' ? '' : ['run.state', 'run.end'].includes(item.type) && (endStatus ?? item.data.status) === 'completed' ? '本轮已结束'
     : item.type === 'run.state' && ended && !item.data.label ? statusLabel(endStatus) : incompleteAfterEnd ? '任务已结束' : statusLabel(item.data.status)

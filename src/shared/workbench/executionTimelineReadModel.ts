@@ -136,9 +136,14 @@ export function htmlDraftDocumentId(item: Pick<ExecutionItem, 'source' | 'type' 
   return item.type === 'document.commit' && (item.data.applicationStatus ?? item.data.status) === 'applied' ? item.data.documentId : undefined
 }
 
+export function isHtmlDraftNotice(item: Pick<ExecutionItem, 'itemId' | 'data'>): boolean {
+  return item.itemId === HTML_DRAFT_COMMIT_ITEM_ID && item.data.status === 'partial'
+}
+
 function timelineGroupable(item: ExecutionItem, ends: ReadonlyMap<string, ExecutionItem>): boolean {
   const failedEnd = ['partial', 'failed', 'interrupted'].includes(ends.get(item.runId)?.data.status ?? '')
-  return !isExecutionDelegationItem(item) && !htmlDraftDocumentId(item) && !item.data.question && !item.data.approval && !(failedEnd && item.data.status === 'failed')
+  return !isExecutionDelegationItem(item) && !htmlDraftDocumentId(item) && !isHtmlDraftNotice(item)
+    && !item.data.question && !item.data.approval && !(failedEnd && item.data.status === 'failed')
     && ['tool', 'edit', 'build', 'usage', 'document.commit', 'document.save', 'run.state', 'run.end'].includes(item.type)
 }
 
@@ -429,6 +434,7 @@ export class ExecutionTimelineReadModel {
       const groupShape = previous && (Boolean(previous.data.question) !== Boolean(item.data.question) || Boolean(previous.data.approval) !== Boolean(item.data.approval)
         || isExecutionDelegationItem(previous) !== isExecutionDelegationItem(item)
         || Boolean(htmlDraftDocumentId(previous)) !== Boolean(htmlDraftDocumentId(item))
+        || isHtmlDraftNotice(previous) !== isHtmlDraftNotice(item)
         || (previous.data.status === 'failed') !== (item.data.status === 'failed'))
       const failedEnd = (status?: string) => ['partial', 'failed', 'interrupted'].includes(status ?? '')
       if (retryShape || groupShape || item.type === 'run.end' && failedEnd(previous?.data.status) !== failedEnd(item.data.status)

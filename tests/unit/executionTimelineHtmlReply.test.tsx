@@ -23,6 +23,24 @@ function timeline(text: string): ExecutionTimelineWindowControl {
     readPage: async input => reader.entryPage(input), readGroup: async input => reader.groupPage(input) }
 }
 
+it.each([['builtin', 'document.commit'], ['external-mcp', 'edit']] as const)(
+  'shows %s candidate paths outside the collapsed log without opening a draft', (source, type) => {
+    const paths = '展览/index.html、展览/night.html'
+    const answer = { ...reply('已完成。'), source }
+    const notice: ExecutionItem = { ...reply(paths), source, type, itemId: HTML_DRAFT_COMMIT_ITEM_ID,
+      sequence: 2, time: 2, data: { status: 'partial', label: '有多个网页入口，未自动打开' } }
+    const reader = new ExecutionTimelineReadModel(projection(answer, [notice]))
+    const onLocateDocument = vi.fn()
+    render(<ExecutionTimeline window={{ page: reader.entryPage(), readBody: async input => reader.readBody(input),
+      readPage: async input => reader.entryPage(input), readGroup: async input => reader.groupPage(input) }}
+      onLocateDocument={onLocateDocument} />)
+    expect(screen.getByText(paths)).toBeVisible()
+    expect(screen.getByText('有多个网页入口，未自动打开')).toBeVisible()
+    expect(screen.getByLabelText('工具组').querySelector('details')).not.toHaveAttribute('open')
+    expect(screen.queryByRole('button', { name: /打开草稿/ })).toBeNull()
+    expect(onLocateDocument).not.toHaveBeenCalled()
+  })
+
 it('keeps the HTML in a completed response inert until the user opens it next to Copy', async () => {
   const onOpenHtmlReply = vi.fn(async () => {})
   const window = timeline('这是原件。\r\n```html\r\n' + first + '\r\n```\r\n说明。')
