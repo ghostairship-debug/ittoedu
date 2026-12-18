@@ -211,11 +211,12 @@ describe('ACP managed MCP authority', () => {
     const without = managedFixture();
     try {
       await f.service.start(); const connected = await f.service.initialize({ name: 'native', version: '1' });
-      const listed = await f.service.request(connected.sessionId, { ...call(''), method: 'tools/list' }) as { tools: Array<{ name: string }> };
-      assert.ok(listed.tools.some(tool => tool.name === 'handoff.read'));
+      assert.match(connected.instructions, /handoff\.read/);
       await assert.rejects(f.service.request(connected.sessionId, call('handoff.read', { section: 'instructions' })), /没有活动任务/);
       assert.equal(reads.length, 0);
       await f.service.activateManaged();
+      const listed = await f.service.request(connected.sessionId, { ...call(''), method: 'tools/list' }) as { tools: Array<{ name: string }> };
+      assert.ok(listed.tools.some(tool => tool.name === 'handoff.read'));
       const result = await f.service.request(connected.sessionId, call('handoff.read', { section: 'instructions' }));
       assert.match(JSON.stringify(result), /保留原标题/); assert.equal(reads.length, 1);
       const forbidden = await f.service.request(connected.sessionId, call('handoff.read', { section: 'instructions', conversationId: 'someone-else' })) as { isError: boolean };
@@ -224,6 +225,8 @@ describe('ACP managed MCP authority', () => {
       await f.service.suspendManaged();
       await assert.rejects(f.service.request(connected.sessionId, call('handoff.read', { section: 'work' })), /没有活动任务/);
       await without.service.start(); const other = await without.service.initialize({ name: 'native', version: '1' });
+      assert.doesNotMatch(other.instructions, /handoff\.read/);
+      await without.service.activateManaged();
       const uninstalled = await without.service.request(other.sessionId, { ...call(''), method: 'tools/list' }) as { tools: Array<{ name: string }> };
       assert.equal(uninstalled.tools.some(tool => tool.name === 'handoff.read'), false);
     } finally { await f.service.close(); await without.service.close(); }

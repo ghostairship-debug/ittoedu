@@ -60,19 +60,25 @@ it('keeps idle managed discovery small and canonical calls retain read-only, sto
   const { sessionId } = await service.initialize({ name: 'actual-managed-host', version: '1' })
   const invoke = async (name: string, input: Record<string, unknown> = {}) => await service.request(sessionId, call(name, input)) as Reply
   const catalog = await service.request(sessionId, { ...call(''), method: 'tools/list' }) as { tools: Array<{ name: string; inputSchema: unknown }> }
-  // A strict native MCP client rejects the whole catalog if even one union
-  // descriptor (handoff.read) omits MCP's required object inputSchema root.
   expect(() => ListToolsResultSchema.parse(catalog)).not.toThrow()
   const withoutRootFields = catalog.tools.filter(tool => !(tool.inputSchema as Record<string, unknown>).properties).map(tool => tool.name)
   expect(withoutRootFields).toEqual([])
   const names = catalog.tools.map(tool => tool.name)
-  expect(names).toEqual(expect.arrayContaining(['tools.load', 'tools.call', 'workbench.state', 'operation.read', 'handoff.read']))
+  expect(names).toEqual(['tools.load', 'tools.call'])
   for (const name of ['file.open', 'file.write', 'project.read', 'project.apply', 'file.save', 'course.createFromHtml']) expect(names).not.toContain(name)
   expect(catalog.tools.find(tool => tool.name === 'tools.call')).not.toHaveProperty('annotations.readOnlyHint', true)
   await expect(invoke('file.write', { mode: 'create', path: 'idle.txt', content: 'forbidden' })).rejects.toThrow('没有活动任务')
   await expect(fs.stat(path.join(workspace, 'idle.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
 
   await service.prepareManagedTask({ documents: [{ documentId: initial.documentId, writable: [{ kind: 'document' }] }], capabilityProfile: 'general' })
+  const hints = (await invoke('tools.load')).structuredContent.result.data.tools.map((tool: { name: string }) => tool.name)
+  expect(hints).toEqual(expect.arrayContaining(['workbench.state', 'operation.read', 'handoff.read']))
+  const loaded = (await invoke('tools.load', { names: ['handoff.read'] })).structuredContent.result.data.tools
+  // Even a frozen client's dynamically retrieved union needs an object root.
+  const handoff = ListToolsResultSchema.parse({ tools: loaded }).tools[0]!
+  expect(handoff.inputSchema.properties).toBeDefined()
+  const facts = await invoke('tools.call', { name: handoff.name, input: { section: 'instructions' } })
+  expect(facts.structuredContent.result.data).toEqual({ instructions: [] })
   const readOnlyOpen = await invoke('file.open', { path: 'lesson.glx' })
   expect(readOnlyOpen.isError).toBe(false)
   expect(readOnlyOpen.structuredContent.result.data.writable).toBe(false)

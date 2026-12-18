@@ -128,6 +128,23 @@ it('discovers ordinary file names and definitions from an idle frozen catalog wi
   expect(created.structuredContent.result.data.target).toEqual(expect.any(String))
 })
 
+it('refreshes just requested definitions and resets disclosure with each native task', async () => {
+  const f = await fixture(), client = await f.connect()
+  const prepared = await f.service.prepareManagedTask({ documents: [] })
+  expect(prepared.capabilityContext).toBe('')
+  expect((await client.list()).map(tool => tool.name)).toEqual(['tools.load', 'tools.call'])
+  const hints = (await client.invoke('tools.load')).structuredContent.result.data.tools as { name: string }[]
+  const state = hints.find(tool => tool.name === 'workbench.state')!
+  await client.invoke('tools.load', { names: [state.name] })
+  const visible = await client.list()
+  expect(visible.map(tool => tool.name).sort()).toEqual(['tools.call', 'tools.load', state.name])
+  expect((await client.invoke(state.name)).isError).toBe(false)
+  await f.service.suspendManaged()
+  await expect(client.invoke(state.name)).rejects.toThrow('没有活动任务')
+  await f.service.prepareManagedTask({ documents: [] })
+  expect((await client.list()).map(tool => tool.name)).toEqual(['tools.load', 'tools.call'])
+})
+
 it('shares canonical tickets, digests, receipts and unknown outcomes across direct and bridged retries', async () => {
   const f = await fixture()
   await f.service.prepareManagedTask({ documents: [] })

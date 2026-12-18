@@ -287,6 +287,11 @@ export class ExternalMcpService implements ResidentMcpHandler {
   prepareManagedTask(input: ManagedTaskPreparationInput): Promise<ManagedTaskPreparationResult> {
     return this.activateManagedTask(structuredClone(input)).then(result => result!)
   }
+  private ordinaryAgentTask() {
+    const task = this.managedTask
+    return !!task && !this.options.managedConversation?.worker && !task.documents?.length && !task.skills?.length
+      && !task.contentOutput && !task.capabilityProfile && !task.fileContext?.references.length && !task.fileContext?.officeCard
+  }
   private activateManagedTask(task?: ManagedTaskPreparationInput): Promise<ManagedTaskPreparationResult | undefined> {
     if (!this.options.managedConversation) return Promise.reject(new Error('不是宿主管理的 ACP 会话'))
     const generation = ++this.managedGeneration
@@ -316,7 +321,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
             const taskSkills = await this.options.gateway.prepareTaskSkills(session.runId)
             assertCurrent()
             const profile = this.options.gateway.runCapabilitySelection(session.runId).capabilityProfile ?? 'general'
-            result ??= { taskSkills, capabilityContext: `本轮已按任务装配 ${profile} 能力和显式指定的 Skill 正文。已有工具可直接调用；tools.load({}) 查看可用能力，按 names 或 families 取得所需定义。客户端固定工具表或旧参数时，用 tools.call({name,input}) 调用返回的规范工具。披露不增加权限。` }
+            result ??= { taskSkills, capabilityContext: this.ordinaryAgentTask() ? '' : `本轮已按任务装配 ${profile} 能力和显式指定的 Skill 正文。已有工具可直接调用；tools.load({}) 查看可用能力，按 names 或 families 取得所需定义。客户端固定工具表或旧参数时，用 tools.call({name,input}) 调用返回的规范工具。披露不增加权限。` }
           }
         }
         assertCurrent()
@@ -480,6 +485,9 @@ export class ExternalMcpService implements ResidentMcpHandler {
     }
     session.listChanged = false
     this.sessions.set(session.sessionId, session)
+    if (this.options.managedConversation && !this.options.managedConversation.worker)
+      return { sessionId: session.sessionId, instructions: '果铃工具仅在当前任务授权内可用。修改结果不明先查 operation.recent，不重放。'
+        + (this.options.managedConversation.readHandoff ? '重连后用 handoff.read 查本会话。' : '') }
     return { sessionId: session.sessionId, instructions: [
       this.options.managedConversation
         ? `已连接到正在运行的果铃，本连接用于工作空间「${session.workspaceName}」（${session.workspaceRoot}）内的 ACP 任务。工具清单仅声明宿主已接通的能力；每轮工具调用仍受当前用户任务、权限和文档范围约束，空闲或撤权时不可执行。`
@@ -511,7 +519,17 @@ export class ExternalMcpService implements ResidentMcpHandler {
       session.listChanged = false
       await session.authority
       const mode = this.options.managedConversation && !this.managedActive ? 'idle' : 'active'
-      return { tools: (await this.catalog(this.scope(session, true), mode)).map(tool => ({ name: tool.name, title: tool.label, description: tool.description,
+      const scope = this.scope(session, true)
+      // Native clients can freeze the initial list before the first prompt.
+      // Keep discovery and invocation available. Refreshing clients also see
+      // the requested definitions until this task's grant ends.
+      const compact = mode === 'idle' ? !this.options.managedConversation?.worker : this.ordinaryAgentTask()
+      const tools = compact && (mode === 'idle' || !scope.loadedHostNames.size && !scope.loadedHostFamilies.size)
+        ? [projectTaskToolDefinition(loadToolDefinition), toolCallDefinition]
+        : await this.catalog(scope, mode)
+      const visible = compact ? tools.filter(tool => tool.kind === 'load' || tool.kind === 'bridge'
+        || scope.loadedHostNames.has(tool.name) || scope.loadedHostFamilies.has(familyOfTool(tool.name) ?? '')) : tools
+      return { tools: visible.map(tool => ({ name: tool.name, title: tool.label, description: tool.description,
         inputSchema: mcpObjectInputSchema(tool.schema),
         ...(tool.read ? { annotations: { readOnlyHint: true } } : {}) })) }
     }
@@ -798,7 +816,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
           // file tools were disclosed. Discover actual ungrouped names here;
           // their schemas remain an explicit names request, not another catalog.
           const tools = (await this.catalog(scope, 'discovery')).filter(item => !familyOfTool(item.name)
-            && !['service', 'load', 'bridge'].includes(item.kind))
+            && !['load', 'bridge'].includes(item.kind) && (item.kind !== 'service' || this.options.managedConversation && !this.options.managedConversation.worker))
             .map(item => ({ name: item.name, description: item.description.split('。', 1)[0]!.slice(0, 200) }))
           this.assertActive(session, runId)
           return { kind: 'read', data: { loaded: [], available, tools } }
