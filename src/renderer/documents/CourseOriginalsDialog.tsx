@@ -5,7 +5,7 @@ import { usedOriginalIds } from '../../core/course/embeddedSourceLink'
 import { capturedCourseViewIsCurrent } from './CourseV10DocumentBridge'
 import { planProgramView } from '../../core/course/programView'
 import { isLinkableProgram } from '../../core/course/embeddedProgram'
-import { planProgramMemberEdit, planSharedProgramImport } from '../../core/course/embeddedProgramFiles'
+import { planProgramMemberEdit, planSharedProgramImport, programCanvasEntry } from '../../core/course/embeddedProgramFiles'
 import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import { selectSelectedNodeIds, useEditorStore } from '../store/editorStore'
@@ -19,6 +19,7 @@ import { extractExistingOriginal, placeExistingOriginal } from '../composition/p
 import { expandProgramOriginal, packProgramOriginal, packProgramWithCanvas } from '../composition/programOriginal'
 import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import { ProgramFilesDialog } from './ProgramFilesDialog'
+import { ProgramCopyMerge } from './ProgramCopyMerge'
 import { ProgramWorkbookSettings } from './ProgramWorkbookSettings'
 import { originalImageExtension } from '../../shared/document/fileResourceMime'
 import { EmbeddedSources, matchesSource } from '../lessonWorkspace/view/WorkspaceLinksDialog'
@@ -177,6 +178,35 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     catch { setIssue('网页已更新。请刷新原件列表查看最新内容。') }
   }
 
+  function copyTarget(id: string) {
+    const { kernel, target } = capture()
+    const instance = target.project.instances[id]
+    if (!instance || instance.authoring?.programView || instance.authoring?.programLink || !isLinkableProgram(target.project, instance))
+      throw new Error('网页来源已变化，请重新选择。')
+    const folder = instance.authoring?.programOriginal
+    const html = folder ? programCanvasEntry(instance, target.resources.assets)?.text
+      : (instance.data as { html?: string }).html
+    if (typeof html !== 'string') throw new Error('当前改动无法对应到入口文件，请在源码中核对。')
+    return { kernel, target, folder, html }
+  }
+
+  async function mergeCopy(id: string, before: string, next: string) {
+    const { kernel, target, folder, html } = copyTarget(id)
+    if (before !== html) throw new Error('工程已更新，请重新对比改动。')
+    setPending('正在合回网页改动…')
+    setIssue(''); setNotice('')
+    try {
+      const result = folder
+        ? await planProgramMemberEdit(target, id, { [folder.entry]: next }, window.desktopAPI.embeddedProgram!)
+        : { edits: [{ type: 'data.set' as const, instanceId: id, path: ['html'], value: next }],
+            readPaths: [['instances', id, 'authoring']], notices: [] }
+      await commitEmbeddedEdits(kernel, { ...target, activeStateId: null }, result.edits, result.readPaths)
+      setNotice(['已合回网页改动。可在画布一次撤销。', ...result.notices].join(' '))
+      try { setInventory(await inspect(documentId, epoch)) }
+      catch { setIssue('网页已更新，请刷新原件列表。') }
+    } finally { setPending('') }
+  }
+
   function sourcePanel(source: WorkspaceEmbeddedSource): WorkspaceSourcePanel | undefined {
     if (!links || !inventory || !project || project.id !== inventory.projectId) return
     // The first image link changes only one placement. Leave this choice
@@ -276,6 +306,9 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
           onClick={() => void act({ ...source, id: view.instanceId }, 'canvas')}>取出展示 {index + 1} 含画布修改的源码（{view.location}{selected.includes(view.instanceId) ? ' · 画布已选' : ''}）</button>)
           : <button type="button" disabled={disabled} onClick={() => void act(source, 'canvas')}
           title="取出独立副本，包含网页内部改字、拖动等修改。工作簿联动请交付 GLX 或读者网页。">取出含画布修改的源码</button>}
+        {!shared && !source.origin && (!folder || window.desktopAPI?.embeddedProgram) &&
+          <ProgramCopyMerge key={source.id} entry={folder ? folder.entry : 'index.html'} disabled={disabled}
+            current={() => copyTarget(source.id).html} apply={(before, next) => mergeCopy(source.id, before, next)} />}
         {folder && panel?.workspaceId && !panel.link && <button type="button" disabled={disabled}
           title="在工作空间展开当前可对应的源码。画布局部覆盖与工作簿联动保留在工程中。保存源码会重载网页，互动进度可能重置。撤销关联不会删除目录。"
           onClick={() => void act(source, 'expand')}>展开并实时关联</button>}

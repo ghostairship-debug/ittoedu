@@ -2,6 +2,30 @@ import { describe, expect, it } from 'vitest'
 import { documentSourceEdits, documentSourceReplacement, mergedDocumentSource, planDocumentSourceMerge } from '../../src/renderer/documentFiles/documentSourceMerge'
 
 describe('documentSourceMerge', () => {
+  it.each([['19','18','29'], ['19','119','18'], ['12.50','13.50','12.55'], ['103','203','104']])(
+    'asks which value to keep when different digits of %s change', (base, local, remote) => {
+      const source = (capacity: string, reported = 17) => `east: { capacity: ${capacity}, reported: ${reported} }`
+      const plan = planDocumentSourceMerge(source(base), source(local), source(remote, 16))
+      expect(plan.conflicts).toMatchObject([{ base, local, remote }])
+      expect(mergedDocumentSource(plan)).toBe(source(local, 16))
+      plan.conflicts[0]!.resolution = remote
+      expect(mergedDocumentSource(plan)).toBe(source(remote, 16))
+    })
+  it('combines independent values on the same line', () => {
+    const plan = planDocumentSourceMerge('capacity: 19, reported: 17', 'capacity: 18, reported: 17', 'capacity: 19, reported: 16')
+    expect(plan.conflicts).toHaveLength(0)
+    expect(mergedDocumentSource(plan)).toBe('capacity: 18, reported: 16')
+  })
+  it('keeps the GLX image reference and local heading when resolving a later numeric conflict', () => {
+    const html = (heading: string, src: string, capacity: number) =>
+      `<h1>${heading}</h1>\n<img src="${src}">\n<script>\nconst east = { capacity: ${capacity} }\n</script>`
+    const image = 'data:image/png;base64,' + 'A'.repeat(1200)
+    const plan = planDocumentSourceMerge(html('开放日', image, 19),
+      html('校内开放日', 'cw-resource:pin', 18), html('开放日', image, 29))
+    expect(plan.conflicts).toMatchObject([{ base: '19', local: '18', remote: '29' }])
+    plan.conflicts[0]!.resolution = '29'
+    expect(mergedDocumentSource(plan)).toBe(html('校内开放日', 'cw-resource:pin', 29))
+  })
   it.each([['', '新稿'], ['删除全部', ''], ['甲乙丙', '甲改乙丙增'], ['aaabaa', 'aabba'], ['😀甲乙', '😁甲新乙'], ['a\nb\nc', 'A\nb\nC']])('reconstructs source edits %s -> %s', (base, next) => {
     let source = base
     for (const edit of documentSourceEdits(base, next).reverse()) source = source.slice(0, edit.from) + edit.text + source.slice(edit.to)

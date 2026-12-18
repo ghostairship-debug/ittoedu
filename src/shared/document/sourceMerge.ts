@@ -207,21 +207,57 @@ function replace(source: string, edits: SourceEdit[], start = 0) {
   for (const edit of [...edits].sort((a, b) => b.from - a.from)) source = source.slice(0, edit.from - start) + edit.text + source.slice(edit.to - start)
   return source
 }
+// A portable image can differ from its GLX reference by thousands of
+// characters. Keep the unchanged lines around it as merge anchors so taking
+// an unrelated conflict never replaces the whole intervening source.
+function mergeEdits(base: string, next: string): SourceEdit[] {
+  if (base === next) return []
+  const lines = (text: string) => text.split(/(?<=\n)/)
+  const before = lines(base), after = lines(next)
+  let line = 0, offset = 0
+  return sequenceSourceEditRanges(before, after).flatMap(change => {
+    while (line < change.from) offset += before[line++]!.length
+    const left = before.slice(change.from, change.to).join('')
+    const right = after.slice(change.nextFrom, change.nextTo).join('')
+    return documentSourceEdits(left, right).map(({ from, to, text }) => ({ from: offset + from, to: offset + to, text }))
+  })
+}
+
+// Changing separate digits of one value must not synthesize a third number.
+// Keep the precise edits for replay and widen only the comparison ranges.
+function mergeRanges(base: string, edits: SourceEdit[]) {
+  const numbers = base.matchAll(/\d+(?:\.\d+)?/g)
+  let number = numbers.next().value
+  return edits.map(edit => {
+    let { from, to } = edit
+    while (number && number.index + number[0].length < from) number = numbers.next().value
+    while (number && number.index <= to) {
+      const start = number.index, end = start + number[0].length
+      if (from < end && to > start || from === end && /^\d/.test(edit.text) || to === start && /\d$/.test(edit.text)) {
+        from = Math.min(from, start)
+        to = Math.max(to, end)
+      }
+      if (end >= edit.to) break
+      number = numbers.next().value
+    }
+    return { ...edit, range: { from, to, text: edit.text } }
+  })
+}
 export function planDocumentSourceMerge(base: string, local: string, remote: string): DocumentSourceMerge {
   const remaining = [
-    ...documentSourceEdits(base, local).map(edit => ({ ...edit, side: 'local' as const })),
-    ...documentSourceEdits(base, remote).map(edit => ({ ...edit, side: 'remote' as const })),
+    ...mergeRanges(base, mergeEdits(base, local)).map(edit => ({ ...edit, side: 'local' as const })),
+    ...mergeRanges(base, mergeEdits(base, remote)).map(edit => ({ ...edit, side: 'remote' as const })),
   ]
   const plan: DocumentSourceMerge = { base, edits: [], conflicts: [] }
   while (remaining.length) {
     const group = [remaining.shift()!]
     for (let index = 0; index < remaining.length;) {
-      if (group.some(edit => overlaps(edit, remaining[index]!))) { group.push(remaining.splice(index, 1)[0]!); index = 0 }
+      if (group.some(edit => overlaps(edit.range, remaining[index]!.range))) { group.push(remaining.splice(index, 1)[0]!); index = 0 }
       else index++
     }
     const localEdits = group.filter(edit => edit.side === 'local'), remoteEdits = group.filter(edit => edit.side === 'remote')
-    if (!localEdits.length || !remoteEdits.length) { plan.edits.push(...group); continue }
-    const from = Math.min(...group.map(edit => edit.from)), to = Math.max(...group.map(edit => edit.to))
+    if (!localEdits.length || !remoteEdits.length) { plan.edits.push(...group.map(({ from, to, text }) => ({ from, to, text }))); continue }
+    const from = Math.min(...group.map(edit => edit.range.from)), to = Math.max(...group.map(edit => edit.range.to))
     const original = base.slice(from, to), localText = replace(original, localEdits, from), remoteText = replace(original, remoteEdits, from)
     if (localText === remoteText) plan.edits.push({ from, to, text: localText })
     else plan.conflicts.push({ id: `conflict-${from}-${to}`, from, to, base: original, local: localText, remote: remoteText, resolution: null, contextBefore: base.slice(Math.max(0, from - 40), from), contextAfter: base.slice(to, to + 40) })

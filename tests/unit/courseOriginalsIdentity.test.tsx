@@ -62,6 +62,28 @@ async function setup() {
   return { host, open, exported }
 }
 
+it('merges a returned entry into its embedded folder and undoes the adoption as one edit', async () => {
+  const { host, open, exported } = await setup()
+  open()
+  const row = (await screen.findByText('网页程序（1）')).closest('details')!
+  fireEvent.click(row.querySelector('summary')!)
+  fireEvent.click(within(row).getByText('合回独立网页改动'))
+  for (const [label, html] of [['取出时的 HTML', '<p>a</p>'], ['外部改后的 HTML', '<p>新版</p>']]) {
+    const file = new File([html], 'index.html')
+    Object.assign(file, { arrayBuffer: async () => new TextEncoder().encode(html).buffer })
+    fireEvent.change(within(row).getByLabelText(label), { target: { files: [file] } })
+  }
+  fireEvent.submit(within(row).getByText('对比改动').closest('form')!)
+  fireEvent.click(await screen.findByText('应用到工程并重载网页'))
+  await screen.findByText(/已合回网页改动/)
+  expect(host.model().project.instances.a.data).toMatchObject({ html: '<p>新版</p>' })
+  expect(host.model().project.instances.b.data).toMatchObject({ html: '<p>b</p>' })
+  fireEvent.click(within(row).getByText('取出采用时源码'))
+  await waitFor(() => expect(exported).toEqual(['<p>新版</p>']))
+  await act(async () => { await useEditorStore.getState().courseBridge.undo() })
+  expect(host.model().project.instances.a.data).toMatchObject({ html: '<p>a</p>' })
+})
+
 it('imports a selected snapshot into both displays without linking or changing an independent copy', async () => {
   const { host, open } = await setup()
   open()

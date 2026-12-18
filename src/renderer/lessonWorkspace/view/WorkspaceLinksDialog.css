@@ -84,3 +84,13 @@
 .workspace-links__actions > div { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
 .workspace-links__actions span { color: var(--text-secondary); font-size: 12px; }
 .workspace-links__actions button { background: var(--accent-soft); }
+.program-copy-merge { flex: 1 0 100%; box-sizing: border-box; min-width: 0; margin: 0; }
+.program-copy-merge, .program-copy-merge fieldset { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 10px; }
+.program-copy-merge fieldset { min-width: 0; margin: 10px 0; }
+.program-copy-merge legend { font-weight: 550; }
+.program-copy-merge input { max-width: 100%; }
+.program-copy-merge button[aria-pressed] { display: block; max-width: 100%; height: auto; text-align: left; margin: 5px 0; }
+.program-copy-merge button[aria-pressed=true] { outline: 1px solid var(--accent); }
+.program-copy-merge form, .program-copy-merge label { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.program-copy-merge pre, .program-copy-merge button { white-space: pre-wrap; overflow-wrap: anywhere; }
+.program-copy-merge .workspace-source-diff { max-height: 32vh; overflow: auto; }
