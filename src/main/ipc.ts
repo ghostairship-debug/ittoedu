@@ -590,7 +590,7 @@ export function registerIpcHandlers(context: IpcContext): void {
         type: 'question', title: '启动开发服务', message: '允许在这台电脑上运行该项目的开发服务吗？',
         detail: [
           `项目目录　${root}`, `执行命令　${command}`, `项目脚本　${script}`, '',
-          ...(drafts ? ['本次在临时副本运行当前稿，原文件不变。重新预览会重置页面运行状态。',
+          ...(drafts ? ['本次在临时副本运行当前稿，原文件不变。重新加载会重置页面中的输入、选择和展开状态。可取消并继续当前演示。',
             ...(drafts.length ? ['含未保存修改　' + drafts.join('、')] : [])] : []),
           '项目的配置和插件会以你的本机权限运行。只启动你信任的项目。',
           '可随时停止，关闭此标签页也会停止。果铃不会自动安装依赖或运行构建。',

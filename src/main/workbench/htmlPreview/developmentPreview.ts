@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { indexHtmlElements } from '../../../shared/html/htmlSourceScanner'
+import { cssImportReferences } from '../../../shared/composition/projectReferences'
 import type { HtmlResourceSource } from '../htmlImport/types'
 import { isGlb } from '../mediaFiles/glbFileEditing'
 import { resolveHtmlPreviewResource } from './htmlPreviewResources'
@@ -72,22 +73,42 @@ export async function refreshDevelopmentStyles(session: LocalDevelopment, names:
   const root = session.previewRoot
   if (!session.status.currentDraft || session.starting) throw new Error('请先启动当前稿预览。')
   const drafts = new Map(sources.map(item => [item.name.split(path.sep).join('/'), item.source]))
-  const changes: { name: string; file: string; source: string; previous: string }[] = []
-  for (const name of names) {
+  // Vite folds @import into the requesting stylesheet. The frame only has
+  // style elements for those roots, never for their private dependencies.
+  const sheets = new Map<string, { file: string; source: string; previous: string; imports: string[] }>()
+  const pending = new Set(names)
+  for (const name of pending) {
     const file = await resolveHtmlPreviewResource(root, name)
     const original = await resolveHtmlPreviewResource(session.root, name)
+    if (!file && !original && !names.has(name)) continue // package or Vite alias
     if (!file || !original) throw new Error('样式文件已移动，请刷新当前稿。')
     const source = drafts.get(name) ?? await fs.readFile(original, 'utf8')
     const previous = await fs.readFile(file, 'utf8')
-    if (source !== previous) changes.push({ name, file, source, previous })
+    const imports: string[] = []
+    for (const { reference } of cssImportReferences(source)) {
+      if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(reference)) continue
+      const target = decodeURIComponent(reference.split(/[?#]/)[0]!)
+      const child = path.posix.join(target.startsWith('/') ? '.' : path.posix.dirname(name), target)
+      if (!/\.css$/i.test(child) || child.includes('\\') || child.split('/').some(p => p === '..' || p === 'node_modules')) continue
+      imports.push(child)
+      pending.add(child)
+    }
+    sheets.set(name, { file, source, previous, imports })
+  }
+  const changes = [...sheets].filter(([, sheet]) => sheet.source !== sheet.previous)
+  const affected = new Set(changes.map(([name]) => name))
+  for (const child of affected) {
+    for (const [name, sheet] of sheets) if (sheet.imports.includes(child)) affected.add(name)
   }
   // Transform against one copy, including cross-file imports. A failed
   // transform must not consume an earlier edit that the frame never saw.
   const updates: { id: string; css: string }[] = []
   if (root !== session.previewRoot) throw new Error('当前稿已切换。')
   try {
-    for (const { file, source } of changes) await fs.writeFile(file, source)
-    for (const { name, file } of changes) {
+    for (const [, { file, source }] of changes) await fs.writeFile(file, source)
+    for (const name of names) {
+      if (!affected.has(name)) continue
+      const { file } = sheets.get(name)!
       const url = '/' + name.split('/').map(encodeURIComponent).join('/') + '?direct&revision=' + randomUUID()
       const response = await requestProject(session, url, 'GET', 'text/css')
       if (!response.ok || !response.headers.get('content-type')?.includes('text/css'))
@@ -96,7 +117,7 @@ export async function refreshDevelopmentStyles(session: LocalDevelopment, names:
     }
   } catch (error) {
     if (root === session.previewRoot)
-      await Promise.all(changes.map(({ file, previous }) => fs.writeFile(file, previous)))
+      await Promise.all(changes.map(([, { file, previous }]) => fs.writeFile(file, previous)))
     throw error
   }
   return updates

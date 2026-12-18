@@ -23,14 +23,17 @@ it('keeps the current preview entry and modules together until an explicit draft
   })
   let step = 5
   let color = 'red'
+  let accent = '#63325a'
+  let allowReload = true
   const snapshot = () => state(step)
   const preview = new HtmlPreviewService({
-    readDocument: async () => snapshot(), confirmDevelopment: async () => true,
+    readDocument: async () => snapshot(), confirmDevelopment: async () => allowReload,
     captureProjectSources: async () => {
       const { model } = snapshot()
       if (model.kind !== 'text') throw new Error('expected text')
       return [{ name: 'index.html', source: model.source, revision: step, dirty: true },
-        { name: 'theme.css', source: 'body{color:' + color + '}', revision: step, dirty: true },
+        { name: 'theme.css', source: '@import "./palette.css";body{color:' + color + '}', revision: step, dirty: true },
+        { name: 'palette.css', source: ':root{--probe-accent:' + accent + '}', revision: step, dirty: true },
         { name: 'step.ts', source: `export const step: number = ${step}`, revision: step, dirty: true }]
     },
     networkPolicy: policy, networkOwner: () => owner, currentMainFrame: () => ({ ...owner, webContentsId: 1 }),
@@ -50,6 +53,7 @@ it('keeps the current preview entry and modules together until an explicit draft
     await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ private: true, scripts: { dev: 'vite' } }))
     await fs.writeFile(filename, '<main>稿件3</main>')
     await fs.writeFile(path.join(root, 'theme.css'), 'body{color:black}')
+    await fs.writeFile(path.join(root, 'palette.css'), ':root{--probe-accent:#63325a}')
     await fs.writeFile(path.join(root, 'step.ts'), 'export const step: number = 3')
     lease = await open()
     await refresh()
@@ -60,9 +64,18 @@ it('keeps the current preview entry and modules together until an explicit draft
       expect(changed.origin).toBe(lease.development?.origin)
       expect(changed.styles, changed.issue).toEqual([{ id: expect.stringMatching(/\/theme\.css$/), css: expect.stringContaining(color) }])
     }
+    for (accent of ['#108573', '#63325a']) {
+      const changed = await styles()
+      expect(changed.styles, changed.issue).toEqual([{ id: expect.stringMatching(/\/theme\.css$/), css: expect.stringContaining(accent) }])
+    }
     expect((await styles()).styles).toEqual([])
+    expect(await fs.readFile(path.join(root, 'palette.css'), 'utf8')).toContain('#63325a')
     expect(await fs.readFile(path.join(root, 'theme.css'), 'utf8')).toContain('black')
     step = 7
+    allowReload = false
+    const kept = await preview.development({ type: 'html-preview.development', tabId: 'tab', leaseId: lease!.leaseId, action: 'current' })
+    expect(kept.origin).toBe(lease.development?.origin)
+    allowReload = true
     expect(await read('index.html')).toContain('稿件5')
     expect(await read('/step.ts')).toMatch(/step\s*=\s*5/)
     await expect(open()).rejects.toThrow('刷新当前稿')
