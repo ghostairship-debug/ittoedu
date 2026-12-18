@@ -9,6 +9,7 @@ import { singleHtmlTextReference, splitComposerReferences } from '../../src/rend
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
+import { readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
 import { executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
 import { isOrdinaryReply } from '../../src/main/workbench/execution/ordinaryReply'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
@@ -22,7 +23,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-function respond(reply: string | { name: 'file.read' | 'file.write' | 'file.list' | 'context.read' | 'file.patch' | 'tools.load' | 'skills.list' | 'skills.read'; input: object }) {
+function respond(reply: string | { name: 'file.read' | 'file.write' | 'file.list' | 'context.read' | 'file.patch' | 'tools.load' | 'skills.list' | 'skills.read' | 'material.read'; input: object }) {
   const content = typeof reply === 'string' ? { content: reply } : { tool_calls: [{ index: 0, id: 'read', type: 'function',
     function: { name: modelToolWireName(reply.name), arguments: JSON.stringify(reply.input) } }] }
   const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', ...content },
@@ -139,6 +140,51 @@ it('keeps the full current page and its history available without a workflow dur
   }
   expect(JSON.stringify(requests[2].messages)).toContain('溪边线 9 席')
   expect(documents.registry.get(documentId).read().model).toMatchObject({ source: page.replace('9 席', '4 席') })
+})
+
+it('keeps same-name attachment reads directly available while comparing with the current HTML page', async () => {
+  const replies: Parameters<typeof respond>[0][] = [{ name: 'file.read', input: { path: 'night.html' } }]
+  const { send, requests, workspace, documents, service } = await fixture(replies)
+  const ids = new Set<string>()
+  const unexpected = async (): Promise<never> => { throw new Error('Only text snapshots are expected') }
+  documents.tools.configureHostServices({
+    beginRun: async grant => { for (const id of grant.materialIds ?? []) ids.add(id) },
+    materials: { readResource: unexpected,
+      admit: async (_, sources) => { for (const id of sources) { await service.attachments.readSnapshot(id); ids.add(id) } },
+      read: (runId, name, raw) => readRunMaterial(service.attachments, ids, runId, name, raw, unexpected) },
+  })
+  const path = join(workspace.rootPath, 'night.html')
+  const disk = '<!doctype html><html><body><button>出发</button><button>候补</button></body></html>'
+  const source = disk.replace('候补', '夜游预约确认')
+  await writeFile(path, disk)
+  const opened = await documents.open(path)
+  await documents.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: opened.revision,
+    operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
+  const { documentId, epoch, revision } = documents.registry.get(opened.documentId).read()
+  const attachments = await Promise.all(['名额23', '名额42'].map(async text => {
+    const file = await service.attachments.receiveBytes({ name: '夜场人数.txt', bytes: Buffer.from(text), source: { kind: 'file' } })
+    return { attachmentId: file.id, representationId: 'original-text', delivery: 'source' as const, role: 'reference' as const }
+  }))
+  for (const { attachmentId } of attachments) replies.push({ name: 'material.read', input: { attachmentId } })
+  replies.push({ name: 'tools.load', input: { names: ['material.find'] } }, '比对完成。')
+  await send('对照我附上的两份人数资料，第一份、第二份各是多少？再读当前网页，告诉我第二个按钮现在写的是什么。只读。', {
+    attachments, documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  const first = JSON.stringify(requests[0].messages)
+  expect(first).toContain(attachments[0].attachmentId)
+  expect(first.indexOf(attachments[1].attachmentId)).toBeGreaterThan(first.indexOf(attachments[0].attachmentId))
+  expect(first).not.toMatch(/名额23|名额42/)
+  for (const request of requests.slice(0, 4)) {
+    const names = request.tools!.map(tool => tool.function.name)
+    expect(names).toEqual(expect.arrayContaining(['file.read', 'material.read', 'tools.load'].map(modelToolWireName)))
+    expect(names).not.toContain(modelToolWireName('material.find'))
+    expect(names).not.toContain(modelToolWireName('workflow'))
+  }
+  expect(JSON.stringify(requests[1].messages.at(-1))).toContain('夜游预约确认')
+  expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true, revision, model: { source } })
+  expect(await readFile(path, 'utf8')).toBe(disk)
+  expect(JSON.stringify(requests[2].messages.at(-1))).toContain('名额23')
+  expect(JSON.stringify(requests[3].messages.at(-1))).toContain('名额42')
+  expect(requests[4].tools!.map(tool => tool.function.name)).toContain(modelToolWireName('material.find'))
 })
 
 it.each([{}, { families: [], names: [] }])('discovers and runs a professional catalog lookup without adding file write authority (%j)', async input => {
