@@ -1,4 +1,5 @@
 .bottom-scene-card:has(.program-route__shortcut) { flex-basis: min(256px, 100%); }
+.program-route__shortcut span { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bottom-scene-card:has(.program-route__shortcut) .bottom-scene-card__identity small { overflow: hidden; text-overflow: ellipsis; }
 .program-route {
   display: grid;

@@ -1,4 +1,5 @@
 import type { GeometryPoint } from '../../core/components/geometry'
+import type { ComponentCanvasRow } from '../../shared/contracts/component-platform/runtime'
 import { invertMatrix, transformPoint } from '../../core/components/geometry'
 import { componentClientMatrix } from '../../player/components/runtime/componentClientMatrix'
 import { componentPaintStack } from '../../components/web/paintHit'
@@ -6,6 +7,7 @@ import { componentInlineChildAt, type ComponentInlineChildHit } from '../authori
 
 export const COMPONENT_AUTHOR_HIT = 'component-author-hit-test'
 export interface ComponentAuthorHitResult {
+  canvasRow?: ComponentCanvasRow
   authorKey: string | null
   paintedKeys?: string[]
   /** A realm can paint a foreground object without exposing an author field. */
@@ -38,7 +40,7 @@ export function requestComponentAuthorHit(root: HTMLElement | null, point: Geome
 }
 
 const authorChrome = '[data-slide-authoring-hit-plane],.canvas-authoring-targets,.canvas-editable-outlines,.author-field-affordances,.canvas-line-overlay,[data-handle],[data-line-handle],.teacher-controller-overlay,.selection-quick-bar,.text-edit-toolbar,[data-component-professional-editor],.text-edit-overlay,.image-safe-area-guides'
-export interface VisibleComponentAuthorHit { instanceId: string; authorKey?: string | null; mountGeneration?: number; inlineChild?: ComponentInlineChildHit }
+export interface VisibleComponentAuthorHit { instanceId: string; authorKey?: string | null; mountGeneration?: number; inlineChild?: ComponentInlineChildHit; canvasRow?: ComponentCanvasRow }
 
 export function componentAuthorPaintStack(root: HTMLElement | null, point: GeometryPoint): Element[] {
   return root ? componentPaintStack(root, point.x, point.y, authorChrome) : []
@@ -66,7 +68,7 @@ export async function visibleComponentAuthorHit(root: HTMLElement | null, point:
     if (!realmHits.has(id)) realmHits.set(id, matrix ? await requestComponentAuthorHit(content, transformPoint(invertMatrix(matrix), point)) : undefined)
     const hit = realmHits.get(id)
     if (hit && !hit.painted && !hit.authorKey) continue
-    return { instanceId: id, ...(hit ? { authorKey: hit.authorKey, mountGeneration: hit.mountGeneration } : {}) }
+    return { instanceId: id, ...(hit ? { authorKey: hit.authorKey, mountGeneration: hit.mountGeneration, canvasRow: hit.canvasRow } : {}) }
   }
   return null
 }

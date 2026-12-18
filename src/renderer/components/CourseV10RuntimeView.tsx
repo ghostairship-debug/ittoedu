@@ -13,6 +13,7 @@ import type { ComponentAuthorGeometry, ComponentEdit, CourseProjectV10 } from '.
 import type { DocumentOperation } from '../document/editorSession'
 import { webContentRealmSource } from '../../components/web/contentRealmImplementation'
 import { projectWebModuleGraph, type WebRuntimeData } from '../../components/web/moduleGraph'
+import { canvasRowInput } from '../course/programCanvasRows'
 import { hasWebContentData } from '../../components/web/sourcePreparation'
 import { resolveWebResourceBindings } from '../../components/web/resources'
 import { webRuntimeResourceAddress } from '../../components/web/resourceUrlLease'
@@ -181,6 +182,7 @@ export function CourseV10RuntimeView(props: CourseV10RuntimeViewProps) {
       themeCss: () => runtime.themeCss(),
       resourceThemeCss: () => runtime.themeCss(resourceAddress),
     }
+    const compileWeb = (input: ComponentCompilationInput) => window.desktopAPI.compileComponent(player ? input : canvasRowInput(input))
     const mounted = createV10ModelPlayer({ runScopeId: `document:${documentId}:${crypto.randomUUID()}`,
       fontFaceCss: installedBundledFontFaceCss(document),
       report: diagnostic,
@@ -188,7 +190,7 @@ export function CourseV10RuntimeView(props: CourseV10RuntimeViewProps) {
       teacherController, studentNavigation: navigation,
       onDispose: () => { for (const pending of projectionNavigation.pending.values()) pending.finish(false); navigation.dispose() },
       resolveBuiltin: async (_key, signal, instance) => {
-        const projected = await projectWebModuleGraph(instance, input => window.desktopAPI.compileComponent(input), diagnostic)
+        const projected = await projectWebModuleGraph(instance, compileWeb, diagnostic)
         const graph = (projected.data as unknown as WebRuntimeData).moduleGraph
         if (signal.aborted) throw new Error('组件源码准备已取消')
         const prepared = await prepareSandboxComponent({ format: 'esm', code: webContentRealmSource(), css: '', diagnostics: [] }, signal,
@@ -198,7 +200,7 @@ export function CourseV10RuntimeView(props: CourseV10RuntimeViewProps) {
             // which arrived during preparation still needs its own module graph.
             const withModules = value.data === instance.data ? { ...value, data: projected.data }
               : (value.data as unknown as WebRuntimeData).moduleGraph ? value
-              : await projectWebModuleGraph(value, input => window.desktopAPI.compileComponent(input), diagnostic)
+              : await projectWebModuleGraph(value, compileWeb, diagnostic)
             return resolveWebResourceBindings(withModules, resourceAddress, diagnostic)
           }, htmlAuthoring: true, teacherController,
           connectOrigins: () => current.current.project.logic?.network?.connectOrigins ?? [], ...resources })
@@ -215,7 +217,7 @@ export function CourseV10RuntimeView(props: CourseV10RuntimeViewProps) {
           // The directory verified the HTML. A custom Source wrapper could
           // install other handlers on the very same buttons.
           authorRouteSource: () => routeSource ??= builtinWebRouteSource(implementation.source),
-          webInstance: async value => hasWebContentData(value.data) ? resolveWebResourceBindings(value.data.moduleGraph ? value : await projectWebModuleGraph(value, input => window.desktopAPI.compileComponent(input), diagnostic), resourceAddress, diagnostic, implementation.resourceBindings) : value, state: () => runtime.stateSnapshot(), targetChanges: true, targets: profile => runtime.targetSnapshots(profile),targetTransport: profile => runtime.targetSnapshotTransport(profile), teacherController,
+          webInstance: async value => hasWebContentData(value.data) ? resolveWebResourceBindings(value.data.moduleGraph ? value : await projectWebModuleGraph(value, compileWeb, diagnostic), resourceAddress, diagnostic, implementation.resourceBindings) : value, state: () => runtime.stateSnapshot(), targetChanges: true, targets: profile => runtime.targetSnapshots(profile),targetTransport: profile => runtime.targetSnapshotTransport(profile), teacherController,
           authorHtml: instance => {
             const key = componentDefinitionBuiltinKey(current.current.project.definitions[instance.definitionId]), data = instance.data
             return ['guoling.web', 'guoling.html-program'].includes(key ?? '') && data && typeof data === 'object' && !Array.isArray(data) && typeof data.html === 'string' ? data.html : undefined

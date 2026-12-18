@@ -30,7 +30,7 @@ import { installCourseProgressReady } from '../../../components/web/courseProgre
 import type { ComponentProgressPort } from '../../../shared/contracts/component-platform'
 import { createDomAuthoring, domAuthoringFactorySource } from '../../../components/web/authoringDom'
 import { authorRouteForSource, revealWebAuthorLocation } from '../../../components/web/authoringLocation'
-import type { ComponentAuthorLocation } from '../../../shared/contracts/component-platform/runtime'
+import type { ComponentAuthorLocation, ComponentCanvasRow } from '../../../shared/contracts/component-platform/runtime'
 import { installOwnedDocumentAuthoring, installAuthoringInputArbitration, authoringCaretOffset, type OwnedDocumentBlobCarriers } from '../../../components/web/ownedDocumentAuthoring'
 import { createAuthoringFrameGeometry } from '../../../components/web/authoringFrame'
 import { mountProgramCamera } from '../../../components/web/programCamera'
@@ -64,7 +64,7 @@ export interface SandboxRuntimeHostAdapter {
   locateReadout?(html: string, binding: NonNullable<ComponentAuthorSpotInput['binding']>): ComponentAuthorSpotInput['binding']
   authorHitEvent?: string
 }
-interface ComponentAuthorHitResult { authorKey: string | null; painted: boolean; paintedKeys?: string[]; mountGeneration?: number }
+interface ComponentAuthorHitResult { canvasRow?: ComponentCanvasRow; authorKey: string | null; painted: boolean; paintedKeys?: string[]; mountGeneration?: number }
 interface ComponentAuthorHitRequest { point: { x: number; y: number }; candidates?: readonly string[]; resolve(result: ComponentAuthorHitResult): void }
 
 /** The browser identifies the leaf; transparent document/carrier boxes do not paint by themselves. */
@@ -73,7 +73,7 @@ export function componentAuthorPaintAtPoint(root: Element, x: number, y: number)
 }
 
 /** Serialized trusted bridge only. Author code arrives through its dedicated port. */
-function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof createPresenterKeys; restoreResources: typeof restoreSerializedResourcePool; navigationBinder: typeof createNavigationControlBinder; resourceFactory: typeof createWebResourceUrlLease; navigationReady: typeof installCourseNavigationReady; connectLesson: typeof connectLessonPages; progressReady: typeof installCourseProgressReady; isMeasured: typeof isMeasuredWebFragmentBox; extent: typeof measuredFragmentExtent; refreshResources: typeof refreshWebResourceReferences; fragments: typeof createComponentFragmentProjection; authoring: typeof createDomAuthoring; reveal: typeof revealWebAuthorLocation; paintAt: typeof componentAuthorPaintAtPoint; clientMatrix: typeof componentClientMatrix; programCamera: typeof mountProgramCamera; ownedAuthoring: typeof installOwnedDocumentAuthoring; input: typeof installAuthoringInputArbitration; caret: typeof authoringCaretOffset; frameGeometry: typeof createAuthoringFrameGeometry; textOverrides(roots: readonly Node[], rules: readonly LightEditTextOverride[]): DomTextOverrideController }, authoredDocument?: { release(): void; resourceLease?: ReturnType<typeof createWebResourceUrlLease>; blobCarriers?: OwnedDocumentBlobCarriers; transportFragment?: boolean; setActivity?(value: { active: boolean; visible: boolean; playing: boolean }): void; onDiagnostic?(listener: (message: string) => void): () => void }) {
+function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof createPresenterKeys; restoreResources: typeof restoreSerializedResourcePool; navigationBinder: typeof createNavigationControlBinder; resourceFactory: typeof createWebResourceUrlLease; navigationReady: typeof installCourseNavigationReady; connectLesson: typeof connectLessonPages; progressReady: typeof installCourseProgressReady; isMeasured: typeof isMeasuredWebFragmentBox; extent: typeof measuredFragmentExtent; refreshResources: typeof refreshWebResourceReferences; fragments: typeof createComponentFragmentProjection; authoring: typeof createDomAuthoring; reveal: typeof revealWebAuthorLocation; paintAt: typeof componentPaintStack; clientMatrix: typeof componentClientMatrix; programCamera: typeof mountProgramCamera; ownedAuthoring: typeof installOwnedDocumentAuthoring; input: typeof installAuthoringInputArbitration; caret: typeof authoringCaretOffset; frameGeometry: typeof createAuthoringFrameGeometry; textOverrides(roots: readonly Node[], rules: readonly LightEditTextOverride[]): DomTextOverrideController }, authoredDocument?: { release(): void; resourceLease?: ReturnType<typeof createWebResourceUrlLease>; blobCarriers?: OwnedDocumentBlobCarriers; transportFragment?: boolean; setActivity?(value: { active: boolean; visible: boolean; playing: boolean }): void; onDiagnostic?(listener: (message: string) => void): () => void }) {
   let resourceLease = authoredDocument?.resourceLease ?? fragmentBox.resourceFactory(window)
   const retiredResourceLeases = new Set<ReturnType<typeof createWebResourceUrlLease>>()
   const navigationReady = fragmentBox.navigationReady(window)
@@ -1198,8 +1198,24 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
         // Publish the new binding on the same port before resolving the hit.
         // The editor must never substitute the previous page's object at this point.
         if (lesson && observeHtml && authorKey && !reportedAuthorKeys.has(authorKey)) collectHtml()
-        send({ type: 'authoring.hit-result', requestId: message.requestId, authorKey: authorKey ?? null,
-          painted: Boolean(authorKey) || fragmentBox.paintAt(document.documentElement, x, y) })
+        const surface = document.elementFromPoint(x, y)
+        let canvasRow
+        if (surface instanceof HTMLCanvasElement) {
+          try {
+            const probe = Reflect.get(surface, Symbol.for('guoling.canvasRowAt'))
+            if (probe && fragmentBox.paintAt(document.documentElement, x, y)[0] === surface) {
+              const matrix = fragmentBox.clientMatrix(surface)
+              if (matrix) {
+                const p = new DOMPoint(x, y).matrixTransform(new DOMMatrix([...matrix]).inverse())
+                const row = probe({ offsetX: p.x - surface.clientLeft, offsetY: p.y - surface.clientTop })
+                if (typeof row?.path === 'string' && typeof row.group === 'string' && typeof row.id === 'string')
+                  canvasRow = { path: row.path, group: row.group, id: row.id }
+              }
+            }
+          } catch { /* Keep the ordinary whole-canvas selection. */ }
+        }
+        send({ type: 'authoring.hit-result', requestId: message.requestId, authorKey: authorKey ?? null, canvasRow,
+          painted: Boolean(authorKey) || fragmentBox.paintAt(document.documentElement, x, y).length > 0 })
       } else if (message.type === 'update') {
         if (!active) return
         const edit = message.authorText as { handle: string; before: string; encoded: string } | undefined
@@ -1452,7 +1468,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   // The author module still arrives over a dedicated port and is loaded by the child.
   const realmClientMatrix = componentClientMatrixRealmSource()
   const bridge = (programs?: import('../../../components/web/authoredDocumentBootstrap').AuthoredDocumentPrograms) =>
-    `(function(){${programs ? `const authored=${authoredDocumentProgramsSource(programs)};` : ''}(${contentRealmBridge.toString()})(${JSON.stringify(nonce)}, {presenterKeys:(${createPresenterKeys.toString()}),restoreResources:(${restoreSerializedResourcePool.toString()}),navigationBinder:(${createNavigationControlBinder.toString()}),resourceFactory:(${createWebResourceUrlLease.toString()}),navigationReady:(${installCourseNavigationReady.toString()}),connectLesson:(${connectLessonPages.toString()}),progressReady:(${installCourseProgressReady.toString()}),isMeasured:(${isMeasuredWebFragmentBox.toString()}),extent:(${measuredFragmentExtent.toString()}),fragments:${componentFragmentProjectionSource()},refreshResources:(${refreshWebResourceReferences.toString()}),authoring:${domAuthoringFactorySource()},reveal:(${revealWebAuthorLocation.toString()}),paintAt:(root,x,y)=>(${componentPaintStack.toString()})(root,x,y).length>0,clientMatrix:${realmClientMatrix},programCamera:(${mountProgramCamera.toString()}),ownedAuthoring:(${installOwnedDocumentAuthoring.toString()}),input:(${installAuthoringInputArbitration.toString()}),caret:(${authoringCaretOffset.toString()}),frameGeometry:(${createAuthoringFrameGeometry.toString()}),textOverrides:(roots,rules)=>{${domTextOverrideRealmSource()}return createPageTextOverrides(roots,rules)}}${programs ? ',authored' : ''})})()`
+    `(function(){${programs ? `const authored=${authoredDocumentProgramsSource(programs)};` : ''}(${contentRealmBridge.toString()})(${JSON.stringify(nonce)}, {presenterKeys:(${createPresenterKeys.toString()}),restoreResources:(${restoreSerializedResourcePool.toString()}),navigationBinder:(${createNavigationControlBinder.toString()}),resourceFactory:(${createWebResourceUrlLease.toString()}),navigationReady:(${installCourseNavigationReady.toString()}),connectLesson:(${connectLessonPages.toString()}),progressReady:(${installCourseProgressReady.toString()}),isMeasured:(${isMeasuredWebFragmentBox.toString()}),extent:(${measuredFragmentExtent.toString()}),fragments:${componentFragmentProjectionSource()},refreshResources:(${refreshWebResourceReferences.toString()}),authoring:${domAuthoringFactorySource()},reveal:(${revealWebAuthorLocation.toString()}),paintAt:(${componentPaintStack.toString()}),clientMatrix:${realmClientMatrix},programCamera:(${mountProgramCamera.toString()}),ownedAuthoring:(${installOwnedDocumentAuthoring.toString()}),input:(${installAuthoringInputArbitration.toString()}),caret:(${authoringCaretOffset.toString()}),frameGeometry:(${createAuthoringFrameGeometry.toString()}),textOverrides:(roots,rules)=>{${domTextOverrideRealmSource()}return createPageTextOverrides(roots,rules)}}${programs ? ',authored' : ''})})()`
   let runtimeBuiltinKey = snapshots.builtinKey, sourceWebDocument = false
   let useResourceTransport = false
   let deliveredResources: SandboxResourceTable | undefined
@@ -1899,7 +1915,11 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
     if (message.type === 'authoring.hit-result') {
       const resolve = authorHits.get(message.requestId)
       authorHits.delete(message.requestId)
+      const row = message.canvasRow
+      const moduleText = typeof row?.path === 'string' && authorInstance && hasWebContentData(authorInstance.data)
+        ? authorInstance.data.modules?.[row.path] : undefined
       resolve?.({ authorKey: typeof message.authorKey === 'string' ? message.authorKey : null, painted: message.painted !== false,
+        ...(typeof moduleText === 'string' ? { canvasRow: { path: row.path, group: row.group, id: row.id, moduleText } } : {}),
         ...(Array.isArray(message.paintedKeys) ? { paintedKeys: message.paintedKeys } : {}),
         mountGeneration: scope.generation })
       return

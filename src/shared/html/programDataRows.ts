@@ -141,9 +141,12 @@ function spreadSources(ast: Syntax) {
 }
 
 function inspect(html: string, pageName?: string, kind: 'html' | 'module' = 'html') {
-  const ast = syntax(scripts(html, kind).inputs)
+  return programDataDeclarations(syntax(scripts(html, kind).inputs), pageName)
+}
+
+export function programDataDeclarations(ast: Syntax, pageName?: string) {
   const sources = spreadSources(ast)
-  const groups: { model: ProgramDataRows; nodes: AnyNode[]; values: Map<string, Span>[]; offset: number }[] = []
+  const groups: { model: ProgramDataRows; nodes: AnyNode[]; values: Map<string, Span>[]; offset: number; binding: string }[] = []
   for (const node of ast.nodes) {
     if (node.type !== 'ArrayExpression' || !node.elements.length || ast.script(node).attribute) continue
     const list = owner(node, ast)
@@ -208,7 +211,7 @@ function inspect(html: string, pageName?: string, kind: 'html' | 'module' = 'htm
     for (const row of rows) if (repeated.has(row.title) && !row.id.startsWith('@')) row.title += ' · ' + row.id
     const orderIssue = list.orderIssue || (unresolved ? '有些字段由程序生成。请在源码中核对顺序。' : checkOrder(list.binding, ast))
     const model = { name: list.name, key: ast.key(node), rows, orderIssue }
-    groups.push({ model, nodes, values, offset: ast.script(node).offset })
+    groups.push({ model, nodes, values, offset: ast.script(node).offset, binding: list.binding })
   }
   return groups
 }

@@ -224,6 +224,7 @@ export interface ComponentAuthorPointerInput {
   ctrlKey?: boolean
   metaKey?: boolean
 }
+export interface ComponentCanvasRow { path: string; group: string; id: string; moduleText: string }
 export interface ComponentAuthorPointerEventDetail extends Omit<ComponentAuthorPointerInput, 'x' | 'y'> {
   instanceId: string
   mountGeneration?: number

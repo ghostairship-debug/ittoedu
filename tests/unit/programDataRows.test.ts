@@ -1,5 +1,22 @@
 import { expect, it } from 'vitest'
 import { applyProgramDataEdit, inspectProgramDataRows } from '../../src/shared/html/programDataRows'
+import { canvasRowInput } from '../../src/renderer/course/programCanvasRows'
+
+it('observes the entry copy only, leaving ambiguous or untracked drawing on the whole canvas', () => {
+  const code = `const points=[{id:"a",pos:20},{id:"b",pos:40}], c=surface.getContext("2d")
+    for(const point of points) c.fillRect(point.pos,10,8,8)`
+  const input = (source: string) => ({ entry: 'draw.js', moduleEntries: ['draw.js'], files: { 'draw.js': source, 'other.js': code } })
+  const original = input(code)
+  const preview = canvasRowInput(original)
+  expect(preview.files['draw.js']).toContain('guoling.canvasRowAt')
+  expect(preview.files['other.js']).toBe(code)
+  expect(original.files['draw.js']).toBe(code)
+  for (const variant of [code + '; c.drawImage(img,0,0)', code + '; helper(c)', code + '; requestAnimationFrame(run)',
+    code.replace('pos,10', 'pos,other.y')]) {
+    const candidate = input(variant)
+    expect(canvasRowInput(candidate)).toBe(candidate)
+  }
+})
 
 const play = (html: string) => Function([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n') + '\nreturn {options,pick}')()
 
