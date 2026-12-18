@@ -25,7 +25,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
 })
 
-it('locates the second same-name program, marks the canvas selection and edits and extracts only that original', async () => {
+async function setup() {
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) { this.open = true }, close(this: HTMLDialogElement) { this.open = false },
   })
@@ -53,8 +53,13 @@ it('locates the second same-name program, marks the canvas selection and edits a
   const inspect = async () => ({ projectId: project.id, revision: host.first.read().revision, internal: currentEmbeddedSources(host.model()) })
   function open() {
     const dialog = render(<CourseOriginalsDialog documentId={host.first.documentId} epoch={host.first.read().epoch}
-      inspect={inspect} place={false} close={() => dialog.unmount()} />)
+      inspect={inspect} place={true} close={() => dialog.unmount()} />)
   }
+  return { host, open, exported }
+}
+
+it('locates the second same-name program, marks the canvas selection and edits and extracts only that original', async () => {
+  const { open, exported } = await setup()
   open()
   const second = async () => (await screen.findByText('网页程序（2）')).closest('details')!
   fireEvent.click((await second()).querySelector('summary')!)
@@ -77,4 +82,31 @@ it('locates the second same-name program, marks the canvas selection and edits a
   fireEvent.click(first.querySelector('summary')!)
   fireEvent.click(within(first).getByText('取出采用时源码'))
   await waitFor(() => expect(exported).toEqual(['<p>改</p>', '<p>a</p>']))
+})
+
+it('places a shared display, updates both from the dialog and undoes the source revision together', async () => {
+  const { host, open, exported } = await setup()
+  open()
+  const summary = await screen.findByText('网页程序（1）')
+  fireEvent.click(summary)
+  fireEvent.click(within(summary.closest('details')!).getByText('共享展示到当前页'))
+  await waitFor(() => expect(host.model().project.instances.a.authoring?.programView).toBeDefined())
+  open()
+  const row = (await screen.findByText(/2 个视图共享/)).closest('details')!
+  const ids = currentEmbeddedSources(host.model()).find(item => item.views.length === 2)!.views.map(item => item.instanceId)
+  const values = () => ids.map(id => (host.model().project.instances[id].data as { html: string }).html)
+  fireEvent.click(row.querySelector('summary')!)
+  fireEvent.click(within(row).getByText('编辑共享源码'))
+  const editor = EditorView.findFromDOM(await screen.findByRole('textbox', { name: '纯文本编辑' }))!
+  act(() => editor.dispatch({ changes: { from: 3, to: 4, insert: '共用' } }))
+  fireEvent.click(screen.getByText('应用到工程'))
+  await screen.findByText(/已更新工程内的网页和源码/)
+  expect(values()).toEqual(['<p>共用</p>', '<p>共用</p>'])
+  expect(host.model().project.instances.b.data).toMatchObject({ html: '<p>b</p>' })
+  fireEvent.click(within(row).getByText('取出采用时源码'))
+  await waitFor(() => expect(exported).toEqual(['<p>共用</p>']))
+  await act(async () => { await useEditorStore.getState().courseBridge.undo() })
+  expect(values()).toEqual(['<p>a</p>', '<p>a</p>'])
+  await act(async () => { await useEditorStore.getState().courseBridge.redo() })
+  expect(values()).toEqual(['<p>共用</p>', '<p>共用</p>'])
 })

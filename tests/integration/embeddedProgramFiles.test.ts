@@ -7,6 +7,8 @@ import { collectWebNetworkResourceFacts } from '../../src/components/web/resourc
 import { authorSpotEdits, authorSpotGeometryEdits, authorSpotImageEdits, authorSpotStyleEdits } from '../../src/core/components/authoring/componentAuthorEdits'
 import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform/projection'
 import { projectHtmlSourceResources } from '../../src/core/projectFiles/componentPlatform/sourceResources'
+import { planProgramView } from '../../src/core/course/programView'
+import { courseObjectRemovalEdits, prepareCourseObjectPaste } from '../../src/core/course/courseObjectEdits'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { localProgramVersion, planProgramAdoption } from '../../src/core/course/embeddedProgram'
 import { planProgramMemberEdit, programMemberPath, programMemberText } from '../../src/core/course/embeddedProgramFiles'
@@ -515,4 +517,34 @@ it('reopens UTF-8 from a legacy current page and returns its captured classic sc
   expect(text).toContain('<script defer="" src="classic-2.js"></script>')
   expect(strFromU8(exported['classic-1.js'])).toBe('window.saved="</script>";')
   expect(strFromU8(exported['classic-2.js'])).toBe('window.ready=document.body !== null;')
+})
+
+it('keeps two local titles over one directory, leaves paste independent and follows the surviving view', async () => {
+  const title = '<h1 id="a">原名</h1>', other = '<h1 id="b">原名</h1>', script = '<img src="../图/地图.svg"><script src="vote.js"></script>'
+  let model = await sample(title + other + script)
+  const surfaceId = model.project.rootIds[0]
+  const share = planProgramView({ ...model, surfaceId }, 'card')
+  model = apply(model, share)
+  const paste = prepareCourseObjectPaste({ documentId: 'doc', ...model, roots: [share.instanceId] },
+    { capturedTarget: { documentId: 'doc', ...model, surfaceId }, container: { kind: 'surface', surfaceId }, index: 2 })
+  model = apply(model, paste)
+  const markup = (id: string) => (model.project.instances[id].data as WebData).html
+  for (const [id, name] of [['card', '甲处'], [share.instanceId, '乙处']]) {
+    const start = markup(id).indexOf('原名')
+    model = apply(model, { edits: authorSpotEdits(model.project, { kind: 'text', instanceId: id, initialValue: '原名',
+      sourceRegion: { kind: 'data', path: ['html'], start, end: start + 2, encoding: 'html-text' } }, name, model.resources) })
+  }
+  await expect(planProgramMemberEdit(model, 'card', { [entry]: other + title + script }, prepareEmbeddedProgramFiles)).rejects.toThrow('无法合并')
+  model = apply(model, await planProgramMemberEdit(model, share.instanceId, { [code]: vote(5) }, prepareEmbeddedProgramFiles))
+  expect(markup('card')).toContain('甲处')
+  expect(markup(share.instanceId)).toContain('乙处')
+  for (const id of ['card', share.instanceId]) expect(markup(id)).toContain('finish=5')
+  expect(markup(paste.rootIds[0])).toContain('finish=3')
+  model = apply(model, { edits: courseObjectRemovalEdits(model.project, ['card']) })
+  model = apply(model, await planProgramMemberEdit(model, share.instanceId, { [code]: vote(7) }, prepareEmbeddedProgramFiles))
+  expect(markup(share.instanceId)).toContain('乙处')
+  const zip = unzipSync((await packProgramOriginal(model, share.instanceId)).bytes)
+  expect(strFromU8(zip[entry])).toBe(title + other + script)
+  expect(strFromU8(zip[code])).toContain('finish=7')
+  expect(markup(paste.rootIds[0])).toContain('finish=3')
 })

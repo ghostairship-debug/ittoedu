@@ -53,6 +53,15 @@ export function singleProgramInstance(project: CourseProjectV10, selection: read
   return item
 }
 
+export function resolveProgramOriginal(project: CourseProjectV10, instance: ComponentInstance) {
+  const view = instance.authoring?.programView
+  if (!view) return instance
+  const programOriginal = project.assets[view.assetId]?.programDirectory
+  if (!programOriginal) throw new Error('共享网页原件已移除。')
+  const { programView, ...authoring } = instance.authoring!
+  return { ...instance, authoring: { ...authoring, programOriginal } }
+}
+
 export function boundAssets(instance: ComponentInstance, assets: Record<string, Uint8Array>) {
   const data = instance.data as WebData
   const ids = new Set([...Object.values(data.resourceBindings ?? {}), ...Object.values(instance.authoring?.resourceBindings ?? {})])
@@ -187,6 +196,7 @@ export type ProgramLinkChoice = { action: 'unlink' } | { action: 'pause' }
 export function planProgramAdoption(target: ProgramTarget, instance: ComponentInstance,
   { input, source, overwrite }: { input?: LinkTarget; source: WorkspaceProgramSource; overwrite?: boolean }) {
   if (source.unavailable) throw new Error(source.unavailable)
+  if (instance.authoring?.programView) throw new Error('请从工程原件编辑共享源码，或复制独立网页后再关联。')
   if (input?.mode === 'pinned' && !input.commit) throw new Error('请选择网页所在的本地版本。')
   const previous = instance.authoring?.programLink, priorOriginal = instance.authoring?.programOriginal
   const edits: ComponentEdit[] = []

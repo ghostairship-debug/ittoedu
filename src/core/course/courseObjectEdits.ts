@@ -1,3 +1,4 @@
+import { resolveProgramOriginal } from './embeddedProgram'
 import { componentContainerForInstance, componentContainers, componentSurface } from '../../shared/contracts/component-platform/project'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
 import { componentDefinitionBuiltinKey, componentIsLocked, containerChildIds, owningContainer, resolveComponentPresentation, type ComponentContainer, type ComponentContainerAuthoring, type ComponentDefinition, type ComponentPresentation, type ComponentTarget, type CourseProjectV10, type JsonValue } from '../../shared/contracts/component-platform/project'
@@ -371,6 +372,12 @@ function prepareCourseObjectPasteWithExtraction(source: CourseObjectClipboardSou
   const copiedIds = [...copied], idMap = new Map(copiedIds.map(id => [id, moving && !Object.hasOwn(project.instances,id) ? id : crypto.randomUUID()]))
   // The library's existing extractor owns source-module/resource closure, including
   // private implementation workspaces. Clipboard does not infer bindings from code.
+  // Ordinary paste snapshots the directory. Moving a view within this GLX keeps its owner.
+  if (!(moving && sameDocument) && copiedIds.some(id => source.project.instances[id].authoring?.programView)) {
+    const instances = { ...source.project.instances }
+    for (const id of copiedIds) instances[id] = resolveProgramOriginal(source.project, instances[id])
+    source = { ...source, project: { ...source.project, instances } }
+  }
   const sourceClosure = extract(source, selectedRoots(source.project, copyRoots), copiedIds), extracted = sourceClosure.extracted
   const entry = extracted.entry, diagnostics = extracted.diagnostics.filter(item => item.code === 'missing-asset' || item.code === 'dynamic-resource-scope-retained')
   const components: DocumentResources['components'] = entry.resources.components

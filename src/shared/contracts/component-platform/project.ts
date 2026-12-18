@@ -135,6 +135,7 @@ export interface ComponentAuthoring {
   /** Editable HTML is independent of any workbook the program also reads. */
   programLink?: WorkspaceSourceLink & { paths: string[]; adopted: string; managedAssetIds?: string[] }
   /** Original folder at adoption. The adopted content fingerprint lives here only while unlinked. */
+  programView?: { assetId: string }
   programOriginal?: { entry: string; version: string; adopted?: string; files: Array<{ path: string; assetId: string }> }
   officeView?: OfficeView
   designView?: { assetId: string; layerJumps?: Record<string, string> }
@@ -309,6 +310,8 @@ export interface ComponentAsset {
   officeVersion?: string
   officeCells?: Record<string, OfficeInternalReference>
   designVersion?: string
+  /** Shared source directory. The asset bytes are the adopted HTML before per-view edits. */
+  programDirectory?: ComponentAuthoring['programOriginal']
   programFileVersion?: string
   workspaceLink?: WorkspaceSourceLink
   path: string
@@ -491,12 +494,13 @@ export function resolveComponentPresentation(project: CourseProjectV10, surfaceI
     const instance = { ...instances[id], ...fields }
     // State-specific typography and positions cannot fork an embedded source.
     const base = instances[id].authoring
-    if (base && (embeddedSourceId(base) || base.workbookSnapshot || base.programLink || base.programOriginal)) {
+    if (base && (embeddedSourceId(base) || base.workbookSnapshot || base.programLink || base.programView || base.programOriginal)) {
       if (hasEmbeddedDocumentView(instances[id])) instance.data = instances[id].data
       if (override.authoring) {
         const { workbookProgram: _link, workbookSnapshot: _snapshot, ...local } = override.authoring
         instance.authoring = { ...local,
           ...(base.programLink && { programLink: base.programLink }),
+          ...(base.programView && { programView: base.programView }),
           ...(base.programOriginal && { programOriginal: base.programOriginal }),
           ...(base.workbook && { workbook: base.workbook }),
           ...(base.officeView && { officeView: base.officeView }),

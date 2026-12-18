@@ -154,9 +154,9 @@ export function portableWorkbookHtml(html: string, readings: string) {
 export function projectWorkbookRuntime(instance: ComponentInstance): ComponentInstance {
   const readings = workbookReadings(instance.authoring)
   if (!readings && !instance.authoring?.workbook && !instance.authoring?.officeView &&
-    !instance.authoring?.designView && !instance.authoring?.programLink && !instance.authoring?.programOriginal) return instance
+    !instance.authoring?.designView && !instance.authoring?.programLink && !instance.authoring?.programView && !instance.authoring?.programOriginal) return instance
   const { workbook: _view, workbookProgram: _program, workbookSnapshot: _snapshot, officeView: _office, designView: _design,
-    programLink: _source, programOriginal: _folder, ...authoring } = instance.authoring!
+    programLink: _source, programView: _programView, programOriginal: _folder, ...authoring } = instance.authoring!
   const result = { ...instance, authoring }
   const data = instance.data
   if (!readings || !data || typeof data !== 'object' || Array.isArray(data) || typeof data.html !== 'string') return result

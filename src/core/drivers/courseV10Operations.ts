@@ -111,7 +111,7 @@ export function componentValueAt(project: CourseProjectV10, path: string[], reso
     const fields = path[0] === '@sourceReaders' ? officeFieldReaders(project, path[1]) : []
     const sources = new Set([path[1], ...fields.map(([id]) => id)])
     const views = Object.values(project.instances).filter(({ authoring }) => {
-      return embeddedSourceIds(authoring).some(id => sources.has(id))
+      return authoring?.programView?.assetId === path[1] || embeddedSourceIds(authoring).some(id => sources.has(id))
     }).map(instance => instance.id).sort()
     return { exists: true, value: [...views, ...fields] }
   }
@@ -575,6 +575,7 @@ function componentPlan(project: CourseProjectV10, edits: ComponentEdit[]) {
     if (edit.type === 'instance.insert') {
       paths.push(containerPath(project, edit.container))
       for (const { authoring } of edit.instances) {
+        if (authoring?.programView) paths.push(['assets', authoring.programView.assetId])
         for (const id of embeddedSourceIds(authoring)) paths.push(['assets', id])
       }
       for (const instance of edit.instances) paths.push(['instances', instance.id], ['definitions', instance.definitionId])
@@ -911,6 +912,7 @@ export function presentationComponentEdits(project: CourseProjectV10, surfaceId:
       delete override.authoring.officeView
       delete override.authoring.designView
       delete override.authoring.programLink
+      delete override.authoring.programView
       delete override.authoring.programOriginal
     } else if (edit.type === 'style.set') {
       if (!edit.path.length) {

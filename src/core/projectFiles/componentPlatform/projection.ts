@@ -1,3 +1,4 @@
+import { resolveProgramOriginal } from '../../course/embeddedProgram'
 import { componentContainers, componentSurfaces, programWorkbooks, type WorkbookProgram } from '../../../shared/contracts/component-platform/project'
 import { defaultTreeAdapter, parse, serializeOuter, type DefaultTreeAdapterTypes } from 'parse5'
 import type { ComponentImplementation, ComponentInstance, CourseProjectV10 } from '../../../shared/contracts/component-platform'
@@ -508,9 +509,9 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
             note: '此文件只修改当前对象 data.modules 中的一个作者模块；content/from/edits 保留其他模块和组件实现，运行图由软件重新准备。' })
         }
       }
-      const original = instance.authoring?.programOriginal
+      const original = resolveProgramOriginal(project, instance).authoring?.programOriginal
       if (original && !instance.authoring?.programLink && isLinkableProgram(project, instance)) {
-        const changed = once(() => programCanvasEntry(instance, resources.assets)?.changed)
+        const changed = once(() => instance.authoring?.programView ? undefined : programCanvasEntry(instance, resources.assets)?.changed)
         for (const { path, assetId } of original.files) {
           const bytes = resources.assets[assetId]
           if (!bytes || !project.assets[assetId]?.programFileVersion || !programMemberPath(path)) continue
@@ -664,7 +665,7 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
   for (const asset of Object.values(project.assets)) {
     // Original bytes can be shared across programs. A write must target one
     // program's member rather than its backing asset.
-    if (asset.programFileVersion) continue
+    if (asset.programDirectory || asset.programFileVersion) continue
     const bytes = resources.assets[asset.id]
     const content = once(() => bytes && (asset.mimeType?.startsWith('text/') || asset.mimeType === 'image/svg+xml') ? componentSourceFileText(bytes) : null)
     let path = asset.path

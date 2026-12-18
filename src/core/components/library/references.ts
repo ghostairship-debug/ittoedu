@@ -71,6 +71,7 @@ export interface ComponentReferenceCapture {
  * The source of truth is the original's explicit bindings, never displayed text. */
 export function includeAssetDependencies(ids: Set<string>, assets: CourseProjectV10['assets']) {
   for (const id of ids) {
+    for (const file of assets[id]?.programDirectory?.files ?? []) ids.add(file.assetId)
     const cells = assets[id]?.officeCells
     if (cells) for (const cell of Object.values(cells)) ids.add(cell.assetId)
   }
@@ -80,6 +81,7 @@ export function includeAssetDependencies(ids: Set<string>, assets: CourseProject
 /** IDs inside OOXML identify fields, not assets. Keep the field IDs unchanged. */
 export function rebindCopiedAsset(original: ComponentAsset, ids: ReadonlyMap<string, string>): ComponentAsset {
   const asset = structuredClone(original)
+  for (const file of asset.programDirectory?.files ?? []) file.assetId = ids.get(file.assetId) ?? file.assetId
   if (asset.officeCells) for (const cell of Object.values(asset.officeCells)) cell.assetId = ids.get(cell.assetId) ?? cell.assetId
   return asset
 }
@@ -187,6 +189,7 @@ export function authoringAssetIds(authoring: ComponentInstance['authoring']): st
   for (const link of programWorkbooks(authoring)) ids.push(link.assetId)
   if (authoring?.officeView) ids.push(authoring.officeView.assetId)
   if (authoring?.designView) ids.push(authoring.designView.assetId)
+  if (authoring?.programView) ids.push(authoring.programView.assetId)
   if (authoring?.programOriginal) for (const file of authoring.programOriginal.files) ids.push(file.assetId)
   return ids
 }
@@ -201,6 +204,7 @@ export function rebindAuthoringAssets(authoring: ComponentInstance['authoring'],
   if (authoring.workbookProgram) result.workbookProgram = workbookProgramLinks(programWorkbooks(authoring).map(rebind))
   if (authoring.officeView) result.officeView = rebind(authoring.officeView)
   if (authoring.designView) result.designView = rebind(authoring.designView)
+  if (authoring.programView) result.programView = rebind(authoring.programView)
   if (authoring.programOriginal) result.programOriginal = { ...authoring.programOriginal,
     files: authoring.programOriginal.files.map(rebind) }
   if (authoring.programLink?.managedAssetIds) result.programLink = { ...authoring.programLink,

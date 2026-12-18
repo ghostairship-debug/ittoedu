@@ -239,7 +239,7 @@ export function currentEmbeddedSources(model: Extract<DocumentModel, { kind: 'co
 
 function embeddedSources(project: CourseProjectV10, read: ReadOriginals): Source[] {
   const labels = readLabels(project, read)
-  const assets = new Map<string, Source>(), programs: Source[] = []
+  const assets = new Map<string, Source>(), programs: Source[] = [], shared = new Map<string, Source>()
   for (const asset of Object.values(project.assets)) {
     const format = formatOf(asset)
     if (format) assets.set(asset.id, source(asset.id, originalName(asset), format, asset.workspaceLink))
@@ -266,7 +266,7 @@ function embeddedSources(project: CourseProjectV10, read: ReadOriginals): Source
       continue
     }
     const bindings = programWorkbooks(authoring), link = authoring?.programLink
-    if (!bindings.length && !link && !authoring?.workbookSnapshot && !authoring?.programOriginal &&
+    if (!bindings.length && !link && !authoring?.workbookSnapshot && !authoring?.programOriginal && !authoring?.programView &&
       componentDefinitionBuiltinKey(project.definitions[instance.definitionId]) !== 'guoling.html-program') continue
     const name = instance.name || link?.path.split('/').at(-1) || '网页程序'
     const page = source(instanceId, name, 'html', link)
@@ -286,7 +286,14 @@ function embeddedSources(project: CourseProjectV10, read: ReadOriginals): Source
     }
     page.views.push({ instanceId, location, ...(areas && { areas }), detail: names.length ? '读取 ' + names.join('、') :
       authoring?.workbookSnapshot ? '保留断开时的表格读数' : 'HTML 程序' })
-    programs.push(page)
+    const directory = authoring?.programView?.assetId
+    const existing = directory && shared.get(directory)
+    if (directory) page.views[0].detail = '展示 ' + (existing ? existing.views.length + 1 : 1) + ' · ' + page.views[0].detail
+    if (existing) existing.views.push(...page.views)
+    else {
+      if (directory) shared.set(directory, page)
+      programs.push(page)
+    }
   }
   for (const item of assets.values()) {
     const { id, name, format, views } = item

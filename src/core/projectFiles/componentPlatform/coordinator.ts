@@ -51,7 +51,7 @@ import { pagePlaybackChecks } from './pagePlaybackChecks'
 import { webAuthorChanges } from '../../course/webAuthorContent'
 import { planEmbeddedWorkbookEdit, planProgramWorkbook, planWorkbookBinding, planWorkbookInsertion, planWorkbookUnbinding, type WorkbookRunner } from '../../course/embeddedWorkbook'
 import { planProgramMemberEdit, programMemberText } from '../../course/embeddedProgramFiles'
-import { isLinkableProgram, singleProgramInstance } from '../../course/embeddedProgram'
+import { isLinkableProgram, resolveProgramOriginal, singleProgramInstance } from '../../course/embeddedProgram'
 import type { ToolTarget } from '../../../shared/workbench/tools'
 import type { EmbeddedProgramRunner } from '../../../shared/workbench/embeddedProgramFiles'
 import type { OfficeRunner, OfficeRenderer } from '../../course/embeddedOffice'
@@ -308,8 +308,8 @@ const listedFiles = (files: ComponentProjectFile[]) => files.map(file => ({ path
 
 const memberHelp = '请先读取对应网页的 .content.html。展示状态请切回基础原件，仍在关联的网页请修改工作空间来源或先解除关联。'
 
-function programOriginalInfo(instance: CourseProjectV10['instances'][string], files: ComponentProjectFile[]) {
-  const original = instance.authoring?.programOriginal
+function programOriginalInfo(project: CourseProjectV10, instance: CourseProjectV10['instances'][string], files: ComponentProjectFile[]) {
+  const original = resolveProgramOriginal(project, instance).authoring?.programOriginal
   if (!original) return
   if (instance.authoring?.programLink) return { note: '请修改工作空间来源，或先解除关联再编辑工程内网页原稿。' }
   const members = files.filter(file => file.programMember && file.target?.kind === 'instance' && file.target.instanceId === instance.id)
@@ -317,6 +317,7 @@ function programOriginalInfo(instance: CourseProjectV10['instances'][string], fi
   const paths = members.map(file => file.programMember!.path)
   const directory = members[0]!.path.slice(0, -paths[0]!.length)
   return { entry: original.entry, directory,
+    ...(instance.authoring?.programView && { shared: true, sharedSource: instance.authoring.programView.assetId }),
     ...(modelJsonBytes(paths) <= MODEL_DELIVERY_BYTES / 4 ? { files: paths } : { fileCount: paths.length }),
     note: '在 directory 后接原稿相对路径。project.apply 用 content、edits 或 from（如计算产物的 source）修改此文件并更新网页。完整路径见 project.list。' }
 }
@@ -333,7 +334,7 @@ export function projectEntryDirectory(model: DocumentSnapshot['model'], selectio
     : files.find(file => file.kind === 'html' && file.target?.kind === 'instance' && file.target.instanceId === instance.id
       && !file.webModule && !file.programMember && !file.authorSource)
   if (!entry) return
-  const original = programOriginalInfo(instance, files)
+  const original = programOriginalInfo(project, instance, files)
   const modules = original ? [] : files.filter(file => file.webModule &&
     file.target?.kind === 'instance' && file.target.instanceId === instance.id).map(file => file.path)
   const records = Object.values(instance.authoring?.records ?? {})
@@ -445,11 +446,11 @@ export function canonicalComponentFileEdits(snapshot: ComponentProjectSnapshot, 
     if (content === undefined) throw new Error('局部作者记录需要 JSON 源文')
     const value = jsonValueSchema.parse(JSON.parse(content))
     const previous = originalProject.instances[binding.instanceId]?.authoring
-    for (const key of ['workbook', 'workbookProgram', 'workbookSnapshot', 'officeView', 'designView', 'programLink', 'programOriginal'] as const) {
+    for (const key of ['workbook', 'workbookProgram', 'workbookSnapshot', 'officeView', 'designView', 'programLink', 'programView', 'programOriginal'] as const) {
       if (equalComponentValue(previous?.[key], value && typeof value === 'object' && !Array.isArray(value) ? value[key] : undefined)) continue
       if (key === 'designView') throw new Error('请从分层设计原件修改图层，保留已有的画板引用。')
       if (key === 'programLink') throw new Error('工作空间关联由原件属性管理。请从网页的源码文件或模块路径修改程序。')
-      if (key === 'programOriginal') throw new Error('保留采用时的网页原稿。请从网页的源码文件或模块路径修改程序。')
+      if (key === 'programOriginal' || key === 'programView') throw new Error('保留采用时的网页原稿。请从网页的源码文件或模块路径修改程序。')
       if (key === 'workbookSnapshot') throw new Error('请保留解除联动时的读数快照。通过工作簿原件重新连接此网页可替换快照。')
       throw new Error(key === 'officeView' ? '请从内嵌文档修改显示范围，保留已有的原件引用。' : '请通过工作簿原件路径修改联动，保留作者记录中已有的原件引用。')
     }
@@ -1494,9 +1495,9 @@ export class ComponentProjectFileCoordinator {
           && candidate.binding.instanceId === instanceId)?.path
         const metadata = { path: file.path, type: file.kind, ...(target ? { target: target.target } : {}), ...layoutContext(file), ...version,
           ...await workspaceLinkInfo(snapshot.model, file, !scope || scope.kind === 'document' && !scope.state),
-          ...(instance?.authoring?.programOriginal ? { programOriginal: currentFile?.path !== file.path
+          ...(instance?.authoring?.programOriginal || instance?.authoring?.programView ? { programOriginal: currentFile?.path !== file.path
             ? { note: '网页在工程中的位置已变化，请用 project.list 更新原稿目录后再按新路径读取。' }
-            : programOriginalInfo(instance, projected) } : {}),
+            : programOriginalInfo(snapshot.model.project, instance, projected) } : {}),
           ...(file.programMember ? { programMember: file.programMember } : {}),
           ...(changes ? { currentEdits: changes, authorPath,
             editNote: 'current 是对应位置原文匹配时的作者值。unverified 尚未定位。源码只给原程序，局部改字沿当前选区或整课模板字段。' } : {}),

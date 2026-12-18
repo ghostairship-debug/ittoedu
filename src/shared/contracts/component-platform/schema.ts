@@ -40,11 +40,13 @@ const otherPrograms = z.array(z.union([trialProgram, workbookProgram])).optional
 const workspaceSourceLink = z.strictObject({ path: documentRelativePathSchema, mode: z.enum(['live', 'manual', 'pinned']),
   version: id, commit: id.optional() })
 const programCamera = { id, title: z.string(), zoom: finite.positive() }
+const programDirectory = z.strictObject({ entry: documentRelativePathSchema, version: id, adopted: id.optional(),
+  files: z.array(z.strictObject({ path: documentRelativePathSchema, assetId: id })) })
 export const componentAuthoringSchema = z.object({ records: componentAuthorRecordsSchema.optional(),
   programLink: workspaceSourceLink.extend({ paths: z.array(documentRelativePathSchema), adopted: id,
     managedAssetIds: z.array(id).optional() }).optional(),
-  programOriginal: z.strictObject({ entry: documentRelativePathSchema, version: id, adopted: id.optional(),
-    files: z.array(z.strictObject({ path: documentRelativePathSchema, assetId: id })) }).optional(),
+  programOriginal: programDirectory.optional(),
+  programView: z.strictObject({ assetId: id }).optional(),
   workbook: workbookView.optional(),
   designView: z.strictObject({ assetId: id, layerJumps: ownRecordSchema(id, id).optional() }).optional(),
   officeView: z.discriminatedUnion('format', [
@@ -172,6 +174,7 @@ export const componentAssetSchema = z.object({ id, path: id, mimeType: z.string(
     z.strictObject({ assetId: id, target: wordTargetSchema }),
   ])).optional(),
   designVersion: id.optional(),
+  programDirectory: programDirectory.optional(),
   programFileVersion: id.optional(),
   workspaceLink: workspaceSourceLink.extend({ embedded: embeddedWorkbookOriginSchema.optional(),
     workbookBase: z.strictObject({ moves: z.array(workbookStructureSchema), localCount: z.number().int().nonnegative() }).optional(),

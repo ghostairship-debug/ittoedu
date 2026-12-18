@@ -3,7 +3,7 @@ import type { WebData } from '../../components/web/data'
 import { capturedClassicScript } from '../../components/web/authoredDocumentBootstrap'
 import { localModulePath } from '../../components/web/moduleGraph'
 import { resolveWebJavaScriptResources, resolveWebResourceBindings } from '../../components/web/resources'
-import { isLinkableProgram } from '../../core/course/embeddedProgram'
+import { isLinkableProgram, resolveProgramOriginal } from '../../core/course/embeddedProgram'
 import { programCanvasEntry, programMemberWithBom } from '../../core/course/embeddedProgramFiles'
 import { domTextOverrideRealmSource } from '../../player/lightEdit/domTextOverrides'
 import { documentRelativePathSchema } from '../../shared/document/resources'
@@ -28,7 +28,8 @@ type ProgramTarget = Pick<CapturedCourseTarget, 'project' | 'resources'>
 /** Never read the current workspace here. The link may be paused, moved,
  * disconnected or newer than the last revision the author chose. */
 async function readProgramOriginal(target: ProgramTarget, id: string) {
-  const source = target.project.instances[id]?.authoring?.programOriginal
+  const item = target.project.instances[id]
+  const source = item && resolveProgramOriginal(target.project, item).authoring?.programOriginal
   if (!source) throw new Error('此程序未保留采用时的原文件，可查看当前工程中的程序代码。')
   const files: Record<string, Uint8Array> = Object.create(null)
   for (const file of source.files) {
@@ -83,7 +84,8 @@ function unpackClassicScripts(html: string, files: Record<string, Uint8Array>) {
  * intact. Use ordinary HTML where there is an exact field, and the existing
  * portable HTML consumer where a change depends on layout or program state. */
 export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
-  const instance = target.project.instances[id]
+  const item = target.project.instances[id]
+  const instance = item && resolveProgramOriginal(target.project, item)
   if (!instance || !instance.authoring?.programOriginal && !isLinkableProgram(target.project, instance))
     throw new Error('请从当前工程选择网页程序。')
   const data = instance.data as WebData, encoder = new TextEncoder()

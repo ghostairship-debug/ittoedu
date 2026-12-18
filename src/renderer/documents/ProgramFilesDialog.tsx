@@ -1,3 +1,4 @@
+import { resolveProgramOriginal } from '../../core/course/embeddedProgram'
 import { createContext, createRef, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FileCode2, FileLock2, Redo2, Undo2, X } from 'lucide-react'
@@ -17,8 +18,8 @@ export type ProgramDraftSave = Pick<CapturedCourseTarget, 'documentId' | 'epoch'
 export const ProgramDraftSaveContext = createContext<((draft: ProgramDraftSave | null) => void) | null>(null)
 
 function openFiles(target: CapturedCourseTarget, instanceId: string) {
-  const instance = target.project.instances[instanceId], original = instance.authoring!.programOriginal!
-  const changed = programCanvasEntry(instance, target.resources.assets)?.changed
+  const instance = target.project.instances[instanceId], original = resolveProgramOriginal(target.project, instance).authoring!.programOriginal!
+  const changed = instance.authoring?.programView ? undefined : programCanvasEntry(instance, target.resources.assets)?.changed
   return original.files.map(({ path, assetId }) => {
     const bytes = target.resources.assets[assetId]
     const source = bytes && (changed?.get(path) ?? programMemberText(path, bytes))
@@ -132,7 +133,7 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
       dismiss()
     }}>
     <header>
-      <FileCode2 size={19} aria-hidden="true" /><h2>编辑网页源码</h2>
+      <FileCode2 size={19} aria-hidden="true" /><h2>{target.project.instances[instanceId].authoring?.programView ? '编辑共享源码 · 应用后更新所有展示' : '编辑网页源码'}</h2>
       <button type="button" aria-label="关闭网页源码" disabled={pending} onClick={dismiss}><X size={18} /></button>
     </header>
     <div className="program-files__body" inert={pending}

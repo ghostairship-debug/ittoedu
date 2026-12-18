@@ -246,6 +246,7 @@ export async function buildPublishedCourseV4(
         delete override.authoring.officeView
         delete override.authoring.designView
         delete override.authoring.programLink
+        delete override.authoring.programView
         delete override.authoring.programOriginal
       }
       if (override.data !== undefined && effective.instances[id])
@@ -294,7 +295,7 @@ export async function buildPublishedCourseV4(
   })
   for (const [id, original] of Object.entries(project.assets)) {
     if (original.workbookVersion || original.officeVersion || original.designVersion ||
-      original.programFileVersion || isProjectPythonScript(original.path)) continue
+      original.programDirectory || original.programFileVersion || isProjectPythonScript(original.path)) continue
     if(!assetIds.has(id))continue
     check()
     // A linked image is itself a playback asset. Keep its workspace origin

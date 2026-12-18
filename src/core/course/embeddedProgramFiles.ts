@@ -1,3 +1,4 @@
+import type { WebData } from '../../components/web/data'
 import { tokenizer } from 'acorn'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
 import type { ComponentInstance, CourseProjectV10 } from '../../shared/contracts/component-platform/project'
@@ -11,7 +12,7 @@ import type { DocumentResources } from '../../shared/workbench/document'
 import type { EmbeddedProgramRunner } from '../../shared/workbench/embeddedProgramFiles'
 import { componentSourceFileText } from '../components/compilation/componentCompilationInput'
 import { mapHtmlSourceResources } from '../projectFiles/componentPlatform/sourceResources'
-import { boundAssets, isLinkableProgram, planProgramAdoption, programAdoptedVersion, programContentVersion } from './embeddedProgram'
+import { adoptOriginal, preparedProgramVersion, resolveProgramOriginal, boundAssets, isLinkableProgram, planProgramAdoption, programAdoptedVersion, programContentVersion } from './embeddedProgram'
 import { SourceLinkConflict } from './embeddedSourceLink'
 
 export function programMemberPath(path: string): boolean {
@@ -154,7 +155,7 @@ export function programCanvasEntry(instance: ComponentInstance, assets: Document
   if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.html !== 'string') return
   const versions = boundAssets(instance, assets)
   const changed = new Map<string, string>()
-  if (programContentVersion(data, versions) === adopted) return { text: entry, changed }
+  if (programContentVersion(data, versions) === adopted) return { text: entry, changed, baseline: data.html }
 
   // Software-owned records are removed before import, not ordinary script slots.
   const original = analyzeHtmlAuthoringRecords(entry), source = original.source
@@ -193,7 +194,7 @@ export function programCanvasEntry(instance: ComponentInstance, assets: Document
         const text = current === source ? entry : source === entry ? current
           : patchHtmlAuthoringRecords(current, original.authoringRecords, { sources: original.frameSources })
         if (text !== entry) changed.set(folder.entry, text)
-        return { text, changed }
+        return { text, changed, baseline }
       }
     }
   }
@@ -220,10 +221,10 @@ export function programCanvasEntry(instance: ComponentInstance, assets: Document
   }
   let text = replaceFields(source, apply), baseline = replaceFields(data.html, undo)
   const result = () => {
-    if (text === source) return { text: entry, changed }
+    if (text === source) return { text: entry, changed, baseline }
     const edited = entry === source ? text : patchHtmlAuthoringRecords(text, original.authoringRecords, { sources: original.frameSources })
     changed.set(folder.entry, edited)
-    return { text: edited, changed }
+    return { text: edited, changed, baseline }
   }
   if (programContentVersion({ ...data, html: baseline }, versions) === adopted) return result()
 
@@ -275,14 +276,42 @@ export function programCanvasEntry(instance: ComponentInstance, assets: Document
   if (programContentVersion({ ...data, html: baseline, modules }, versions) === adopted) return result()
 }
 
+/** Only carry local field edits when the same markup still identifies the field.
+ * A different script body does not move a field. Structural conflicts keep the draft intact. */
+function reapplyViewFields(base: string, local: string, incoming: string) {
+  if (base === local || local === incoming) return incoming
+  if (base === incoming) return local
+  const conflict = () => { throw new Error('共享源码和展示中的手改无法合并，请核对相同位置。已保留当前稿。') }
+  const tags = (html: string) => scanHtmlSource(html).tokens
+    .filter(token => token.kind === 'start-tag' || token.kind === 'end-tag')
+    .map(token => html.slice(token.span.start, token.span.end))
+  if (JSON.stringify(tags(base)) !== JSON.stringify(tags(incoming))) return conflict()
+  const before = canvasFields(base), current = canvasFields(local), after = canvasFields(incoming)
+  if (before.length !== current.length || before.length !== after.length) return conflict()
+  const undo: Replacement[] = [], apply: Replacement[] = []
+  for (const [i, field] of before.entries()) {
+    const from = current[i], to = after[i]
+    const old = base.slice(field.start, field.end), value = local.slice(from.start, from.end)
+    if (value === old) continue
+    const next = incoming.slice(to.start, to.end)
+    if (field.tag !== to.tag || field.attribute !== to.attribute || next !== old && next !== value) return conflict()
+    undo.push({ ...from, value: old })
+    apply.push({ ...to, value })
+  }
+  if (replaceFields(local, undo) !== base) return conflict()
+  return replaceFields(incoming, apply)
+}
+
 /** One program revision supplies both the editable folder and the running page. */
 export async function planProgramMemberEdit(target: { project: CourseProjectV10; resources: DocumentResources },
   instanceId: string, changes: Record<string, string>, run: EmbeddedProgramRunner):
   Promise<{ edits: ComponentEdit[]; readPaths: string[][]; notices: string[]
     diagnostics?: Awaited<ReturnType<EmbeddedProgramRunner>>['diagnostics'] }> {
   const { project, resources } = target
-  const instance = project.instances[instanceId]
-  if (!instance || !isLinkableProgram(project, instance)) throw new Error('当前网页程序已移除。')
+  const view = project.instances[instanceId]
+  if (!view || !isLinkableProgram(project, view)) throw new Error('当前网页程序已移除。')
+  const shared = view.authoring?.programView?.assetId
+  const instance = resolveProgramOriginal(project, view)
   if (instance.authoring?.programLink) throw new Error('网页已关联工作空间。请修改来源文件，或先解除关联再改工程内的原稿。')
   const original = instance.authoring?.programOriginal
   if (!original) throw new Error('工程没有保留该网页的原稿。请修改当前网页源码。')
@@ -295,7 +324,7 @@ export async function planProgramMemberEdit(target: { project: CourseProjectV10;
     priorFiles[assetId] = bytes
   }
   const updates: Record<string, string> = Object.create(null)
-  const canvas = programCanvasEntry(instance, resources.assets, 'materialize')
+  const canvas = shared ? undefined : programCanvasEntry(instance, resources.assets, 'materialize')
   for (const [path, text] of Object.entries(changes)) {
     const assetId = files.get(path)
     if (!assetId) throw new Error(`网页原稿中没有「${path}」，只能编辑已有文件。`)
@@ -308,11 +337,37 @@ export async function planProgramMemberEdit(target: { project: CourseProjectV10;
   if (!Object.keys(updates).length) return { edits: [], readPaths: [], notices: [] }
   for (const [path, text] of canvas?.changed ?? []) updates[path] ??= programMemberWithBom(priorFiles[files.get(path)!], text)
   const assetVersions = boundAssets(instance, resources.assets)
-  const source = await run({ instance, assetVersions, priorFiles, changes: updates })
+  const baseline = shared ? new TextDecoder().decode(resources.assets[shared]) : undefined
+  const input = baseline === undefined ? instance : { ...instance, data: { ...instance.data as WebData, html: baseline } }
+  const source = await run({ instance: input, assetVersions, priorFiles, changes: updates })
   if (source.unavailable) throw new Error(source.unavailable)
   if (!source.original) throw new Error('没有取得修改后的网页原稿，已保留当前稿。')
   const readPaths = ['data', 'authoring', 'implementationOverride'].map(field => ['instances', instanceId, field])
   for (const id of new Set([...Object.keys(priorFiles), ...Object.keys(assetVersions)])) readPaths.push(['assets', id])
+  if (shared && baseline !== undefined) {
+    const edits: ComponentEdit[] = []
+    const previous = project.assets[shared]
+    const next = source.data as WebData
+    if (!next || !source.edits) throw new Error('无法更新共享网页。')
+    const directory = adoptOriginal(target, original, source, edits, preparedProgramVersion(source, assetVersions))
+    const bytes = new TextEncoder().encode(next.html)
+    edits.push({ type: 'asset.replace', expectedBytes: resources.assets[shared], bytes,
+      asset: { ...previous, programDirectory: directory, byteLength: bytes.length } })
+    for (const edit of source.edits) if (edit.type === 'asset.add') edits.push(edit)
+    // A concurrent placement must also receive this same revision.
+    readPaths.push(['@sourceReaders', shared], ['assets', shared])
+    for (const item of Object.values(project.instances)) {
+      if (item.authoring?.programView?.assetId !== shared) continue
+      readPaths.push(['instances', item.id, 'authoring'], ['instances', item.id, 'data'])
+      const data = item.data as WebData
+      if (programContentVersion({ ...data, html: baseline }, boundAssets(item, resources.assets)) !== original.adopted)
+        throw new Error('有展示单独修改过模块或资源，请先核对。已保留当前稿。')
+      const html = reapplyViewFields(baseline, data.html, next.html)
+      edits.push({ type: 'data.set', instanceId: item.id, path: [], value: { ...data, html,
+        modules: next.modules ?? {}, resourceBindings: next.resourceBindings ?? {}, resourceSources: next.resourceSources ?? [] } })
+    }
+    return { edits, readPaths, notices: source.notices, diagnostics: source.diagnostics }
+  }
   try {
     const { edits } = planProgramAdoption(target, instance, { source, overwrite: !!canvas?.changed.size })
     return { edits, readPaths, notices: source.notices, diagnostics: source.diagnostics }

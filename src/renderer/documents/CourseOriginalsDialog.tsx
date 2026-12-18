@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FileArchive, Files, FolderOpen, RotateCw, X } from 'lucide-react'
 import { usedOriginalIds } from '../../core/course/embeddedSourceLink'
+import { capturedCourseViewIsCurrent } from './CourseV10DocumentBridge'
+import { planProgramView } from '../../core/course/programView'
 import { isLinkableProgram } from '../../core/course/embeddedProgram'
 import { planProgramMemberEdit } from '../../core/course/embeddedProgramFiles'
 import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
@@ -74,14 +76,20 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     return current
   }
 
-  async function act(source: WorkspaceEmbeddedSource, action: 'place' | 'extract' | 'reveal' | 'expand' | 'edit' | 'canvas' | 'workbook') {
+  async function act(source: WorkspaceEmbeddedSource, action: 'share' | 'place' | 'extract' | 'reveal' | 'expand' | 'edit' | 'canvas' | 'workbook') {
     if (pending || !inventory) return
     setIssue(''); setNotice('')
-    setPending(action === 'place' ? '正在放置原件…' : action === 'extract' || action === 'canvas' ? '正在取出原件…'
+    setPending(action === 'place' || action === 'share' ? '正在放置原件…' : action === 'extract' || action === 'canvas' ? '正在取出原件…'
       : action === 'expand' ? '正在展开网页源码…' : '正在查找来源…')
     try {
       const { kernel, target, placement } = capture()
-      if (action === 'workbook') {
+      if (action === 'share') {
+        if (target.activeStateId) throw new Error('请回到基础画布放置共享展示。')
+        const plan = planProgramView(target, source.id, placement)
+        await commitEmbeddedEdits(kernel, target, plan.edits, plan.readPaths)
+        if (capturedCourseViewIsCurrent(kernel.readView(), target)) kernel.selectInstances([plan.instanceId], target.surfaceId, target.documentId)
+        close()
+      } else if (action === 'workbook') {
         const blocked = embeddedEditorBlockReason(source.id)
         if (blocked) throw new Error(blocked)
         const area = source.readers.find(reader => reader.areas)?.areas ?? source.views[0]?.areas
@@ -157,7 +165,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     const view = source.views[0]?.instanceId
     if (!view && (!(source.format === 'docx' || source.format === 'xlsx') || !used?.has(source.id))) return
     const page = source.format === 'html' ? project.instances[source.id] : undefined
-    if (source.format === 'html' && (!page || !isLinkableProgram(project, page))) return
+    if (source.format === 'html' && (page?.authoring?.programView || !page || !isLinkableProgram(project, page))) return
     const owner = page ?? project.assets[source.id]
     if (!owner) return
     const panel = links.panel(documentId, epoch, owner, view, () => {
@@ -207,7 +215,8 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
   function actions(source: WorkspaceEmbeddedSource) {
     const original = source.format !== 'html' && source.format !== 'image'
     const program = source.format === 'html' && project?.instances[source.id]
-    const folder = program && program.authoring?.programOriginal
+    const shared = program && program.authoring?.programView
+    const folder = shared ? project?.assets[shared.assetId]?.programDirectory : program && program.authoring?.programOriginal
     const panel = panels.get(source.id)
     const disabled = !!pending || stale
     return <div className="workspace-links__actions">
@@ -227,11 +236,16 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       </div>}
       {program && project && (folder || isLinkableProgram(project, program)) && <div>
         {folder ? <span>入口 {folder.entry}，共 {folder.files.length} 个文件</span> : <span>当前网页程序，入口 index.html</span>}
+        {folder && !source.origin && place && <button type="button" disabled={disabled}
+          title="新展示共用源码，各处画布手改分别保留。普通复制粘贴仍为独立副本。"
+          onClick={() => void act(source, 'share')}>共享展示到当前页</button>}
         {folder && !source.origin && window.desktopAPI?.embeddedProgram && <button type="button" disabled={disabled}
-          onClick={() => void act(source, 'edit')}>编辑内嵌源码</button>}
+          onClick={() => void act(source, 'edit')}>{shared ? '编辑共享源码' : '编辑内嵌源码'}</button>}
         {folder && <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出采用时源码</button>}
-        <button type="button" disabled={disabled} onClick={() => void act(source, 'canvas')}
-          title="取出独立副本，包含网页内部改字、拖动等修改。工作簿联动请交付 GLX 或读者网页。">取出含画布修改的源码</button>
+        {shared ? source.views.map((view, index) => <button key={view.instanceId} type="button" disabled={disabled}
+          onClick={() => void act({ ...source, id: view.instanceId }, 'canvas')}>取出展示 {index + 1} 含画布修改的源码（{view.location}{selected.includes(view.instanceId) ? ' · 画布已选' : ''}）</button>)
+          : <button type="button" disabled={disabled} onClick={() => void act(source, 'canvas')}
+          title="取出独立副本，包含网页内部改字、拖动等修改。工作簿联动请交付 GLX 或读者网页。">取出含画布修改的源码</button>}
         {folder && panel?.workspaceId && !panel.link && <button type="button" disabled={disabled}
           title="在工作空间展开当前可对应的源码。画布局部覆盖与工作簿联动保留在工程中。保存源码会重载网页，互动进度可能重置。撤销关联不会删除目录。"
           onClick={() => void act(source, 'expand')}>展开并实时关联</button>}
