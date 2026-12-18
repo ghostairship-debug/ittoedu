@@ -45,3 +45,20 @@ it('keeps a plain module page with a non-Vite package on the browser closure pat
   expect(page.vite).toBe(false)
   expect(page.paths).toEqual(['page.js'])
 })
+
+it('offers offline resolution for an unlocked npm app and respects a different package manager', async () => {
+  const files: Record<string, string> = {
+    'index.html': '<script type="module" src="/src/main.ts"></script>',
+    'package.json': '{"scripts":{"build":"vite build"},"devDependencies":{"vite":"8.1.5"}}',
+    'src/main.ts': 'document.title = "ready"',
+  }
+  const capture = () => readVersionProgramFiles({ paths: Object.keys(files), read: async name => Buffer.from(files[name]) }, 'index.html')
+  confirmBuild.mockClear()
+  await expect(buildProgramProjection(await capture(), 'app')).rejects.toThrow('已取消构建')
+  expect(confirmBuild).toHaveBeenCalledWith(expect.objectContaining({
+    detail: expect.stringContaining('npm install --package-lock=true --offline --ignore-scripts'),
+  }))
+  files['pnpm-lock.yaml'] = 'lockfileVersion: 9'
+  await expect(buildProgramProjection(await capture(), 'app')).rejects.toThrow('pnpm-lock.yaml')
+  expect(confirmBuild).toHaveBeenCalledTimes(1)
+})

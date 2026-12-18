@@ -34,6 +34,24 @@ async function scene(home: string, sources: Record<string, string>) {
   return { root, put, capture, save, restore }
 }
 
+it('captures Vite root JSON imports, unused source modules and lock files without unrelated root data', async ({ onTestFinished }) => {
+  const home = await mkdtemp(join(tmpdir(), 'vite-reference-'))
+  onTestFinished(() => rm(home, { recursive: true, force: true }))
+  const locks = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb']
+  const sources = {
+    'app/index.html': '<script type="module" src="/src/main.ts"></script>',
+    'app/package.json': '{"scripts":{"build":"vite build"}}',
+    'app/src/main.ts': 'import data from "../workbook.json"; const count: number = data.count; // import "../notes.json"',
+    'app/src/unused.ts': 'export const next = 2',
+    'app/workbook.json': '{"count":1}',
+    ...Object.fromEntries(locks.map(name => ['app/' + name, 'lock'])),
+  }
+  const { capture } = await scene(home, { ...sources, 'app/notes.json': '{}', 'workbook.json': '{"count":8}' })
+  const result = await capture('app/index.html')
+  expect(result.paths).toEqual(Object.keys(sources).filter(path => path !== 'app/index.html').sort())
+  expect(new TextDecoder().decode(result.siblingFiles.get('workbook.json'))).toBe('{"count":1}')
+})
+
 it('follows local page, stylesheet, module and data references, and never patches a historical source from disk', async ({ onTestFinished }) => {
   const home = await mkdtemp(join(tmpdir(), 'html-reference-'))
   onTestFinished(() => rm(home, { recursive: true, force: true }))

@@ -308,7 +308,13 @@ export async function readWorkspaceProgramSource(files: WorkspaceFiles, workspac
       priorEntry: priorEntry && request.priorFiles?.[priorEntry.assetId],
       siblingFiles: projection.siblingFiles, overwrite: request.overwrite || detachedConflict, assetVersions })
     const { captureProgramOriginal } = await import('./htmlImport/programOriginal.js')
-    const original = captureProgramOriginal(request.path, source.entryBytes, source.siblingFiles)
+    // Keep the watched paths and version tied to the external directory alone.
+    const members = new Map(source.siblingFiles)
+    if ('generatedLock' in projection && projection.generatedLock) {
+      members.set('package-lock.json', projection.generatedLock)
+      notices.push('已将本次离线解析的 package-lock.json 保存在工程副本中，来源目录未改动。')
+    }
+    const original = captureProgramOriginal(request.path, source.entryBytes, members)
     return { paths, version, original, ...(originalAdopted && { originalAdopted }),
       edits: result.edits, data: result.data, notices: [...new Set([...notices, ...result.notices])] }
   } catch (error) {

@@ -15,7 +15,7 @@ export function parseSourceSyntax(source:string): SourceSyntaxNode | undefined {
   try {return read(false)}catch{try{return read(true)}catch{return undefined}} // The compiler owns source diagnostics.
 }
 /** Runtime imports and lexical require bindings share the parser for JS, TS and TSX. */
-function sourceImports(source:string,readSyntax:(source:string)=>SourceSyntaxNode|undefined):string[] | undefined {
+export function sourceImports(source:string,readSyntax:(source:string)=>SourceSyntaxNode|undefined):string[] | undefined {
   const imports:string[]=[], root=readSyntax(source)
   if (!root) return undefined
   const scopes=new Map<SyntaxNode,Scope>(),calls:SyntaxNode[]=[]

@@ -1,6 +1,7 @@
 import { programVersion } from './programOriginal'
 import { readFile, readdir } from 'node:fs/promises'
 import { posix, isAbsolute, relative, sep } from 'node:path'
+import { parseSourceSyntax, sourceImports } from '../../../core/components/compilation/liveSourceReferences'
 import { documentRelativePathSchema } from '../../../shared/document/resources'
 import { decodeHtmlSource } from '../../../shared/html/sourceEncoding'
 import type { RegisteredWorkspaceRoot } from '../../../shared/workbench/workspaceFiles'
@@ -33,6 +34,7 @@ async function viteInputs(base: string, source: ProgramSource) {
     if (![scripts?.build, scripts?.dev].some(script => typeof script === 'string' && /(?:^|\s)vite(?:\s|$)/.test(script))) return
   } catch { return }
   const inputs = new Map<string, Uint8Array>([['package.json', manifest]])
+  const rootData = new Map<string, string>()
   async function visit(folder: string) {
     for (const { name, directory } of await source.entries(posix.join(base, folder))) {
       if (name.startsWith('.') || /^(node_modules|dist|build|coverage|credentials?|secrets?|private)(\.|$)/i.test(name)) continue
@@ -40,12 +42,29 @@ async function viteInputs(base: string, source: ProgramSource) {
       if (directory) {
         if (folder || /^(src|public|assets|components|styles|data)$/.test(name)) await visit(ref)
       } else if (/\.(?:[cm]?[jt]sx?|vue|css|scss|sass|less|styl|svg|webp|png|jpe?g|gif|ico|avif|woff2?|ttf|mp[34]|webm|wasm)$/i.test(name)
-        || (folder ? /\.(?:json|csv|html?|md|txt|ya?ml)$/i : /^(package-lock|tsconfig(?:\..+)?|jsconfig)\.json$/i).test(name)) {
+        || (folder ? /\.(?:json|csv|html?|md|txt|ya?ml)$/i : /^(?:(?:package-lock|npm-shrinkwrap|tsconfig(?:\..+)?|jsconfig)\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/i).test(name)) {
         inputs.set(ref, await source.read(workspacePath(posix.join(base, ref))))
-      }
+      } else if (!folder && /\.json$/i.test(name) && name !== 'package.json') rootData.set(key(name), name)
     }
   }
   await visit('')
+  // Root JSON can coexist with unrelated workspace files. Only include
+  // local module imports, resolved from the importing file in this revision.
+  for (const [file, bytes] of inputs) {
+    if (!rootData.size) break
+    if (!/\.[cm]?[jt]sx?$/i.test(file)) continue
+    const text = decodeHtmlSource(bytes).text
+    if (!/\.json/i.test(text)) continue
+    for (const specifier of sourceImports(text, parseSourceSyntax) ?? []) {
+      const path = specifier.split(/[?#]/, 1)[0]
+      if (!/^(?:\.{1,2})?\//.test(path)) continue
+      const ref = posix.isAbsolute(path) ? posix.normalize(path).slice(1) : posix.join(posix.dirname(file), path)
+      const name = rootData.get(key(ref))
+      if (!name) continue
+      inputs.set(name, await source.read(workspacePath(posix.join(base, name))))
+      rootData.delete(key(ref))
+    }
+  }
   return inputs
 }
 

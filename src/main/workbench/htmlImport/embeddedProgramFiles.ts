@@ -42,10 +42,16 @@ export const prepareEmbeddedProgramFiles: EmbeddedProgramRunner = async ({ insta
     readStoredProgram(original.entry, stored),
   ])
   const projection = next.vite ? await (await import('./viteProgram.js')).buildProgramProjection(next, 'GLX · ' + original.entry) : next
+  // Commit the resolved lock with the source change and its playable projection.
+  let revision = next
+  if ('generatedLock' in projection && projection.generatedLock) {
+    stored.set('package-lock.json', projection.generatedLock)
+    revision = await readStoredProgram(original.entry, stored)
+  }
   const result = await prepareWorkspaceProgram({ instance, html: projection.html, siblingFiles: projection.siblingFiles, assetVersions, priorEntry })
   // Removing a tag must not delete the author's only copy of its file.
   const files = [...stored].map(([path, bytes]) => ({ path, bytes }))
-  return { version: next.version, paths: next.paths, original: { entry: original.entry, files }, originalAdopted,
+  return { version: revision.version, paths: revision.paths, original: { entry: original.entry, files }, originalAdopted,
     data: result.data, edits: result.edits, diagnostics: result.diagnostics,
     notices: [...new Set([...next.notices ?? [], ...result.notices])] }
 }
