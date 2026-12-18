@@ -1,0 +1,80 @@
+import { EditorView } from '@codemirror/view'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { strFromU8, unzipSync } from 'fflate'
+import { afterEach, expect, it, vi } from 'vitest'
+import { HTML_PROGRAM_DEFINITION } from '../../src/components/web/data'
+import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { planProgramAdoption } from '../../src/core/course/embeddedProgram'
+import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
+import { prepareWorkspaceProgram } from '../../src/main/workbench/contentApply/workspaceProgram'
+import { prepareEmbeddedProgramFiles } from '../../src/main/workbench/htmlImport/embeddedProgramFiles'
+import { captureProgramOriginal } from '../../src/main/workbench/htmlImport/programOriginal'
+import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
+import { currentEmbeddedSources } from '../../src/main/workbench/workspaceEmbeddedReferences'
+import { CourseOriginalsDialog } from '../../src/renderer/documents/CourseOriginalsDialog'
+import { useEditorStore } from '../../src/renderer/store/editorStore'
+import type { DocumentModel } from '../../src/shared/workbench/document'
+import { createV10StoreHost } from '../helpers/courseV10StoreHost'
+
+afterEach(() => {
+  cleanup()
+  useEditorStore.getState().courseBridge.dispose()
+  vi.unstubAllGlobals()
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
+})
+
+it('locates the second same-name program, marks the canvas selection and edits and extracts only that original', async () => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true }, close(this: HTMLDialogElement) { this.open = false },
+  })
+  const exported: string[] = [], entry = 'index.html'
+  vi.stubGlobal('desktopAPI', { embeddedProgram: prepareEmbeddedProgramFiles,
+    async exportBinary({ bytes }: { bytes: Uint8Array }) {
+      exported.push(strFromU8(unzipSync(bytes)[entry]))
+      return true
+    } })
+  const project = createBlankCourseProjectV10(), driver = new CourseV10Driver()
+  project.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
+  project.instances[project.rootIds[0]].childIds = ['a', 'b']
+  for (const id of ['a', 'b']) project.instances[id] = { id, definitionId: HTML_PROGRAM_DEFINITION.id, data: { html: '' } }
+  let model: Extract<DocumentModel, { kind: 'course-v10' }> = { kind: 'course-v10', project, resources: { assets: {}, components: {} } }
+  for (const id of ['a', 'b']) {
+    const instance = model.project.instances[id]
+    const read = await readVersionProgramFiles({ paths: [entry], async read() { return new TextEncoder().encode('<p>' + id + '</p>') } }, entry)
+    const prepared = await prepareWorkspaceProgram({ ...read, instance, assetVersions: {} })
+    const { edits } = planProgramAdoption(model, instance, { source: { ...prepared, version: read.version,
+      paths: read.paths, original: captureProgramOriginal(entry, read.entryBytes, read.siblingFiles) } })
+    model = driver.apply(model, captureComponentOperation(model.project, edits)) as typeof model
+  }
+  const host = await createV10StoreHost(model.project, model.resources, false)
+  await useEditorStore.getState().connectCourseDocuments(host.api)
+  const inspect = async () => ({ projectId: project.id, revision: host.first.read().revision, internal: currentEmbeddedSources(host.model()) })
+  function open() {
+    const dialog = render(<CourseOriginalsDialog documentId={host.first.documentId} epoch={host.first.read().epoch}
+      inspect={inspect} place={false} close={() => dialog.unmount()} />)
+  }
+  open()
+  const second = async () => (await screen.findByText('网页程序（2）')).closest('details')!
+  fireEvent.click((await second()).querySelector('summary')!)
+  fireEvent.click(screen.getByRole('button', { name: /定位 网页程序（2）/ }))
+  await waitFor(() => expect(useEditorStore.getState().courseView.selectedInstanceIds).toEqual(['b']))
+  open()
+  const row = await second()
+  expect(row.querySelector('summary')).toHaveTextContent('画布已选')
+  const first = screen.getByText('网页程序（1）').closest('details')!
+  expect(first.querySelector('summary')).not.toHaveTextContent('画布已选')
+  fireEvent.click(row.querySelector('summary')!)
+  fireEvent.click(within(row).getByText('编辑内嵌源码'))
+  const editor = EditorView.findFromDOM(await screen.findByRole('textbox', { name: '纯文本编辑' }))!
+  expect(editor.state.doc.toString()).toEqual('<p>b</p>')
+  act(() => editor.dispatch({ changes: { from: 3, to: 4, insert: '改' } }))
+  fireEvent.click(screen.getByText('应用到工程'))
+  await screen.findByText(/已更新工程内的网页和源码/)
+  fireEvent.click(within(row).getByText('取出采用时源码'))
+  await waitFor(() => expect(exported).toEqual(['<p>改</p>']))
+  fireEvent.click(first.querySelector('summary')!)
+  fireEvent.click(within(first).getByText('取出采用时源码'))
+  await waitFor(() => expect(exported).toEqual(['<p>改</p>', '<p>a</p>']))
+})

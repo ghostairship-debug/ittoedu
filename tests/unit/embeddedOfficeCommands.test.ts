@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
+import { workspaceEmbeddedInventory } from '../../src/main/workbench/workspaceEmbeddedReferences'
 import { projectEmbeddedOffice } from '../../src/main/workbench/office/embeddedOfficeProjection'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import {
@@ -54,6 +56,17 @@ it('flushes Word to its original GLX after switching tabs, updating shared views
     await bridge.undo(owner.documentId)
     expect(html(shared)).toContain('周五去春游')
     await bridge.redo(owner.documentId)
+    const driver = new CourseV10Driver(), archive = driver.serialize(h.model())
+    const { internal } = workspaceEmbeddedInventory(archive)
+    expect(internal.find(item => item.id === assetId)?.views.map(view => view.instanceId)).toEqual(expect.arrayContaining([id, shared]))
+    expect(internal.find(item => item.id !== assetId)?.views.map(view => view.instanceId)).toEqual([copy])
+    const reopened = driver.load(archive)
+    if (reopened.kind !== 'course-v10') throw new Error('需要 GLX')
+    const read = (key: string) => (reopened.project.instances[key].data as { html: string }).html
+    expect(read(id)).toContain('通知')
+    expect(read(shared)).not.toContain('通知')
+    expect(read(shared)).toContain('周六去春游')
+    expect(read(copy)).toContain('周五去春游')
     await extractEmbeddedOffice(kernel, id, owner)
     const file = extract.mock.calls[0][0]
     expect(file.name).toBe('通知.docx')

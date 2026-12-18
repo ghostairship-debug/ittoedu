@@ -42,39 +42,48 @@ function sourceUsage(source: WorkspaceEmbeddedSource) {
   return views > 1 ? views + ' 个视图共享' : views ? '1 个视图' : '未单独展示'
 }
 
-export function EmbeddedSources({ sources, locate, actions, filtered = sources, status }: {
+export function EmbeddedSources({ sources, locate, actions, filtered = sources, status, selected = [] }: {
   sources: WorkspaceEmbeddedSource[]
+  selected?: readonly string[]
   locate?(id: string): void
   actions?(source: WorkspaceEmbeddedSource): ReactNode
   filtered?: WorkspaceEmbeddedSource[]
   status?(source: WorkspaceEmbeddedSource): string
 }) {
   const byId = new Map(sources.map(source => [source.id, source]))
-  const repeatedNames = new Set<string>(), names = new Set<string>()
+  // Number against the complete inventory so filtering never renames a copy.
+  const names = new Map<string, number>(), numbers = new Map<string, number>()
   for (const item of sources) {
-    if (names.has(item.name)) repeatedNames.add(item.name)
-    names.add(item.name)
+    const number = (names.get(item.name) ?? 0) + 1
+    names.set(item.name, number)
+    numbers.set(item.id, number)
   }
+  function label(item: { name: string; id: string }) {
+    const number = numbers.get(item.id)
+    return number && (names.get(item.name) ?? 0) > 1 ? item.name + '（' + number + '）' : item.name
+  }
+  const selection = new Set(selected)
   return <section className="workspace-links__internal" aria-label="工程内部">
     <h3>工程内部 · {filtered.length === sources.length ? '' : filtered.length + ' / '}{sources.length} 份原件</h3>
     {!filtered.length && <p>没有匹配的原件。可以更换关键词或筛选条件。</p>}
     {filtered.map(source => <details key={source.id} open={!!source.readers.length || !!actions && !source.views.length}>
-      <summary><span>{formats[source.format]}</span> {source.name}
+      <summary><span>{formats[source.format]}</span> {label(source)}
+        {source.views.some(view => selection.has(view.instanceId)) && <span>画布已选</span>}
         <small>{sourceUsage(source)}
           {' · '}{source.origin ? modeLabel[source.origin.mode] : '独立内嵌'}
-          {repeatedNames.has(source.name) && source.views[0] && ' · ' + source.views[0].detail}
+          {names.get(source.name)! > 1 && source.views.length === 1 && ' · ' + source.views[0].location + ' · ' + source.views[0].detail}
           {status?.(source) && <b className="workspace-links__notice">{status(source)}</b>}</small>
       </summary>
       {actions?.(source)}
       {source.views.map(view => <div key={view.instanceId} className="workspace-links__position">
-        <span>{view.location} · {view.detail}</span>
-        {locate && <button type="button" aria-label={'定位 ' + source.name + ' ' + view.location + ' ' + view.detail}
+        <span>{view.location} · {view.detail}{selection.has(view.instanceId) && ' · 画布已选'}</span>
+        {locate && <button type="button" aria-label={'定位 ' + label(source) + ' ' + view.location + ' ' + view.detail}
           onClick={() => locate(view.instanceId)}>定位</button>}
       </div>)}
       {source.readers.map(reader => <div key={reader.id} className="workspace-links__reader">
-        <div className="workspace-links__target"><b>{reader.name}</b>
+        <div className="workspace-links__target"><b>{label(reader)}</b>
           {locate && byId.get(reader.id)?.views.length === 1 && <button type="button"
-            aria-label={'定位使用处 ' + reader.name} onClick={() => locate(byId.get(reader.id)!.views[0].instanceId)}>定位</button>}
+            aria-label={'定位使用处 ' + label(reader)} onClick={() => locate(byId.get(reader.id)!.views[0].instanceId)}>定位</button>}
         </div>
         <small>{formats[reader.format]} · {reader.location}</small>
         {reader.fields.map((text, index) => <div key={index}>{text}</div>)}

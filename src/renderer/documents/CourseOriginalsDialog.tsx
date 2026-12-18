@@ -6,7 +6,7 @@ import { isLinkableProgram } from '../../core/course/embeddedProgram'
 import { planProgramMemberEdit } from '../../core/course/embeddedProgramFiles'
 import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
-import { useEditorStore } from '../store/editorStore'
+import { selectSelectedNodeIds, useEditorStore } from '../store/editorStore'
 import { captureOfficePlacement, useCourseTableSources } from '../composition/XlsxCourseTables'
 import type { WorkspaceSourcePanel } from '../composition/embeddedWorkbookLinks'
 import { EmbeddedOfficeSource } from '../ui/properties/EmbeddedWorkbookPropertiesSource'
@@ -46,6 +46,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
   const { directory, files } = useWorkspaceMediaSource()
   const links = useCourseTableSources()?.workbooks
   const project = useEditorStore(state => state.courseView.project)
+  const selected = useEditorStore(selectSelectedNodeIds)
   const used = useMemo(() => project && usedOriginalIds(project), [project])
   const revision = useEditorStore(state => state.courseView.snapshot?.revision)
   const stale = !!inventory && inventory.revision !== revision
@@ -272,7 +273,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       </select>
     </div>}
     {inventory?.internal.length ? <EmbeddedSources sources={inventory.internal} actions={actions}
-      filtered={filtered} status={status}
+      filtered={filtered} status={status} selected={project?.id === inventory.projectId ? selected : undefined}
       locate={pending ? undefined : instanceId => { close(); void revealCourseObject({ projectId: inventory.projectId, instanceId }) }} />
       : inventory ? <p>当前没有内嵌文稿、设计、程序或原图。可从元素面板或工作空间文件树放入。</p>
         : !issue && <p role="status">正在读取原件…</p>}
