@@ -17,9 +17,24 @@ export type DesignFieldChange =
 type Archive = ReturnType<typeof designArchive>
 type Fields = Record<string, OfficeCellReference>
 
-export function designFieldConflict(currentText: string, reference: OfficeCellReference) {
+// Keep the span anchored from one end of the layer. Never search for a
+// matching value elsewhere, or treat an extended number as the old value.
+export function designFieldSpan(currentText: string, reference: OfficeCellReference) {
   const text = reference.text
-  return !text || currentText !== text.prefix + text.lastValue + text.suffix
+  if (!text) return
+  const { prefix, lastValue, suffix } = text
+  if (currentText === prefix + lastValue + suffix) return text
+  if (!lastValue) return
+  const left = prefix.length, right = currentText.length - suffix.length - lastValue.length
+  const fromLeft = suffix && currentText.startsWith(prefix + lastValue + suffix[0])
+  const fromRight = prefix && currentText.endsWith(prefix.slice(-1) + lastValue + suffix)
+  if (!fromLeft && !fromRight || fromLeft && fromRight && left !== right) return
+  const start = fromLeft ? left : right
+  return { prefix: currentText.slice(0, start), lastValue, suffix: currentText.slice(start + lastValue.length) }
+}
+
+export function designFieldConflict(currentText: string, reference: OfficeCellReference) {
+  return !designFieldSpan(currentText, reference)
 }
 
 /** Keep the original image slots and only serialize when a layer changed.
@@ -89,17 +104,19 @@ export async function planDesignWorkbookFields(model: DesignModel, workbookId: s
         throw new Error(name + ' · ' + cells[id].sheet + '!' + cells[id].cell + ' · ' +
           (error instanceof Error ? error.message : String(error)))
       }
-      if (!ref.text || designFieldConflict(layer.text, ref)) {
+      const span = designFieldSpan(layer.text, ref)
+      if (!span) {
         notices.push(name + ' · 「' + layer.name + '」已手改，保留了原文。')
         continue
       }
-      if (value === ref.text.lastValue) continue
+      if (span !== ref.text) cells[id] = { ...cells[id], text: span }
+      if (value === span.lastValue) continue
       if (layer.locked) {
         notices.push(name + ' · 「' + layer.name + '」已锁定，保留了原文。')
         continue
       }
-      layer.text = ref.text.prefix + value + ref.text.suffix
-      cells[id] = { ...cells[id], text: { ...ref.text, lastValue: value } }
+      layer.text = span.prefix + value + span.suffix
+      cells[id] = { ...cells[id], text: { ...span, lastValue: value } }
       changed = true
     }
     edits.push(...await writeFields(model, asset, cells, changed ? archive : undefined, renderDesign))

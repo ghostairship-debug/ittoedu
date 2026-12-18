@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link2, RefreshCw, Unlink2, X } from 'lucide-react'
-import { designFieldConflict, type DesignFieldChange } from '../../../core/course/embeddedDesignFields'
+import { designFieldSpan, type DesignFieldChange } from '../../../core/course/embeddedDesignFields'
 import type { OfficeCellReference } from '../../../shared/contracts/component-platform/project'
 import { readCell } from '../../../shared/workbench/officeCellValue'
 import type { OfficeDocumentSnapshot } from '../../../shared/workbench/officeDocument'
@@ -50,8 +50,8 @@ function LayerDialog({ context, close }: { context: EmbeddedDesignFieldsContext;
   const layers = useMemo(() => design?.board.layers.filter(item => item.type === 'text' && !item.hidden && item.opacity > 0)
     .reverse() ?? [], [design])
   const layer = layers.find(item => item.id === selected) ?? layers.find(item => !item.locked) ?? layers[0]
-  const ref = layer && links[layer.id], old = ref?.text
-  const modified = ref && designFieldConflict(layer.text, ref)
+  const ref = layer && links[layer.id], old = ref && designFieldSpan(layer.text, ref)
+  const modified = ref && !old
   const origin = books.find(item => item.assetId === ref?.assetId)
   const selecting = !!(layer && !layer.locked && !ref && books.length)
   const sheets = book?.id === bookId ? book.sheets : undefined

@@ -81,6 +81,14 @@ it('keeps the selected poster threshold on its own Excel cell through moves, cop
           await commitEmbeddedDesign(h.kernel, id, current.version, { ...current.board,
             layers: patch ? [{ ...current.board.layers[0], ...patch }] : [] })
         }
+        await modify(a, { text: '实报 70% · 满 75% 即可成行' })
+        await edit([{ sheet: '本期', cell: 'B2', value: .7 }])
+        result.polished = await value(b)
+        await modify(a, { text: '本周实报 70% · 满 70% 即可成行' })
+        await edit([{ sheet: '本期', cell: 'B2', value: .75 }])
+        result.prefixed = await value(b)
+        result.ambiguous = ['本周实报 70% · 满 175% 即可成行', '本周实报 70% · 满 75% 或 75% 即可成行']
+          .every(line => designFieldConflict(line, field(b)))
         await modify(a, { text: '手改 90%' })
         await modify(c, { locked: true })
         const next = await edit([{ sheet: '本期', cell: 'B2', value: .8 }])
@@ -96,8 +104,14 @@ it('keeps the selected poster threshold on its own Excel cell through moves, cop
         await modify(a, null)
         result.deleted = !asset(b).officeCells
         await h.bridge.undo()
-        await changeDesignLink(h.kernel, target(), a, { action: 'link', path: '外来.design.json', mode: 'live',
-          bytes: await packDesign({ ...design, layers: [newLayer('text', { text })] }) }, () => true)
+        const replacement = { action: 'link', path: '外来.design.json', mode: 'live',
+          bytes: await packDesign({ ...design, layers: [newLayer('text', { text })] }) }
+        try { await changeDesignLink(h.kernel, target(), a, replacement, () => true) }
+        catch (error) {
+          if (!error.version || !error.message.includes('表格关联')) throw error
+          result.warned = !!field(b)
+          await changeDesignLink(h.kernel, target(), a, { ...replacement, confirmView: error.version }, () => true)
+        }
         result.replaced = !asset(b).officeCells
         h.bridge.dispose()
         return result
@@ -120,6 +134,7 @@ it('keeps the selected poster threshold on its own Excel cell through moves, cop
     expect(result).toMatchObject({ sameValue: true, remapped: true, depth: 1, updated: [changed, changed, changed],
       repainted: [true, true, true], ref: { sheet: '本期', cell: 'B2', text: { prefix: '实报 70% · 满 ', suffix: ' 成行', lastValue: '75%' } },
       undo: { value: '实报 70% · 满 70% 成行', ref: { sheet: '报名', cell: 'B1' } },
+      polished: '实报 70% · 满 70% 即可成行', prefixed: '本周实报 70% · 满 75% 即可成行', ambiguous: true, warned: true,
       held: ['手改 90%', '手改 90%', changed], conflict: true, locked: true, detached: true, deleted: true, replaced: true })
     expect(result.messages).toEqual(expect.arrayContaining([expect.stringContaining('已手改'), expect.stringContaining('已锁定')]))
   } finally { await browser.close() }

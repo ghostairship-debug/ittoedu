@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { designArchive, embeddedDesignSource, planDesignInsertion, planEmbeddedDesignEdit,
   type DesignModel } from '../../course/embeddedDesign'
-import { designFieldConflict, planDesignField, type DesignFieldChange } from '../../course/embeddedDesignFields'
+import { designFieldSpan, planDesignField, type DesignFieldChange } from '../../course/embeddedDesignFields'
 import { resourceContentSha256Async } from '../../../shared/resourceContent'
 import type { ComponentFrame } from '../../../shared/contracts/component-platform'
 import { excelReferences } from '../../../shared/contracts/component-platform/project'
@@ -15,9 +15,10 @@ export function inspectProjectDesign(model: DesignModel, file: ComponentProjectF
   const cells = excelReferences(model.project.assets[file.binding.assetId].officeCells)
   const layers = board.layers.map(({ image: _image, text, ...layer }) => {
     const ref = cells[layer.id]
+    const span = ref && designFieldSpan(text, ref)
     return { ...layer, ...(layer.type === 'text' && { text }),
       ...(ref && { field: { workbook: model.project.assets[ref.assetId]?.path, sheet: ref.sheet, cell: ref.cell,
-        start: ref.text?.prefix.length, value: ref.text?.lastValue, manuallyEdited: designFieldConflict(text, ref) } }) }
+        start: span?.prefix.length, value: ref.text?.lastValue, manuallyEdited: !span } }) }
   })
   const note = !file.original?.instanceId ? '编辑前请先在页面 insert 时用此路径作为 from 复用原画板。'
     : '同一路径用 project.apply 的 content 传 JSON，如 {"edits":[{"id":"图层编号","text":"新标题","color":"#123456"}]}。可改文字、位置、尺寸、颜色和透明度。锁定图层先由作者解锁。' +
