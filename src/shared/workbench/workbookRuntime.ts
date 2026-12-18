@@ -1,5 +1,6 @@
 import { programWorkbooks, type ComponentInstance } from '../contracts/component-platform/project'
 import { scanHtmlSource } from '../html/htmlSourceScanner'
+import { property, scripts, string, syntax } from '../html/programRouteSyntax'
 
 type Sheet = { name: string; originalName?: string; cells: Record<string, unknown> }
 type Trial = { input: string; minimum: number; maximum: number; original: number; columns: Record<string, string[]> }
@@ -145,10 +146,58 @@ export function workbookMergeCopies(base: string, local: string, incoming: strin
   return { original: base, revised: incoming, changedSnapshot: false }
 }
 
-function injectReadings(source: string, values: Readings, portable = false) {
+export function workbookDataPath(entry: string) {
+  return entry.slice(0, entry.lastIndexOf('/') + 1) + 'workbook.json'
+}
+
+/** Only an unclaimed sibling may stand for the projection. Imported data
+ * files already belong to the source directory and its resource bindings. */
+export function workbookDataFile(html: string, modules: unknown, entry: string, files: string[]) {
+  const path = workbookDataPath(entry)
+  if (files.some(file => file.toLowerCase() === path.toLowerCase())) return
+  const sources = modules && typeof modules === 'object' ? Object.values(modules).filter((v): v is string => typeof v === 'string') : []
+  if (![html, ...sources].some(code => code.includes('workbook.json'))) return
+  const source = withoutSnapshot(html)
+  const inputs = [...scripts(source).inputs, ...sources.flatMap(code => scripts(code, 'module').inputs)]
+  const tree = syntax(inputs)
+  let requested = false, legacy = false
+  for (const node of tree.nodes) {
+    if (node.type === 'Identifier' && node.name === 'workbook' && !tree.ref(node)) {
+      const parent = tree.parent(node)
+      if (!(parent?.type === 'MemberExpression' && parent.property === node && !parent.computed) &&
+        !(parent?.type === 'Property' && parent.key === node && !parent.computed && !parent.shorthand)) legacy = true
+    }
+    if (node.type === 'MemberExpression' && property(node.property, node.computed) === 'workbook' &&
+      node.object.type === 'Identifier' && ['window', 'self', 'globalThis'].includes(node.object.name) && !tree.ref(node.object)) legacy = true
+    if (node.type !== 'CallExpression' || node.arguments.length !== 1) continue
+    const arg = string(node.arguments[0])
+    if (arg !== './workbook.json' && arg !== 'workbook.json') continue
+    const callee = node.callee
+    if (callee.type === 'Identifier' && callee.name === 'fetch' && !tree.ref(callee) ||
+        callee.type === 'MemberExpression' && property(callee.property, callee.computed) === 'fetch' &&
+        callee.object.type === 'Identifier' && ['window', 'self', 'globalThis'].includes(callee.object.name) && !tree.ref(callee.object))
+      requested = true
+  }
+  if (requested) return { path, legacy, source }
+}
+
+/** In a single document leave authored literals intact for later source
+ * merges. The API and the local response share one adopted snapshot. */
+function serveWorkbook(values: Readings) {
+  const fetch = window.fetch.bind(window)
+  window.fetch = (input, init) => {
+    if ((input === './workbook.json' || input === 'workbook.json') && init === undefined)
+      return Promise.resolve(new Response(JSON.stringify(values), { headers: { 'Content-Type': 'application/json' } }))
+    return fetch(input, init)
+  }
+}
+
+function injectReadings(source: string, values: Readings, portable = false, dataFile = false) {
   const html = withoutSnapshot(source)
-  const script = (portable ? '<script ' + snapshotAttribute + '>' : '<script>') +
-    'window.workbook=(' + openWorkbook.toString() + ')(' + JSON.stringify(values).replaceAll('<', '\\u003c') + ');</script>'
+  const open = 'window.workbook=(' + openWorkbook.toString() + ')'
+  const setup = dataFile ? '(function(values){' + open + '(values);(' + serveWorkbook.toString() + ')(values)})' : open
+  const script = (portable ? '<script ' + snapshotAttribute + (dataFile ? '="workbook.json"' : '') + '>' : '<script>') +
+    setup + '(' + JSON.stringify(values).replaceAll('<', '\\u003c') + ');</script>'
   const { tokens } = scanHtmlSource(html)
   // Keep the charset declaration within the browser's initial bytes. Insert
   // before any authored scripts, even when the HTML omits its head tags.
@@ -162,10 +211,10 @@ function injectReadings(source: string, values: Readings, portable = false) {
   return html.slice(0, at) + script + html.slice(at)
 }
 
-export function portableWorkbookHtml(html: string, readings: string) {
+export function portableWorkbookHtml(html: string, readings: string, dataFile = false) {
   const values = JSON.parse(readings)
   if (values.error) return { html: withoutSnapshot(html), notice: '工作表联动需要修复，已保留源码，无法带出当前读数。' + values.error }
-  return { html: injectReadings(html, values, true),
+  return { html: injectReadings(html, values, true, dataFile),
     notice: '源码附带当前已开放读数和试算结果的快照，不含工作簿原件。继续联动原表请使用 GLX。' }
 }
 
@@ -186,6 +235,7 @@ export function projectWorkbookRuntime(instance: ComponentInstance): ComponentIn
     result.data = { ...data, html: '<p role="alert">工作表联动需要修复。' + message + '</p>' }
     return result
   }
-  result.data = { ...data, html: injectReadings(data.html, values) }
+  const file = workbookDataFile(data.html, data.modules, _folder?.entry ?? 'index.html', _folder?.files.map(file => file.path) ?? [])
+  result.data = { ...data, html: injectReadings(data.html, values, false, !!file) }
   return result
 }

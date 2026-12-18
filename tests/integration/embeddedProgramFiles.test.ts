@@ -21,7 +21,8 @@ import { preparePortableHtml } from '../../src/main/workbench/htmlImport/prepare
 import { captureHtmlClosure } from '../../src/main/workbench/htmlImport/readHtmlClosure'
 import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
 import { createXlsx } from '../../src/main/workbench/office/xlsxContent'
-import { packProgramOriginal, packProgramWithCanvas } from '../../src/renderer/composition/programOriginal'
+import { packProgramOriginal, packProgramWithCanvas, standaloneProgramHtml } from '../../src/renderer/composition/programOriginal'
+import { projectWorkbookRuntime } from '../../src/shared/workbench/workbookRuntime'
 import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { decodeHtmlSource } from '../../src/shared/html/sourceEncoding'
 import { resourceContentSha256 } from '../../src/shared/resourceContent'
@@ -58,6 +59,40 @@ async function sample(markup = html, extra: Record<string, string> = {}) {
   return apply(model, planProgramAdoption(model, card(model), { source: { ...prepared, version: read.version,
     paths: read.paths, original: captureProgramOriginal(entry, read.entryBytes, read.siblingFiles) } }))
 }
+
+it('keeps an authored JSON sibling, but supplies current readings for an unclaimed workbook fetch', async () => {
+  const markup = '<script>fetch("./workbook.json").then(r=>r.json())</script>'
+  const model = await sample(markup, { '活动/workbook.json': '{"note":"原文件"}' })
+  const page = card(model), values = { name: '报名', cells: { A1: 23 } }
+  page.authoring!.workbookSnapshot = JSON.stringify(values)
+  const files = async () => unzipSync((await packProgramWithCanvas(model, 'card')).bytes)
+  expect(strFromU8((await files())['workbook.json'])).toBe('{"note":"原文件"}')
+
+  page.authoring = { workbookSnapshot: JSON.stringify(values) }
+  page.data = { html: markup }
+  const copy = await files()
+  expect(strFromU8(copy['index.html'])).toBe(markup)
+  expect(JSON.parse(strFromU8(copy['workbook.json']))).toEqual(values)
+  const standalone = await standaloneProgramHtml(model, 'card')
+  const reopen = (text: string) => readVersionProgramFiles({ paths: ['index.html'], async read(path) {
+    if (path === 'index.html') return Buffer.from(text)
+    throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+  } }, 'index.html')
+  expect((await reopen(standalone.html)).paths).toEqual([])
+  await expect(reopen(markup)).rejects.toThrow('workbook.json')
+  page.data = { html: '<script>const settings={workbook: 1}; console.log(settings.workbook)</script>' + markup }
+  expect(JSON.parse(strFromU8((await files())['workbook.json']))).toEqual(values)
+  page.data = { html: markup }
+  for (const source of [(projectWorkbookRuntime(page).data as WebData).html, (await standaloneProgramHtml(model, 'card')).html]) {
+    const other = vi.fn(), window = { fetch: other }
+    new Function('window', /<script[^>]*>(.*?)<\/script>/s.exec(source)![1])(window)
+    expect(await (await window.fetch('./workbook.json')).json()).toEqual(values)
+    window.fetch('./other.json')
+    expect(other.mock.calls).toEqual([['./other.json', undefined]])
+  }
+  page.data = { html: '<script>function f(fetch){fetch("./workbook.json")}</script>' }
+  expect(Object.keys(await files())).toEqual(['index.html'])
+})
 
 it('updates the embedded script and picture in one operation, keeping the editor records, workbook and placement on reopen', async () => {
   const model = await sample()

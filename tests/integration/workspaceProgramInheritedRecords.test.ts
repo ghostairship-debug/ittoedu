@@ -17,6 +17,8 @@ import { createEsbuildComponentCompiler } from '../../src/main/workbench/content
 import { prepareEmbeddedProgramFiles } from '../../src/main/workbench/htmlImport/embeddedProgramFiles'
 import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
 import { readWorkspaceProgramSource } from '../../src/main/workbench/workspaceLinks'
+import { createXlsx } from '../../src/main/workbench/office/xlsxContent'
+import { resourceContentSha256 } from '../../src/shared/resourceContent'
 import type { ComponentEdit, ComponentInstance } from '../../src/shared/contracts/component-platform'
 import { patchHtmlAuthoringRecords, type HtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import type { DocumentModel } from '../../src/shared/workbench/document'
@@ -59,7 +61,7 @@ async function fixture(linked: boolean, sourcePage = page, initial = title('春�
   }
   const original = await source(patchHtmlAuthoringRecords(sourcePage, initial))
   apply(planProgramAdoption(model, instance(), { source: original, input: linked ? input : undefined }).edits)
-  return { instance, apply, model: () => model, async replace(records: HtmlAuthoringRecords) {
+  return { instance, apply, source, root, input, model: () => model, async replace(records: HtmlAuthoringRecords) {
     const html = patchHtmlAuthoringRecords(sourcePage, records)
     if (linked) {
       const next = await source(html)
@@ -71,6 +73,30 @@ async function fixture(linked: boolean, sourcePage = page, initial = title('春�
     return result.notices
   } }
 }
+
+it('reports that an adopted sibling supplies the fetch on initial adoption and on a data-only live refresh', async () => {
+  const f = await fixture(false, page, {})
+  const book = await createXlsx({ format: 'xlsx', operation: 'create', sheets: [{ name: '场次', rows: [[52]] }] })
+  f.model().resources.assets.book = book
+  f.model().project.assets.book = { id: 'book', path: 'workbooks/book.xlsx', workbookVersion: resourceContentSha256(book) }
+  const values = JSON.stringify({ name: '场次', cells: { A1: 52 } })
+  f.instance().authoring!.workbookProgram = { assetId: 'book', sheet: '场次', read: ['A1'], values }
+  const markup = '<script>fetch("./workbook.json").then(r=>r.json())</script>'
+  for (const value of [73, 81, 96]) {
+    const external = JSON.stringify({ name: '场次', cells: { A1: value } })
+    await writeFile(join(f.root, 'workbook.json'), external)
+    const source = await f.source(markup)
+    expect(source.notices.join(' ')).toContain('读取随源码采用的 workbook.json')
+    f.apply(value === 73 ? planProgramAdoption(f.model(), f.instance(), { source }).edits :
+      planProgramLink(f.model(), 'vote', { action: 'adopt', input: f.input, source }))
+    expect(f.instance().authoring!.workbookProgram!.values).toBe(values)
+    const data = f.instance().data as WebData
+    const [token, asset] = Object.entries(data.resourceBindings!)[0]
+    expect(data.html).toContain(token)
+    expect(new TextDecoder().decode(f.model().resources.assets[asset])).toBe(external)
+  }
+  expect((await f.source('<p>workbook.json</p>')).notices.join(' ')).not.toContain('读取随源码采用')
+})
 
 it('removing an inherited title in the embedded HTML restores the page text on reopen and in the reader', async () => {
   const f = await fixture(false)

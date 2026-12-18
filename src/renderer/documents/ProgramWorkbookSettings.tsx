@@ -3,13 +3,17 @@ import { nanoid } from 'nanoid'
 import { planProgramWorkbook, planWorkbookUnbinding } from '../../core/course/embeddedWorkbook'
 import { componentIsLocked, programWorkbooks, type ComponentInstance, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
-import { splitWorkbookAddress } from '../../shared/workbench/workbookRuntime'
+import { splitWorkbookAddress, workbookDataPath, workbookReadings } from '../../shared/workbench/workbookRuntime'
+import { WorkbookDataCopy } from './WorkbookDataCopy'
+import { editEmbeddedWorkbook } from '../composition/embeddedWorkbook'
+import { embeddedEditorBlockReason } from '../ui/workspaces/EmbeddedOfficeEditor'
+import type { FileArtifactBinding } from '../../shared/workbench/mediaFiles'
 import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import type { captureOfficePlacement } from '../composition/XlsxCourseTables'
 import { readWorkbookBytes, useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 import { ProgramSettings, type EmbeddedWorkbookContext } from '../ui/properties/EmbeddedWorkbookProperties'
 
-type Book = { source: { assetId: string } | { name: string; bytes: Uint8Array }; name: string; sheets: Worksheet[] }
+type Book = { source: { assetId: string } | { name: string; bytes: Uint8Array }; name: string; sheets: Worksheet[]; file: FileArtifactBinding }
 
 /** A continuous program has no table frame. Offer the same cell selection and
  * history as the table inspector, including pre-existing shared workbooks. */
@@ -25,6 +29,8 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
   const bindings = programWorkbooks(instance.authoring)
   const first = bindings[0]
   const current = first && project.assets[first.assetId]
+  const folder = instance.authoring?.programOriginal
+  const hasDataFile = folder?.files.some(file => file.path.toLowerCase() === workbookDataPath(folder.entry).toLowerCase())
   const readSheets = first && new Set([...first.read, ...(first.input ? [first.input] : [])]
     .map(ref => splitWorkbookAddress(ref, first.sheet).sheet))
   const books = Object.values(project.assets).filter(asset => asset.workbookVersion)
@@ -45,7 +51,7 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
       const { snapshot } = await window.desktopAPI.embeddedWorkbook!({ id, name, bytes })
       const sheets = snapshot.inspection.sheets.filter(sheet => !sheet.state)
       if (!sheets.length) throw new Error('工作簿中没有可选的可见工作表。')
-      setBook({ source, name, sheets })
+      setBook({ source, name, sheets, file: snapshot.binding })
     } catch (error) { report(error instanceof Error ? error.message : String(error)) }
     finally { pending('') }
   }
@@ -71,6 +77,9 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
       <p className="property-hint">{locked ? '请先解锁这段网页程序。' :
         '整本表保存在工程中。只有选定的读数和试算结果会交给读者。网页需在脚本中读取这些值，原有文案保持不变。'}</p>
       {!locked && bindings.length > 0 && <p className="property-hint">选择已联动的工作簿可调整读数。另选一本后，可添加或替换联动。</p>}
+      {bindings.length > 0 && <p className="property-hint">{hasDataFile
+        ? '源码目录已有 workbook.json。网页读取该文件时使用文件里的数据，改表不会改写它。'
+        : <>网页可用 <code>fetch('./workbook.json')</code> 读取已开放的数据。另存 JSON 时使用网页里的原地址。</>}</p>}
       {!!books.length && <label className="form-field">工程内工作簿
         <select className="form-input" value={assetId} onChange={e => void choose(e.target.value)}>
           <option value="">选择共享原件</option>
@@ -92,6 +101,23 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
         {binding.input && '，试算 ' + binding.input + ' → ' + binding.range}。
       </p>}
       {book && <>
+        {binding && assetId === binding.assetId && <WorkbookDataCopy key={assetId + book.file.fileVersion}
+          readings={workbookReadings(instance.authoring)!} binding={binding} sheets={book.sheets} name={book.name}
+          apply={async changes => {
+            const { kernel, target } = capture()
+            const blocked = embeddedEditorBlockReason(assetId)
+            if (blocked) throw new Error(blocked)
+            if (project.assets[assetId].workbookVersion !== book.file.fileVersion ||
+              target.project.assets[assetId]?.workbookVersion !== book.file.fileVersion)
+              throw new Error('表格已变化，请重新选择工作簿并核对。')
+            pending('正在更新原表…')
+            try {
+              const snapshot = await editEmbeddedWorkbook(kernel, { assetId }, book.file, { format: 'xlsx',
+                edits: changes.map(({ sheet, cell, value }) => ({ sheet, cell, value })) })
+              setBook({ ...book, sheets: snapshot.inspection.sheets.filter(sheet => !sheet.state), file: snapshot.binding })
+              await onApplied('已更新「' + book.name + '」中的 ' + changes.length + ' 个原表值，可撤销。外部文件保持原样。')
+            } finally { pending('') }
+          }} />}
         {!assetId && <p>将嵌入「{book.name}」的副本，外部文件保持原样。</p>}
         <ProgramSettings key={assetId} context={{ bind, view: { assetId, sheet: book.sheets[0].name, range: '' } }}
           sheets={book.sheets} program={{ id: instance.id, name: instance.name ?? '网页', bindings,

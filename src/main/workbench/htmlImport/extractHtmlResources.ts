@@ -40,6 +40,7 @@ type Usage = Remote['usage']
 type Sink = {
   /** Only portable captures bind fetch. Its relative URLs use the document, even in external scripts. */
   fetchBase?: string
+  workbookResponse?: boolean
   javascriptAnalysisCache?: JavaScriptAnalysisCache
   onJavaScriptAnalysis?: ExtractHtmlResourcesInput['onJavaScriptAnalysis']
   resources: Map<string, ExtractedResource>
@@ -916,6 +917,9 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     const target = moduleAsset ?? args[0]
     const reference = staticString(target)?.trim()
     if (!reference) return false
+    // A standalone workbook page serves this exact request itself. Keep the
+    // authored call intact, even next to an unrelated data file of the same name.
+    if (sink.workbookResponse && !moduleAsset && (reference === './workbook.json' || reference === 'workbook.json')) return true
     // A previously exported page already carries the complete response.
     const embedded = /^data:([^;,]+);base64,/i.exec(reference)
     if (embedded && FETCH_DATA_TYPES.has(embedded[1].toLowerCase())) return true
@@ -1368,10 +1372,13 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
     else if (base) { baseDir = directoryOf(base); localBase = true }
     break
   }
-  const priorDom = sink.domElements, priorAliases = sink.moduleAliases
+  const priorDom = sink.domElements, priorAliases = sink.moduleAliases, priorResponse = sink.workbookResponse
+  sink.workbookResponse = false
   sink.domElements = new Map(); sink.moduleAliases = new Map()
   const metadata = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node) {
+      if (node.tagName === 'script' && node.attrs.some(a => a.name === 'data-guoling-workbook-snapshot' && a.value === 'workbook.json'))
+        sink.workbookResponse = true
       const id = node.attrs.find(attribute => attribute.name === 'id')?.value
       if (id) sink.domElements.set(id, sink.domElements.has(id) ? 'unknown' : ['img', 'image', 'feimage'].includes(node.tagName.toLowerCase()) ? 'image' : ['audio', 'video'].includes(node.tagName.toLowerCase()) ? 'media' : 'unknown')
       if (node.tagName === 'script' && node.attrs.find(attribute => attribute.name === 'type')?.value.trim().toLowerCase() === 'importmap') {
@@ -1607,6 +1614,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
     i = tag.end
   }
   sink.domElements = priorDom; sink.moduleAliases = priorAliases; sink.fetchBase = priorFetchBase
+  sink.workbookResponse = priorResponse
   return parts.join('')
 }
 

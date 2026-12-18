@@ -17,7 +17,7 @@ import { encodePortableHtml } from '../../shared/html/sourceEncoding'
 import { applyPageDraftStyle } from '../../shared/html/pageDraftStyle'
 import type { HtmlSourceEditLeafCommand } from '../../shared/html/sourceEditCommands'
 import { resourceContentSha256Async } from '../../shared/resourceContent'
-import { portableWorkbookHtml, workbookReadings } from '../../shared/workbench/workbookRuntime'
+import { portableWorkbookHtml, workbookDataFile, workbookReadings } from '../../shared/workbench/workbookRuntime'
 import { programRelativePath } from '../../shared/workbench/embeddedProgramFiles'
 import type { RegisteredWorkspaceRoot, WorkspaceFilesAPI } from '../../shared/workbench/workspaceFiles'
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
@@ -83,7 +83,7 @@ function unpackClassicScripts(html: string, files: Record<string, Uint8Array>) {
 /** Export a derived directory. Keep the retained source and the GLX history
  * intact. Use ordinary HTML where there is an exact field, and the existing
  * portable HTML consumer where a change depends on layout or program state. */
-async function programFilesWithCanvas(target: ProgramTarget, id: string) {
+async function programFilesWithCanvas(target: ProgramTarget, id: string, single = false) {
   const item = target.project.instances[id]
   const instance = item && resolveProgramOriginal(target.project, item)
   if (!instance || !instance.authoring?.programOriginal && !isLinkableProgram(target.project, instance))
@@ -200,9 +200,17 @@ async function programFilesWithCanvas(target: ProgramTarget, id: string) {
   }
   const readings = workbookReadings(instance.authoring)
   if (readings) {
-    const exported = portableWorkbookHtml(html, readings)
-    html = exported.html
-    notices.push(exported.notice)
+    const file = workbookDataFile(html, data.modules, entry, Object.keys(files))
+    if (file && !single && !file.legacy && !JSON.parse(readings).error) {
+      files[file.path] = encoder.encode(JSON.stringify(JSON.parse(readings), null, 2))
+      html = file.source
+      notices.push(file.path + ' 仅含已开放读数和试算结果，按网页原地址排列。解压后通过本地 HTTP 服务打开网页。')
+    } else {
+      const exported = portableWorkbookHtml(html, readings, !!file)
+      html = exported.html
+      notices.push(exported.notice)
+      if (!single && file?.legacy) notices.push('网页还使用同步 workbook 接口，两种读法共用内联快照。仅用 fetch 读取时可取出独立 workbook.json。')
+    }
   }
   // Match the authored document's cascade: project CSS precedes its own
   // stylesheets. The original relative links and their media stay editable.
@@ -229,7 +237,7 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
 
 /** Keep the page's own viewport and media queries without the slide player. */
 export async function standaloneProgramHtml(target: ProgramTarget, id: string) {
-  const { entry, files, notices } = await programFilesWithCanvas(target, id)
+  const { entry, files, notices } = await programFilesWithCanvas(target, id, true)
   if (Object.keys(files).length !== 1)
     throw new Error('此网页还需要其他文件。请使用「取出含画布修改的源码」保留完整目录。')
   const html = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(files[entry])

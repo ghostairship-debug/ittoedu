@@ -56,6 +56,11 @@ export async function prepareWorkspaceProgram({ html, siblingFiles, instance, as
   includeLocalCssSources(prepared, previous.css)
   const diagnostics = prepared.diagnostics.filter(issue => issue.level !== 'info')
   const notices = [...new Set(diagnostics.map(issue => issue.message))]
+  if (instance.authoring?.workbookProgram && siblingFiles.has('workbook.json') &&
+      prepared.resources.some(resource => resource.origins.some(origin => origin.kind === 'relative' &&
+        origin.context === 'js-string' && (origin.reference === './workbook.json' || origin.reference === 'workbook.json')))) {
+    notices.push('网页的 fetch 读取随源码采用的 workbook.json。改工程内的工作簿不会更新这份文件，采用网页也不会改写原表。')
+  }
   const priorBindings = dataBindings(previous)
   const byContent = new Map(Object.entries(assetVersions).map(([id, version]) => [version, id]))
   for (const [token, id] of Object.entries(priorBindings)) {

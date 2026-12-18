@@ -92,5 +92,7 @@
 .program-copy-merge button[aria-pressed] { display: block; max-width: 100%; height: auto; text-align: left; margin: 5px 0; }
 .program-copy-merge button[aria-pressed=true] { outline: 1px solid var(--accent); }
 .program-copy-merge form, .program-copy-merge label { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.program-copy-merge label.workbook-copy-cell { flex-wrap: nowrap; align-items: flex-start; margin: 8px 0; overflow-wrap: anywhere; }
+.workbook-copy-cell input { flex: none; }
 .program-copy-merge pre, .program-copy-merge button { white-space: pre-wrap; overflow-wrap: anywhere; }
 .program-copy-merge .workspace-source-diff { max-height: 32vh; overflow: auto; }
