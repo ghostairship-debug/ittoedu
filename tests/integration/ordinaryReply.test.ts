@@ -4,9 +4,12 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
+import type { HtmlAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
+import { singleHtmlTextReference, splitComposerReferences } from '../../src/renderer/workbench/composerReferences'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
+import { executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
 import { isOrdinaryReply } from '../../src/main/workbench/execution/ordinaryReply'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -59,7 +62,24 @@ async function fixture(replies: Parameters<typeof respond>[0][], tools: 'support
     expect(run.status, run.failure?.message).toBe('completed')
     return run
   }
-  return { requests, service, workspace, send }
+  return { requests, service, workspace, send, documents }
+}
+
+async function selectedNotice(documents: DocumentHostService) {
+  const original = '请按原定时间到校。'
+  const source = `<!doctype html><html><body><h1>${original}</h1><p>教职工专用入口</p></body></html>`
+  const session = await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, '通知.html')
+  const { documentId, epoch, revision } = session.read()
+  const from = source.indexOf(original)
+  const target: HtmlAuthorFieldTarget = { kind: 'html-author-field', authorKey: 'title', field: 'text',
+    record: { kind: 'text', binding: { kind: 'dom', baseline: original, textIndex: 0,
+      path: [{ tag: 'body', index: 0 }, { tag: 'h1', index: 0 }] }, overrides: {} },
+    source: { from, to: from + original.length } }
+  const page = { documentId, epoch, revision, pinned: false, writable: [{ kind: 'document' as const }] }
+  const references = splitComposerReferences([{ ...page, selection: [target] }])
+  const direct: Partial<ExecutionSendInput> = { documents: [singleHtmlTextReference(references)!], directOutput: 'text',
+    contentOutput: { kind: 'content', documentId, target }, fileContext: undefined }
+  return { original, source, session, references, direct }
 }
 
 it('sends just the ordinary first message to a tool-capable API', async () => {
@@ -78,6 +98,66 @@ it('sends just the ordinary first message to a tool-capable API', async () => {
   expect(run.initialPayload).toMatchObject({ automaticContext: [], tools: [], userMessageIndex: 0 })
   expect(isOrdinaryReply(run.input, run)).toBe(true)
 })
+
+it('answers a question about the selected HTML sentence without editing the notice or sending the rest of the page', async () => {
+  const text = '这句话对家长来说清楚吗？'
+  const answer = '“原定时间”不够明确，建议写出具体的到校时间。'
+  const { send, requests, documents } = await fixture([answer])
+  const { original, source, session, references } = await selectedNotice(documents)
+  const run = await send(text, { documents: references })
+  expect(requests).toHaveLength(1)
+  expect(requests[0].tools).toBeUndefined()
+  const messages = JSON.stringify(requests[0].messages)
+  expect(messages).toContain(text)
+  expect(messages).toContain(original)
+  expect(messages).not.toMatch(/教职工专用入口|html-author-field|authorKey|documentId/)
+  expect(executionFinalReply(run)).toBe(answer)
+  expect(session.read()).toMatchObject({ model: { source }, undoDepth: 0 })
+})
+
+it('can still read a requested workspace file when the same HTML sentence is selected', async () => {
+  const { send, requests, documents, workspace } = await fixture([
+    { name: 'file.read', input: { path: '排期.txt' } }, '应写明周六上午九点到校。'])
+  const { references } = await selectedNotice(documents)
+  await writeFile(join(workspace.rootPath, '排期.txt'), '周六 09:00 到校。')
+  const run = await send('请读取工作区的排期.txt，告诉我这句话里应该写几点到校？', { documents: references })
+  expect(requests[0].tools?.map(tool => tool.function.name)).toContain(modelToolWireName('file.read'))
+  expect(run.tools).toMatchObject([{ call: { name: 'file.read' }, result: { kind: 'read', data: { text: '周六 09:00 到校。' } } }])
+  expect(JSON.stringify(requests[1].messages)).toContain('09:00')
+})
+
+it('continues selected HTML discussion in plain text and applies an authorized follow-up once across duplicate receipts', async () => {
+  const advice = '请把到校时间写具体。', suggestion = '可以改成“周六上午九点”。', replacement = '请家长周六上午九点送孩子到校。'
+  const { send, requests, documents } = await fixture([advice, suggestion, replacement])
+  const { original, source, session, references, direct } = await selectedNotice(documents)
+  await send('给这句话提点建议。', { documents: references })
+  await send('帮我润色一下。', { documents: references })
+  expect(requests[1].messages).toContainEqual({ role: 'assistant', content: advice })
+  expect(session.read()).toMatchObject({ model: { source }, undoDepth: 0 })
+  const text = '请按上一条建议改写，不要改变原意。', submissionId = randomUUID()
+  const run = await send(text, { ...direct, submissionId })
+  expect(requests[2].messages).toContainEqual({ role: 'assistant', content: suggestion })
+  expect(requests[2].messages).not.toContainEqual({ role: 'assistant', content: advice })
+  expect((await send(text, { ...direct, submissionId })).runId).toBe(run.runId)
+  expect(requests).toHaveLength(3)
+  for (const request of requests) {
+    expect(request.tools).toBeUndefined()
+    expect(JSON.stringify(request.messages)).not.toMatch(/教职工专用入口|html-author-field|文档权限|context\.read/)
+  }
+  expect(run.tools.map(tool => tool.call.name)).toEqual(['text.replace'])
+  expect(session.read()).toMatchObject({ model: { source: source.replace(original, replacement) }, undoDepth: 1 })
+})
+
+it.each([['只举例，不要改原文。', '请家长送孩子到校。'], ['请改写。', '版本一：按时到校。\n版本二：请准时。']])(
+  'retains a non-replacement selected HTML response without applying it (%s)', async (text, answer) => {
+    const { send, requests, documents } = await fixture([answer])
+    const { source, session, direct } = await selectedNotice(documents)
+    const run = await send(text, direct)
+    expect(requests[0].tools).toBeUndefined()
+    expect(run.tools).toHaveLength(0)
+    expect(executionFinalReply(run)).toBe(answer)
+    expect(session.read()).toMatchObject({ model: { source }, undoDepth: 0 })
+  })
 
 it('keeps inline materials on a tool-free connection despite a namesake on disk and unrelated open tabs', async () => {
   const { service, send, requests, workspace } = await fixture(['报名人数是 23。'], 'unsupported')

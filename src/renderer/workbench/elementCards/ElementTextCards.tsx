@@ -3,18 +3,16 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { createPortal } from 'react-dom'
 import { QuickBarButton } from '../../editing/quickbar/SelectionQuickBar'
 import type { ExecutionSelectionTarget } from '../../../shared/workbench/executionDesktop'
-import type { ExecutionSendInput } from '../../../shared/workbench/executionDesktop'
-import { captureSelection, workbenchSelection, type SelectionCapture } from '../SelectionContextController'
+import { captureSelection, workbenchSelection } from '../SelectionContextController'
 import { useEditorStore } from '../../store/editorStore'
 import { ElementAiCard } from './ElementAiCard'
-import { elementCards, keptCurrentText, useVisibleCards, type ElementCardView } from './elementCardController'
+import { elementCards, keptCurrentText, useVisibleCards, type ElementCardView, type TextCardStart } from './elementCardController'
 import './elementCards.css'
 import { authorFieldIdentity } from '../../documents/interactionSelection'
 import { selectElementCardField } from './elementCardSelection'
 
 /** What a text card starts from: the selected range, a name for it, and what the range holds now. */
-export interface TextCardStart { target: ExecutionSelectionTarget; capture: SelectionCapture;
-  contentOutput?: ExecutionSendInput['contentOutput']; label: string; content: string | null }
+export type { TextCardStart }
 
 /** A short name for selected text, as a card title. */
 export function textCardLabel(text: string): string {

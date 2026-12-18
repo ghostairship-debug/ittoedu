@@ -20,6 +20,8 @@
 
 第八轮[普通接稿与已写文件](../../output/ai-native-r08/HANDOFF.md)同用开放日网页。人改标题、文件树拖图钉入报名说明、再改说明、缩窄回宽、移出和撤销，免重载续报。[独审核对同段两图](../../output/ai-native-r08/independent/REVIEW.md)，[独立模拟接手](../../output/ai-native-r08/takeover/evidence/retest.md)复验首击东门。[星光亲子夜单文件](../../output/ai-native-r08/takeover/delivery/星光亲子夜.html)已单独冷开。放图支持可定位的静态 `p` 段落左右单侧，移出后保留段落 `flow-root`。中央双侧在前述原生稿已验，不能推及任意网页。结构树单击仅见行高亮，编辑模式下实点会出控制点。普通答为回放，本轮未增加实发。第一处联合操作已有同稿证据，A1 选区替文、A3 调用链及其余原章承诺待核。
 
+第九轮从开放日图旁说明[明确替文](../../output/ai-native-r09/HANDOFF.md)。底栏、文字浮条和拾取元素的“只改文字”都能修改单个文字字段。[实发](../../output/ai-native-r09/wire/R09-wire-live-observe/summary.json)一次，模型无工具，软件写回一次，392 tokens，用时约 9.46 秒到观察到变化，金额未知。图、手改标题与人数保留。普通追问保留上条建议，[源码缩选](../../output/ai-native-r09/independent/REVIEW.md)不再扩大成整段，人工改过的原句未被晚答覆盖。[接手复测](../../output/ai-native-r09/takeover/README.md)另走拾取入口。卡片撤销记一笔反向编辑，仍显示未保存。顶部撤销回已保存状态。保存、独立网页和重开用[回放](../../output/ai-native-r09/complete-L9jkUb/result.json)。通用深改仍可能带 71 项定义。
+
 开发组织按最新决定采用[轮次串行、轮内并行](AI_NATIVE_RECURSIVE_GOAL.md#rounds)。长期主智能体负责全局裁决与签收。跨轮默认新建干净上下文的轮次执行负责人，负责详细架构、核心实现、集成与实测。轮内按现场价值复用，独立验收另用干净上下文。此调整保留全部产品目标和验收范围。
 
 旧五层按下列范围签收。普通助手仍有专用交稿和工具扩张，旧式共页仍有容器切换和整页绕排反例，程序与原生同操作尚有差距。布巷两组均在工作台内，不能证明比独立裸 API 或外部通用 Agent 更快更好。详见[原目标与缺口](ai-native/10-decisions.md#goals)。

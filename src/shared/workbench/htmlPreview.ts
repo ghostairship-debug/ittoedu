@@ -53,6 +53,8 @@ export const htmlElementProbeSchema = z.object({
   }).strict()).min(1).max(128),
   rect,
   directText: z.string().max(160),
+  /** One explicit element pick can also identify its sole direct text node. */
+  textTarget: z.lazy(() => htmlPreviewTargetReportSchema).optional(),
   dynamic: z.boolean(),
   styles: z.array(z.tuple([z.string().max(50), z.string().max(160)])).max(32),
   /** A single explicit pick can see different paint and pointer owners. */

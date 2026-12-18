@@ -58,7 +58,7 @@ import { TaskBrowserViewport } from './browserEmbedded/TaskBrowserViewport'
 import type { LessonMaterialTarget } from '../../shared/materialExtraction'
 import type { LessonAuthoringMaterialSelection } from '../../shared/lessonAuthoring'
 import { currentSave, saveFact } from '../../core/tools/modelToolResult'
-import { documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, splitComposerReferences } from './composerReferences'
+import { documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, singleHtmlTextReference, splitComposerReferences } from './composerReferences'
 import { ReferenceFilename, ReferenceScopePicker } from './ReferenceScopePicker'
 
 import { isStudioInstruction, studioInstruction, type StudioPlan } from '../../shared/workbench/studioPlan'
@@ -1345,6 +1345,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }
   const submit = async (mode: ExecutionSubmissionMode = 'queue', options: {
     retry?: ExecutionSubmissionRecord; continueRun?: ExecutionRunRecord; contentOutput?: ExecutionContentOutput; studioPlan?: StudioPlan
+    replaceText?: boolean
   } = {}) => {
     const { retry, continueRun, contentOutput, studioPlan } = options
     const clicked = !retry ? captureRendererTiming() : undefined
@@ -1388,7 +1389,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     submittingRef.current = true; setBusy(true); setError('')
     let request: ExecutionSendInput | undefined, sendInvoked = false
     const fileCapture = captureFiles()
-    const capturedReferences = structuredClone(documentsRef.current)
+    const selectedText = options.replaceText && singleHtmlTextReference(documentsRef.current)
+    const capturedReferences = structuredClone(selectedText ? [selectedText] : documentsRef.current)
     try {
       if (retry) request = { workspaceId: retry.workspaceId, conversationId: retry.conversationId, submissionId: retry.submissionId,
         expectedRevision: selected.revision, text: retry.text, documents: structuredClone(retry.documents), attachments: structuredClone(retry.attachments),
@@ -1452,11 +1454,19 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         if (!current || !persisted || current.conversationId !== selected.conversationId || persisted.conversationId !== selected.conversationId) throw new Error('会话已切换，消息没有发送。')
         if (studioPlan && draftRef.current !== submittedText) throw new Error('当前草稿已改变，工作流没有发送。')
         const captured = preparedDocuments
+        const textTarget = options.replaceText && singleHtmlTextReference(captured)
+        if (options.replaceText && (!textTarget || draftRef.current !== beforeSend || permission === 'read-only'
+          || fileCapture.references.length || fileCapture.officeCard || materials || attachmentsRef.current.length || command?.orchestration
+          || studioDraftReferences(beforeSend).snapshots.length))
+          throw new Error('只改文字需要一处可写的文字和本次要求。请核对选区或使用发送。')
         request = { workspaceId: current.workspaceId, conversationId: current.conversationId, submissionId: crypto.randomUUID(),
           expectedRevision: current.revision, text: draftRef.current, documents: documentsForPermission(captured, permission), attachments: structuredClone(attachmentsRef.current), mode, permission, ...(contentOutput ? { contentOutput } : {}),
           ...(studioPlan ? { studioPlan } : {}),
           ...(parseExecutionCommand(draftRef.current).orchestration ? { orchestration: 'workflow' as const } : {}),
-          ...(materials ? { materials: structuredClone(materials) } : {}), fileContext: refreshFileContextVersions(fileCapture, officeFocus.capture()) }
+          ...(materials ? { materials: structuredClone(materials) } : {}),
+          ...(textTarget ? { directOutput: 'text' as const, contentOutput: {
+            kind: 'content' as const, documentId: textTarget.documentId, target: textTarget.selection[0]!,
+          } } : { fileContext: refreshFileContextVersions(fileCapture, officeFocus.capture()) }) }
       }
       // Owner 2026-09-24: no service notice. The route shown in the model menu is frozen with the task.
       if (mode !== 'adjust') {
@@ -1881,11 +1891,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     || Boolean(pendingAcp) || attachmentBusy || Boolean(api?.acp && !acpState) || acpExternal && acpState?.phase !== 'ready'
     || (!draft.trim() && attachments.length === 0)
   const updateText = (value: string) => { setDraft(value); draftRef.current = value }
-  const firstDocument = documents[0]
+  const selectedTextReference = singleHtmlTextReference(documents)
+  const firstDocument = selectedTextReference ?? documents[0]
   const firstFile = fileReferences[0]
   const firstReference = displayDraft.snapshots[0]?.name
     ?? (firstFile ? fileReferenceLabel(firstFile) + ' · ' + firstFile.path.split(/[\\/]/).at(-1)
-      : firstDocument && (documentReferenceDetails[referenceIdentity(firstDocument)]?.location || firstDocument.displayLabel || documentNames[firstDocument.documentId]))
+      : selectedTextReference?.displayLabel ?? (firstDocument && (documentReferenceDetails[referenceIdentity(firstDocument)]?.location || firstDocument.displayLabel || documentNames[firstDocument.documentId])))
   const referenceDetails = <>
     {panelControls && displayDraft.snapshots.map((snapshot, index) => <details className="attachment-composer__reference" key={index}>
       <summary><strong>{snapshot.name}</strong><span className="attachment-composer__source">{snapshot.kind}</span>
@@ -2226,7 +2237,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             return <>
               <button type="button" className="execution-assistant__reference-summary" aria-label={label} title={label}
                 data-error={summary.error} aria-haspopup="dialog" aria-expanded={opened} onClick={event => togglePopup('references', event.currentTarget)}>
-                <Paperclip size={14}/><span>{first}</span><strong>{summary.error ? '!' : count || '…'}</strong>
+                <Paperclip size={14}/><span>{first}</span>{(first !== selectedTextReference?.displayLabel || !selectedTextReference) &&
+                  <strong>{summary.error ? '!' : count || '…'}</strong>}
               </button>
               {opened && createPortal(<div ref={popupRef} className="execution-assistant__popup execution-assistant__reference-panel"
                 role="dialog" aria-label="引用与附件" style={popupPosition}>
@@ -2324,6 +2336,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                   try { edit(displayDraft.body.trim()) }
                   catch (error) { surface.expand(); setError(error instanceof Error ? error.message : '无法打开选区修改。') }
                 }}><Pencil size={16}/></button>}
+            {!acpExternal && permission !== 'read-only' && !attachments.length && !fileReferences.length && !displayDraft.snapshots.length
+              && selectedTextReference && !parseExecutionCommand(draft).orchestration &&
+              <button type="button" className="execution-assistant__replace-text" title="发送并只替换所选文字，保留样式"
+                disabled={sendDisabled} onClick={() => void submit('queue', { replaceText: true })}>只改文字</button>}
             {acpExternal && (acpState?.phase === 'prompting' || acpState?.phase === 'authenticating') && <button type="button" aria-label="停止原生 Agent" title="停止原生 Agent" onClick={() => { void operateAcp({ action: 'cancel' }).catch(failure => setError(failure instanceof Error ? failure.message : '停止未完成')) }}><Square size={15} /></button>}
             {run && run.status === 'running' && api?.browserControl && taskBrowser?.runId === run.runId
               && taskBrowser.state !== 'stopped' && (taskBrowser.pageUrl || taskBrowser.state === 'human' || taskBrowser.state === 'transition')

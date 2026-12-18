@@ -4,7 +4,7 @@
 
 新窗口持续推进用[AI-native 长程 Goal](AI_NATIVE_RECURSIVE_GOAL.md)和[启动语](AI_NATIVE_RECURSIVE_GOAL.md#launch)。
 
-接续 G22 的[已验操作](CURRENT_STATUS.md)。从[原答接手后的开放日稿](../../output/ai-native-r08/answer-capture-show-on8Isy/workspace/index.html)的图旁说明出发，沿[普通选区替文](ai-native/02-authoring.md#a1)查真实请求与回复。只将自然文字写回授权落点，换选不串改，示例不误写，保留图钉与交互，撤销和冷开可继续。回到[第一处同稿联合验收](ai-native/09-execution.md)核对未验判据。
+接续 G22 的[已验操作](CURRENT_STATUS.md)。按[第一处联合验收](ai-native/09-execution.md)从[普通网页原稿](../../output/ai-native-r04/original/index.html)及[两路接手稿](../../output/ai-native-r08/HANDOFF.md)做同稿判断。用第九轮合并后的普通入口和实际写文件路径，复用未变的验证，独立找第一个仍需人工装配、切界面、失去可编辑性或无法完成的操作。分列 A1、A3、F1、F2、M1、V1 原章和 Phlowork 取舍的已验及未验承诺，先返修实际阻塞。
 
 先用[总纲](ai-native/README.md)判断本次用户目标，再读[开发轮次与首轮示范](ai-native/09-execution.md#start)和对应工作包。第一原则已确立，实施范围看最新用户授权。下列早期阶段、旧分工与交接词保留作历史依据，不能直接作为新批次启动指令。
 

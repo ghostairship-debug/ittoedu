@@ -7,8 +7,10 @@ export function referenceIdentity(reference: ExecutionDocumentReference): string
 }
 export function targetLabel(target: ExecutionSelectionTarget): string {
   if (target.kind === 'course-surface') return '当前页面'
-  if (target.kind === 'course-instance' && target.authorField?.kind === 'text' && target.surfaceId === target.instanceId) {
-    const text = target.authorField.initialValue.replace(/\s+/g, ' ').trim()
+  if (target.kind === 'course-instance' && target.authorField?.kind === 'text' && target.surfaceId === target.instanceId
+    || target.kind === 'html-author-field' && target.field === 'text') {
+    const text = (target.kind === 'html-author-field' ? target.record.overrides.text ?? target.record.binding.baseline
+      : target.authorField!.initialValue).replace(/\s+/g, ' ').trim()
     if (text) return '所选文字「' + (text.length > 20 ? [...text].slice(0, 20).join('') + '…' : text) + '」'
   }
   if (target.kind === 'course-instance') return target.authorField?.kind === 'image' ? '所选图片'
@@ -17,6 +19,16 @@ export function targetLabel(target: ExecutionSelectionTarget): string {
   if (target.kind === 'flow-block') return '所选内容块'
   if (target.kind === 'html-author-field' && target.field === 'src') return '所选图片'
   return '所选文字'
+}
+/** The file chip accompanies its selected node. Explicit pins, independently
+ * attached documents or multiple selections belong to the general assistant. */
+export function singleHtmlTextReference(references: readonly ExecutionDocumentReference[]) {
+  const reference = references.find(item => item.selection?.length)
+  const target = reference?.selection?.[0]
+  if (!reference || reference.selection?.length !== 1 || !reference.writable.length
+    || target?.kind !== 'html-author-field' || target.field !== 'text' || target.record.kind !== 'text'
+    || references.some(item => item.pinned || item.documentId !== reference.documentId || item !== reference && item.selection?.length)) return
+  return { ...reference, writable: [target], selection: [target] }
 }
 /** The document/page and every selected element have independent pin/remove controls. */
 export function splitComposerReferences(captured: readonly ExecutionDocumentReference[]): ExecutionDocumentReference[] {

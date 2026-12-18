@@ -61,12 +61,14 @@ it.each([
     const edited = conflict ? source.replace(encoded, manual) : patchHtmlAuthoringRecords(source, records)
     await session.execute({ documentId: initial.documentId, epoch: initial.epoch, baseRevision: initial.revision,
       operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: edited } } })
-    yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'fixture',
+    const terminal: ModelEvent = { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'fixture',
       actualModel: 'fixture', nativeResponse: {}, finishReason: 'stop', toolCalls: [], assistant: { role: 'assistant', content: '过程说明' + proposed,
         nativeResponses: { protocol: 'chatgpt-responses', responseId: 'fixture', output: [
           { type: 'message', phase: 'commentary', content: [{ type: 'output_text', text: '过程说明' }] },
           { type: 'message', phase: 'final_answer', content: [{ type: 'output_text', text: proposed }] },
         ] } } }
+    yield terminal
+    if (!conflict) yield terminal // A repeated completion must not produce another edit.
   } }
   const root = await mkdtemp(join(tmpdir(), 'direct-html-field-'))
   const events = new ExecutionEventStore({ directory: join(root, 'events') })
@@ -92,6 +94,7 @@ it.each([
     tracker.finish()
     expect(requests).toHaveLength(1)
     expect(requests[0].tools ?? []).toEqual([])
+    if (!conflict) expect(result.tools.map(step => step.call.name)).toEqual(['text.replace'])
     const input = JSON.stringify(requests[0].messages)
     expect(input).toContain(original)
     expect(input).toContain(instruction)

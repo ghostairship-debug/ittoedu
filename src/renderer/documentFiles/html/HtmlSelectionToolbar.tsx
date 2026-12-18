@@ -14,7 +14,7 @@ import type { HtmlSelectedTarget } from './htmlPreviewController'
 
 export interface HtmlSelectionToolbarHandle { toggleFormat(format: TextFormatShortcut): void }
 
-export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, style, onEdit, onStyle, onOpenDocument, onInspect, prepareTarget, commands }: {
+export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, partialSource, style, onEdit, onStyle, onOpenDocument, onInspect, prepareTarget, commands }: {
   target: HtmlSelectedTarget
   committed: DocumentSnapshot
   lease: HtmlPreviewLease
@@ -22,6 +22,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   bounds: QuickBarBounds
   editing: boolean
   composing: boolean
+  partialSource?: boolean
   style: Record<string, string | undefined>
   onEdit(): void
   onInspect?(): void
@@ -74,8 +75,10 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
           </div>}
         </QuickBarPopoverButton>
       </>}
-      <QuickBarSeparator />
-      <HtmlTargetAiButton target={target} committed={committed} lease={lease} prepareTarget={prepareTarget} />
+      {!partialSource && <>
+        <QuickBarSeparator />
+        <HtmlTargetAiButton target={target} committed={committed} lease={lease} prepareTarget={prepareTarget} />
+      </>}
     </fieldset>
     {issue && <span role="alert">{issue}</span>}
   </SelectionQuickBar>

@@ -8,6 +8,34 @@ import { captureSelection, workbenchSelection } from '../../workbench/SelectionC
 import { TextAiButton, textCardLabel } from '../../workbench/elementCards/ElementTextCards'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
 
+/** The toolbar and ordinary composer must identify the same field, including
+ * the exact text node when a paragraph also contains an inline image. */
+export function htmlFieldAddress(snapshot: DocumentSnapshot, selected: HtmlSelectedTarget,
+  located = selected.resolved.status === 'editable' ? selected.resolved.locator : null,
+  current = snapshot.model.kind === 'text'
+    ? readHtmlAuthoringRecords(snapshot.model.source)[(selected.report.authoring ?? located?.authoring)?.authorKey ?? ''] : undefined) {
+  const fieldAuthor = selected.report.authoring ?? located?.authoring
+  if (snapshot.model.kind !== 'text' || !current && located?.revision !== snapshot.revision) throw new Error('源码已变化，请重新选择。')
+  const sourceSpan = !current ? located?.valueSpan : null
+  if (!fieldAuthor || !sourceSpan && selected.report.bindingStatus !== 'bound') throw new Error('这个对象的运行位置尚未绑定，请重新选择。')
+  const original = fieldAuthor.record
+  if (current && (current.kind !== original.kind || !equalComponentValue(current.scope ?? {}, original.scope ?? {})
+    || !equalComponentValue(current.binding, original.binding))) throw new Error('对象已变化，请重新选择；输入已保留。')
+  const record = current ?? original, field = selected.report.kind === 'text' ? 'text' as const : 'src' as const
+  const value = record.overrides[field], quote = sourceSpan ? snapshot.model.source[sourceSpan.start - 1] : ''
+  const address: Extract<ExecutionSelectionTarget, { kind: 'html-author-field' }> = { kind: 'html-author-field', authorKey: fieldAuthor.authorKey, field,
+    record: { ...record, overrides: value === undefined ? {} : { [field]: value } },
+    ...(sourceSpan ? { source: { from: sourceSpan.start, to: sourceSpan.end,
+      ...(field === 'src' ? { quote: quote === '"' || quote === "'" ? quote : '' as const } : {}) } } : {}) }
+  return address
+}
+
+export function htmlFieldCard(snapshot: DocumentSnapshot, address: ReturnType<typeof htmlFieldAddress>) {
+  const content = readEditableTargetContent(snapshot.model, address).text
+  const label = address.field === 'text' ? textCardLabel(content) : '所选图片地址'
+  return { target: address, capture: captureSelection(snapshot, [address], label), contentOutput: prepareExecutionContentOutput(snapshot, address), label, content }
+}
+
 /** The same current-field AI action serves the HTML quick bar and the image panel. */
 export function HtmlTargetAiButton({ target, committed, prepareTarget, lease }: {
   target: HtmlSelectedTarget
@@ -35,19 +63,6 @@ export function HtmlTargetAiButton({ target, committed, prepareTarget, lease }: 
         if (response.revision !== snapshot.revision || response.targets[0]?.status !== 'editable') throw new Error('源码已变化，请重新选择；输入已保留。')
         located = response.targets[0].locator
       }
-      const sourceSpan = !current ? located?.valueSpan : null
-      if (!fieldAuthor || !sourceSpan && selected.report.bindingStatus !== 'bound') throw new Error('这个对象的运行位置尚未绑定，请重新选择。')
-      const original = fieldAuthor.record
-      if (current && (current.kind !== original.kind || !equalComponentValue(current.scope ?? {}, original.scope ?? {})
-        || !equalComponentValue(current.binding, original.binding))) throw new Error('对象已变化，请重新选择；输入已保留。')
-      const record = current ?? original, field = selected.report.kind === 'text' ? 'text' as const : 'src' as const
-      const value = record.overrides[field], quote = sourceSpan ? snapshot.model.source[sourceSpan.start - 1] : ''
-      const address: Extract<ExecutionSelectionTarget, { kind: 'html-author-field' }> = { kind: 'html-author-field', authorKey: fieldAuthor.authorKey, field,
-        record: { ...record, overrides: value === undefined ? {} : { [field]: value } },
-        ...(sourceSpan ? { source: { from: sourceSpan.start, to: sourceSpan.end,
-          ...(field === 'src' ? { quote: quote === '"' || quote === "'" ? quote : '' as const } : {}) } } : {}) }
-      const content = readEditableTargetContent(snapshot.model, address).text
-      const label = selected.report.kind === 'text' ? textCardLabel(content) : '所选图片地址'
-      return { target: address, capture: captureSelection(snapshot, [address], label), contentOutput: prepareExecutionContentOutput(snapshot, address), label, content }
+      return htmlFieldCard(snapshot, htmlFieldAddress(snapshot, selected, located, current))
     }} disabledReason={!authoring ? '这个位置暂时无法定位，请重新选择。' : null} />
 }

@@ -68,7 +68,7 @@ export class HtmlPreviewController {
     window.addEventListener('message', this.onMessage)
   }
 
-  updateCommitted(snapshot: DocumentSnapshot, analysis?: HtmlSourceAnalysis): void {
+  updateCommitted(snapshot: DocumentSnapshot, analysis?: HtmlSourceAnalysis, patchedText = false): void {
     if (snapshot.documentId !== this.lease.documentId || snapshot.epoch !== this.lease.epoch) return
     const changed = snapshot.revision > this.revision
     this.revision = Math.max(this.revision, snapshot.revision)
@@ -78,7 +78,9 @@ export class HtmlPreviewController {
       this.iframe.contentWindow?.postMessage({ type: 'html-preview.authoring-records', loadId: this.lease.loadId, records }, '*')
     }
     if (changed && this.editMode) this.iframe.contentWindow?.postMessage({ type: 'html-preview.refresh-targets', loadId: this.lease.loadId }, '*')
-    if (!this.writing && this.selected && (this.selected.resolved.status !== 'editable'
+    // After a precise text patch the same frame observes and re-resolves
+    // its current selection. Clearing it here would discard that observation.
+    if (changed && !(patchedText && this.editMode) && !this.writing && this.selected && (this.selected.resolved.status !== 'editable'
       || this.selected.resolved.locator.revision !== snapshot.revision)) this.select(null)
   }
 

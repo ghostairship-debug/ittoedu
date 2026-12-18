@@ -125,7 +125,8 @@ function pathOf(element: Element, cache: Map<ParentNode, Siblings>): HtmlElement
 export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['points'], ancestors: boolean,
   runtime: (node: Node) => boolean, painted?: (x: number, y: number) => Element | undefined,
   dragPreview?: ReturnType<typeof createElementDragPreview>,
-  markupOf?: ReturnType<typeof inlineMarkupWrites>['lookup']): HtmlElementProbe[] {
+  markupOf?: ReturnType<typeof inlineMarkupWrites>['lookup'],
+  textTargetOf?: (element: Element) => HtmlElementProbe['textTarget']): HtmlElementProbe[] {
   if (ancestors) dragPreview?.clear()
   const seen = new Set<Element>(), probes: HtmlElementProbe[] = []
   const siblings = new Map<ParentNode, Siblings>()
@@ -153,8 +154,10 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
       const selected = ancestors && (element === control || element === front)
       const markup = selected && markupOf?.(element)
       const paint = selected && elementPaintOrigin(element)
+      const directText = textOf(element)
+      const textTarget = ancestors && points.length === 1 && element === front && directText && textTargetOf?.(element)
       probes.push({ path: pathOf(element, siblings), rect: { x, y, width, height },
-        dynamic, directText: textOf(element), ...(drag ? { drag } : {}),
+        dynamic, directText, ...(textTarget ? { textTarget } : {}), ...(drag ? { drag } : {}),
         ...(control === element ? { receiver: true } : {}),
         ...(markup ? { markup } : {}), ...(paint && paint.length ? { paint } : {}),
         styles: style ? styleNames.map(name => [name, style.getPropertyValue(name).slice(0, 160)]) : [] })

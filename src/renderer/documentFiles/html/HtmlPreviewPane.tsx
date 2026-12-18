@@ -18,7 +18,8 @@ import { LocalAuthorTransformGesture, type FreeResizeHandle } from '../../compon
 import { frameToSpaceMatrix, transformPoint } from '../../../core/components/geometry'
 import type { ComponentFrame } from '../../../shared/contracts/component-platform/frame'
 import type { ComponentAuthorGeometry } from '../../../shared/contracts/component-platform/runtime'
-import { workbenchSelection } from '../../workbench/SelectionContextController'
+import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
+import { htmlFieldAddress } from './HtmlTargetAiButton'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, type HtmlEditingTarget } from './htmlEditingTarget'
 import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
 import { HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSelectionToolbar'
@@ -99,12 +100,16 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   const latestSource = useRef(source)
   const latestAnalysis = useRef(analysis)
   const history = useRef<ChangeRecord[]>([])
+  // An answer can arrive after the author clicks another field. Keep only
+  // the resolved hits in this frame/revision, never search by visible text.
+  const textHits = useRef(new Map<string, HtmlSelectedTarget>())
   const pendingEdit = useRef<{ beforeSource: string; observedSource?: string; observedRevision?: number } | null>(null)
   const localView = useRef({ index: 0, scroll: 0 })
   const view = viewPosition ?? localView
   const restoreAfterLoad = useRef<{ index: number; scroll: number } | null>(view.current.index || view.current.scroll ? view.current : null)
   const editModeRef = useRef(false)
   const [selected, setSelected] = useState<HtmlSelectedTarget | null>(null)
+  const [inspectedText, setInspectedText] = useState<HtmlSelectedTarget | null>(null)
   const [issue, setIssue] = useState<string | null>(null)
   const [responsiveNotice, setResponsiveNotice] = useState<string | null>(null)
   const [diagnostics, setDiagnostics] = useState<string[]>([])
@@ -118,6 +123,24 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   const [modeIssue, setModeIssue] = useState<string | null>(null)
   const [editMode, setEditMode] = useState(false)
   const [contentEditing, setContentEditing] = useState(false)
+  // Locating a source caret or a short range can highlight a much larger
+  // text node. Only the full field is eligible for a whole-field rewrite.
+  const sourceSelection = target?.revision === committed.revision && target.source?.kind === 'text' ? target.source : undefined
+  const span = selected?.resolved.status === 'editable' ? selected.resolved.locator.valueSpan : undefined
+  const locatingPartialText = sourceSelection && (sourceSelection.from !== span?.start || sourceSelection.to !== span?.end)
+  const textSelection = inspectedText ?? (editMode && !contentEditing && !locatingPartialText ? selected : null)
+  useLayoutEffect(() => {
+    if (!active) return
+    const id = committed.documentId
+    if (textSelection?.report.kind === 'text' && textSelection.resolved.status === 'editable'
+      && textSelection.resolved.locator.revision === committed.revision) {
+      textHits.current.set(textSelection.report.handle, textSelection)
+      workbenchSelection.observeSnapshot(id, committed.revision, committed, snapshot =>
+        captureSelection(snapshot, [htmlFieldAddress(snapshot, textSelection)], '所选文字'))
+    } else if (workbenchSelection.getManual(id)?.targets[0]?.kind === 'html-author-field') {
+      workbenchSelection.setManual(id, null)
+    }
+  }, [active, textSelection, committed])
   const contentEditingRef = useRef(false)
   const finishInlineRef = useRef<(value: string, retainSelection?: boolean) => Promise<boolean>>(async () => true)
   const handleGestureRef = useRef<(gesture: HtmlPreviewGesture, target: HtmlSelectedTarget) => void>(() => {})
@@ -144,7 +167,11 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
       rect: target => target.kind === 'html-author-field' ? controller.current?.cardRect(target.authorKey) ?? null : null,
       select: target => target.kind === 'html-author-field' ? controller.current?.selectAuthor(target.authorKey) ?? false : false,
     })
-    return () => { clear(); unregister() }
+    return () => {
+      clear(); unregister()
+      if (workbenchSelection.getManual(committed.documentId)?.targets[0]?.kind === 'html-author-field')
+        workbenchSelection.setManual(committed.documentId, null)
+    }
   }, [committed.documentId, active])
   const [inspecting, setInspecting] = useState(false)
   const [picked, setPicked] = useState<HtmlElementProbe[]>()
@@ -327,6 +354,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     setEditMode(false)
     restoreAfterLoad.current = { ...view.current }
     history.current = []
+    textHits.current.clear()
     pendingEdit.current = null
     clipboardWrite.current = null
     clipboardScope.current = {}
@@ -346,6 +374,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     setEditMode(false)
     latestSource.current = source
     latestAnalysis.current = analysis
+    textHits.current.clear()
     history.current = []
     pendingEdit.current = null
     clipboardWrite.current = null
@@ -473,17 +502,28 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
       return
     }
     const pending = history.current.find(item => item.revision === committed.revision && item.beforeSource === previous && !item.afterSource)
+    let patchedText = false
     if (pending) pending.afterSource = source
     else {
       const reverse = [...history.current].reverse().find(item => item.afterSource === previous && item.beforeSource === source)
       const forward = [...history.current].reverse().find(item => item.beforeSource === previous && item.afterSource === source)
       if (reverse && 'image' in reverse) instance.placeImage(reverse.image.reverse)
       else if (forward && 'image' in forward) instance.placeImage(forward.image.forward)
-      else if (reverse) { instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords }); setResponsiveNotice(null) }
-      else if (forward) instance.patch({ ...forward.patch, expected: forward.beforeValue, authoringRecords: analysis.authoring.authoringRecords })
-      else {
-        const exact = selectedTextChange(previous, source, selectedTarget.current, committed.revision, analysis)
+      else if (reverse) {
+        patchedText = reverse.patch.kind === 'text'
+        instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords })
+        setResponsiveNotice(null)
+      } else if (forward) {
+        patchedText = forward.patch.kind === 'text'
+        instance.patch({ ...forward.patch, expected: forward.beforeValue, authoringRecords: analysis.authoring.authoringRecords })
+      } else {
+        let exact = selectedTextChange(previous, source, selectedTarget.current, committed.revision, analysis)
+        for (const hit of textHits.current.values()) {
+          if (exact) break
+          exact = selectedTextChange(previous, source, hit, committed.revision, analysis)
+        }
         if (exact) {
+          patchedText = true
           instance.patch({ ...exact.patch, expected: exact.beforeValue })
           history.current.push({ revision: committed.revision, beforeSource: previous, afterSource: source,
             beforeValue: exact.beforeValue, patch: exact.patch })
@@ -493,7 +533,8 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     }
     latestSource.current = source
     latestAnalysis.current = analysis
-    instance.updateCommitted(committed, analysis)
+    textHits.current.clear()
+    instance.updateCommitted(committed, analysis, patchedText)
   }, [committed, source, active])
 
   useEffect(() => {
@@ -742,6 +783,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         {imageDrop.overlay}
         {(inspecting || picked && !selected && editMode) && canInspect && <HtmlElementInspector key={lease.loadId + ':' + committed.revision + ':' + pickSerial}
           initial={picked} frame={frame} view={canvas} analysis={analysis} committed={committed} lease={lease}
+          onTextTarget={setInspectedText}
           close={() => { setInspecting(false); setPicked(undefined) }}
           continueWithAi={(revision, probe) => {
             setInspecting(false); setPicked(undefined)
@@ -767,6 +809,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
               cursor: handleCursor(handle), touchAction: 'none' }} />)}
         </div>}
         {selected && quickBar && active && (editMode || contentEditing) && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
+          partialSource={locatingPartialText}
           key={selected.report.handle} onOpenDocument={onOpenDocument} commands={selectionCommands} target={selected} committed={committed} lease={lease} {...quickBar} editing={contentEditing} composing={inlineComposing}
           onInspect={picked && canInspect ? () => { controller.current?.clearSelection(); setPicked(picked) } : undefined}
           style={{ ...selected.report.textStyle, ...selected.report.authoring?.record.overrides.style,

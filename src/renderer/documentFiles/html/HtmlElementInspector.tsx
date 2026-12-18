@@ -7,6 +7,8 @@ import { elementAttributeLabels, elementAttributeNames, elementTextNode, htmlEle
 import { prepareExecutionContentOutput } from '../../../core/tools/ToolTargets'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import { TextAiButton } from '../../workbench/elementCards/ElementTextCards'
+import { htmlFieldAddress, htmlFieldCard } from './HtmlTargetAiButton'
+import type { HtmlSelectedTarget } from './htmlPreviewController'
 import { beginElementDrag, inspectHtmlAt, probeLabel, probeSelector, resolveHtmlProbe } from './htmlRegionTargets'
 import { htmlPickedOrigin, lineAt } from './htmlSourceClues'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
@@ -21,6 +23,7 @@ interface InspectorProps {
   analysis: HtmlSourceAnalysis
   lease: HtmlPreviewLease
   select(address: HtmlSourceAddress | null): void
+  onTextTarget?(target: HtmlSelectedTarget | null): void
   reveal?(address: HtmlSourceAddress): void
   continueWithAi?(revision: number, probe: Hit['probe']): void
   close(): void
@@ -45,8 +48,8 @@ export async function prepareHtmlSourceCard(committed: DocumentSnapshot, analysi
     contentOutput: output && address.kind === 'element' ? { ...output, htmlElement: true as const } : output }
 }
 
-function SourceAction({ committed, analysis, reveal, address, label, applyFirst, busy }: Pick<InspectorProps, 'committed' | 'analysis' | 'reveal'>
-  & { address: HtmlSourceAddress; label: string; applyFirst?: () => void; busy: boolean }) {
+function SourceAction({ committed, analysis, reveal, address, label, applyFirst, busy, textTarget }: Pick<InspectorProps, 'committed' | 'analysis' | 'reveal'>
+  & { address: HtmlSourceAddress; label: string; applyFirst?: () => void; busy: boolean; textTarget?: HtmlSelectedTarget }) {
   const { from, to } = address
   const line = useMemo(() => lineAt(analysis.source, from), [analysis, from])
   return <div className="html-inspector__actions">
@@ -54,7 +57,12 @@ function SourceAction({ committed, analysis, reveal, address, label, applyFirst,
     {applyFirst ? <button type="button" disabled={busy} onClick={applyFirst}
       title="应用当前修改并打开 AI 修改卡，填写要求后再发送">应用并交给 AI</button>
       : <TextAiButton documentId={committed.documentId} selectionIdentity={JSON.stringify([committed.documentId, committed.epoch, committed.revision, from, to])}
-        start={() => prepareHtmlSourceCard(committed, analysis, address, label)} />}
+        start={async () => {
+          const source = await prepareHtmlSourceCard(committed, analysis, address, label)
+          if (!textTarget) return source
+          const pickedText = htmlFieldCard(committed, htmlFieldAddress(committed, textTarget))
+          return { ...source, pickedText, label: pickedText.label + ' · ' + label }
+        }} />}
   </div>
 }
 
@@ -64,7 +72,7 @@ function applyElement(committed: DocumentSnapshot, lease: HtmlPreviewLease, comm
     bindingVersion: lease.bindingVersion, leaseId: lease.leaseId, loadId: lease.loadId, command })
 }
 
-function ElementProperties({ hit, analysis, committed, lease, reveal, close, select, continueWithAi, onPending }: Omit<InspectorProps, 'frame' | 'view'>
+function ElementProperties({ hit, analysis, committed, lease, reveal, close, select, continueWithAi, onPending, onTextTarget }: Omit<InspectorProps, 'frame' | 'view'>
   & { hit: Hit; onPending(value: boolean): void }) {
   const { probe, node } = hit
   const label = probeLabel(probe)
@@ -85,6 +93,22 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
     catch { setError('复制失败，可在下方选择元素路径。') }
   }
   const hasEdits = Object.keys(edits).length > 0
+  const [textTarget, setTextTarget] = useState<HtmlSelectedTarget>()
+  useEffect(() => {
+    const report = probe.textTarget, span = node && elementTextNode(node)?.address
+    if (!span || !report || selectedClue || hasEdits) return
+    let live = true
+    void window.desktopAPI.workspaceFiles!({ type: 'html-preview.resolve-target', leaseId: lease.leaseId, loadId: lease.loadId,
+      revision: committed.revision, targets: [report] }).then(response => {
+      const resolved = response.targets[0]
+      if (!live || resolved?.status !== 'editable' || resolved.locator.revision !== committed.revision
+        || resolved.locator.valueSpan?.start !== span.from || resolved.locator.valueSpan?.end !== span.to
+        || !(report.authoring ?? resolved.locator.authoring)) return
+      const target = { report, resolved }
+      setTextTarget(target); onTextTarget?.(target)
+    }).catch(() => { /* Source editing remains available without a confirmed text field. */ })
+    return () => { live = false; setTextTarget(undefined); onTextTarget?.(null) }
+  }, [probe, node, selectedClue, hasEdits, lease.leaseId, lease.loadId, committed.revision, onTextTarget])
   useEffect(() => { onPending(hasEdits || busy); return () => onPending(false) }, [hasEdits, busy, onPending])
   const apply = async (openAi = false) => {
     if (busy || !node?.address) return
@@ -150,6 +174,7 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
     </label>}
     {selectedClue && <p>仅选中{selectedClue.label}片段，修改可能影响其他元素。<code>{selectedClue.preview}</code></p>}
     {address && <SourceAction committed={committed} analysis={analysis} reveal={reveal} address={address} busy={busy}
+      textTarget={!selectedClue && !hasEdits ? textTarget : undefined}
       applyFirst={hasEdits && !selectedClue && continueWithAi ? () => void apply(true) : undefined}
       label={selectedClue ? label + ' 相关' + selectedClue.label : label + ' 元素源码'} />}
     {node && !selectedClue && <fieldset disabled={busy}>

@@ -4,6 +4,42 @@ import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workben
 
 const inQuotation = (prefix: string) => /[“‘][^”’\n]*$/u.test(prefix)
 
+/** A discussion can withhold an edit, never grant one. Both the inline
+ * button and the ordinary composer use the user's unmodified instruction. */
+export function textDiscussion(instruction: string) {
+  // “不要改人数” and “不要改变原意” constrain the wording, not the action.
+  return /(?:^|[，。；！,;!\s])(?:请)?(?:(?:只|仅)(?:需|要|想)?(?:讨论|解释|讲解|举例|给(?:我)?建议)|(?:不要|别|先不|不用|不必)(?:直接)?(?:改动?|修改|替换|写回|应用)(?:原文|原稿|选区)?(?=$|[，。；！,;!\s]))|\b(?:only|just) (?:discuss|explain)\b/i.test(instruction)
+}
+
+export function selectedHtmlField(documents: ExecutionStart['documents']) {
+  const document = documents.length === 1 ? documents[0] : undefined
+  const target = document?.selection?.length === 1 ? document.selection[0] : undefined
+  return target?.kind === 'html-author-field' && target.field === 'text'
+    ? { documentId: document!.documentId, epoch: document!.epoch, authorKey: target.authorKey } : undefined
+}
+
+/** A question about one selected text needs the original, without document
+ * handles. Additional inputs and environment actions keep their usual route. */
+export function ordinarySelectedText(input: ExecutionStart) {
+  const field = selectedHtmlField(input.documents)
+  if (!field || !input.selectionSource
+    || input.directOutput || input.contentOutput || input.workflow || input.orchestration || input.studioProposal || input.skills?.length
+    || input.fileContext?.references.length || input.fileContext?.officeCard || input.webAuthorization || input.materials
+    || input.capabilityProfile || input.context?.length || input.inputContext?.attachments.length
+    || input.inputContext?.context.some(({ provenance }) =>
+      provenance.kind !== 'history' || provenance.documentId !== field.documentId)) return false
+  // An explicit operation on the page needs the existing environment. This
+  // only selects the catalog. No instruction can grant a direct replacement.
+  return textDiscussion(input.instruction)
+    || !/(?:保存|另存|导出|改(?:成|为)[^，。！？\n]*色|(?:调整|修改|更改|设置)[^，。！？\n]*(?:样式|颜色|字号|字体|布局)|\b(?:save|export|restyle)\b)/i.test(input.instruction)
+}
+
+/** Do not replace one field with a labelled example or a list of alternatives. */
+export function hasTextAlternatives(reply: string) {
+  return /^(?:以下(?:是|为)?|下面(?:是|为)?)?(?:示例|举例|例如|参考写法|改写建议|example)\s*(?:如下)?[：:]/i.test(reply.trim())
+    || (reply.match(/^\s*(?:版本|方案|选项|version|option)\s*[一二三四五六七八九十\dA-Z]+[：:.、]/gmi)?.length ?? 0) > 1
+}
+
 // Do not map a URL or a different path (presales.csv, sales.csv.old) to sales.csv.
 function namesEntry(text: string, name: string, directory = false) {
   for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + 1)) {

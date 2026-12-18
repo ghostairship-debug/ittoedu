@@ -293,7 +293,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   const handleOf = (node: Node): string => {
     let handle = handles.get(node)
-    if (!handle) { handle = `html-target-${++nextHandle}`; handles.set(node, handle); nodes.set(handle, node) }
+    if (!handle) { handle = `html-target-${++nextHandle}`; handles.set(node, handle) }
+    if (!nodes.has(handle)) nodes.set(handle, node)
     return handle
   }
   const report = (node: Text | HTMLImageElement, selectedText = false): HtmlPreviewTargetReport | null => {
@@ -631,6 +632,15 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         const markup = tracking.markupOf(element)
         if (markup) inspected = element
         return markup
+      }, element => {
+        // Keep the original node and its full value, including text beside an image.
+        let text: Text | undefined
+        for (const child of element.childNodes) {
+          if (!isText(child) || !child.data.trim()) continue
+          if (text) return
+          text = child
+        }
+        if (text) return report(text, true) ?? undefined
       }))
   }
   const onClick = (event: MouseEvent) => {

@@ -19,6 +19,7 @@ import type { InputContext } from '../../../shared/workbench/attachments'
 import { directOutputIssue, parseExecutionCommand, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
 import { collectPageFiles, directHtmlRepresentation, pageImageReader } from './directHtml'
 import { conversationHistoryIndex } from './ConversationHistoryIndex'
+import { selectedHtmlField } from './ordinaryReply'
 import { PayloadCompiler } from '../../../core/execution/PayloadCompiler'
 import { AttachmentError, AttachmentService, type AttachmentLiveConversation } from '../attachments/AttachmentService'
 import { ExecutionSettingsError, type ExecutionSettingsStore } from '../providers/ExecutionSettingsStore'
@@ -778,7 +779,22 @@ export class ExecutionDesktopService {
     const selectedMaterials = !frozenContext && input.materials ? await snapshotSelectedLessonMaterials(input.materials,
       { workspaceRoot: space.rootPath, boundPaths: boundReadPaths, permission,
         onBoundPath: filename => { if (!boundReadPaths.includes(filename)) boundReadPaths.push(filename) } }) : []
-    const context = input.directOutput ? [] : frozenContext ? structuredClone(frozenContext) : [
+    // Continue a discussion on the same field with the actual preceding
+    // response. There is no context.read tool in a plain text exchange.
+    const field = selectedHtmlField(documents)
+    const pinned = field && input.documents.some(reference => reference.pinned)
+    const prior = current.messages.at(-1)
+    const continueText = input.directOutput === 'text'
+      ? /(?:上(?:一)?条|刚才|之前的建议|你的建议|\bprevious (?:reply|suggestion)\b)/i.test(instruction)
+      : !input.directOutput && !contentOutput && !input.materials && !attachments.length && !input.fileContext?.references.length
+    const previous = !frozenContext && field && !pinned && continueText && prior?.role === 'assistant' && prior.runId
+      ? await this.engine.read(prior.runId) : undefined
+    const previousField = previous && !previous.initialPayload?.tools.length && selectedHtmlField(previous.input.documents)
+    const context: InputContext['context'] = frozenContext ? structuredClone(frozenContext)
+      : prior && field && previousField && field.documentId === previousField.documentId && field.epoch === previousField.epoch
+        && field.authorKey === previousField.authorKey ? [
+        { message: { role: 'assistant', content: prior.text }, provenance: { kind: 'history', id: prior.messageId, documentId: field.documentId } },
+      ] : input.directOutput ? [] : [
       ...(await conversationHistoryIndex(current, runId => this.engine.read(runId))).context,
       ...selectedMaterials.map((message, index) => ({ message,
         provenance: { kind: 'selection' as const, id: `${input.submissionId}:material:${index}` } })),
@@ -846,6 +862,7 @@ export class ExecutionDesktopService {
       model: { provider: selection.connection.provider, model: selection.model, accountId: selection.connection.accountId, billing: selection.connection.billing.kind },
       createdAt: now, updatedAt: now, digest, attachmentIds,
       start: { conversationId: current.conversationId, taskId: input.submissionId, instruction, advancementMode: input.advancementMode, selection, documents,
+        ...(pinned ? { capabilityProfile: 'general' as const } : {}),
         ...(input.orchestration ? { orchestration: input.orchestration, originalInstruction: input.text } : {}),
         ...(input.directOutput ? { directOutput: input.directOutput } : {}),
         ...(workflow ? { workflow } : {}),

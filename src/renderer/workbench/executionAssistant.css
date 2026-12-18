@@ -226,6 +226,9 @@
 .execution-assistant__actions > .primary-button, .execution-assistant__actions > .primary-button:hover:not(:disabled) { border-radius: 50%; color: var(--on-accent); background: var(--accent); }
 .execution-assistant__actions > .primary-button:hover:not(:disabled) { background: var(--accent-hover); }
 .execution-assistant__actions > .primary-button:disabled { opacity: .65; }
+.execution-assistant__actions > button.execution-assistant__replace-text {
+  width: auto; padding: 0 8px; white-space: nowrap; color: var(--accent); background: var(--accent-soft); font-size: 12px;
+}
 .execution-assistant__actions > :is([title="停止当前"], [title="停止原生 Agent"]) { color: var(--danger); background: var(--danger-soft); border-radius: 50%; }
 .execution-assistant__actions > :is([title="停止当前"], [title="停止原生 Agent"]) svg { fill: currentColor; }
 .execution-assistant__actions > :is([title="停止当前"], [title="停止原生 Agent"]):hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); box-shadow: inset 0 0 0 1px var(--danger); }
@@ -386,7 +389,7 @@
   .execution-assistant__notice, .execution-assistant__main > :not(.execution-assistant__composer),
   .execution-assistant__composer > :not(:has(> .attachment-composer), .execution-assistant__config),
   .attachment-composer > :not(.execution-assistant__input-row, .execution-assistant__reference-summary),
-  .execution-assistant__actions > :not(.primary-button, .studio-selection-edit, [title="停止当前"], [title="停止原生 Agent"]) { display: none; }
+  .execution-assistant__actions > :not(.primary-button, .studio-selection-edit, .execution-assistant__replace-text, [title="停止当前"], [title="停止原生 Agent"]) { display: none; }
   .execution-assistant__main { justify-content: center; }
   .execution-assistant__composer {
     display: flex; align-items: center; margin: 0; padding: 0; width: 100%; min-height: 34px;

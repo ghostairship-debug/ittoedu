@@ -81,12 +81,23 @@ export interface ElementCardPorts {
 }
 
 interface PendingSend { cancelled: boolean; invoked: boolean; request?: ExecutionSendInput; done: Promise<void>; settle(): void }
+export interface TextCardStart {
+  target: ExecutionSelectionTarget
+  capture: SelectionCapture
+  contentOutput?: ExecutionSendInput['contentOutput']
+  label: string
+  content: string | null
+  /** A picked HTML element may also have one independently addressable text node. */
+  pickedText?: Omit<TextCardStart, 'pickedText'>
+}
+type OpenText = TextCardStart & { documentId: string; anchor: { left: number; top: number } }
 interface CardRecord {
   key: string
   kind: 'element' | 'text' | 'office' | 'studio'
   anchor: { left: number; top: number } | null
   /** A text card: what its range held after the last request (undefined before the first check, null once lost). */
   content?: string | null
+  pickedText?: TextCardStart['pickedText']
   capture?: SelectionCapture
   contentOutput?: ExecutionSendInput['contentOutput']
   dismissed?: boolean
@@ -197,8 +208,9 @@ export class ElementCardController {
   private canDirectText(card: CardRecord) {
     if (this.permission === 'read-only') return false
     if (card.kind === 'element') return isProgramTextField(card.target)
-    return card.kind === 'text' && card.target?.kind === 'html-author-field'
-      && card.target.field === 'text' && Boolean(card.contentOutput)
+    const field = card.pickedText ?? card
+    return card.kind === 'text' && field.target?.kind === 'html-author-field'
+      && field.target.field === 'text' && Boolean(field.contentOutput)
   }
   setSelectionRestriction(key: string, restricted: boolean) {
     const card = this.cards.get(key)
@@ -285,20 +297,18 @@ export class ElementCardController {
    * Opens a card from the input owner's confirmed capture. Existing submitted cards keep their controls;
    * an unsent card folds and keeps its draft in the same record.
    */
-  openText(input: { documentId: string; target: ExecutionSelectionTarget; capture: SelectionCapture;
-    contentOutput?: ExecutionSendInput['contentOutput']; label: string; anchor: { left: number; top: number }; content: string | null }): string {
+  openText(input: OpenText): string {
     for (const card of [...this.cards.values()]) if (card.kind === 'text') this.dismissText(card.key)
     const key = `${input.documentId}:text:${crypto.randomUUID()}`
     this.cards.set(key, { key, kind: 'text', anchor: input.anchor, content: input.content ?? undefined, documentId: input.documentId, label: input.label,
+      pickedText: structuredClone(input.pickedText),
       target: structuredClone(input.target), capture: structuredClone(input.capture), contentOutput: structuredClone(input.contentOutput), workspaceId: this.workspace?.workspaceId ?? null, conversation: null, entries: [], textStart: 0, projection: emptyExecutionProjection(''), error: '', draft: '', closing: false, sends: new Map(), sending: Promise.resolve(), catchUp: Promise.resolve() })
     this.observeDocuments()
     this.notify()
     return key
   }
   /** Explicit user re-selection keeps this card's draft and conversation while replacing only its live text target. */
-  rebindText(key: string, input: { documentId: string; target: ExecutionSelectionTarget; capture: SelectionCapture;
-    contentOutput?: ExecutionSendInput['contentOutput']; label: string;
-    anchor: { left: number; top: number }; content: string | null }): void {
+  rebindText(key: string, input: OpenText): void {
     const card = this.cards.get(key)
     if (!card || card.kind !== 'text') throw new Error('原文字卡已关闭，请重新打开。')
     if (card.documentId !== input.documentId) throw new Error('只能在原文档中重新选择文字。')
@@ -308,6 +318,7 @@ export class ElementCardController {
     card.target = structuredClone(input.target)
     card.capture = structuredClone(input.capture)
     card.contentOutput = structuredClone(input.contentOutput)
+    card.pickedText = structuredClone(input.pickedText)
     card.dismissed = false
     card.content = input.content
     card.label = input.label
@@ -428,6 +439,10 @@ export class ElementCardController {
     if (!api || !workspaceId) throw new Error('AI 执行服务或工作空间尚未就绪。')
     card.workspaceId = workspaceId
     if (card.kind !== 'element' && this.view(key)?.busy) throw new Error('请等 AI 改完这一次再继续追问。')
+    // Only the explicit text action narrows this card. Ordinary send keeps
+    // the original HTML element and its style, attributes and source tools.
+    if (directOutput === 'text' && card.pickedText && card.anchor)
+      this.rebindText(key, { ...card.pickedText, documentId: card.documentId, anchor: card.anchor })
     const submissionId = crypto.randomUUID(), previous = card.sending
     // Studio drafts are owned by the renderer. The model can propose a change,
     // never write files or run a node on the user's behalf from this card.
@@ -574,6 +589,7 @@ export class ElementCardController {
   /** A text card follows its text: each ended request, undo or redo says where it is now. */
   private followText(card: CardRecord, change: ElementChangeView) {
     if (card.kind !== 'text' || change.state === 'pending') return
+    if (change.state !== 'none') card.pickedText = undefined
     if (!change.unavailable && change.target && change.content !== undefined && change.epoch !== undefined && change.revision !== undefined) {
       card.target = structuredClone(change.target); card.content = change.content
       card.capture = { documentId: card.documentId, epoch: change.epoch, revision: change.revision,
