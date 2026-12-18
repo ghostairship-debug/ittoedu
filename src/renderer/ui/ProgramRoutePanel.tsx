@@ -1,4 +1,5 @@
 import type { GuardField } from '../../shared/html/programRoutes'
+import type { ClickArea } from '../../shared/html/programCanvasAreas'
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -77,7 +78,7 @@ function PageRow({ page, index, sortable, disabled, expanded, data, toggle }: {
   </div>
 }
 
-type Draft = { html: string; id: string; label: string; value: string; feedback?: Record<string, { label: string; value: string; prefilled?: boolean }> }
+type Draft = { html: string; id: string; label: string; value: string; moveArea?: string; feedback?: Record<string, { label: string; value: string; prefilled?: boolean }> }
 type Removal = { html: string; id: string; redirect: string }
 function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
   source: ProgramRouteSource; multiple: boolean; draft?: Draft; setDraft(next?: Draft): void
@@ -121,7 +122,7 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
   // never inherits its offsets or silently adopts a same-named target.
   function control(id: string, label: string, initial: string, edit: (value: string) => ProgramStructureEdit | undefined,
     input: (props: { 'aria-label': string; value: string; disabled: boolean; onChange(event: { target: { value: string } }): void }) => ReactNode,
-    caption = label, sharedField?: string, feedback?: GuardField[]) {
+    caption = label, sharedField?: string, feedback?: GuardField[], area?: ClickArea) {
     const pending = draft?.id === id && draft.html === html
     let proposal = pending ? edit(draft.value) : undefined
     const changes = pending ? draft.feedback : undefined
@@ -132,8 +133,11 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
       if (fields?.some(field => typeof field.value === 'number' && !Number.isFinite(field.value))) proposal = undefined
       else proposal.feedback = fields
     }
+    const destination = area && proposal?.kind === 'field' && 'group' in proposal && typeof proposal.value === 'number'
+      ? area.origin + (proposal.value - Number(initial)) : undefined
+    if (pending && draft.moveArea && proposal?.kind === 'field' && 'group' in proposal) proposal.moveArea = draft.moveArea
     const update = (value: string, next = changes) => {
-      setDraft(value === initial && !Object.keys(next ?? {}).length ? undefined : { id, label, value, html, feedback: next })
+      setDraft(value === initial && !Object.keys(next ?? {}).length ? undefined : { id, label, value, html, feedback: next, moveArea: pending ? draft.moveArea : undefined })
     }
     // Offer a draft only. Identical numbers can mean different things, and
     // a field the author already edited must keep its independent wording.
@@ -155,6 +159,12 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
         {sharedField && <small>来自 {sharedField}，改动会同步到所有引用处。</small>}
         {input({ 'aria-label': label, value: pending ? draft.value : initial, disabled: !!draft && !pending,
         onChange: event => update(event.target.value) })}</label>
+      {pending && area && destination !== undefined && <label className="program-route__area">
+        <input type="checkbox" checked={draft.moveArea === area.group}
+          onChange={event => setDraft({ ...draft, moveArea: event.target.checked ? area.group : undefined })} />
+        <span>同移点击范围 · {area.name} · {current?.id}<br />
+          {area.key} {area.origin} → {destination}（{area.key === 'x' ? '宽' : '高'} {area.size} 不变）</span>
+      </label>}
       {feedback?.length && <>
         <small>同一函数中的反馈独立生效。修改门槛时请逐项核对文字和算式，应用时只改已编辑的值。</small>
         {pending && suggested > 0 && <button type="button" className="secondary-button"
@@ -191,7 +201,7 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
       {routes.pages.map((page, index) => <option key={page.id} value={page.id}>{index + 1} · {page.title}</option>)}
     </select>, title ? '固定跳转 · ' + title : undefined))
   return <section className="program-route" aria-label={title} aria-busy={busy} data-list-address={list && listAddress(source)}>
-    <strong title={list?.name}>{title}{source.module && ' · ' + source.module.path}{multiple && source.name ? ' · ' + source.name : ''}{list && multiple && ' · ' + list.name}{list && ' · ' + pages.length + ' 项'}</strong>
+    <strong title={list?.name}>{title}{source.module && ' · ' + source.module.path}{multiple && source.name ? ' · ' + source.name : ''}{list && ' · ' + list.name + ' · ' + pages.length + ' 项'}</strong>
     {(multiple || view.rootInstanceId !== source.instanceId) && <button type="button" className="secondary-button"
       disabled={blocked || busy} aria-pressed={view.selectedInstanceId === source.instanceId}
       onClick={() => void focusProgramSource(view, source)}>{view.selectedInstanceId === source.instanceId ? '已选中画布中的程序' : '在画布中选中程序'}</button>}
@@ -243,7 +253,8 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
               value: typeof value === 'number' ? Number(input) : typeof value === 'boolean' ? input === 'true' : input }
           }, props => typeof value === 'boolean' ? <select {...props}><option value="true">是</option><option value="false">否</option></select>
             : typeof value === 'number' ? <input {...props} type="number" step="any" /> : <textarea {...props} rows={2} />,
-          fieldLabel(key), 'source' in field && typeof field.source === 'string' ? field.source : undefined)
+          fieldLabel(key), 'source' in field && typeof field.source === 'string' ? field.source : undefined,
+          undefined, 'area' in field ? field.area : undefined)
         })}
       </div>}
       {fixed && !sortable && fixed.length > 1

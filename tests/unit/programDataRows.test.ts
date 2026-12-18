@@ -2,6 +2,32 @@ import { expect, it } from 'vitest'
 import { applyProgramDataEdit, inspectProgramDataRows } from '../../src/shared/html/programDataRows'
 import { canvasRowInput } from '../../src/renderer/course/programCanvasRows'
 
+it('moves only the explicitly chosen axis of the keyed hit row after sorting, ignoring other uses and shadowed names', () => {
+  const code = `const canvas=document.querySelector("canvas"), pen=canvas.getContext("2d")
+    const zones=[{key:"a",x:10,y:55},{key:"b",x:10,y:55}]
+    const pins=[{key:"b",x:20,y:65},{key:"a",x:20,y:65}]
+    pins.sort((a,b)=>a.key.localeCompare(b.key))
+    for(const item of pins) pen.fillRect(item.x,item.y,40,30)
+    const other=[{key:"b",x:10,y:55}]
+    function report(zones){ return zones.find(p=>p.y===55) }
+    canvas.addEventListener('click',q=>zones.find(p=>q.x>=p.x&&q.x<p.x+60&&q.y>=p.y&&q.y<p.y+50))`
+  const lists = (source: string) => inspectProgramDataRows(source, undefined, 'module')
+  const [zones, pins, other] = lists(code)
+  const edit = { kind: 'field' as const, group: pins.key, id: pins.rows[0].id, key: 'y', value: -7 }
+  const single = code.replace('y:65', 'y:-7')
+  expect(applyProgramDataEdit(code, edit, 'module')).toBe(single)
+  expect(applyProgramDataEdit(code, { ...edit, moveArea: zones.key }, 'module')).toBe(single.replace('key:"b",x:10,y:55','key:"b",x:10,y:-17'))
+  expect(applyProgramDataEdit(code, { ...edit, moveArea: other.key }, 'module')).toBeUndefined()
+  for (const variant of [
+    code.replace('canvas.add', 'another.add'),
+    code.replace('canvas.add', 'function f(canvas){canvas.add') + '}',
+    code.replace('q=>zones', 'q=>{const zones=[];return zones').replace('+50))', '+50)})'),
+    code.replace('q.x>=p.x&&q.x<p.x+60&&', ''),
+    code.replaceAll('key:', 'name:'),
+    code.replace('q.y<p.y+50', 'q.y<p.x+50'),
+  ]) expect(lists(variant).flatMap(g => g.rows.flatMap(r => r.fields.filter(f => f.area)))).toEqual([])
+})
+
 it('observes the entry copy only, leaving ambiguous or untracked drawing on the whole canvas', () => {
   const code = `const points=[{id:"a",pos:20},{id:"b",pos:40}], c=surface.getContext("2d")
     for(const point of points) c.fillRect(point.pos,10,8,8)`

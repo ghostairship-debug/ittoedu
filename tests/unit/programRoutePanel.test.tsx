@@ -64,6 +64,32 @@ it('edits one data row in the canvas entry module and leaves the shared draw and
   expect(source().module?.text).toBe(code)
 })
 
+it('offers an independent hit range by instance and applies both origins in one undo', async () => {
+  const entry = '<canvas></canvas><script type="module" src="./map.js"></script>'
+  const code = `const pins=[{id:1,name:'入口',x:40,y:60},{id:2,name:'入口',x:130,y:60}]
+    const bounds=[{id:2,x:120,y:50},{id:1,x:30,y:50}]
+    const c=document.querySelector('canvas'),ctx=c.getContext('2d')
+    for(const pin of pins) ctx.fillRect(pin.x,pin.y,36,36)
+    c.onclick=q=>bounds.find(b=>q.x>=b.x&&q.x<b.x+56&&q.y>=b.y&&q.y<b.y+56)`
+  const { host, source } = await setup(entry, { 'map.js': code })
+  expect(screen.getByText(/map\.js · pins/)).toBeInTheDocument()
+  expect(screen.getByText(/map\.js · bounds/)).toBeInTheDocument()
+  fireEvent.click(screen.getByLabelText('编辑数据「入口 · id:2」'))
+  const input = screen.getByLabelText('x')
+  fireEvent.change(input, { target: { value: '190' } })
+  const move = screen.getByRole('checkbox', { name: /同移点击范围 · bounds · id:2.*120 → 180/ })
+  expect(move).not.toBeChecked()
+  fireEvent.click(move)
+  fireEvent.change(input, { target: { value: '84' } })
+  expect(screen.getByText(/120 → 74/)).toBeInTheDocument()
+  expect(host.first.read().undoDepth).toBe(0)
+  await act(async () => { fireEvent.click(screen.getByText('应用')) })
+  expect(source().module?.text).toBe(code.replace('x:130', 'x:84').replace('x:120', 'x:74'))
+  expect(host.first.read().undoDepth).toBe(1)
+  await act(async () => { await store().courseBridge.undo(host.first.documentId) })
+  expect(source().module?.text).toBe(code)
+})
+
 it('distinguishes namesakes by their actual data keys after a source reorder', async () => {
   const entry = '<script type="module" src="./map.js"></script>'
   const code = `const pins=[{id:'west',name:'入口',x:30},{id:'east',name:'入口',x:150}]

@@ -1,8 +1,9 @@
 import type { AnyNode } from 'acorn'
+import { suggestClickAreas, type ClickArea } from './programCanvasAreas'
 import { isFunction, number, property, scripts, string, syntax, type Syntax } from './programRouteSyntax'
 
 type Scalar = string | number | boolean
-type Field = { key: string; value: Scalar; source?: string }
+type Field = { key: string; value: Scalar; source?: string; area?: ClickArea }
 type Span = { start: number; end: number }
 export interface ProgramDataRows {
   name: string
@@ -12,7 +13,7 @@ export interface ProgramDataRows {
 }
 export type ProgramDataEdit =
   | { kind: 'order'; group: string; ids: string[] }
-  | { kind: 'field'; group: string; id: string; key: string; value: Scalar }
+  | { kind: 'field'; group: string; id: string; key: string; value: Scalar; moveArea?: string }
 
 function scalar(node: AnyNode): Scalar | undefined {
   if (node.type === 'Literal' && typeof node.value === 'boolean') return node.value
@@ -141,7 +142,10 @@ function spreadSources(ast: Syntax) {
 }
 
 function inspect(html: string, pageName?: string, kind: 'html' | 'module' = 'html') {
-  return programDataDeclarations(syntax(scripts(html, kind).inputs), pageName)
+  const ast = syntax(scripts(html, kind).inputs)
+  const groups = programDataDeclarations(ast, pageName)
+  if (html.includes('fillRect')) suggestClickAreas(ast, groups)
+  return groups
 }
 
 export function programDataDeclarations(ast: Syntax, pageName?: string) {
@@ -223,7 +227,8 @@ export function inspectProgramDataRows(html: string, pageName?: string, kind: 'h
 /** The caller checks the exact current HTML before applying the returned
  * source through its normal document transaction. */
 export function applyProgramDataEdit(html: string, edit: ProgramDataEdit, kind: 'html' | 'module' = 'html'): string | undefined {
-  const group = inspect(html, undefined, kind).find(group => group.model.key === edit.group)
+  const groups = inspect(html, undefined, kind)
+  const group = groups.find(group => group.model.key === edit.group)
   if (!group) return
   const { nodes, values, model, offset } = group
   if (edit.kind === 'field') {
@@ -232,7 +237,19 @@ export function applyProgramDataEdit(html: string, edit: ProgramDataEdit, kind: 
     const span = values[index]?.get(edit.key)
     if (!field || !span || typeof field.value !== typeof edit.value ||
         typeof edit.value === 'number' && !Number.isFinite(edit.value)) return
-    return html.slice(0, span.start) + JSON.stringify(edit.value).replace(/</g, '\\u003c') + html.slice(span.end)
+    const changes = [{ ...span, value: edit.value }]
+    if (edit.moveArea !== undefined) {
+      const area = field.area
+      if (!area || area.group !== edit.moveArea || typeof field.value !== 'number' || typeof edit.value !== 'number') return
+      const target = groups.find(item => item.model.key === area.group)
+      const position = target?.values[target.model.rows.findIndex(row => row.id === edit.id)]?.get(area.key)
+      const value = area.origin + (edit.value - field.value)
+      if (!position || !Number.isFinite(value)) return
+      changes.push({ ...position, value })
+    }
+    for (const change of changes.sort((a, b) => b.start - a.start))
+      html = html.slice(0, change.start) + JSON.stringify(change.value).replace(/</g, '\\u003c') + html.slice(change.end)
+    return html
   }
   if (model.orderIssue || edit.ids.length !== nodes.length || new Set(edit.ids).size !== nodes.length) return
   const source = new Map(model.rows.map((row, i) => [row.id, html.slice(offset + nodes[i].start, offset + nodes[i].end)]))

@@ -47,6 +47,8 @@
   border-radius: 5px;
 }
 .program-route__control textarea { resize: vertical; line-height: 1.5; }
+.program-route__control label.program-route__area { grid-template-columns: auto 1fr; align-items: start; margin-top: 6px; overflow-wrap: anywhere; }
+.program-route__control .program-route__area input { width: auto; }
 .program-route__actions {
   display: flex;
   justify-content: flex-end;
