@@ -18,10 +18,9 @@ export const isFunction = (node?: AnyNode) => node?.type === 'FunctionDeclaratio
 
 // Read the author script and event attributes without mounting the program or
 // performing a click. Keep attribute offsets in decoded JS until final encoding.
-export function scripts(html: string) {
+export function scripts(html: string, kind: 'html' | 'module' = 'html') {
   const inputs: Script[] = []
   const labels = new Map<string, string>()
-  const { tokens } = scanHtmlSource(html)
   const read = (input: Input, module = false) => {
     try {
       inputs.push({ ...input, module, root: parse(input.code, {
@@ -29,6 +28,11 @@ export function scripts(html: string) {
       }) })
     } catch { /* Preserve scripts the editor cannot parse. */ }
   }
+  if (kind === 'module') {
+    read({ code: html, offset: 0 }, true)
+    return { inputs, labels }
+  }
+  const { tokens } = scanHtmlSource(html)
   for (const [i, token] of tokens.entries()) {
     if (token.rawKind === 'script') {
       const attrs = tokens[i - 1].attributes ?? []

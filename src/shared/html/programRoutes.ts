@@ -246,9 +246,9 @@ function edgeComparison(test: Extract<AnyNode, { type: 'BinaryExpression' }>, in
 /** Follow the concrete page read, its cursor writes and any direct setter
  * parameters. Reordering is a source permutation plus a translation of fixed
  * indices. The program still owns all guards, listeners and rendering. */
-export function analyzeProgramRoutes(html: string) {
-  if (!/<script\b/i.test(html)) return
-  const { inputs, labels } = scripts(html)
+export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'html') {
+  if (kind === 'html' && !/<script\b/i.test(html)) return
+  const { inputs, labels } = scripts(html, kind)
   const ast = syntax(inputs)
   const { nodes, ref, parent, enclosing, key, source } = ast
   const arrays = nodes.filter((n): n is VariableDeclarator => n.type === 'VariableDeclarator'
@@ -474,8 +474,8 @@ export function analyzeProgramRoutes(html: string) {
   return candidates.length === 1 ? { ...candidates[0], ast } : undefined
 }
 
-export function inspectProgramRoutes(html: string): ProgramRoutes | undefined {
-  const plan = analyzeProgramRoutes(html)
+export function inspectProgramRoutes(html: string, kind: 'html' | 'module' = 'html'): ProgramRoutes | undefined {
+  const plan = analyzeProgramRoutes(html, kind)
   if (!plan) return
   return {
     name: plan.name,
@@ -504,14 +504,14 @@ function literal(value: string) {
 }
 
 /** The caller owns the revision check and the single history transaction. */
-export function applyProgramRouteEdit(html: string, edit: ProgramRouteEdit): string | undefined {
-  return applyProgramRouteEdits(html, [edit])
+export function applyProgramRouteEdit(html: string, edit: ProgramRouteEdit, kind: 'html' | 'module' = 'html'): string | undefined {
+  return applyProgramRouteEdits(html, [edit], kind)
 }
 
 /** Resolve every target against one snapshot. When a page moves, edits to its
  * own fields and internal links move with the record, including fixed links. */
-export function applyProgramRouteEdits(html: string, edits: readonly ProgramRouteEdit[]): string | undefined {
-  const plan = analyzeProgramRoutes(html)
+export function applyProgramRouteEdits(html: string, edits: readonly ProgramRouteEdit[], kind: 'html' | 'module' = 'html'): string | undefined {
+  const plan = analyzeProgramRoutes(html, kind)
   if (!plan || !edits.length) return
   const { orderIssue, pages, fixed, ast, conditions, pinned } = plan
   const patches: Patch[] = []
@@ -643,7 +643,7 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
   if (resize && result) {
     // Parenthesized expressions can use a comma as an operator instead of
     // separating array rows. Confirm the resulting identities before writing.
-    const next = analyzeProgramRoutes(result)
+    const next = analyzeProgramRoutes(result, kind)
     if (!next || next.pages.length !== ids.length || next.pages.some((page, i) => page.id !== ids[i])) return
   }
   return result

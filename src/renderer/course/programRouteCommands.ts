@@ -1,3 +1,5 @@
+import type { WebData } from '../../components/web/data'
+import { webModuleCompilationInput } from '../../components/web/moduleGraph'
 import { pagePrograms } from './currentPageProgram'
 import { componentIsLocked } from '../../shared/contracts/component-platform/project'
 import { applyProgramRouteEdit, inspectProgramRoutes, type ProgramRouteEdit, type ProgramRoutes } from '../../shared/html/programRoutes'
@@ -7,7 +9,28 @@ import { useEditorStore } from '../store/editorStore'
 
 // The rail and the open directory share one read of the current author data.
 // No route is stored in the projection, player or author records.
-const inspected = new WeakMap<object, { html: string; routes?: ProgramRoutes; lists: ProgramDataRows[] }>()
+type RouteModule = { path: string; text: string; routes: ProgramRoutes }
+const inspected = new WeakMap<object, { html: string; routes?: ProgramRoutes; lists: ProgramDataRows[]; modules: RouteModule[] }>()
+
+// Follow the same top-level entries as the player. Unused files, iframe entries
+// and generated names for inline modules are not independent author targets.
+function routeModules(data: WebData): RouteModule[] {
+  if (!data.modules) return []
+  let graph
+  // Conflicting normalized file names fail compilation. Keep the rest of
+  // the directory usable while the author resolves that source diagnostic.
+  try { graph = webModuleCompilationInput(data) } catch { return [] }
+  if (!graph) return []
+  const modules: RouteModule[] = []
+  const paths = new Set(Object.entries(graph.entries).filter(([key]) => !key.includes(':')).map(([, path]) => path))
+  for (const path of paths) {
+    const text = data.modules[path]
+    if (typeof text !== 'string') continue
+    const routes = inspectProgramRoutes(text, 'module')
+    if (routes) modules.push({ path, text, routes })
+  }
+  return modules
+}
 
 export type ProgramStructureEdit = ProgramRouteEdit | ProgramDataEdit
 export type ProgramRouteSource = {
@@ -16,6 +39,7 @@ export type ProgramRouteSource = {
   linked?: boolean
   locked: boolean
   html: string
+  module?: RouteModule
 } & ({ routes: ProgramRoutes; list?: undefined } | { list: ProgramDataRows; routes?: undefined })
 
 /** A continuous program can be the work itself or a web object in the current
@@ -32,12 +56,13 @@ export function programRouteSources(view: CourseV10ViewState): ProgramRouteSourc
       let read = inspected.get(data)
       if (read?.html !== html) {
         const routes = inspectProgramRoutes(html)
-        read = { html, routes, lists: inspectProgramDataRows(html, routes?.name) }
+        read = { html, routes, modules: routeModules(data as WebData), lists: inspectProgramDataRows(html, routes?.name) }
         inspected.set(data, read)
       }
       const source = { instanceId: id, name: item.name, html,
         linked: !!item.authoring?.programLink, locked: componentIsLocked(project, id) }
       if (read.routes) result.push({ ...source, routes: read.routes })
+      for (const module of read.modules) result.push({ ...source, module, routes: module.routes })
       for (const list of read.lists) result.push({ ...source, list })
     }
   }
@@ -63,17 +88,19 @@ export function focusProgramSource(view: CourseV10ViewState, source: ProgramRout
 export function changeProgramRoute(view: CourseV10ViewState, source: ProgramRouteSource, edit: ProgramStructureEdit) {
   return useEditorStore.getState().navigateCourseView(async documentId => {
     const state = useEditorStore.getState(), live = state.courseBridge.read()
-    const current = programRouteSources(live).find(item => item.instanceId === source.instanceId && item.list?.key === source.list?.key)
+    const current = programRouteSources(live).find(item => item.instanceId === source.instanceId && item.list?.key === source.list?.key
+      && item.module?.path === source.module?.path)
     if (documentId !== view.activeDocumentId || live.snapshot?.epoch !== view.snapshot?.epoch ||
       live.rootInstanceId !== view.rootInstanceId || live.surfaceId !== view.surfaceId || live.activeStateId !== view.activeStateId ||
       state.canvasMode !== 'edit' || state.editingScope === 'global' || live.snapshot?.humanEditingBlocked ||
-      !current || current.locked || current.html !== source.html)
+      !current || current.locked || current.html !== source.html || current.module?.text !== source.module?.text)
       throw new Error('程序或编辑位置已变化，请按当前页面重新选择。')
+    const text = current.module?.text ?? current.html
     const value = 'group' in edit ? edit.group === current.list?.key ? applyProgramDataEdit(current.html, edit) : undefined
-      : current.routes ? applyProgramRouteEdit(current.html, edit) : undefined
+      : current.routes ? applyProgramRouteEdit(text, edit, current.module ? 'module' : 'html') : undefined
     if (value === undefined) throw new Error('无法确认这处修改的范围，已保留原程序。请在源码中核对。')
-    if (value !== current.html) await state.courseBridge.edit([
-      { type: 'data.set', instanceId: current.instanceId, path: ['html'], value },
+    if (value !== text) await state.courseBridge.edit([
+      { type: 'data.set', instanceId: current.instanceId, path: current.module ? ['modules', current.module.path] : ['html'], value },
     ], undefined, documentId)
   })
 }

@@ -36,14 +36,30 @@ function forward(){ move(active+1) }
 function tickets(){ move(1) }
 </script>`
 
-async function setup(input = html) {
+async function setup(input = html, modules?: Record<string, string>) {
   const project = createBlankProgramProject('售票处'), id = project.rootIds[0]
-  project.instances[id].data = { html: input }
+  project.instances[id].data = { html: input, ...(modules && { modules }) }
   const host = await createV10StoreHost(project, undefined, false)
   await store().connectCourseDocuments(host.api)
   render(<ScenePanel />)
   return { host, id, source: () => programRouteSources(store().courseView)[0] }
 }
+
+it('edits the actual module entry once, preserving its src, unused files and fixed targets', async () => {
+  const entry = '<main></main><script type="module" src="./guide.js"></script>'
+  const code = html.split('<script>')[1].split('</script>')[0] + '\nexport { move }'
+  const modules = { 'guide.js': code, 'unused.js': code }
+  const { host, source, id } = await setup(entry, modules)
+  expect(screen.getAllByLabelText(/^拖动页面/)).toHaveLength(3)
+  expect(source().module?.path).toBe('guide.js')
+  await act(async () => { await changeProgramRoute(store().courseView, source(), { kind: 'order', ids: ['a', 'c', 'b'] }) })
+  expect(source().routes!.pages.map(p => p.id)).toEqual(['a', 'c', 'b'])
+  expect(source().module?.text).toContain('tickets(){ move(2) }')
+  expect(host.model().project.instances[id].data).toEqual({ html: entry, modules: { ...modules, 'guide.js': source().module?.text } })
+  expect(host.first.read().undoDepth).toBe(1)
+  await act(async () => { await store().courseBridge.undo(host.first.documentId) })
+  expect(source().module?.text).toBe(code)
+})
 
 it('writes the current program once per edit and rebuilds the directory on history and source changes', async () => {
   const { host, source } = await setup()

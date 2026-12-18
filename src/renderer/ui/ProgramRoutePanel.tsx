@@ -61,7 +61,8 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
   const [remove, setRemove] = useState<Removal>()
   const [busy, setBusy] = useState(false)
   const dragging = useRef<string | undefined>(undefined)
-  const { html, routes, list } = source
+  const { routes, list } = source
+  const html = source.module?.text ?? source.html
   const pages = routes ? routes.pages : list.rows
   const sortable = routes ? routes.relative : !list.orderIssue
   const title = list ? '数据列表' : '程序页序与交互'
@@ -163,7 +164,7 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
       {routes.pages.map((page, index) => <option key={page.id} value={page.id}>{index + 1} · {page.title}</option>)}
     </select>, title ? '固定跳转 · ' + title : undefined))
   return <section className="program-route" aria-label={title} aria-busy={busy}>
-    <strong title={list?.name}>{title}{multiple && source.name ? ' · ' + source.name : ''}{list && ' · ' + pages.length + ' 项'}</strong>
+    <strong title={list?.name}>{title}{source.module && ' · ' + source.module.path}{multiple && source.name ? ' · ' + source.name : ''}{list && ' · ' + pages.length + ' 项'}</strong>
     {(multiple || view.rootInstanceId !== source.instanceId) && <button type="button" className="secondary-button"
       disabled={blocked || busy} aria-pressed={view.selectedInstanceId === source.instanceId}
       onClick={() => void focusProgramSource(view, source)}>{view.selectedInstanceId === source.instanceId ? '已选中画布中的程序' : '在画布中选中程序'}</button>}
@@ -241,9 +242,9 @@ export function ProgramRoutePanel() {
     else result.delete(key)
     return result
   })
-  const editors = sources.map(source => ({ source, key: JSON.stringify([source.instanceId, view.activeStateId, source.list?.key]) }))
+  const editors = sources.map(source => ({ source, key: JSON.stringify([source.instanceId, view.activeStateId, source.list?.key, source.module?.path]) }))
   return <>
-    {[...drafts].map(([key, draft]) => editors.some(editor => editor.key === key && editor.source.html === draft.html)
+    {[...drafts].map(([key, draft]) => editors.some(editor => editor.key === key && (editor.source.module?.text ?? editor.source.html) === draft.html)
       ? null : <div key={key} className="program-route program-route__control" role="alert">
         程序已变化，请复制「{draft.label}」的内容并重新选择。
         <textarea readOnly value={draft.value} aria-label="未应用的修改" />
