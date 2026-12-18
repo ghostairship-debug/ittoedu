@@ -45,22 +45,26 @@ export async function viteProjectCopy(root: string, sources: ProjectSource[], si
     }
     // Local workspace projects may resolve packages from their parent folder.
     for (let base = root; ; base = path.dirname(base)) {
-      const modules = path.join(base, 'node_modules'), target = path.join(directory, 'node_modules')
-      const packages = await fs.readdir(modules, { withFileTypes: true }).catch(error => {
-        if (error.code === 'ENOENT') return []
-        throw error
-      })
-      if (packages.length) await fs.mkdir(target, { recursive: true })
-      for (const item of packages) {
-        signal.throwIfAborted()
-        if (item.name.startsWith('.vite') || item.name === '.cache' || !(item.isDirectory() || item.isSymbolicLink())) continue
-        await fs.symlink(path.join(modules, item.name), path.join(target, item.name), 'junction')
-      }
-      if (packages.length || path.dirname(base) === base) break
+      if (await linkVitePackages(base, directory, signal) || path.dirname(base) === base) break
     }
     return { directory, dispose }
   } catch (error) {
     await dispose()
     throw error
   }
+}
+
+export async function linkVitePackages(base: string, directory: string, signal: AbortSignal) {
+  const modules = path.join(base, 'node_modules'), target = path.join(directory, 'node_modules')
+  const packages = await fs.readdir(modules, { withFileTypes: true }).catch(error => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  if (packages.length) await fs.mkdir(target, { recursive: true })
+  for (const item of packages) {
+    signal.throwIfAborted()
+    if (item.name.startsWith('.vite') || item.name === '.cache' || !(item.isDirectory() || item.isSymbolicLink())) continue
+    await fs.symlink(path.join(modules, item.name), path.join(target, item.name), 'junction')
+  }
+  return packages.length > 0
 }

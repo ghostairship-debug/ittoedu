@@ -20,7 +20,7 @@ export async function recoverProgramBaseline(instance: ComponentInstance, assets
   if (original.adopted) return original.adopted
   const files = new Map(original.files.map(file => [file.path, assets[file.assetId]]))
   const old = await readStoredProgram(original.entry, files)
-  if (old.version !== original.version) return
+  if (old.vite || old.version !== original.version) return
   const initial = await prepareWorkspaceProgram({ instance: { ...instance, data: { html: '' }, authoring: undefined },
     html: old.html, siblingFiles: old.siblingFiles, assetVersions: {} })
   return preparedProgramVersion(initial, {})
@@ -42,7 +42,8 @@ export const prepareEmbeddedProgramFiles: EmbeddedProgramRunner = async ({ insta
     recoverProgramBaseline(instance, priorFiles),
     readStoredProgram(original.entry, stored),
   ])
-  const result = await prepareWorkspaceProgram({ instance, html: next.html, siblingFiles: next.siblingFiles, assetVersions, priorEntry })
+  const projection = next.vite ? await (await import('./viteProgram.js')).buildProgramProjection(next, 'GLX · ' + original.entry) : next
+  const result = await prepareWorkspaceProgram({ instance, html: projection.html, siblingFiles: projection.siblingFiles, assetVersions, priorEntry })
   // Removing a tag must not delete the author's only copy of its file.
   const files = [...stored].map(([path, bytes]) => ({ path, bytes }))
   return { version: next.version, paths: next.paths, original: { entry: original.entry, files }, originalAdopted,

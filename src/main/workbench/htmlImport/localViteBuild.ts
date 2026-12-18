@@ -9,7 +9,7 @@ const viteCli = './node_modules/vite/bin/vite.js'
 const viteBuild = /^(?:tsc[ \t]+--noEmit[ \t]*&&[ \t]*)?vite[ \t]+build(?:[ \t]+(?:--mode|-m|--config|-c|--configLoader)(?:=|[ \t]+)(?!-)[\p{L}\p{N}._/-]+)*$/u
 
 /** Inspect the manifest without loading any executable project files. */
-export async function readViteBuild(root: string): Promise<{ script: string; direct: boolean } | undefined> {
+export async function readViteBuild(root: string, restoringPackages = false): Promise<{ script: string; direct: boolean } | undefined> {
   try {
     const manifest = await fs.readFile(path.join(root, 'package.json'), 'utf8')
     const scripts = JSON.parse(manifest.replace(/^\uFEFF/, '')).scripts
@@ -20,7 +20,7 @@ export async function readViteBuild(root: string): Promise<{ script: string; dir
     // there is no build script. Never silently skip a custom build step.
     if (!isViteDevScript(scripts?.dev)) return
     if (script !== undefined && !(typeof script === 'string' && /^tsc[ \t]+-b[ \t]*&&[ \t]*vite[ \t]+build$/.test(script.trim()))) return
-    if ((await fs.stat(path.join(root, viteCli))).isFile()) return { script: script ?? '', direct: true }
+    if (restoringPackages || (await fs.stat(path.join(root, viteCli))).isFile()) return { script: script ?? '', direct: true }
   } catch { return undefined }
 }
 

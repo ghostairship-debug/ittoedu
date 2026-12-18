@@ -12,7 +12,7 @@ import { captureHtmlClosure, isHtmlDirectoryImage, validateHtmlImport } from './
 
 interface ProgramSource {
   read(name: string): Promise<Uint8Array>
-  names(directory: string): Promise<string[]>
+  entries(directory: string): Promise<{ name: string; directory: boolean }[]>
 }
 
 const key = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name
@@ -21,6 +21,32 @@ function workspacePath(name: string) {
   if (!documentRelativePathSchema.safeParse(name).success || name.split('/').some(part => part.toLowerCase() === '.git'))
     throw new Error('网页引用超出工作空间可用范围。')
   return name
+}
+
+// A Vite entry names build inputs, not a browser resource closure. Include
+// unreferenced modules under authoring roots without copying the workspace.
+async function viteInputs(base: string, source: ProgramSource) {
+  const manifest = await source.read(posix.join(base, 'package.json')).catch(() => undefined)
+  if (!manifest) return
+  try {
+    const { scripts } = JSON.parse(decodeHtmlSource(manifest).text)
+    if (![scripts?.build, scripts?.dev].some(script => typeof script === 'string' && /(?:^|\s)vite(?:\s|$)/.test(script))) return
+  } catch { return }
+  const inputs = new Map<string, Uint8Array>([['package.json', manifest]])
+  async function visit(folder: string) {
+    for (const { name, directory } of await source.entries(posix.join(base, folder))) {
+      if (name.startsWith('.') || /^(node_modules|dist|build|coverage|credentials?|secrets?|private)(\.|$)/i.test(name)) continue
+      const ref = posix.join(folder, name)
+      if (directory) {
+        if (folder || /^(src|public|assets|components|styles|data)$/.test(name)) await visit(ref)
+      } else if (/\.(?:[cm]?[jt]sx?|vue|css|scss|sass|less|styl|svg|webp|png|jpe?g|gif|ico|avif|woff2?|ttf|mp[34]|webm|wasm)$/i.test(name)
+        || (folder ? /\.(?:json|csv|html?|md|txt|ya?ml)$/i : /^(package-lock|tsconfig(?:\..+)?|jsconfig)\.json$/i).test(name)) {
+        inputs.set(ref, await source.read(workspacePath(posix.join(base, ref))))
+      }
+    }
+  }
+  await visit('')
+  return inputs
 }
 
 async function captureProgram(entry: string, source: ProgramSource) {
@@ -35,13 +61,17 @@ async function captureProgram(entry: string, source: ProgramSource) {
     if (posix.isAbsolute(reference)) throw new Error('请使用相对于网页的文件路径。')
     return workspacePath(posix.join(base, reference))
   }
+  const project = posix.basename(entry) === 'index.html' && /<script\b[^>]*\btype\s*=\s*["']?module\b/i.test(html)
+    ? await viteInputs(base, source) : undefined
+  if (project) return { vite: true, html, entryBytes, siblingFiles: project, version: programVersion(entryBytes, project),
+    paths: [...project.keys()].map(relative).sort(), notices }
   const closure = await captureHtmlClosure({
     html, portableData: true, extractResources: analyzeHtmlResources,
     readRelative: ref => source.read(relative(ref)),
     readRelativeDirectory: async ref => {
       // Expand only a media directory explicitly identified in an image expression.
       const directory = relative(ref)
-      const names = (await source.names(directory)).filter(isHtmlDirectoryImage)
+      const names = (await source.entries(directory)).filter(item => !item.directory).map(item => item.name).filter(isHtmlDirectoryImage)
       const images = new Map<string, Uint8Array>()
       for (const name of names) images.set(ref + '/' + name, await source.read(workspacePath(directory + '/' + name)))
       return images
@@ -62,7 +92,7 @@ async function captureProgram(entry: string, source: ProgramSource) {
     const detail = [...missing].map(([name, reason]) => `「${name}」${reason}`).join('。')
     throw Object.assign(new Error('网页依赖未齐，已保留上次采用稿。' + detail), { paths: [...paths].sort() })
   }
-  return { html, entryBytes, siblingFiles: closure.siblingFiles, version: programVersion(entryBytes, closure.siblingFiles),
+  return { vite: false, html, entryBytes, siblingFiles: closure.siblingFiles, version: programVersion(entryBytes, closure.siblingFiles),
     paths: [...paths].sort(), ...(notices.length && { notices: [...new Set(notices)] }) }
 }
 
@@ -85,8 +115,9 @@ export async function readProgramDiskFiles(root: RegisteredWorkspaceRoot, path: 
       const filename = await diskPath(name)
       return name === path && entryBytes ? entryBytes : readFile(filename)
     },
-    async names(directory) {
-      return (await readdir(await diskPath(directory), { withFileTypes: true })).filter(item => item.isFile()).map(item => item.name)
+    async entries(directory) {
+      return (await readdir(directory === '.' ? root.resolvedPath : await diskPath(directory), { withFileTypes: true }))
+        .filter(item => item.isFile() || item.isDirectory()).map(item => ({ name: item.name, directory: item.isDirectory() }))
     },
   })
 }
@@ -107,6 +138,14 @@ export function readVersionProgramFiles(version: Awaited<ReturnType<typeof openW
   const names = new Map(version.paths.map(name => [key(name), name]))
   return captureProgram(path, {
     read: name => version.read(names.get(key(name)) ?? name),
-    names: async directory => version.paths.filter(name => key(posix.dirname(name)) === key(directory)).map(name => posix.basename(name)),
+    async entries(directory) {
+      const prefix = directory === '.' ? '' : directory + '/'
+      const children = new Map<string, boolean>()
+      for (const path of version.paths) if (key(path).startsWith(key(prefix))) {
+        const parts = path.slice(prefix.length).split('/')
+        children.set(parts[0], parts.length > 1)
+      }
+      return [...children].map(([name, directory]) => ({ name, directory }))
+    },
   })
 }

@@ -301,9 +301,12 @@ export async function readWorkspaceProgramSource(files: WorkspaceFiles, workspac
     const detachedConflict = prior && !request.instance.authoring?.programLink &&
       (prior.adopted ?? originalAdopted) !== programContentVersion(request.instance.data, assetVersions)
     const priorEntry = prior?.files.find(item => item.path === prior.entry)
-    const result = await prepareWorkspaceProgram({ instance: request.instance, html: source.html,
+    const folder = path.dirname(path.join(files.registeredRoot(workspaceId).resolvedPath, request.path))
+    const projection = source.vite ? await (await import('./htmlImport/viteProgram.js')).buildProgramProjection(source,
+      request.commit ? folder + ' @ ' + request.commit : folder, request.commit ? undefined : folder) : source
+    const result = await prepareWorkspaceProgram({ instance: request.instance, html: projection.html,
       priorEntry: priorEntry && request.priorFiles?.[priorEntry.assetId],
-      siblingFiles: source.siblingFiles, overwrite: request.overwrite || detachedConflict, assetVersions })
+      siblingFiles: projection.siblingFiles, overwrite: request.overwrite || detachedConflict, assetVersions })
     const { captureProgramOriginal } = await import('./htmlImport/programOriginal.js')
     const original = captureProgramOriginal(request.path, source.entryBytes, source.siblingFiles)
     return { paths, version, original, ...(originalAdopted && { originalAdopted }),
