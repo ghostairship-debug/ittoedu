@@ -14,7 +14,7 @@ import { adoptSource, insertedSourceLink, planSourceLink, requireUsedOriginal, u
 
 type Model = { project: CourseProjectV10; resources: DocumentResources }
 export type OfficeRenderer = (snapshot: OfficeDocumentSnapshot, view: OfficeView) => Promise<string>
-export type OfficeLinkInput = SourceLinkInput
+export type OfficeLinkInput = SourceLinkInput & { docxBase?: Uint8Array }
 export type OfficeRunner = (request: EmbeddedOfficeRequest) => Promise<EmbeddedOfficeSnapshot>
 export type OfficeInsertOptions = Pick<CourseInsertionOptions, 'x' | 'y' | 'width' | 'height' | 'center' | 'container' | 'destination'> & {
   name?: string; range?: OfficeViewRange; assetId?: string; copyOf?: string
@@ -192,9 +192,21 @@ export async function planOfficeLink(model: Model, address: EmbeddedSourceAddres
   const change = planSourceLink(asset, bytes, input)
   if ('edits' in change) return change.edits
   if (!change.link.path.toLowerCase().endsWith('.' + format)) throw new Error('请选择同格式的 ' + format.toUpperCase() + ' 原件。')
-  const snapshot = await run({ id, format, name, bytes: change.bytes, expectedVersion: change.version })
+  let snapshot = await run({ id, format, name, bytes: change.bytes, expectedVersion: change.version })
   if (snapshot.inspection.format !== format) throw new Error('来源格式与内嵌原件不一致。')
-  const adopted = adoptSource(asset, bytes, change, snapshot.binding.fileVersion)
+  // The workspace follows the incoming revision even when local changes make
+  // the rendered and saved copy different. Never merge an explicit replacement.
+  const incoming = snapshot.binding.fileVersion, baseline = asset.workspaceLink?.version
+  let merged = false
+  if (format === 'docx' && input.action === 'refresh' && !change.overwrite && baseline && baseline !== version) {
+    if (incoming === baseline) return []
+    if (incoming !== version && input.docxBase) {
+      snapshot = await run({ id, format, name, bytes, expectedVersion: version,
+        mergeDocx: { base: input.docxBase, version: baseline, incoming: snapshot.bytes } })
+      merged = true
+    }
+  }
+  const adopted = adoptSource(asset, bytes, merged ? { ...change, overwrite: true } : change, incoming)
   if ('edits' in adopted) return adopted.edits
   const views = Object.values(model.project.instances).flatMap(item => {
     const view = item.authoring?.officeView
@@ -257,7 +269,8 @@ async function planOfficeRevision(model: Model, source: ComponentAsset, snapshot
   render: OfficeRenderer, range: (prior: OfficeView) => OfficeView): Promise<ComponentEdit[]> {
   if (source.officeVersion === snapshot.binding.fileVersion) {
     // Changing a reference can leave the displayed text and file bytes intact.
-    if (JSON.stringify(source.officeCells ?? {}) === JSON.stringify(model.project.assets[source.id].officeCells ?? {})) return []
+    if (source.workspaceLink?.version === model.project.assets[source.id].workspaceLink?.version &&
+      JSON.stringify(source.officeCells ?? {}) === JSON.stringify(model.project.assets[source.id].officeCells ?? {})) return []
     const bytes = model.resources.assets[source.id]
     return [{ type: 'asset.replace', asset: withFields(source, snapshot), bytes, expectedBytes: bytes }]
   }

@@ -7,6 +7,8 @@ import { inspectPptx } from './pptxContent'
 import { validateOfficeCandidate } from './officeCandidate'
 import { OfficePackage } from './officePackage'
 import { projectEmbeddedFields } from './workspaceFields'
+import { mergeOfficeContent } from './officeDraftMerge'
+import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 
 /** A pure projection of an adopted asset. FileArtifactBinding here is an editor
  * revision token, never a path to open or a second Office history. */
@@ -25,7 +27,18 @@ export async function projectEmbeddedOffice(input: EmbeddedOfficeRequest): Promi
   const paragraphOrders: Record<number, number[]> = {}
   const prepared = content ? await applyOfficeContent(bytes, { ...content, operation: 'edit' }, paragraphOrders)
     : bytes === undefined ? await applyOfficeContent(undefined, blankOfficeContent(format)) : undefined
-  const current = prepared?.bytes ?? replacement ?? bytes!
+  let current = prepared?.bytes ?? replacement ?? bytes!
+  if (input.mergeDocx) {
+    const { base, version, incoming } = input.mergeDocx
+    if (format !== 'docx' || !bytes || content || replacement || fieldEdit || resourceContentSha256(base) !== version)
+      throw new Error('无法确认 Word 共同基稿，已保留工程内修改。')
+    try {
+      current = (await mergeOfficeContent(base, { format, bytes: incoming, changedParts: [], diagnostics: [] }, bytes)).bytes
+    } catch (error) {
+      if (!(error instanceof OfficeDraftMergeConflict)) throw error
+      throw new Error('Word 修改冲突：' + error.reason + '。已保留工程稿，请查看来源差异。')
+    }
+  }
   const pkg = new OfficePackage(current)
   const fieldInfo = projectEmbeddedFields(pkg, fieldEdit)
   // Flush updated XML before inspecting it so PPT part revisions match the bytes.

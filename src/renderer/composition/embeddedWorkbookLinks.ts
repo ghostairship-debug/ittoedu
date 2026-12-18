@@ -140,6 +140,9 @@ export function useEmbeddedWorkbookLinks() {
   const session = useMemo(() => ({
     active: true, checks: new Map<string, symbol>(),
     trusted: new Map<string, { address: string; version: string; moves?: WorkbookStructureEdit[] }>(),
+    // One accepted DOCX per open document, epoch and asset. Never infer an
+    // ancestor from the path or from a locally edited copy after reopening.
+    wordBases: new Map<string, Uint8Array>(),
     observed: new Map<string, string>(),
     moved: new Map<string, WorkspaceSourceMove>(),
     missing: new Map<string, string[]>(),
@@ -245,6 +248,7 @@ export function useEmbeddedWorkbookLinks() {
         const moves = embedded && 'bytes' in source ? source.workbookMoves : undefined
         const asset = target.project.assets[id]
         if (source.version === version && (!embedded || asset.workbookVersion !== version || sameWorkbookMoves(link.workbookBase?.moves, moves))) {
+          if (format === 'docx' && 'bytes' in source) session.wordBases.set(key, source.bytes)
           session.trusted.set(key, { address, version, moves })
           notice(key, '')
           return
@@ -278,6 +282,7 @@ export function useEmbeddedWorkbookLinks() {
           report = prepared.notices.join(' ')
         } else if ('bytes' in source) {
           const input = { action: 'refresh' as const, bytes: source.bytes, version: source.version,
+            ...(format === 'docx' && { docxBase: session.wordBases.get(key) }),
             workbookChanges: source.workbookChanges, workbookMoves: source.workbookMoves }
           // A program can read several workbooks. Its instance alone cannot
           // identify the original whose external source just changed.
@@ -291,6 +296,7 @@ export function useEmbeddedWorkbookLinks() {
           }
         } else return
         if (applied && session.active) {
+          if (format === 'docx' && 'bytes' in source) session.wordBases.set(key, source.bytes)
           session.trusted.set(key, { address, version: source.version, moves })
           notice(key, '')
           kernel.setFeedback({ statusMessage: path + ' 已更新到工程，可撤销。' + report })
@@ -318,6 +324,7 @@ export function useEmbeddedWorkbookLinks() {
     for (const [key] of session.observed) {
       if (linked.some(item => item.key === key)) continue
       session.trusted.delete(key)
+      session.wordBases.delete(key)
       session.moved.delete(key)
       session.missing.delete(key)
       session.checks.delete(key)
@@ -329,6 +336,11 @@ export function useEmbeddedWorkbookLinks() {
       if (session.moved.get(key)?.from !== path) session.moved.delete(key)
       const identity = JSON.stringify([sourceAddress(item), mode, version, item.format === 'xlsx' && item.workbookMoves])
       if (session.observed.get(key) === identity) continue
+      if (item.format === 'docx') {
+        const doc = kernel.readView().documents.find(d => d.documentId === item.documentId && d.epoch === item.epoch)
+        if (doc?.model.kind === 'course-v10' && doc.model.project.assets[item.id]?.officeVersion === version)
+          session.wordBases.set(key, doc.model.resources.assets[item.id])
+      }
       session.observed.set(key, identity)
       paths.add(path)
       keys.add(key)
@@ -500,7 +512,7 @@ export function useEmbeddedWorkbookLinks() {
           return changed
         }
         const assetId = currentAsset(target, expected !== undefined)
-        let input: WorkbookLinkInput
+        let input: WorkbookLinkInput & { docxBase?: Uint8Array }
         let origin: SourceSelection | undefined
         if (choice.action === 'unlink') input = { action: 'unlink' }
         else if (choice.action === 'pause') input = { action: 'mode', mode: 'manual' }
@@ -517,7 +529,8 @@ export function useEmbeddedWorkbookLinks() {
           origin = { path: selected.path, embedded: selected.embedded, commit: selected.mode === 'pinned' ? selected.commit : undefined }
           const { bytes, version, workbookChanges, workbookMoves } = await readFile(origin)
           if (expected !== undefined) checkComparedSource(expected, comparedVersion(version ?? await resourceContentSha256Async(bytes), workbookMoves))
-          input = { ...choice, bytes, version, workbookChanges, workbookMoves }
+          input = { ...choice, bytes, version, workbookChanges, workbookMoves,
+            ...(format === 'docx' && choice.action === 'refresh' && { docxBase: session.wordBases.get(key) }) }
         }
         try {
           const applicable = () => session.active && !editing.current.has(key) && (choice.action === 'unlink' || canFollow(documentId, epoch, origin))
@@ -525,6 +538,7 @@ export function useEmbeddedWorkbookLinks() {
             ? await changeSource(format)(kernel, target, instanceId, input, applicable)
             : await (format === 'xlsx' ? changeWorkbookLink : changeOfficeLink)(kernel, target, { assetId }, input, applicable)
           if (session.active && choice.action !== 'pause') {
+            if (format === 'docx' && applied && 'bytes' in input) session.wordBases.set(key, input.bytes)
             session.moved.delete(key)
             notice(key, '')
           }

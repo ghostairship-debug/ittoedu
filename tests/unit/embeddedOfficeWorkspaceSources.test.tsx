@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { projectEmbeddedOffice } from '../../src/main/workbench/office/embeddedOfficeProjection'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
-import { insertEmbeddedOffice } from '../../src/renderer/composition/embeddedOffice'
+import { editEmbeddedOffice, insertEmbeddedOffice, readEmbeddedOffice } from '../../src/renderer/composition/embeddedOffice'
 import { usePropertiesAuthoringBinding } from '../../src/renderer/composition/properties/usePropertiesAuthoringBinding'
 import { useCourseTableSources, XlsxCourseTables } from '../../src/renderer/composition/XlsxCourseTables'
 import { WorkspaceMediaSourceProvider } from '../../src/renderer/lessonWorkspace/workspaceMediaSourceContext'
@@ -22,7 +22,7 @@ it('shares the GLX source controls across Word and PPT, including protected edit
   await state().connectCourseDocuments(host.api)
   const kernel = state().courseKernel
   const word = async (text: string) => (await applyOfficeContent(undefined,
-    { format: 'docx', operation: 'create', blocks: [{ type: 'paragraph', text }] })).bytes
+    { format: 'docx', operation: 'create', blocks: [{ type: 'paragraph', text }, { type: 'paragraph', text: '年级组' }] })).bytes
   const deck = async (title: string) => (await applyOfficeContent(undefined,
     { format: 'pptx', operation: 'create', slides: [{ title }] })).bytes
   const [initialWord, nextWord, initialDeck, nextDeck, finalDeck] = await Promise.all([
@@ -36,7 +36,8 @@ it('shares the GLX source controls across Word and PPT, including protected edit
   const files = (async (req: WorkspaceFilesRequest) => {
     if (req.type === 'root') return { workspaceId, resolvedPath: req.directory, rootEntryId: 'root' }
     if (req.type === 'watch' || req.type === 'unwatch') return { workspaceId, watching: req.type === 'watch' }
-    if (req.type === 'workspace-links' && req.request.action === 'sources') return [paths[req.request.format]]
+    if (req.type === 'workspace-links' && req.request.action === 'sources')
+      return req.request.format === 'docx' ? [...saved.keys()].filter(path => path.endsWith('.docx')) : [paths[req.request.format]]
     if (req.type === 'workspace-links' && req.request.action === 'read') {
       const { path } = req.request, bytes = saved.get(path)!
       return { path, name: path.split('/').pop()!, bytes, version: resourceContentSha256(bytes) }
@@ -96,6 +97,35 @@ it('shares the GLX source controls across Word and PPT, including protected edit
   await click('只更新来源位置')
   expect(asset(doc).workspaceLink).toMatchObject({ path: moved, mode: 'live', version: resourceContentSha256(nextWord) })
   expect(asset(doc).officeVersion).toBe(resourceContentSha256(nextWord))
+  fireEvent.change(screen.getByLabelText('关联方式'), { target: { value: 'manual' } })
+  await click('暂停实时跟随')
+  const edit = async (index: number, text: string) => {
+    await act(async () => {
+      await editEmbeddedOffice(kernel, doc, (await readEmbeddedOffice(kernel, doc)).binding,
+        { format: 'docx', edits: [{ type: 'paragraph', index, text }] })
+    })
+  }
+  const external = async (bytes: Uint8Array, text: string) => (await applyOfficeContent(bytes, {
+    format: 'docx', operation: 'edit', edits: [{ type: 'paragraph', index: 0, text }],
+  })).bytes
+  await edit(1, '六年级组 陈老师')
+  const east = await external(nextWord, '东门集合')
+  saved.set(moved, east)
+  await click('刷新文档')
+  expect(asset(doc).workspaceLink?.version).toBe(resourceContentSha256(east))
+  expect((await readEmbeddedOffice(kernel, doc)).inspection).toMatchObject({
+    paragraphs: [{ text: '东门集合' }, { text: '六年级组 陈老师' }],
+  })
+  const merged = asset(doc).officeVersion
+  await click('刷新文档')
+  expect(asset(doc).officeVersion).toBe(merged)
+  await edit(0, '南门集合')
+  saved.set(moved, await external(east, '北门集合'))
+  await click('刷新文档')
+  expect(await screen.findByText(/Word 修改冲突/)).toBeTruthy()
+  expect((await readEmbeddedOffice(kernel, doc)).inspection).toMatchObject({
+    paragraphs: [{ text: '南门集合' }, { text: '六年级组 陈老师' }],
+  })
   await act(async () => { kernel.selectInstances([ppt]) })
 
   fireEvent.click(await screen.findByText('工作空间关联'))

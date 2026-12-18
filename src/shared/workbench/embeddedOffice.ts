@@ -40,6 +40,7 @@ export const embeddedOfficeRequestSchema = z.strictObject({
   expectedVersion: z.string().min(1).optional(),
   content: officeEditContentSchema.optional(),
   replacement: bytes.optional(),
+  mergeDocx: z.strictObject({ base: bytes, version: z.string().min(1), incoming: bytes }).optional(),
   fieldEdit: embeddedOfficeFieldEditSchema.optional(),
 })
 export type EmbeddedOfficeRequest = z.infer<typeof embeddedOfficeRequestSchema>
