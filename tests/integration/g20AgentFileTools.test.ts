@@ -15,7 +15,7 @@ import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/Progr
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ModelEvent, ModelProvider, ModelRequest } from '../../src/shared/workbench/modelProvider'
-import { executionCompletionIssues, fileCreated, serviceToolOutcome } from '../../src/main/workbench/execution/executionOutcome'
+import { executionCompletionIssues, fileCreated, persistedToolWork, serviceToolOutcome } from '../../src/main/workbench/execution/executionOutcome'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
 import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
 import { DocumentFileSession } from '../../src/renderer/documentFiles/documentFileSession'
@@ -875,6 +875,11 @@ it.each([
     beforeVersion: `document:${snapshot.documentId}:${snapshot.epoch}:${snapshot.revision}`,
     afterVersion: `document:${snapshot.documentId}:${snapshot.epoch}:${snapshot.revision + 1}`,
     documentResult: { operationId, status: 'applied' } })
+  const name = readFirst ? 'file.patch' : 'file.write'
+  const receipt = { kind: 'read' as const, data: outcome }
+  expect(serviceToolOutcome(name, receipt)?.status).toBe('draft-applied')
+  expect(persistedToolWork(name, receipt)).toBe(true)
+  expect(persistedToolWork(name, { ...receipt, data: { ...outcome, documentResult: undefined } })).toBe(false)
   expect(session.read()).toMatchObject({ model: { source: '已批准外部' }, undoDepth: 1, undoHead: { operationId, actor: 'agent' } })
   expect(await readFile(filename, 'utf8')).toBe('外部')
   await expect(h.files.execute(context, 'file.write', { mode: 'replace', path: filename, content: '后续未批准' }, 'outside-later'))

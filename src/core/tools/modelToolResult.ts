@@ -411,9 +411,13 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
       return { status: 'failed', message: operation.items?.find(item => item.error?.message)?.error?.message ?? '文件整理未完整成功' }
   }
   if (fileMutations.has(name) && data.documentResult && typeof data.documentResult === 'object') {
-    const document = data.documentResult as { status?: unknown; message?: unknown }
+    const document = data.documentResult as { status?: unknown; message?: unknown; operationId?: unknown }
     if (document.status !== 'applied' && document.status !== 'unchanged')
       return { status: 'failed', message: typeof document.message === 'string' ? document.message : '文件文档事务未提交' }
+    // AgentFileText edits an open document through its transaction owner, without writing the file.
+    if (data.saved === false && data.dirty === true && data.status === document.status &&
+      typeof data.operationId === 'string' && document.operationId === data.operationId)
+      return { status: 'draft-applied', message: document.status === 'applied' ? '已应用到当前编辑稿，尚未写盘' : '当前编辑稿已是目标内容，本次未写盘' }
   }
   if(fileMutations.has(name)&&data.operation&&typeof data.operation==='object'
     &&(data.operation as {status?:unknown}).status==='success')return {status:'written',message:'文件操作已完成'}

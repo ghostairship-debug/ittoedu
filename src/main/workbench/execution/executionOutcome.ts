@@ -939,7 +939,7 @@ export function runEndSummary(record: ExecutionRunRecord): string | undefined {
       return typeof data?.path === 'string' ? [data.path] : []
     })).size
   if (savedOffice) parts.push(`已保存 ${savedOffice} 个 Office 文件`)
-  const officeDraftEdits = record.tools.filter(tool => serviceToolOutcome(tool.call.name, tool.result)?.status === 'draft-applied').length
+  const officeDraftEdits = record.tools.filter(tool => tool.call.name.startsWith('office.') && serviceToolOutcome(tool.call.name, tool.result)?.status === 'draft-applied').length
   if (officeDraftEdits) parts.push(`已应用 ${officeDraftEdits} 项 Office 草稿修改，写盘以保存回执为准`)
   const attemptedJobs = new Set(record.tools.filter(tool => tool.call.name.startsWith('build.')).map(jobOf).filter((job): job is string => !!job))
   const imported = importedJobs(record)
