@@ -851,6 +851,15 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       if (!editMode) return
       let node: Text | HTMLImageElement | undefined
       if (message.kind === 'image' && isImage(element)) node = element
+      else if (message.kind === null && element.localName === 'button') {
+        // Use the caption that already owns the button frame. Do not fire its action.
+        const walker = doc.createTreeWalker(element, 4 /* SHOW_TEXT */)
+        for (let child = walker.nextNode(); child; child = walker.nextNode()) {
+          if (!isText(child) || !editableText(child)) continue
+          const geometry = authoring.geometry(child)
+          if (geometry?.control || geometry?.textBlock?.runIndex === 0) { node = child; break }
+        }
+      }
       else if (message.kind === 'text' && typeof message.expectedText === 'string') {
         const matching = [...element.childNodes].filter((node): node is Text => isText(node) && node.data === message.expectedText && editableText(node))
         if (matching.length === 1) node = matching[0]

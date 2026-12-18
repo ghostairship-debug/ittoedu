@@ -102,7 +102,7 @@ it('retains the current pointer range and word intent while its source target is
     pending[1]!({ revision: 1, targets: [{ handle: 'current', status: 'not-editable', reason: 'source-mismatch' }] })
     await Promise.resolve()
     expect(onTarget).toHaveBeenLastCalledWith(expect.objectContaining({ report: expect.objectContaining({ handle: 'current',
-      selection: { anchor: 5, focus: 5, word: true } }) }), expect.any(String))
+      selection: { anchor: 5, focus: 5, word: true } }) }), expect.any(String), undefined)
     const count = onTarget.mock.calls.length
     pending[0]!({ revision: 1, targets: [{ handle: 'old', status: 'not-editable', reason: 'source-mismatch' }] })
     await Promise.resolve(); expect(onTarget).toHaveBeenCalledTimes(count)
@@ -122,6 +122,20 @@ it('uses source addresses for static targets and retains author identity without
     authoring: { authorKey: 'author', record: { kind: 'text', binding: { kind: 'dom', path: [], baseline: 'Text' }, overrides: {} } } },
     resolved: { handle: 'live', status: 'not-editable', reason: 'script-created' } }, 1)
   expect(target).toEqual({ revision: 1, authorKey: 'author' })
+})
+
+it('highlights a unique source button for generated captions without granting a text span', () => {
+  const east = '<button class="pin" data-gate="east"></button>'
+  const source = east + '<button class="pin" data-gate="west"></button>'
+  const nodes = flattenHtmlSourceNodes(inspectHtmlSource(source).roots)
+  const path = [{ tag: 'button', index: 1, attributes: { class: 'pin active', 'data-gate': 'east' } }, { tag: 'strong', index: 0 }]
+  const target = htmlTargetFromPreview({ report: { handle: 'live', kind: 'text', domPath: [], sectionOrder: null,
+    rawText: 'East', attributeName: null, rect: { x: 0, y: 0, width: 10, height: 10 }, scriptCreated: true,
+    authoring: { authorKey: 'caption', record: { kind: 'text', binding: { kind: 'dom', path, baseline: 'East' }, overrides: {} } } },
+    resolved: { handle: 'live', status: 'not-editable', reason: 'script-created' } }, 1)
+  expect(target.source).toBeUndefined()
+  expect(htmlTargetNode(target, nodes, 1)?.attributes['data-gate']).toBe('east')
+  expect(htmlTargetNode(target, flattenHtmlSourceNodes(inspectHtmlSource(source + east).roots), 1)).toBeUndefined()
 })
 
 it('extracts one software payload without treating an invalid empty payload as an absent wrapper', () => {
