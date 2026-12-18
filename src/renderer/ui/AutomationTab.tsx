@@ -6,6 +6,7 @@ import { buildInteractionTemplateRule, SCENE_ENTER_REVEAL_SEQUENCE_TEMPLATE_ID }
 import { previewComponentMotion } from '../interactions/componentMotionPreview'
 import { SceneAutomationEditor, InteractionEditor } from './InteractionEditor'
 import { CourseLogicAuthoringPanel } from './CourseLogicAuthoringPanel'
+import { ProgramSourceHint } from './ProgramSourceHint'
 import { courseLogicAuthoringView, commitCourseLogicAuthoringCommand } from '../course/courseLogicAuthoringCommands'
 import { ensureCourseTeacherController } from '../media/commitCourseMediaAuthoring'
 import { componentDefinitionBuiltinKey } from '../../shared/contracts/component-platform/project'
@@ -59,6 +60,7 @@ export function AutomationTab() {
   }
   return <div className="properties-scroll" data-testid="automation-tab">
     <section className="property-section interaction-overview"><h2>互动与动画</h2><p>用“当—如果—就”组织行为，点击规则与可改源码的动效使用同一工程。</p>
+      <ProgramSourceHint project={project} instance={project.instances[courseView.selectedInstanceId ?? '']} />
       <label>作用范围<select aria-label="互动作用范围" value={scope} onChange={event => setScope(event.target.value as typeof scope)}><option value="scene">当前页面</option><option value="global">整个课件</option></select></label>
       <button className="secondary-button" onClick={teacher}>{controller ? '编辑教师控制台' : '添加教师控制台'}</button>
       {controller && <button className="secondary-button" onClick={() => {
