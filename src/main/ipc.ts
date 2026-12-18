@@ -199,7 +199,7 @@ const htmlSchema = z
 
 const binaryExportSchema = z.object({
   suggestedName: z.string().trim().min(1),
-  extension: z.enum(['pptx', 'json', 'docx', 'h5component', 'webm', 'zip', ...originalImageExtensions]),
+  extension: z.enum(['pptx', 'json', 'docx', 'h5component', 'webm', 'vtt', 'zip', ...originalImageExtensions]),
   bytes: bytesSchema,
   projectPath: projectPathSchema.optional(),
 }).strict()

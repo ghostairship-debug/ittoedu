@@ -1,4 +1,5 @@
 import { maxSources, minSeconds, sourceAt, storyboardTypes, storyTimeline, type StoryProject, type StoryShot } from './storyboard'
+import { captionAt } from './storyboardCaptions'
 import { canvasTextLines } from './canvasText'
 
 type Source = HTMLImageElement | HTMLVideoElement
@@ -81,11 +82,11 @@ export async function inspectShot(file: Blob, name: string, signal: AbortSignal)
   } finally { release() }
 }
 
-/** Compute caption layout once per shot. Playback and exported frames use the same draw calls. */
-function renderer(canvas: HTMLCanvasElement, source: Source, shot: StoryShot) {
+/** Recompute layout only when the caption or shot changes. Playback and exported frames use the same draw calls. */
+function renderer(canvas: HTMLCanvasElement, source: Source, shot: StoryShot, text: string) {
   const { width, height } = canvas
   const ctx = canvas.getContext('2d')!
-  const caption = shot.caption.trim()
+  const caption = text.trim()
   if (!caption) return () => { paintImage(canvas, source, shot.fit); return false }
   const wrap = (size: number) => {
     ctx.font = '600 ' + size + 'px system-ui, sans-serif'
@@ -130,9 +131,9 @@ export async function preparePreview(file: Blob, start: number, signal: AbortSig
   const media = await decode(file, signal, start)
   if (signal.aborted) { media.release(); signal.throwIfAborted() }
   signal.addEventListener('abort', media.release, { once: true })
-  return (canvas: HTMLCanvasElement, shot: StoryShot) => {
+  return (canvas: HTMLCanvasElement, shot: StoryShot, at = start) => {
     signal.throwIfAborted()
-    const crowded = renderer(canvas, media.element, shot)()
+    const crowded = renderer(canvas, media.element, shot, captionAt(shot, at))()
     canvas.dataset.rendered = shot.id
     return crowded
   }
@@ -355,10 +356,16 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
       const video = decoded.element instanceof HTMLVideoElement ? decoded.element : undefined
       let connected: MediaElementAudioSourceNode | undefined
       try {
-        let draw = renderer(canvas, decoded.element, shot)
+        let text = captionAt(shot, sourceAt(shot, offset - start))
+        let draw = renderer(canvas, decoded.element, shot, text)
         const drawAt = (time: number) => {
-          while (active < i && time >= rows[active].end) {
-            draw = renderer(canvas, decoded.element, rows[++active].shot)
+          const before = active
+          while (active < i && time >= rows[active].end) active++
+          const row = rows[active]
+          const caption = captionAt(row.shot, sourceAt(row.shot, time - row.start))
+          if (before !== active || text !== caption) {
+            text = caption
+            draw = renderer(canvas, decoded.element, row.shot, text)
           }
           draw()
         }
@@ -370,7 +377,7 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
           // Stills only need refreshing when recording. A timed frame never
           // crosses a cut, even when the browser missed an animation tick.
           if (!timed) {
-            if (video || recorder) drawAt(until)
+            if (video || recorder || shot.cues?.length) drawAt(until)
             return
           }
           while (nextFrame <= until && nextFrame < end) {

@@ -5,6 +5,7 @@ import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface
 import { StudioToolbar } from './StudioToolbar'
 import { StudioZoom, useStudioViewport } from './StudioViewport'
 import { archiveStory, emptyStory, frameSizes, hasShotLength, maxRate, minRate, shotSeconds, sourceAt, maxShots, maxSources, minSeconds, moveShot, openStoryArchive, storyboardTypes, storyPrompt, storyTime, storyTimeline, validateStory, type Story, type StoryProject, type StoryShot } from './storyboard'
+import { importVtt, splitCaptions, writeVtt } from './storyboardCaptions'
 import { loadDesign } from './designStorage'
 import { designPng } from './designRender'
 import { readStoryDraft, saveStoryDraft, type StoryDraft } from './storyboardStorage'
@@ -42,6 +43,7 @@ function ShotPanel({ workspaceId, busy, shot, index, count, splitAt, crowded, on
 }) {
   const isVideo = shot.duration !== null
   const rate = shot.rate ?? 1
+  const cues = shot.cues ?? []
   const values = { caption: shot.caption, fit: shot.fit, end: shot.end }
   return <aside className="story-inspector">
     <div className="studio-row story-inspector-title">
@@ -74,6 +76,22 @@ function ShotPanel({ workspaceId, busy, shot, index, count, splitAt, crowded, on
       <option value="contain">完整显示</option><option value="cover">裁切铺满</option>
     </select></label>
     <label>镜头字幕<textarea maxLength={300} rows={4} value={shot.caption} placeholder="在这段画面底部显示…" onChange={e => onPatch({ caption: e.target.value }, true)}/></label>
+    {!!cues.length && <details className="story-cues">
+      <summary>分时字幕（{cues.length}）</summary>
+      <small>{isVideo ? '按原片秒数设置，裁掉的区间不显示。' : '按本镜停留秒数设置。'}</small>
+      {cues.map((cue, i) => {
+        const update = (change: Partial<typeof cue>, typing = false) =>
+          onPatch({ cues: cues.map((item, n) => n === i ? { ...item, ...change } : item) }, typing)
+        return <div key={i}>
+          <div className="story-fields">
+            <Seconds label="字幕开始" min={0} max={cue.end - .001} value={cue.start} onChange={start => update({ start })}/>
+            <Seconds label="字幕结束" min={cue.start + .001} max={shot.duration ?? 3600} value={cue.end} onChange={end => update({ end })}/>
+          </div>
+          <label>字幕 {i + 1}<textarea aria-label={`字幕 ${i + 1}`} rows={2} value={cue.text} onChange={event => update({ text: event.target.value }, true)}/></label>
+          <button type="button" onClick={() => onPatch({ cues: cues.filter((_, n) => n !== i) })}>删除字幕 {i + 1}</button>
+        </div>
+      })}
+    </details>}
     {crowded && <small role="status">字幕占画面较多，建议减少换行或分到多个镜头。</small>}
     <div className="story-actions">
       <button type="button" onClick={() => onMove(index - 1)} disabled={!index}><ArrowLeft size={15}/>前移</button>
@@ -86,13 +104,13 @@ function ShotPanel({ workspaceId, busy, shot, index, count, splitAt, crowded, on
   </aside>
 }
 
-async function saveFile(story: Story, extension: 'webm' | 'zip', bytes: Uint8Array) {
+async function saveFile(story: Story, extension: 'webm' | 'zip' | 'vtt', bytes: Uint8Array, originalName?: string) {
   if (!window.desktopAPI) throw new Error('请在桌面版果铃中导出文件。')
-  const name = story.title.trim().replace(/[\\/:*?"<>|]/g, '_') || '未命名分镜'
+  const name = (originalName?.replace(/\.vtt$/i, '') || story.title.trim()).replace(/[\\/:*?"<>|]/g, '_') || '未命名分镜'
   return window.desktopAPI.exportBinary({ extension, bytes, suggestedName: name + '.' + extension })
 }
 
-type Job = '正在导入' | '正在预览' | '正在合成' | '正在打包'
+type Job = '正在导出字幕' | '正在导入' | '正在预览' | '正在合成' | '正在打包'
 type Snapshot = { project: StoryProject; time: number }
 
 export function StudioStoryboard(props: Props) {
@@ -114,6 +132,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
   const [storageError, setStorageError] = useState('')
   const [saved, setSaved] = useState(false)
   const [status, setStatus] = useState('')
+  const [pendingVtt, setPendingVtt] = useState<ReturnType<typeof importVtt>>()
   const [confirm, setConfirm] = useState<StoryProject>()
   const draft = useRef<StoryDraft>({ ...project, revision: null })
   const operation = useRef<AbortController | null>(null)
@@ -121,6 +140,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const timeline = useRef<HTMLDivElement>(null)
   const add = useRef<HTMLInputElement>(null), open = useRef<HTMLInputElement>(null)
+  const subtitles = useRef<HTMLInputElement>(null)
   const dragging = useRef<number | null>(null)
   const { story, media } = project
   const rows = storyTimeline(story.shots), total = rows.at(-1)?.end ?? 0
@@ -129,7 +149,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
   const shot = current?.shot
   const [width, height] = frameSizes[story.ratio]
   const view = useStudioViewport(shot ? story.ratio : undefined, width, height)
-  const busy = !!job || !!confirm || !ready
+  const busy = !!job || !!confirm || !!pendingVtt || !ready
   const playing = job === '正在预览' || job === '正在合成'
 
   useEffect(() => {
@@ -152,9 +172,9 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
   const previewSource = shot && media.get(shot.asset)
   const from = shot?.duration ? previewAt : 0
   const renderPreview = useRef<Awaited<ReturnType<typeof preparePreview>> | null>(null)
-  const selected = useRef(shot)
+  const selected = useRef({ shot, previewAt })
   useLayoutEffect(() => {
-    selected.current = shot
+    selected.current = { shot, previewAt }
     if (!canvas.current || !previewSource || playing) return
     const abort = new AbortController()
     const target = canvas.current
@@ -162,15 +182,15 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
       void preparePreview(previewSource, from, abort.signal).then(render => {
         if (abort.signal.aborted) return
         renderPreview.current = render
-        setCrowded(render(target, selected.current))
+        setCrowded(render(target, selected.current.shot, selected.current.previewAt))
       }).catch(e => { if (!abort.signal.aborted) setError(message(e)) })
     }, 35)
     return () => { clearTimeout(timer); abort.abort(); renderPreview.current = null }
   }, [previewSource, from, playing])
   useLayoutEffect(() => {
-    selected.current = shot
-    setCrowded(!!(shot && canvas.current && !playing && renderPreview.current?.(canvas.current, shot)))
-  }, [shot, width, height, playing])
+    selected.current = { shot, previewAt }
+    setCrowded(!!(shot && canvas.current && !playing && renderPreview.current?.(canvas.current, shot, previewAt)))
+  }, [shot, width, height, playing, previewAt])
   useEffect(() => {
     timeline.current?.querySelector('[aria-pressed=true]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [position])
@@ -220,7 +240,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
   function move(from: number, to: number) { setShots(moveShot(story.shots, from, to), to) }
 
   async function run(label: Job, action: (signal: AbortSignal) => Promise<void>) {
-    if (operation.current || !ready || confirm) return
+    if (operation.current || !ready || confirm || pendingVtt) return
     const controller = new AbortController()
     operation.current = controller
     setJob(label)
@@ -264,6 +284,25 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
       commit({ story: { ...story, shots }, media: sources }, total)
     })
   }
+  function applySubtitles(result: ReturnType<typeof importVtt>, replace: boolean) {
+    setPendingVtt(undefined)
+    if (!commit({ story: result.apply(replace), media }, cursor)) setStatus('已导入字幕')
+  }
+  function importSubtitles(file: File) {
+    void run('正在导入', async signal => {
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer())
+      signal.throwIfAborted()
+      const result = importVtt(story, { name: file.name, text })
+      if (result.existing || result.warnings) setPendingVtt(result)
+      else applySubtitles(result, false)
+    })
+  }
+  function exportSubtitles(original?: { name: string; text: string }) {
+    void run('正在导出字幕', async () => {
+      const bytes = new TextEncoder().encode(original?.text ?? writeVtt(story))
+      if (await saveFile(story, 'vtt', bytes, original?.name)) setStatus('字幕已导出')
+    })
+  }
   function importProject(file: File) {
     void run('正在导入', async signal => {
       if (file.size > maxSources + 1024 * 1024) throw new Error('分镜工程文件过大。')
@@ -300,9 +339,15 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
       onSplit={() => {
         const next = [...story.shots]
         const right = shot.duration === null ? { end: round(shot.end - splitAt) } : { start: splitAt }
-        next.splice(position, 1, { ...shot, end: splitAt }, { ...shot, id: crypto.randomUUID(), ...right })
+        const cues = splitCaptions(shot, splitAt)
+        next.splice(position, 1, { ...shot, end: splitAt, cues: cues.left },
+          { ...shot, id: crypto.randomUUID(), ...right, cues: cues.right })
         setShots(next, position + 1)
       }}/>
+    {!!story.vttSources?.length && <details className="story-vtt-sources">
+      <summary>取出原始字幕（{story.vttSources.length}）</summary>
+      {story.vttSources.map((file, i) => <button key={i} type="button" onClick={() => exportSubtitles(file)}>{file.name}</button>)}
+    </details>}
   </fieldset> : null
   const progress = job === '正在合成' ? '正在合成，请保持窗口可见' : job || status ||
     (storageError ? '本机未保存' : saved ? '已保存在本机' : ready ? '保存中…' : '正在读取')
@@ -314,6 +359,8 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
     }}>
     <input ref={add} hidden multiple aria-label="添加本机素材" type="file" accept={storyboardTypes.join(',')}
       onChange={e => { importFiles(Array.from(e.target.files ?? [])); e.target.value = '' }}/>
+    <input ref={subtitles} hidden aria-label="选择 WebVTT 字幕" type="file" accept=".vtt,text/vtt"
+      onChange={e => { const file = e.target.files?.[0]; if (file) importSubtitles(file); e.target.value = '' }}/>
     <input ref={open} hidden aria-label="选择分镜工程" type="file" accept=".zip"
       onChange={e => { const file = e.target.files?.[0]; if (file) importProject(file); e.target.value = '' }}/>
     <StudioToolbar className="story-toolbar" groups={[
@@ -334,6 +381,10 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
         {Object.keys(frameSizes).map(key => <option key={key}>{key}</option>)}
       </select> },
       ...(shot ? [{ id: 'zoom', priority: 4, right: true, content: <StudioZoom view={view}/> }] : []),
+      { id: 'subtitles', priority: 1, content: <>
+        <button type="button" disabled={busy || !rows.length} title="按整条分镜时间导入 WebVTT 字幕" onClick={() => subtitles.current?.click()}>导入字幕</button>
+        <button type="button" disabled={busy || !rows.length} title="导出当前编排的 WebVTT 字幕" onClick={() => exportSubtitles()}>导出字幕</button>
+      </> },
       { id: 'project', priority: 1, right: true, content: <>
         <button type="button" disabled={busy} onClick={() => open.current?.click()}><FileArchive size={15}/>打开工程</button>
         <button type="button" disabled={busy || !rows.length} onClick={() => void run('正在打包', async signal => {
@@ -351,6 +402,14 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
     </button>}/>
     {storageError && <div className="story-alert" role="alert">{storageError}</div>}
     {error && <div className="story-alert" role="alert">{error}</div>}
+    {pendingVtt && <div className="story-confirm" role="status">
+      「{pendingVtt.name}」按整条分镜时间导入。{pendingVtt.warnings && pendingVtt.warnings + '，原文件将随工程保留。'}
+      {pendingVtt.existing && '替换将移除现有整镜和分时字幕。'}
+      <button type="button" onClick={() => setPendingVtt(undefined)}>取消</button>
+      {pendingVtt.existing && <button type="button" onClick={() => applySubtitles(pendingVtt, true)}>替换全部字幕</button>}
+      <button type="button" className="studio-run" onClick={() => applySubtitles(pendingVtt, false)}>
+        {pendingVtt.existing ? '合并字幕' : '按纯文字导入'}</button>
+    </div>}
     {confirm && <div className="story-confirm">打开「{confirm.story.title || '未命名分镜'}」将替换当前分镜，包括 {rows.length} 个镜头。
       <button type="button" onClick={() => setConfirm(undefined)}>取消</button>
       <button type="button" className="studio-run" onClick={() => { commit(confirm, 0); setConfirm(undefined) }}>确认打开</button>
@@ -411,7 +470,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
               }}>
               {posters[item.asset] && <img src={posters[item.asset]} draggable={false} alt=""/>}
               <span>{i + 1} · {storyTime(end - start)}</span>
-              <strong>{item.caption.trim() || item.name}</strong>
+              <strong>{item.caption.trim() || item.cues?.[0]?.text || item.name}</strong>
               {i === position && <i style={{ left: ((cursor - start) / (end - start) * 100) + '%' }}/>}
             </button>
           </div>)}

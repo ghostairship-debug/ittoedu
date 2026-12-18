@@ -89,3 +89,8 @@
 .story-clips button :is(strong,span,i) { position: relative; z-index: 1; overflow: hidden; text-overflow: ellipsis; }
 .story-clips button > strong { font-weight: 500; font-size: 12px; }
 .storyboard .story-clips button > i { position: absolute; inset-block: 0; width: 2px; background: var(--accent); }
+.story-cues > div { display: grid; gap: 6px; margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+.story-cues summary, .story-vtt-sources summary { cursor: pointer; }
+.story-cues button { justify-self: end; }
+.story-vtt-sources { margin: 0 12px 12px; }
+.story-vtt-sources button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }

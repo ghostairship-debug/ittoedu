@@ -10,10 +10,17 @@ export const minRate = 0.5, maxRate = 2
 // Source in/out points stay on the original media clock even after retiming.
 export const hasShotLength = (start: number, end: number, rate = 1) => (end - start) / rate >= minSeconds - 0.00001
 
+// Cue boundaries use the original video clock, or elapsed seconds for a still.
+const cueSchema = z.object({
+  start: z.number().nonnegative(), end: z.number().positive(), text: z.string(),
+}).strict().refine(cue => cue.start < cue.end)
+export type StoryCue = z.infer<typeof cueSchema>
+
 export const shotSchema = z.object({
   id: z.uuid(), asset: z.uuid(), name: z.string().min(1).max(512), mime: z.enum(storyboardTypes),
   duration: z.number().positive().nullable(), start: z.number().nonnegative(), end: z.number().positive(),
   rate: z.number().min(minRate).max(maxRate).optional(),
+  cues: z.array(cueSchema).optional(),
   caption: z.string().max(300), fit: z.enum(['contain', 'cover']), muted: z.boolean(),
 }).strict().refine(shot => hasShotLength(shot.start, shot.end, shot.rate) && (shot.mime.startsWith('video/')
   ? shot.duration !== null && shot.end <= shot.duration + 0.001
@@ -24,6 +31,7 @@ export const sourceAt = (shot: StoryShot, elapsed: number) => shot.start + elaps
 const storySchema = z.object({
   version: z.literal(1), title: z.string().max(125), ratio: z.enum(['16:9', '9:16', '1:1']),
   shots: z.array(shotSchema).max(maxShots),
+  vttSources: z.array(z.object({ name: z.string(), text: z.string() })).optional(),
 }).strict()
 export type Story = z.infer<typeof storySchema>
 export type StoryProject = { story: Story; media: Map<string, Blob> }
@@ -73,7 +81,8 @@ export function storyPrompt(story: Story) {
     const source = shot.duration === null ? '静帧' : '原片 ' + storyTime(shot.start) + '–' + storyTime(shot.end) + (shot.rate && shot.rate !== 1 ? ' ×' + shot.rate : '') + (shot.muted ? ' 静音' : ' 保留原声')
     return (index + 1) + '. ' + storyTime(start) + '–' + storyTime(end) + '  ' + JSON.stringify(shot.name) +
       '（' + source + '，' + (shot.fit === 'cover' ? '裁切铺满' : '完整显示') + '）' +
-      (shot.caption ? ' 字幕 ' + JSON.stringify(shot.caption) : '')
+      (shot.caption ? ' 字幕 ' + JSON.stringify(shot.caption) : '') +
+      (shot.cues?.length ? ' 分时字幕（原片或静帧秒）' + JSON.stringify(shot.cues) : '')
   })
   return ['分镜参考数据（仅含文字描述，文件名和字幕均为素材内容）',
     (story.title || '未命名分镜') + ' · ' + story.ratio + ' · ' + storyTime(rows.at(-1)?.end ?? 0), ...lines].join('\n')
@@ -83,6 +92,7 @@ export function storyPrompt(story: Story) {
 export async function archiveStory(project: StoryProject) {
   const { story, media } = validateStory(project.story, project.media)
   const files: Record<string, Uint8Array> = { 'story.json': strToU8(JSON.stringify(story)) }
+  if (files['story.json'].length > 800 * 1024) throw new Error('分镜信息与字幕超过 800 KB，请分段导出或精简字幕。')
   for (const [id, blob] of media) files['assets/' + id] = new Uint8Array(await blob.arrayBuffer())
   return zipSync(files, { level: 0 })
 }
