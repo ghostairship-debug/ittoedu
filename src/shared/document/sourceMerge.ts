@@ -200,13 +200,16 @@ export function documentSourceEdits(base: string, next: string): SourceEdit[] {
     text: next.slice(after.offset(edit.nextFrom), after.offset(edit.nextTo)) }))
 }
 
-function overlaps(a: SourceEdit, b: SourceEdit) {
+function overlaps(a: SourceEdit, b: SourceEdit, wholeStatements: boolean) {
+  // A new statement or a trailing comment sits outside the neighbouring
+  // replacement. Two insertions at the very same boundary still conflict.
+  if (wholeStatements && (a.from === a.to) !== (b.from === b.to)) return a.from < b.to && b.from < a.to
   if (a.from === a.to) return a.from >= b.from && a.from <= b.to
   if (b.from === b.to) return b.from >= a.from && b.from <= a.to
   return a.from < b.to && b.from < a.to
 }
 function replace(source: string, edits: SourceEdit[], start = 0) {
-  for (const edit of [...edits].sort((a, b) => b.from - a.from)) source = source.slice(0, edit.from - start) + edit.text + source.slice(edit.to - start)
+  for (const edit of [...edits].sort((a, b) => b.from - a.from || b.to - a.to)) source = source.slice(0, edit.from - start) + edit.text + source.slice(edit.to - start)
   return source
 }
 // A portable image can differ from its GLX reference by thousands of
@@ -249,7 +252,7 @@ export function planDocumentSourceMerge(base: string, local: string, remote: str
   return planSourceEditMerge(base, mergeEdits(base, local), mergeEdits(base, remote))
 }
 
-export function planSourceEditMerge(base: string, local: SourceEdit[], remote: SourceEdit[]): DocumentSourceMerge {
+export function planSourceEditMerge(base: string, local: SourceEdit[], remote: SourceEdit[], wholeStatements = false): DocumentSourceMerge {
   const remaining = [
     ...mergeRanges(base, local).map(edit => ({ ...edit, side: 'local' as const })),
     ...mergeRanges(base, remote).map(edit => ({ ...edit, side: 'remote' as const })),
@@ -258,7 +261,7 @@ export function planSourceEditMerge(base: string, local: SourceEdit[], remote: S
   while (remaining.length) {
     const group = [remaining.shift()!]
     for (let index = 0; index < remaining.length;) {
-      if (group.some(edit => overlaps(edit.range, remaining[index]!.range))) { group.push(remaining.splice(index, 1)[0]!); index = 0 }
+      if (group.some(edit => overlaps(edit.range, remaining[index]!.range, wholeStatements))) { group.push(remaining.splice(index, 1)[0]!); index = 0 }
       else index++
     }
     const localEdits = group.filter(edit => edit.side === 'local'), remoteEdits = group.filter(edit => edit.side === 'remote')

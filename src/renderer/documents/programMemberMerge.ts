@@ -38,7 +38,7 @@ export function planProgramMemberMerge(path: string, base: string, local: string
     }
     return ranges.map(r => ({ from: offsets[r.from]!, to: offsets[r.to]!, text: after.slice(r.nextFrom, r.nextTo).join('') }))
   }
-  const result = planSourceEditMerge(base, edits(local, false), edits(remote, true))
+  const result = planSourceEditMerge(base, edits(local, false), edits(remote, true), true)
   for (const h of result.conflicts) h.label = path + ' · 完整语句范围（含其间的改动）'
   return result
 }

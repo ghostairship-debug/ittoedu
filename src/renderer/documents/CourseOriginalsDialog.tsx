@@ -22,6 +22,7 @@ import { expandProgramOriginal, packProgramOriginal, packProgramWithCanvas, stan
 import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import { ProgramFilesDialog } from './ProgramFilesDialog'
 import { ProgramCopyMerge } from './ProgramCopyMerge'
+import type { CopyEdit } from './programCopyFiles'
 import { ProgramWorkbookSettings } from './ProgramWorkbookSettings'
 import { programOffsets, removeProgramOffset } from './programOffsets'
 import { equalComponentValue } from '../../shared/componentValue'
@@ -187,31 +188,41 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     catch { setIssue('网页已更新。请刷新原件列表查看最新内容。') }
   }
 
-  function copyTarget(id: string, path: string) {
+  function copyTarget(id: string) {
     const { kernel, target } = capture()
     const instance = target.project.instances[id]
     if (!instance || instance.authoring?.programView || instance.authoring?.programLink || !isLinkableProgram(target.project, instance))
       throw new Error('网页来源已变化，请重新选择。')
     const folder = instance.authoring?.programOriginal
     const canvas = folder && programCanvasEntry(instance, target.resources.assets)
-    const member = folder?.files.find(file => file.path === path)
-    const bytes = member && target.resources.assets[member.assetId]
-    const text = !folder ? (instance.data as { html?: string }).html
-      : path === folder.entry ? canvas?.text
-        : canvas && bytes && (canvas.changed.get(path) ?? programMemberText(path, bytes))
-    if (typeof text !== 'string') throw new Error('当前改动无法对应到「' + path + '」，请在源码中核对。')
-    return { kernel, target, folder, text }
+    const read = (path: string) => {
+      const member = folder?.files.find(file => file.path === path)
+      const bytes = member && target.resources.assets[member.assetId]
+      const text = !folder ? (instance.data as { html?: string }).html
+        : path === folder.entry ? canvas?.text
+          : canvas && bytes && (canvas.changed.get(path) ?? programMemberText(path, bytes))
+      if (typeof text !== 'string') throw new Error('当前改动无法对应到「' + path + '」，请在源码中核对。')
+      return text
+    }
+    return { kernel, target, folder, read }
   }
 
-  async function mergeCopy(id: string, path: string, before: string, next: string) {
-    const { kernel, target, folder, text } = copyTarget(id, path)
-    if (before !== text) throw new Error('工程已更新，请重新对比改动。')
+  async function mergeCopy(id: string, edits: CopyEdit[]) {
+    const { kernel, target, folder, read } = copyTarget(id)
+    const changes: Record<string, string> = Object.create(null), additions: Record<string, string> = Object.create(null)
+    for (const { path, before, next } of edits) {
+      if (before === undefined) additions[path] = next
+      else {
+        if (before !== read(path)) throw new Error('「' + path + '」已更新，请重新对比改动。')
+        changes[path] = next
+      }
+    }
     setPending('正在合回网页改动…')
     setIssue(''); setNotice('')
     try {
       const result = folder
-        ? await planProgramMemberEdit(target, id, { [path]: next }, window.desktopAPI.embeddedProgram!)
-        : { edits: [{ type: 'data.set' as const, instanceId: id, path: ['html'], value: next }],
+        ? await planProgramMemberEdit(target, id, changes, window.desktopAPI.embeddedProgram!, additions)
+        : { edits: [{ type: 'data.set' as const, instanceId: id, path: ['html'], value: edits[0]!.next }],
             readPaths: [['instances', id, 'authoring']], notices: [] }
       await commitEmbeddedEdits(kernel, { ...target, activeStateId: null }, result.edits, result.readPaths)
       setNotice(['已合回网页改动。可在画布一次撤销。', ...result.notices].join(' '))
@@ -357,7 +368,8 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
           <ProgramCopyMerge key={source.id} entry={folder ? folder.entry : 'index.html'} disabled={disabled}
             members={folder ? folder.files.map(file => file.path).filter(path => path !== folder.entry && programMemberPath(path)
               && !(path.toLowerCase() === workbookDataPath(folder.entry).toLowerCase() && programWorkbooks(program.authoring).length)) : []}
-            current={path => copyTarget(source.id, path).text} apply={(path, before, next) => mergeCopy(source.id, path, before, next)} />}
+            protectedPath={folder && programWorkbooks(program.authoring).length ? workbookDataPath(folder.entry) : undefined}
+            current={() => copyTarget(source.id).read} apply={edits => mergeCopy(source.id, edits)} />}
         {folder && panel?.workspaceId && !panel.link && <button type="button" disabled={disabled}
           title="在工作空间展开当前可对应的源码。画布局部覆盖与工作簿联动保留在工程中。保存源码会重载网页，互动进度可能重置。撤销关联不会删除目录。"
           onClick={() => void act(source, 'expand')}>展开并实时关联</button>}
