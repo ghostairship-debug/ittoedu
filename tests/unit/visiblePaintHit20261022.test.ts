@@ -336,3 +336,28 @@ it('never gives a selected covered sibling priority over the current front leaf'
   const controller = createSlideWorkspaceAuthoringController({ read: () => ({ project, surfaceId: 'slide', documentId: 'lab', selectedInstanceIds: ['back'] }), capture: () => ({} as any), select() {}, async commit() {}, report() {} })
   expect(controller.captureHit({ x: 50, y: 50 }, [1, 0, 0, 1, 0, 0])).toEqual({ kind: 'object', instanceId: 'front', activeGroupId: null })
 })
+
+it('moves a single SVG symbol instance with its live click target after reopening', async () => {
+  const source = `<svg width="400" height="180"><defs><symbol id="pin" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10"/></symbol></defs>
+    <g transform="translate(10 10) scale(2)"><use id="west" href="#pin" x="10" width="20" height="20"/>
+      <use id="east" href="#pin" x="100" width="20" height="20"/></g></svg><output></output>
+    <script>document.querySelectorAll('use').forEach(pin => pin.onclick = () => document.querySelector('output').append(pin.id))</script>`
+  await html(source)
+  const saved = await page.evaluate(() => {
+    const factory = new Function(`return ${(window as any).HitLab.domAuthoringFactorySource()}`)()
+    const adapter = factory(document.documentElement, { records: () => ({}), inlineGraphics: true })
+    const hit = adapter.hit(50, 30)
+    return { id: hit.node.id, width: adapter.geometry(hit.node)?.frame.width,
+      records: { [hit.authorKey]: { ...hit.record, overrides: { geometry: { translateY: 40 } } } } }
+  })
+  expect(saved).toMatchObject({ id: 'west', width: 20 })
+  await html(source)
+  await page.evaluate(records => {
+    const factory = new Function(`return ${(window as any).HitLab.domAuthoringFactorySource()}`)()
+    factory(document.documentElement, { records: () => records, inlineGraphics: true }).refresh()
+  }, saved.records)
+  for (const [x, y, expected] of [[50, 30, ''], [50, 110, 'west'], [230, 30, 'westeast']] as const) {
+    await page.mouse.click(x, y)
+    expect(await page.locator('output').textContent()).toBe(expected)
+  }
+})

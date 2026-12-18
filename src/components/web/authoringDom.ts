@@ -46,7 +46,7 @@ export function splitCssAxes(value: string) {
 }
 
 export interface DomAuthorObservation {
-  node: Text | HTMLImageElement | HTMLCanvasElement | SVGSVGElement
+  node: Text | HTMLImageElement | HTMLCanvasElement | SVGSVGElement | SVGUseElement
   authorKey: string
   record: ComponentAuthorRecord
   initialValue: string
@@ -184,9 +184,11 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     return result
   }
   const contentRoots = (): Array<HTMLElement | ShadowRoot> => [root, ...nodesWithin(root).filter(node => node.nodeType === 11 && 'host' in node) as ShadowRoot[]]
-  const graphic = (node: Node): node is HTMLCanvasElement | SVGSVGElement =>
-    node instanceof win.HTMLCanvasElement || node instanceof win.SVGSVGElement && !node.ownerSVGElement
-  const movableDrawing = (node: Node): node is HTMLCanvasElement | SVGSVGElement => Boolean(options.inlineGraphics)
+  type Drawing = HTMLCanvasElement | SVGSVGElement | SVGUseElement
+  const symbolInstance = (node: Node): node is SVGUseElement => node instanceof win.SVGElement && node.localName === 'use'
+  const graphic = (node: Node): node is Drawing =>
+    node instanceof win.HTMLCanvasElement || node instanceof win.SVGSVGElement && !node.ownerSVGElement || symbolInstance(node)
+  const movableDrawing = (node: Node): node is Drawing => Boolean(options.inlineGraphics)
     && graphic(node) && !node.closest('[aria-hidden="true"],button,a[href],[contenteditable]') && !node.parentElement?.closest('[role="button"],[role="link"]')
   const valueOf = (node: Target) => node.nodeType === 3 ? node.nodeValue ?? '' : graphic(node) ? '' : (node as HTMLImageElement).getAttribute('src') ?? ''
   const authorValueOf = (node: Target) => node.nodeType === 3 ? options.originalText?.(node as Text) ?? valueOf(node)
@@ -1186,12 +1188,12 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       const toInstance: Matrix | undefined = documentRoot ? [1, 0, 0, 1, 0, 0] : rootBox && invert(rootBox.matrix)
       if (!toInstance) return undefined
       if (!(element instanceof win.HTMLElement) && !(element instanceof win.SVGSVGElement)) {
-        const label = svgLabelOf(element)
+        const label = symbolInstance(element) ? element : svgLabelOf(element)
         if (!label || !(label.parentElement instanceof win.SVGGraphicsElement)) return
         const parent = label.parentElement.getScreenCTM(), screen = label.getScreenCTM()
         const { x, y, width, height } = label.getBBox()
         if (!parent || !screen || !(width > 0 && height > 0)) return
-        // getBBox includes glyph positioning (x/y, text-anchor and tspans).
+        // getBBox includes instance x/y or glyph positioning (text-anchor and tspans).
         // Keep viewBox, group transforms and any HTML zoom out of the record.
         const matrix = (m: DOMMatrix): Matrix => [m.a, m.b, m.c, m.d, m.e, m.f]
         const transform = matrix(parent.inverse().multiply(screen).translate(x, y))
