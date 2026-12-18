@@ -25,7 +25,7 @@ function timeline(text: string): ExecutionTimelineWindowControl {
 
 it.each([['builtin', 'document.commit'], ['external-mcp', 'edit']] as const)(
   'shows %s candidate paths outside the collapsed log without opening a draft', (source, type) => {
-    const paths = '展览/index.html、展览/night.html'
+    const paths = '展览/index.html\n展览/亲子、夜游.html'
     const answer = { ...reply('已完成。'), source }
     const notice: ExecutionItem = { ...reply(paths), source, type, itemId: HTML_DRAFT_COMMIT_ITEM_ID,
       sequence: 2, time: 2, data: { status: 'partial', label: '有多个网页入口，未自动打开' } }
@@ -34,7 +34,9 @@ it.each([['builtin', 'document.commit'], ['external-mcp', 'edit']] as const)(
     render(<ExecutionTimeline window={{ page: reader.entryPage(), readBody: async input => reader.readBody(input),
       readPage: async input => reader.entryPage(input), readGroup: async input => reader.groupPage(input) }}
       onLocateDocument={onLocateDocument} />)
-    expect(screen.getByText(paths)).toBeVisible()
+    const candidates = screen.getByLabelText('网页接收提示').querySelector('pre')
+    expect(candidates).toBeVisible()
+    expect(candidates?.textContent).toBe(paths)
     expect(screen.getByText('有多个网页入口，未自动打开')).toBeVisible()
     expect(screen.getByLabelText('工具组').querySelector('details')).not.toHaveAttribute('open')
     expect(screen.queryByRole('button', { name: /打开草稿/ })).toBeNull()

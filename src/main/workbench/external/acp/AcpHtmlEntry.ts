@@ -102,7 +102,7 @@ export class AcpHtmlEntry {
       const { paths, matchReply } = await this.candidates(pages.length > 0)
       if (!paths.length || !active()) return
       if (matchReply && paths.length !== 1) return
-      location = paths.map(filename => path.relative(this.cwd, filename)).join('、')
+      location = paths.map(filename => path.relative(this.cwd, filename)).join('\n')
       if (paths.length > 1) return { status: 'partial', label: '有多个网页入口，未自动打开', text: location }
       const file = await documents.agentFiles.resolveReadPath({ runId, workspaceRoot: this.cwd, permission: 'read-only' }, paths[0])
       if (!isInsideRoot(this.cwd, file) || !html.test(file)) throw new Error('文件未指向当前工作空间中的网页。')
