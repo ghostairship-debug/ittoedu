@@ -798,7 +798,9 @@ export class ComponentRuntimeWorld {
     if (!this.parking) {
       this.parking = root.ownerDocument.createElement('div')
       this.parking.inert = true
-      this.parking.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;overflow:clip;contain:strict'
+      // Projected children may restore visibility and pointer events. Clip
+      // the whole subtree without collapsing the live iframe's viewport.
+      this.parking.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;clip-path:inset(100%);contain:strict'
       root.ownerDocument.body.append(this.parking)
     }
     if (root.parentElement === this.parking) return false
