@@ -5,6 +5,7 @@ import { OfficePackage, children, NS } from '../../src/main/workbench/office/off
 import { fillRange, rangeBetween, translateFormula } from '../../src/renderer/documentFiles/office/xlsxGridModel'
 import type { OfficeCellValue, OfficeEditContent } from '../../src/shared/workbench/officeFiles'
 import { shiftFormulaReferences } from '../../src/main/workbench/office/xlsxFormulaReferences'
+import { projectEmbeddedWorkbook } from '../../src/main/workbench/office/embeddedWorkbookProjection'
 
 const inspect = (bytes: Uint8Array) => { const view = inspectOfficeContent(bytes, 'xlsx'); if (view.format !== 'xlsx') throw new Error('Expected XLSX'); return view.sheets[0] }
 const edits = (bytes: Uint8Array, edits: Extract<OfficeEditContent, { format: 'xlsx' }>['edits']) => applyOfficeContent(bytes, { format: 'xlsx', operation: 'edit', edits })
@@ -48,6 +49,17 @@ describe('Excel daily range operations preserve package semantics', () => {
     expect(inspect(unmerged.bytes).mergedRanges).toEqual([])
     expect(inspect(unmerged.bytes).cells.find(cell => cell.cell === 'A1')?.value).toBe('title')
     await expect(edits(await fixture([[1, 2]]), [{ type: 'mergeCells', sheet: 'Data', range: 'A1:B1' }])).rejects.toThrow('覆盖')
+  })
+
+  it('reports the actual row permutation for a whole block, excluding another block and partial-column edits', async () => {
+    const bytes = await fixture([['门', '票', null, '旁表'], ['甲', 3, null, 1], ['乙', 2, null, 2], ['丙', 2, null, 3]])
+    const sort = (range: string) => projectEmbeddedWorkbook({ id: 'book', bytes, content: { format: 'xlsx', edits: [
+      { type: 'sortRange', sheet: 'Data', range, column: 2, direction: 'asc', header: true },
+    ] } })
+    const { rowMoves, snapshot } = await sort('A1:B4')
+    expect(rowMoves).toEqual([{ type: 'rowPermutation', sheet: 'Data', rows: [[3, 2], [4, 3], [2, 4]], fixed: expect.arrayContaining(['D']) }])
+    expect(snapshot.inspection.sheets[0].cells.filter(c => /^[AD][234]$/.test(c.cell)).map(c => c.value)).toEqual(['乙', 1, '丙', 2, '甲', 3])
+    expect((await sort('B1:B4')).rowMoves).toBeUndefined()
   })
 
   it('sorts values and their cell styles together inside the selected rectangle, retaining the header and outside data', async () => {

@@ -25,7 +25,8 @@ async function plan(pkg: OfficePackage, batch: XlsxPrimitiveEdit[], edit: XlsxPr
 
 /** Expand each command at its position in the batch. During a rebase both packages
  * are scratch copies. Only the existing Office merger publishes changes. */
-export async function applyXlsxEdits(pkg: OfficePackage, edits: SheetEdit[], latest?: OfficePackage) {
+export async function applyXlsxEdits(pkg: OfficePackage, edits: SheetEdit[], latest?: OfficePackage,
+  rowMoves?: import('../../../shared/workbench/workbookStructure').RowPermutation[]) {
   let batch: XlsxPrimitiveEdit[] = [], lastCommand = -1
   // Readers see one final snapshot, even when productivity commands split the edits.
   const deletedSheetIds = new Set<number>(), latestDeletedSheetIds = new Set<number>()
@@ -45,6 +46,7 @@ export async function applyXlsxEdits(pkg: OfficePackage, edits: SheetEdit[], lat
     lastCommand = index
     batch = expanded
   }
-  if (!latest && batch.length) editXlsx(pkg, { format: 'xlsx', operation: 'edit', edits: batch }, deletedSheetIds)
+  if (!latest && batch.length) editXlsx(pkg, { format: 'xlsx', operation: 'edit', edits: batch }, deletedSheetIds,
+    edits.length === 1 && lastCommand < 0 ? rowMoves : undefined)
   return lastCommand < 0 ? undefined : edits.slice(0, lastCommand + 1)
 }

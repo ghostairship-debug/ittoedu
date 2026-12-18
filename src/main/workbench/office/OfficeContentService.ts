@@ -12,7 +12,7 @@ export type { OfficeContentRequest, OfficeContentResult, OfficeContentInspection
 
 /** Pure file transformation. The existing file owner applies returned bytes with its save/CAS rules. */
 export async function applyOfficeContent(bytes: Uint8Array | undefined, input: OfficeContentRequest,
-  paragraphOrders?: Record<number, number[]>): Promise<OfficeContentResult> {
+  paragraphOrders?: Record<number, number[]>, rowMoves?: import('../../../shared/workbench/workbookStructure').RowPermutation[]): Promise<OfficeContentResult> {
   const request = officeContentRequestSchema.parse(input)
   if (request.operation === 'create' && bytes !== undefined) throw new Error('新建操作不能覆盖已有 Office 字节；请使用 edit')
   if (request.operation === 'edit' && bytes === undefined) throw new Error('Office 编辑需要当前文件字节')
@@ -29,7 +29,7 @@ export async function applyOfficeContent(bytes: Uint8Array | undefined, input: O
   let xlsxProductivity: OfficeContentResult['xlsxProductivity']
   if (request.operation === 'edit') {
     if (request.format === 'docx') editDocx(pkg, request, paragraphOrders)
-    else if (request.format === 'xlsx') xlsxProductivity = await applyXlsxEdits(pkg, request.edits)
+    else if (request.format === 'xlsx') xlsxProductivity = await applyXlsxEdits(pkg, request.edits, undefined, rowMoves)
     else await editPptx(pkg, request, diagnostics)
   }
   // Human, semantic AI, native edits and candidates use the same calculation

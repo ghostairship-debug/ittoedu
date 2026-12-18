@@ -16,7 +16,7 @@ import { operateWorkspaceVersions } from '../../src/main/workbench/workspaceVers
 import { resourceContentSha256 } from '../../src/shared/resourceContent'
 import type { FileArtifactBinding } from '../../src/shared/workbench/mediaFiles'
 import { workspaceOfficeLinksRequestSchema, type WorkspaceOfficeLinksRequest } from '../../src/shared/workbench/workspaceOfficeLinks'
-import type { WorkbookStructureEdit } from '../../src/shared/workbench/workbookStructure'
+import type { WorkbookStructureCommand } from '../../src/shared/workbench/workbookStructure'
 
 const sheet = '报名', name = '统计.xlsx', projectFile = '活动.glx'
 const insert = { type: 'insertRows', sheet, index: 2, count: 1 } as const
@@ -35,7 +35,7 @@ async function fixture() {
     sheets: [{ name: sheet, rows: [['班级', '计划', '实报'], ['甲', 30, 18], ['乙', 30, 23]] }] })
   const embedded = (assetId: string) => ({ projectId: project.id, assetId, name })
   const assets: Record<string, Uint8Array> = {}
-  async function replace(id: string, moves: WorkbookStructureEdit[], cell: string, value: number, page = sheet) {
+  async function replace(id: string, moves: WorkbookStructureCommand[], cell: string, value: number, page = sheet) {
     const { bytes } = await applyOfficeContent(base.bytes, { format: 'xlsx', operation: 'edit',
       edits: [...moves, { sheet: page, cell, value }] })
     assets[id] = bytes

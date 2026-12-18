@@ -4,7 +4,7 @@ import { resourceContentSha256Async } from '../../shared/resourceContent'
 import { designArchiveLimit, designArchiveTooLarge } from '../../shared/workbench/designArchive'
 import { shiftEmbeddedWorkbookRef, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
 import { readCell } from '../../shared/workbench/officeCellValue'
-import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
+import type { WorkbookReferenceChange } from '../../shared/workbench/embeddedWorkbook'
 import { designArchive, embeddedDesignSource, planDesignRevision, type DesignModel } from './embeddedDesign'
 import { readFieldWorkbook } from './embeddedOfficeFields'
 import type { WorkbookRunner } from './embeddedWorkbook'
@@ -79,7 +79,7 @@ export async function planDesignField(model: DesignModel, instanceId: string, ch
 /** Refresh each original once in the workbook operation. Never look for a
  * matching number elsewhere in a layer after the author has changed it. */
 export async function planDesignWorkbookFields(model: DesignModel, workbookId: string,
-  workbook: EmbeddedWorkbookResult['snapshot'], content: OfficeEditContent | undefined, renderDesign?: DesignRenderer) {
+  workbook: EmbeddedWorkbookResult['snapshot'], content: WorkbookReferenceChange | undefined, renderDesign?: DesignRenderer) {
   const edits: ComponentEdit[] = [], notices: string[] = []
   for (const asset of Object.values(model.project.assets)) {
     if (!asset.designVersion || !asset.officeCells || !Object.values(asset.officeCells).some(ref => ref.assetId === workbookId))

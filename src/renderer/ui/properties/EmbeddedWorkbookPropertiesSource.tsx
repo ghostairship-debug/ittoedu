@@ -159,12 +159,13 @@ export function EmbeddedOfficeSource({ source, name }: { source: WorkspaceSource
     finally { setBusy(false) }
   }
   const action = busy ? '正在处理…' : pause ? '暂停实时跟随'
+    : review?.version.startsWith('rows:') ? '跟随名称更新引用'
     : review ? (design ? '采用来源设计并更新关联' : format === 'docx' ? '按原段落编号更新' : '按原页码更新')
     : same ? '刷新' + object : link ? '更换关联' : '采用并关联'
   const mergeWord = same && !pinned && format === 'docx'
   const disabled = busy || loading || !path || !pause && (!!missing || locallyEdited && !overwrite && !mergeWord)
-  const adopt = () => {
-    const options = { overwrite, confirmView: review?.version, ...(expectedSourceVersion && { expectedSourceVersion }) }
+  const adopt = (byAddress = false) => {
+    const options = { overwrite, confirmView: byAddress ? 'address:' + review?.version : review?.version, ...(expectedSourceVersion && { expectedSourceVersion }) }
     void apply(pause ? { action: 'pause' } : same ? { action: 'refresh', ...options }
       : { action: 'link', ...location, mode, ...options })
   }
@@ -255,7 +256,8 @@ export function EmbeddedOfficeSource({ source, name }: { source: WorkspaceSource
         {review && <p className="property-hint" role="alert" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
           {review.message}
         </p>}
-        {!(same && pinned) && <button type="button" className="secondary-button" disabled={disabled} onClick={adopt}>{action}</button>}
+        {review?.version.startsWith('rows:') && <button type="button" className="secondary-button" disabled={disabled} onClick={() => adopt(true)}>按原地址更新</button>}
+        {!(same && pinned) && <button type="button" className="secondary-button" disabled={disabled} onClick={() => adopt()}>{action}</button>}
         {review && <button type="button" className="secondary-button" disabled={busy}
           onClick={() => setReview(undefined)}>保留当前稿</button>}
       </> : !loading && !issue && <p className="property-hint">
@@ -275,7 +277,8 @@ export function EmbeddedOfficeSource({ source, name }: { source: WorkspaceSource
       issue={issue || review?.message || ''} close={() => setComparison(undefined)}>
       {confirmOverwrite}
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void compare()}>重新查看差异</button>
-      {!(same && pinned) && <button type="button" className="primary-button" disabled={disabled} onClick={adopt}>{action}</button>}
+      {review?.version.startsWith('rows:') && <button type="button" className="secondary-button" disabled={disabled} onClick={() => adopt(true)}>按原地址更新</button>}
+      {!(same && pinned) && <button type="button" className="primary-button" disabled={disabled} onClick={() => adopt()}>{action}</button>}
     </SourceComparisonDialog>}
   </details>
 }

@@ -16,7 +16,8 @@ export async function projectEmbeddedWorkbook({ id, name, bytes, expectedVersion
   const transfer = content?.edits.find(edit => 'type' in edit && edit.type === 'rangeTransfer')
   if (transfer && 'sourceVersion' in transfer && transfer.sourceVersion !== before)
     throw new Error('复制后工作簿已改变，请重新复制。')
-  const prepared = content ? await applyOfficeContent(bytes, { ...content, operation: 'edit' })
+  const rowMoves: NonNullable<EmbeddedWorkbookResult['rowMoves']> = []
+  const prepared = content ? await applyOfficeContent(bytes, { ...content, operation: 'edit' }, undefined, rowMoves)
     : bytes === undefined ? await applyOfficeContent(undefined, blankOfficeContent('xlsx')) : undefined
   const source = prepared?.bytes ?? bytes!
   const pkg = new OfficePackage(source)
@@ -36,11 +37,12 @@ export async function projectEmbeddedWorkbook({ id, name, bytes, expectedVersion
     bytes: source, inspection, history: { undoDepth: 0, redoDepth: 0, entries: [] },
     ...(diagnostics.length ? { diagnostics } : {}),
   }
-  if (!selection) return { snapshot }
+  const result: EmbeddedWorkbookResult = { snapshot, ...(rowMoves.length && { rowMoves }) }
+  if (!selection) return result
   try {
-    return { snapshot, series: await calculateXlsxTrialSeries(pkg, selection) }
+    return { ...result, series: await calculateXlsxTrialSeries(pkg, selection) }
   } catch (error) {
     // A missing input or unsupported calculation does not discard an edit.
-    return { snapshot, trialError: error instanceof Error ? error.message : String(error) }
+    return { ...result, trialError: error instanceof Error ? error.message : String(error) }
   }
 }

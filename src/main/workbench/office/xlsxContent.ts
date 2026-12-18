@@ -3,6 +3,7 @@ import { strToU8 } from 'fflate'
 import { children, descendants, NS, OfficePackage, textOf } from './officePackage'
 import type { OfficeCalculation, OfficeCellValue, OfficeContentInspection, OfficeDiagnostic, OfficeRequest } from '../../../shared/workbench/officeFiles'
 import type { XlsxPrimitiveEdit } from '../../../shared/workbench/xlsxProductivity'
+import type { RowPermutation } from '../../../shared/workbench/workbookStructure'
 import { calculateXlsxHeadless, mapXlsxFunctionNames, xlsxFutureFunctionName, type XlsxCalculationSheet } from './xlsxHeadlessCalculation'
 import { editXlsxObject } from './xlsxObjectCompiler'
 import { shiftFormulaReferences } from './xlsxFormulaReferences'
@@ -436,13 +437,14 @@ function applyRangeStyle(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdi
   }
   if (writer.added) updateDimension(sheet)
 }
-function sortCells(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdit, { type: 'sortRange' }>) {
+function sortCells(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdit, { type: 'sortRange' }>, rowMoves?: RowPermutation[]) {
   assertSheetOperation(sheet, 'sort')
   const range = checkedRange(edit.range), start = range.first.row + (edit.header ? 1 : 0)
   if (edit.column < range.first.column || edit.column > range.last.column) throw new Error('排序列必须位于所选范围内。')
   if (descendants(sheet.xml, NS.sheet, 'mergeCell').some(node => overlaps(cellRange(node.getAttribute('ref') ?? ''), range))) throw new Error('排序范围包含合并单元格，请先取消合并。')
   if (['tableParts', 'dataValidations', 'hyperlinks', 'drawing', 'legacyDrawing', 'autoFilter'].some(name => descendants(sheet.xml, NS.sheet, name).length)) throw new Error('该工作表包含表格、链接、筛选或对象依赖，当前排序不能可靠维护这些依赖。')
-  const source = descendants(sheet.xml, NS.sheet, 'c').filter(cell => { const point = address(cell.getAttribute('r') ?? ''); return point.row >= start && includesCell(range.ref, point.name) })
+  const cells = descendants(sheet.xml, NS.sheet, 'c')
+  const source = cells.filter(cell => { const point = address(cell.getAttribute('r') ?? ''); return point.row >= start && includesCell(range.ref, point.name) })
   if (source.some(cell => children(cell, NS.sheet, 'f').length || cell.hasAttribute('cm') || cell.hasAttribute('vm'))) throw new Error('排序范围包含公式或单元格元数据，请先选择普通数据范围。')
   const strings = sharedStrings(pkg), byRow = new Map<number, Element[]>()
   for (const cell of source) { const row = address(cell.getAttribute('r') ?? '').row; const values = byRow.get(row) ?? []; values.push(cell.cloneNode(true) as Element); byRow.set(row, values) }
@@ -455,6 +457,24 @@ function sortCells(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdit, { t
     const comparison = typeof av === 'number' && typeof bv === 'number' ? av - bv : collator.compare(String(av ?? ''), String(bv ?? ''))
     return comparison ? (edit.direction === 'asc' ? comparison : -comparison) : a - b
   })
+  // Use the order just computed (including ties). Sorting part of a contiguous
+  // table edits individual fields, not record identities. Separate blocks stay put.
+  if (rowMoves) {
+    const fixed = new Set<number>()
+    let complete = true
+    for (const cell of cells) {
+      const { row, column } = address(cell.getAttribute('r') ?? '')
+      if (column >= range.first.column && column <= range.last.column) continue
+      fixed.add(column)
+      if (row >= range.first.row && row <= range.last.row &&
+        (column === range.first.column - 1 || column === range.last.column + 1) && cell.hasChildNodes()) complete = false
+    }
+    if (complete) {
+      const moves: RowPermutation['rows'] = []
+      rows.forEach((from, i) => { if (from !== start + i) moves.push([from, start + i]) })
+      if (moves.length) rowMoves.push({ type: 'rowPermutation', sheet: sheet.name, rows: moves, fixed: [...fixed].map(columnLabel) })
+    }
+  }
   for (const cell of source) cell.parentNode!.removeChild(cell)
   const writer = xlsxCellWriter(sheet)
   rows.forEach((previous, index) => {
@@ -648,7 +668,7 @@ function editCells(pkg: OfficePackage, sheet: Sheet, edits: readonly Extract<Xls
 }
 
 export function editXlsx(pkg: OfficePackage, request: Omit<OfficeRequest<'xlsx', 'edit'>, 'edits'> & { edits: XlsxPrimitiveEdit[] },
-  deletedSheetIds = new Set<number>()) {
+  deletedSheetIds = new Set<number>(), rowMoves?: RowPermutation[]) {
   for (let index = 0; index < request.edits.length; index++) {
     const edit = request.edits[index]
     const allSheets = sheets(pkg)
@@ -687,7 +707,7 @@ export function editXlsx(pkg: OfficePackage, request: Omit<OfficeRequest<'xlsx',
         }
         if (edit.type === 'mergeCells' || edit.type === 'unmergeCells') mergeCells(sheet, edit.range, edit.type === 'mergeCells')
         if (edit.type === 'rangeStyle') applyRangeStyle(pkg, sheet, edit)
-        if (edit.type === 'sortRange') sortCells(pkg, sheet, edit)
+        if (edit.type === 'sortRange') sortCells(pkg, sheet, edit, rowMoves)
         if (edit.type === 'autoFilter') setAutoFilter(pkg, sheet, edit)
         pkg.write(sheet.part); continue
       }

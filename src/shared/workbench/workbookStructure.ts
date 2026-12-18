@@ -1,7 +1,9 @@
 import type { OfficeEditContent } from './officeFiles'
 import type { SheetEdit } from './xlsxProductivity'
 
-export type WorkbookStructureEdit = Extract<SheetEdit, {
+export type RowPermutation = import('zod').infer<typeof import('./workbookStructureSchema').rowPermutationSchema>
+export type WorkbookStructureEdit = RowPermutation | WorkbookStructureCommand
+export type WorkbookStructureCommand = Extract<SheetEdit, {
   type: 'sheetAdd' | 'sheetDelete' | 'sheetRename' | 'insertRows' | 'deleteRows' | 'insertColumns' | 'deleteColumns'
 }>
 
@@ -13,7 +15,7 @@ export type WorkbookChanges = Record<string, WorkbookStructureEdit[] | null>
  * and formulas already belong to the saved workbook. */
 export function structuralWorkbookEdits(content: OfficeEditContent): WorkbookStructureEdit[] | undefined {
   if (content.format !== 'xlsx') return
-  return content.edits.filter((edit): edit is WorkbookStructureEdit => 'type' in edit && (
+  return content.edits.filter((edit): edit is WorkbookStructureCommand => 'type' in edit && (
     edit.type === 'sheetAdd' || edit.type === 'sheetDelete' || edit.type === 'sheetRename' && edit.name !== edit.sheet ||
     edit.type === 'insertRows' || edit.type === 'deleteRows' || edit.type === 'insertColumns' || edit.type === 'deleteColumns'
   ))
@@ -24,6 +26,7 @@ export function structuralWorkbookEdits(content: OfficeEditContent): WorkbookStr
 export function reverseWorkbookEdits(edits: readonly WorkbookStructureEdit[]): WorkbookStructureEdit[] {
   return [...edits].reverse().map((edit): WorkbookStructureEdit => {
     switch (edit.type) {
+      case 'rowPermutation': return { ...edit, rows: edit.rows.map(([a, b]) => [b, a]) }
       case 'sheetAdd': return { type: 'sheetDelete', sheet: edit.name }
       case 'sheetDelete': return { type: 'sheetAdd', name: edit.sheet }
       case 'sheetRename': return { type: 'sheetRename', sheet: edit.name, name: edit.sheet }
@@ -34,6 +37,8 @@ export function reverseWorkbookEdits(edits: readonly WorkbookStructureEdit[]): W
 }
 
 function sameEdit(a: WorkbookStructureEdit, b: WorkbookStructureEdit) {
+  if (a.type === 'rowPermutation' && b.type === 'rowPermutation')
+    return a.sheet === b.sheet && JSON.stringify([a.rows, a.fixed]) === JSON.stringify([b.rows, b.fixed])
   return a.type === b.type && (!('sheet' in a) || 'sheet' in b && a.sheet === b.sheet)
     && (!('name' in a) || 'name' in b && a.name === b.name)
     && (!('index' in a) || 'index' in b && a.index === b.index && a.count === b.count)

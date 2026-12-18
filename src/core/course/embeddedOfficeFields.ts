@@ -6,7 +6,7 @@ import { shiftEmbeddedWorkbookRef, type EmbeddedWorkbookResult } from '../../sha
 import { rangeReadings, readCell } from '../../shared/workbench/officeCellValue'
 import type { OfficeTableTarget } from '../../shared/workbench/officeFields'
 import { wordSources } from '../../shared/workbench/wordSources'
-import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
+import type { WorkbookReferenceChange } from '../../shared/workbench/embeddedWorkbook'
 import { embeddedOfficeAsset, embeddedOfficeSource, planEmbeddedOfficeEdit, planOfficeReadings, type OfficeReadings,
   type OfficeRunner, type OfficeRenderer } from './embeddedOffice'
 import type { WorkbookRunner } from './embeddedWorkbook'
@@ -107,7 +107,7 @@ export async function planOfficeField(model: Model, address: EmbeddedSourceAddre
 /** Compose the actual OOXML replacements into the workbook's own operation.
  * A document may be displayed in many places. Update its source only once. */
 export async function planWorkbookFields(model: Model, workbookId: string, workbook: EmbeddedWorkbookResult['snapshot'],
-  content: OfficeEditContent | undefined, host?: OfficeProjection) {
+  content: WorkbookReferenceChange | undefined, host?: OfficeProjection) {
   const readings: OfficeReadings = new Map()
   for (const asset of Object.values(model.project.assets)) {
     if (!asset.officeVersion || !asset.officeCells || !Object.values(asset.officeCells).some(cell => cell.assetId === workbookId)) continue

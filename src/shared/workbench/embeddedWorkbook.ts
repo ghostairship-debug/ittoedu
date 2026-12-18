@@ -16,6 +16,7 @@ export const embeddedWorkbookRequestSchema = z.strictObject({
 })
 export type EmbeddedWorkbookRequest = z.infer<typeof embeddedWorkbookRequestSchema>
 export interface EmbeddedWorkbookResult {
+  rowMoves?: import('./workbookStructure').RowPermutation[]
   snapshot: OfficeDocumentSnapshot & { inspection: Extract<OfficeContentInspection, { format: 'xlsx' }> }
   series?: XlsxTrialSeries
   trialError?: string
@@ -27,12 +28,14 @@ export function embeddedWorkbookCell(snapshot: OfficeDocumentSnapshot, sheet: st
   return snapshot.inspection.sheets.find(tab => tab.name === sheet)?.cells.find(entry => entry.cell === address)
 }
 
+export type WorkbookReferenceChange = OfficeEditContent | { format: 'xlsx'; edits: import('./workbookStructure').WorkbookStructureEdit[] }
+
 type Source = { sheet: string; range: string }
 
 /** Follow explicit structural operations in order, using the same interval
  * shifts as Excel formulas. Deletion breaks a reference even if a later edit
  * reuses the same name or address. */
-export function shiftEmbeddedWorkbookRef(source: Source, content: OfficeEditContent): Source | undefined {
+export function shiftEmbeddedWorkbookRef(source: Source, content: WorkbookReferenceChange): Source | undefined {
   if (content.format !== 'xlsx') return source
   let { sheet, range } = source
   for (const edit of content.edits) {
@@ -40,6 +43,15 @@ export function shiftEmbeddedWorkbookRef(source: Source, content: OfficeEditCont
     if (edit.type === 'sheetRename') sheet = edit.name
     if (edit.type === 'sheetDelete') return
     if (!range) continue
+    if (edit.type === 'rowPermutation') {
+      // Rectangular views keep displaying the sorted table. Only individual
+      // readings, including the input and output aliases, follow records.
+      const cell = /^([A-Z]+)([0-9]+)$/.exec(range)
+      if (cell && !edit.fixed.includes(cell[1])) {
+        const row = edit.rows.find(([from]) => from === Number(cell[2]))
+        if (row) range = cell[1] + row[1]
+      }
+    }
     if (edit.type === 'insertRows' || edit.type === 'deleteRows' || edit.type === 'insertColumns' || edit.type === 'deleteColumns') {
       range = shiftA1Range(range, xlsxAxisChange(edit))
       if (range === '#REF!') return
@@ -48,7 +60,7 @@ export function shiftEmbeddedWorkbookRef(source: Source, content: OfficeEditCont
   return { sheet, range }
 }
 
-export function shiftEmbeddedWorkbookSelection(selection: XlsxTrialSelection, content: OfficeEditContent): XlsxTrialSelection | undefined {
+export function shiftEmbeddedWorkbookSelection(selection: XlsxTrialSelection, content: WorkbookReferenceChange): XlsxTrialSelection | undefined {
   const output = shiftEmbeddedWorkbookRef(selection, content)
   const input = shiftEmbeddedWorkbookRef({ sheet: selection.sheet, range: selection.input }, content)
   if (output && input) return { ...output, input: input.range }

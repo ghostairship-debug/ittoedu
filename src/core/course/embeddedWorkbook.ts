@@ -1,3 +1,4 @@
+import { confirmWorkbookRows } from './workbookRowIdentity'
 import { nanoid } from 'nanoid'
 import { WEB_DEFINITION } from '../../components/web/data'
 import { hasWebContentData } from '../../components/web/sourcePreparation'
@@ -5,7 +6,7 @@ import type { ComponentEdit } from '../../shared/contracts/component-platform/op
 import { hasEmbeddedDocumentView, programWorkbooks, workbookProgramLinks, type ComponentAsset, type ComponentInstance, type CourseProjectV10,
   type WorkbookProgram, type WorkbookProgramSelection, type WorkbookView } from '../../shared/contracts/component-platform/project'
 import type { DocumentResources } from '../../shared/workbench/document'
-import { shiftEmbeddedWorkbookRef, shiftEmbeddedWorkbookSelection, type EmbeddedWorkbookRequest, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
+import { shiftEmbeddedWorkbookRef, shiftEmbeddedWorkbookSelection, type WorkbookReferenceChange, type EmbeddedWorkbookRequest, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
 import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
 import { sameWorkbookMoves, structuralWorkbookEdits, workbookMovesBetween,
   type WorkbookChanges, type WorkbookStructureEdit } from '../../shared/workbench/workbookStructure'
@@ -245,9 +246,12 @@ export function planWorkbookUnbinding(model: Model, address: EmbeddedSourceAddre
   return [{ type: 'authoring.set', instanceId: programId, path: [], value: courseAuthorData({ ...authoring, workbookProgram, workbookSnapshot }) }]
 }
 
-function shiftProgram(link: WorkbookProgram, content: OfficeEditContent): WorkbookProgram {
+function shiftProgram(link: WorkbookProgram, content: WorkbookReferenceChange): WorkbookProgram {
   const primary = shiftEmbeddedWorkbookRef({ sheet: link.sheet, range: '' }, content)
-  if (!primary) throw new Error('已删除程序联动的主工作表。')
+  if (!primary) {
+    const first = link.input ?? link.read.find(key => splitWorkbookAddress(key, link.sheet).sheet === link.sheet)
+    throw new Error('已删除程序联动的主工作表「' + link.sheet + '」。' + (first ? '请核对引用 ' + first + '。' : ''))
+  }
   const { sheet } = primary
   const aliases: Record<string, string> = {}
   const shift = (range: string) => {
@@ -318,22 +322,38 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
     (SourceRevision & { structure?: WorkbookStructureEdit[]; workbookMoves?: WorkbookStructureEdit[] }), host?: OfficeProjection) {
   const asset = model.project.assets[source.id]
   const content = 'content' in change ? change.content : undefined
-  const structure = 'link' in change ? change.structure : structuralWorkbookEdits(change.content)
+  let structure = 'link' in change ? change.structure : structuralWorkbookEdits(change.content)
   // The saved workbook already contains these edits. Only its readers move.
-  const references: OfficeEditContent | undefined = structure?.length ? { format: 'xlsx', edits: structure } : content
+  let references: WorkbookReferenceChange | undefined = structure?.length ? { format: 'xlsx', edits: structure } : content
   const instances = Object.values(model.project.instances)
-  const programs = instances.flatMap(instance => {
+  const collectPrograms = () => instances.flatMap(instance => {
     const links = programWorkbooks(instance.authoring)
     const link = links.find(item => item.assetId === source.id)
     if (!link) return []
     const next = references ? shiftProgram(link, references) : { ...link }
     return [{ id: instance.id, link: next, links: links.map(item => item === link ? next : item) }]
   })
+  let programs = collectPrograms()
   const firstTrial = programs.find(program => program.link.input !== undefined)
   const first = firstTrial && trialSelection(firstTrial.link)
   const result = await run({ ...source, bytes: 'bytes' in change ? change.bytes : source.bytes,
     content, expectedVersion: change.version, selection: first })
   const { snapshot } = result, bytes = snapshot.bytes
+  if ('link' in change && !structure?.length && asset.workbookVersion !== snapshot.binding.fileVersion) {
+    const sheets = new Set(programs.map(p => p.link.sheet))
+    for (const item of Object.values(model.project.assets))
+      for (const ref of Object.values(item.officeCells ?? {}))
+        if (ref.assetId === source.id && 'sheet' in ref) sheets.add(ref.sheet)
+    if (sheets.size) {
+      const previous = await run(source)
+      structure = confirmWorkbookRows(previous.snapshot.inspection.sheets, snapshot.inspection.sheets, sheets,
+        [source.id, previous.snapshot.binding.fileVersion, change.link.path, snapshot.binding.fileVersion], change.confirmView)
+    }
+  } else if (content && result.rowMoves?.length) structure = result.rowMoves
+  if (structure?.some(edit => edit.type === 'rowPermutation') && references?.edits !== structure) {
+    references = { format: 'xlsx', edits: structure }
+    programs = collectPrograms()
+  }
   const next = { ...asset, workbookVersion: snapshot.binding.fileVersion, byteLength: bytes.byteLength }
   // Downstream readers track this workbook. A source chosen today may
   // already contain years of insertions that must never move them again.

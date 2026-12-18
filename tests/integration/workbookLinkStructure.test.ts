@@ -5,6 +5,7 @@ import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseP
 import { embeddedOfficeSource, planOfficeInsertion, type OfficeRenderer } from '../../src/core/course/embeddedOffice'
 import { planOfficeField } from '../../src/core/course/embeddedOfficeFields'
 import { embeddedSource, planWorkbookBinding, planWorkbookInsertion, planWorkbookLink } from '../../src/core/course/embeddedWorkbook'
+import { WorkspaceViewConflict } from '../../src/core/course/embeddedSourceLink'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
@@ -15,7 +16,7 @@ import { applyOfficeContent } from '../../src/main/workbench/office/OfficeConten
 import { resourceContentSha256 } from '../../src/shared/resourceContent'
 import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
 import type { DocumentModel } from '../../src/shared/workbench/document'
-import type { WorkbookStructureEdit } from '../../src/shared/workbench/workbookStructure'
+import type { WorkbookStructureCommand } from '../../src/shared/workbench/workbookStructure'
 
 type Course = Extract<DocumentModel, { kind: 'course-v10' }>
 const renderOffice: OfficeRenderer = async ({ inspection }) => inspection.format === 'docx' ? inspection.paragraphs[0].text : ''
@@ -48,7 +49,7 @@ it('moves GLX readers once across saved workbook edits, even when the old sheet 
   apply(await planOfficeField(model, doc.instanceId, { type: 'bind', assetId, sheet, cell: 'C3',
     paragraphId: notice.fieldInfo!.paragraphs[0].id, start: 3, text: '25' }, notice.binding.fileVersion, version, run, office))
 
-  const structure: WorkbookStructureEdit[] = [
+  const structure: WorkbookStructureCommand[] = [
     { type: 'insertRows', sheet, index: 2, count: 1 }, { type: 'sheetRename', sheet, name: '本期' }, { type: 'sheetAdd', name: sheet },
   ]
   const { bytes } = await applyOfficeContent(initial.bytes, { operation: 'edit', format: 'xlsx', edits: [
@@ -82,10 +83,36 @@ it('moves GLX readers once across saved workbook edits, even when the old sheet 
   expect(restored.instances[doc.instanceId].data).toMatchObject({ html: '乙班 25 人' })
   expect(JSON.parse(restored.instances.reader.authoring!.workbookProgram!.values).cells).toEqual({ C3: 25 })
 
-  const refresh = (changes: WorkbookStructureEdit[] | null) => planWorkbookLink(model, instanceId, {
+  const refresh = (changes: WorkbookStructureCommand[] | null) => planWorkbookLink(model, instanceId, {
     action: 'refresh', ...saved, workbookChanges: { [version]: changes },
   }, run, office)
   await expect(refresh(null)).rejects.toThrow('结构修改记录不完整')
   await expect(refresh([{ type: 'sheetDelete', sheet }, { type: 'sheetAdd', name: sheet }])).rejects.toThrow('C3')
   await expect(refresh([{ type: 'deleteRows', sheet, index: 3, count: 1 }])).rejects.toThrow('C3')
+})
+
+it('keeps capacity with its named row even when the old addresses happen to keep both numbers', async () => {
+  const sheet = '场次', path = '活动.xlsx', driver = new CourseV10Driver()
+  const book = (rows: (string | number)[][]) => applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
+    sheets: [{ name: sheet, rows: [['入口', '容量', '实报', '同行人数'], ...rows] }] })
+  const old = await book([['东', 19, 17, 2], ['西', 16, 13]])
+  const incoming = await book([['西', 19, 15, 2], ['东', 16, 15]])
+  const project = createBlankCourseProjectV10(), page = project.rootIds[0]
+  let model: Course = { kind: 'course-v10', project, resources: { assets: {}, components: {} } }
+  const apply = (edits: ComponentEdit[]) => driver.apply(model, captureComponentOperation(model.project, edits)) as Course
+  const view = await planWorkbookInsertion(model, page, { bytes: old.bytes, range: 'A1:D3',
+    workspaceLink: { path, mode: 'manual', version: resourceContentSha256(old.bytes) } }, run)
+  model = apply(view.edits)
+  model.project.instances.reader = { id: 'reader', definitionId: WEB_DEFINITION.id, data: { html: '<p>容量</p>' } }
+  model.project.instances[page].childIds!.push('reader')
+  model = apply(await planWorkbookBinding(model, view.instanceId, 'reader', { sheet }, ['B2', 'B3', 'D2'], run))
+  const refresh = (confirmView?: string) => planWorkbookLink(model, view.instanceId,
+    { action: 'refresh', bytes: incoming.bytes, version: resourceContentSha256(incoming.bytes), confirmView }, run)
+  const review = await refresh().then(() => undefined, (error: unknown) => error)
+  if (!(review instanceof WorkspaceViewConflict)) throw new Error('缺少调序确认')
+  const program = async (choice: string) => apply(await refresh(choice)).project.instances.reader.authoring!.workbookProgram!
+  const moved = await program(review.version)
+  expect(moved.read).toEqual(['B3', 'B2', 'D2'])
+  expect(JSON.parse(moved.values).cells).toEqual({ B2: 16, B3: 19, D2: 2 })
+  expect(JSON.parse((await program('address:' + review.version)).values).cells).toEqual({ B2: 19, B3: 16, D2: 2 })
 })
