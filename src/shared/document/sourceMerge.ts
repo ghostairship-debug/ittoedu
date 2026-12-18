@@ -52,6 +52,8 @@ export function sourceEditsFromChanges(base: string, next: string, changes: read
 }
 export interface DocumentConflictHunk {
   id: string
+  /** Source location when the merge can identify a specific record and field. */
+  label?: string
   from: number
   to: number
   base: string

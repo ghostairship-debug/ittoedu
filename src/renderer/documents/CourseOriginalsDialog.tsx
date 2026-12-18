@@ -5,7 +5,7 @@ import { usedOriginalIds } from '../../core/course/embeddedSourceLink'
 import { capturedCourseViewIsCurrent } from './CourseV10DocumentBridge'
 import { planProgramView } from '../../core/course/programView'
 import { isLinkableProgram } from '../../core/course/embeddedProgram'
-import { planProgramMemberEdit, planSharedProgramImport, programCanvasEntry } from '../../core/course/embeddedProgramFiles'
+import { planProgramMemberEdit, planSharedProgramImport, programCanvasEntry, programMemberText } from '../../core/course/embeddedProgramFiles'
 import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import { selectSelectedNodeIds, useEditorStore } from '../store/editorStore'
@@ -185,26 +185,30 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     catch { setIssue('网页已更新。请刷新原件列表查看最新内容。') }
   }
 
-  function copyTarget(id: string) {
+  function copyTarget(id: string, path: string) {
     const { kernel, target } = capture()
     const instance = target.project.instances[id]
     if (!instance || instance.authoring?.programView || instance.authoring?.programLink || !isLinkableProgram(target.project, instance))
       throw new Error('网页来源已变化，请重新选择。')
     const folder = instance.authoring?.programOriginal
-    const html = folder ? programCanvasEntry(instance, target.resources.assets)?.text
-      : (instance.data as { html?: string }).html
-    if (typeof html !== 'string') throw new Error('当前改动无法对应到入口文件，请在源码中核对。')
-    return { kernel, target, folder, html }
+    const canvas = folder && programCanvasEntry(instance, target.resources.assets)
+    const member = folder?.files.find(file => file.path === path)
+    const bytes = member && target.resources.assets[member.assetId]
+    const text = !folder ? (instance.data as { html?: string }).html
+      : path === folder.entry ? canvas?.text
+        : canvas && bytes && (canvas.changed.get(path) ?? programMemberText(path, bytes))
+    if (typeof text !== 'string') throw new Error('当前改动无法对应到「' + path + '」，请在源码中核对。')
+    return { kernel, target, folder, text }
   }
 
-  async function mergeCopy(id: string, before: string, next: string) {
-    const { kernel, target, folder, html } = copyTarget(id)
-    if (before !== html) throw new Error('工程已更新，请重新对比改动。')
+  async function mergeCopy(id: string, path: string, before: string, next: string) {
+    const { kernel, target, folder, text } = copyTarget(id, path)
+    if (before !== text) throw new Error('工程已更新，请重新对比改动。')
     setPending('正在合回网页改动…')
     setIssue(''); setNotice('')
     try {
       const result = folder
-        ? await planProgramMemberEdit(target, id, { [folder.entry]: next }, window.desktopAPI.embeddedProgram!)
+        ? await planProgramMemberEdit(target, id, { [path]: next }, window.desktopAPI.embeddedProgram!)
         : { edits: [{ type: 'data.set' as const, instanceId: id, path: ['html'], value: next }],
             readPaths: [['instances', id, 'authoring']], notices: [] }
       await commitEmbeddedEdits(kernel, { ...target, activeStateId: null }, result.edits, result.readPaths)
@@ -349,7 +353,8 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
           onClick={() => void act(source, 'page')}>另存此网页（HTML）</button>}
         {!shared && !source.origin && (!folder || window.desktopAPI?.embeddedProgram) &&
           <ProgramCopyMerge key={source.id} entry={folder ? folder.entry : 'index.html'} disabled={disabled}
-            current={() => copyTarget(source.id).html} apply={(before, next) => mergeCopy(source.id, before, next)} />}
+            scripts={folder ? folder.files.map(file => file.path).filter(path => /\.[cm]?js$/i.test(path)) : []}
+            current={path => copyTarget(source.id, path).text} apply={(path, before, next) => mergeCopy(source.id, path, before, next)} />}
         {folder && panel?.workspaceId && !panel.link && <button type="button" disabled={disabled}
           title="在工作空间展开当前可对应的源码。画布局部覆盖与工作簿联动保留在工程中。保存源码会重载网页，互动进度可能重置。撤销关联不会删除目录。"
           onClick={() => void act(source, 'expand')}>展开并实时关联</button>}

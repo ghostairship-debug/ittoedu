@@ -149,7 +149,7 @@ function inspect(html: string, pageName?: string, kind: 'html' | 'module' = 'htm
   return groups
 }
 
-export function programDataDeclarations(ast: Syntax, pageName?: string) {
+export function programDataDeclarations(ast: Syntax, pageName?: string, includeAmbiguous = false) {
   const sources = spreadSources(ast)
   const groups: { model: ProgramDataRows; nodes: AnyNode[]; values: Map<string, Span>[]; offset: number; binding: string }[] = []
   for (const node of ast.nodes) {
@@ -204,7 +204,7 @@ export function programDataDeclarations(ast: Syntax, pageName?: string) {
       nodes.push(row)
       values.push(entries)
     }
-    if (rows.length !== node.elements.length || new Set(rows.map(row => row.id)).size !== rows.length ||
+    if (rows.length !== node.elements.length || !includeAmbiguous && new Set(rows.map(row => row.id)).size !== rows.length ||
       unresolved && !rows.some(row => row.fields.length)) continue
     // Key fields are deliberately not editable. Keep them visible when two
     // captions coincide; never present a syntax offset as a business key.
