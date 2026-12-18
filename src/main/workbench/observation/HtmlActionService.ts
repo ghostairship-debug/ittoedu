@@ -3,7 +3,7 @@ import { htmlActionToolSchemas, type HtmlActionToolName } from '../../../core/to
 import type { ActionReceiptFacts, ObservationImageResource, ObservationResult, ObservationViewport, PreviewQuickFacts } from '../../../shared/workbench/toolPorts'
 import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
 import { ObservationImageStore } from './ObservationImageStore'
-import type { HtmlActionCapture, HtmlActionDiagnostic, HtmlActionFramePort } from './HtmlActionDesktopPort'
+import type { HtmlActionDiagnostic, HtmlActionFramePort } from './HtmlActionDesktopPort'
 import type { PublishedActionAutomationContext } from './HtmlActionDesktopPort'
 import { frozenCandidateObservationBindingSchema, sameFrozenCandidateObservation, sameObservationIdentity,
   sameObservationTarget, type FrozenCandidateObservationBinding, type ViewObservationIdentity,
@@ -49,7 +49,7 @@ export interface HtmlActionIdentity {
   url: string
 }
 
-export interface HtmlActionObservation {
+interface HtmlPageObservation {
   actionReceipt?: ActionReceiptFacts
   identity: HtmlActionIdentity
   source: 'live-html-preview' | 'isolated-html-preview'
@@ -67,6 +67,9 @@ export interface HtmlActionObservation {
   elementsPage?: { generation: number; query: string; offset: number; limit: number; total: number; nextCursor?: string }
   observationScope?: HtmlPageState['observationScope']
   viewport?: ObservationViewport
+  image?: ObservationImageResource
+}
+export interface HtmlActionObservation extends HtmlPageObservation {
   image: ObservationImageResource
 }
 export type PublishedActionIdentity = ViewObservationIdentity & { projectId: string }
@@ -95,7 +98,8 @@ export interface PublishedActionObservation extends Omit<HtmlActionObservation, 
   runtimeDiagnostics?: ObservationResult['runtimeDiagnostics']
   navigation?: ObservationResult['navigation']
 }
-type PageActionObservation = HtmlActionObservation | PublishedActionObservation
+type PageActionObservation = HtmlPageObservation | PublishedActionObservation
+type VisualObservationInput = HtmlObservationInput & { cursor?: never; detail?: 'overview' | 'full' }
 export interface HtmlObservationInput {
   viewport?: ObservationViewport
   purpose?: 'required' | 'diagnostic'
@@ -103,14 +107,14 @@ export interface HtmlObservationInput {
   offset?: number
   limit?: number
   cursor?: string
-  detail?: 'overview' | 'full'
+  detail?: 'state' | 'overview' | 'full'
 }
 interface ObservationCursor {
   generation: number
   query: string
   offset: number
   limit: number
-  detail: 'overview' | 'full'
+  detail: NonNullable<HtmlObservationInput['detail']>
 }
 
 interface SessionState {
@@ -119,7 +123,7 @@ interface SessionState {
   frameToken: string
   generation: number
   handles: Map<string, HtmlPageElement>
-  lastObservation?: HtmlActionObservation
+  lastObservation?: HtmlPageObservation
   observationPageSize: number
   cursors: Map<string, ObservationCursor>
   errors: HtmlActionDiagnostic[]
@@ -168,10 +172,14 @@ export class HtmlActionService {
 
   /** Both Engine and Gateway bind the document and action ID before calling
    * this same service. Only observe can refresh a changed canonical revision. */
+  executeDocumentAction(runId: string, document: { documentId: string; epoch: string; revision: number; tabId?: string },
+    action: { name: 'html.observe'; input: VisualObservationInput; operationId?: string }): Promise<HtmlActionObservation>
+  executeDocumentAction(runId: string, document: { documentId: string; epoch: string; revision: number; tabId?: string },
+    action: { name: HtmlActionToolName; input: unknown; operationId?: string }): Promise<HtmlPageObservation | { identity: HtmlActionIdentity; errors: HtmlActionDiagnostic[] }>
   async executeDocumentAction(runId: string,
     document: { documentId: string; epoch: string; revision: number; tabId?: string },
     action: { name: HtmlActionToolName; input: unknown; operationId?: string },
-  ): Promise<HtmlActionObservation | { identity: HtmlActionIdentity; errors: HtmlActionDiagnostic[] }> {
+  ): Promise<HtmlPageObservation | { identity: HtmlActionIdentity; errors: HtmlActionDiagnostic[] }> {
     if (this.runLifetimes.get(runId)?.frozenCandidateId) throw new Error('冻结候选检查不能切换到其他 HTML 文档')
     const input = htmlActionToolSchemas[action.name].parse(action.input) as HtmlObservationInput & { index?: number; handle?: string; value?: string }
     const current = this.runs.get(runId)
@@ -349,8 +357,8 @@ export class HtmlActionService {
       { code: 'html-observation-cursor-expired', refresh })
   }
 
-  private observationPage(session: Extract<ActionSession, { kind: 'html' }>, snapshot: HtmlActionObservation,
-    input: Omit<HtmlObservationInput, 'cursor'> = {}): HtmlActionObservation {
+  private observationPage(session: Extract<ActionSession, { kind: 'html' }>, snapshot: HtmlPageObservation,
+    input: Omit<HtmlObservationInput, 'cursor'> = {}): HtmlPageObservation {
     const query = input.query?.trim() ?? '', search = query.toLocaleLowerCase()
     const detail = input.detail ?? 'overview'
     const elements = search ? snapshot.elements.filter(element => [element.tag, element.role, element.label, element.text, element.value ?? '']
@@ -373,7 +381,8 @@ export class HtmlActionService {
 
   /** Capture every candidate once; the HTML response window is applied only
    * after all handles exist. Published consumers receive the complete result. */
-  private observeCurrent(session: Extract<ActionSession, { kind: 'html' }>, input?: HtmlObservationInput): Promise<HtmlActionObservation>
+  private observeCurrent(session: Extract<ActionSession, { kind: 'html' }>): Promise<HtmlActionObservation>
+  private observeCurrent(session: Extract<ActionSession, { kind: 'html' }>, input: HtmlObservationInput): Promise<HtmlPageObservation>
   private observeCurrent(session: Extract<ActionSession, { kind: 'published' }>, input?: undefined, signal?: AbortSignal): Promise<PublishedActionObservation>
   private observeCurrent(session: ActionSession): Promise<PageActionObservation>
   private async observeCurrent(session: ActionSession, input?: HtmlObservationInput, observationSignal?: AbortSignal): Promise<PageActionObservation> {
@@ -385,16 +394,17 @@ export class HtmlActionService {
     session.lastObservation = undefined
     session.handles.clear()
     await this.assertCurrent(session, deadline)
-    const combined = this.options.frames.observeAndCapture
+    const stateOnly = session.kind === 'html' && input?.detail === 'state'
+    const combined = !stateOnly && this.options.frames.observeAndCapture
       ? await deadline.wait('dom-and-capture', () => this.options.frames.observeAndCapture!(session.context, session.frameToken, deadline.signal)) : undefined
     const state: HtmlPageState = combined?.state ?? await deadline.wait('dom', () => this.options.frames.observe(session.context, session.frameToken, deadline.signal))
-    const capture: HtmlActionCapture = combined?.capture ?? await deadline.wait('capture', () => this.options.frames.capture(session.context, session.frameToken, deadline.signal))
+    const capture = stateOnly ? undefined : combined?.capture ?? await deadline.wait('capture', () => this.options.frames.capture(session.context, session.frameToken, deadline.signal))
     await this.assertCurrent(session, deadline)
     if (!sameHtmlPreviewDocumentUrl(state.url, session.kind === 'html' ? session.identity.url : session.context.url))
       throw new Error('HTML 页面来源已变化，请重新打开预览')
     const runtime = session.kind === 'published'
       ? await deadline.wait('runtime-state', () => this.options.published!.readState(session.context)) : undefined
-    const image = storedImage = await deadline.wait('image-store', () => this.options.images.put(session.runId, capture.png, capture.width, capture.height),
+    if (capture) storedImage = await deadline.wait('image-store', () => this.options.images.put(session.runId, capture.png, capture.width, capture.height),
       late => this.options.images.discard(session.runId, late.resourceId))
     await this.assertCurrent(session, deadline)
     // No awaited work follows this check. A timed-out attempt cannot publish
@@ -428,22 +438,24 @@ export class HtmlActionService {
       quickFacts: previewQuickFacts({ readyState: state.readyState, issues: state.observationIssues,
         runtimeDiagnostics: runtime?.runtimeDiagnostics, errors: session.errors }),
       structure: state.structure, diagnostics: state.diagnostics,
-      errors: reportErrors(session.errors), elements, image, observationScope: state.observationScope && { ...state.observationScope,
+      errors: reportErrors(session.errors), elements, observationScope: state.observationScope && { ...state.observationScope,
         frames: state.observationScope.frames.map(frame => ({ ...frame, url: reportUrl(frame.url) })),
         truncatedStructureSegments: 0, truncatedDiagnostics: 0 } }
     if (session.kind === 'html') {
-      const snapshot: HtmlActionObservation = { ...common, identity: { ...session.identity, url: reportUrl(session.identity.url) },
+      const snapshot: HtmlPageObservation = { ...common, ...(storedImage ? { image: storedImage } : { quickFacts: undefined,
+        diagnostics: [...state.diagnostics, '仅观察页面文字与控件状态，未截屏。画布内容与视觉效果需用 html.observe 的 overview 看图。'] }),
+        identity: { ...session.identity, url: reportUrl(session.identity.url) },
         source: session.context.source === 'isolated' ? 'isolated-html-preview' : 'live-html-preview' }
       session.lastObservation = snapshot
       return this.observationPage(session, snapshot, input)
     }
     session.identity = { ...session.identity, locationId: runtime!.locationId, stateId: runtime!.stateId }
-    return { ...common, source: 'isolated-published', identity: session.identity,
+    return { ...common, image: storedImage!, source: 'isolated-published', identity: session.identity,
       ...(session.context.frozenCandidate ? { frozenCandidate: { ...session.context.frozenCandidate } } : {}),
       ...(runtime!.runtimeDiagnostics ? { runtimeDiagnostics: runtime!.runtimeDiagnostics } : {}),
       ...(runtime!.navigation ? { navigation: runtime!.navigation } : {}),
       structure: [...new Set([...runtime!.structure, ...common.structure])],
-      diagnostics: [...new Set([...runtime!.diagnostics, ...common.diagnostics])], coverage: { width: capture.width, height: capture.height,
+      diagnostics: [...new Set([...runtime!.diagnostics, ...common.diagnostics])], coverage: { width: capture!.width, height: capture!.height,
         ...((state.observationScope?.viewport ?? state.viewport) ? { viewport: state.observationScope?.viewport ?? state.viewport } : {}) } }
     } catch (error) {
       if (storedImage) void this.options.images.discard(session.runId, storedImage.resourceId)
@@ -452,7 +464,9 @@ export class HtmlActionService {
     })
   }
 
-  async observe(runId: string, value: HtmlObservationInput = {}): Promise<HtmlActionObservation> {
+  observe(runId: string, value?: VisualObservationInput): Promise<HtmlActionObservation>
+  observe(runId: string, value: HtmlObservationInput): Promise<HtmlPageObservation>
+  async observe(runId: string, value: HtmlObservationInput = {}): Promise<HtmlPageObservation> {
     const input = htmlActionToolSchemas['html.observe'].parse(value)
     const session = this.requireHtml(runId)
     if (session.busy) throw new Error('HTML 操作尚未完成')

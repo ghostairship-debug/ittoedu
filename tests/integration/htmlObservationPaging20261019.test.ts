@@ -68,6 +68,22 @@ function fixture(rootCount = 260, childCount = 2) {
     replaceFrame() { frameToken = 'replaced' }, failNextAction() { failAction = true } }
 }
 
+it('reads live text and controls without capturing pixels until a visual observation is requested', async () => {
+  const f = fixture(); await f.begin()
+  const state = await f.service.observe('run', { detail: 'state', limit: 2 })
+  expect(state.image).toBeUndefined()
+  expect(state.structure).toContain('Needle feedback tail')
+  expect(state.elements[0]?.handle).toBeTruthy()
+  expect(state.diagnostics.join(' ')).toContain('未截屏')
+  const page = await f.service.observe('run', { cursor: state.elementsPage!.nextCursor })
+  expect(page.generation).toBe(state.generation)
+  expect(page.image).toBeUndefined()
+  expect(f.counts()).toMatchObject({ observes: 1, captures: 0 })
+  const visual = await f.service.observe('run', { detail: 'overview' })
+  expect(visual.image?.resourceId).toBeTruthy()
+  expect(f.counts()).toMatchObject({ observes: 2, captures: 1 })
+})
+
 it('keeps each frame reachable in the first overview and pages the same complete capture without replacing handles', async () => {
   const f = fixture(); await f.begin()
   const first = await f.service.observe('run')
@@ -85,7 +101,7 @@ it('keeps each frame reachable in the first overview and pages the same complete
   expect(next.elements.at(-1)!.text).toContain('TEXT_TAIL_MARKER')
   expect(next.elements.at(-1)!.text.length).toBeGreaterThan(240)
   expect(repeated.elements).toEqual(next.elements)
-  expect(next.image.resourceId).toBe(first.image.resourceId)
+  expect(next.image?.resourceId).toBe(first.image.resourceId)
   expect(f.counts()).toEqual({ observes: 1, captures: 1, actions: 0 })
   await f.service.input('run', { operationId: 'last-control', handle: next.elements.at(-1)!.handle, value: 'new answer' })
   expect(f.counts()).toEqual({ observes: 2, captures: 2, actions: 1 })

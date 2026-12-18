@@ -11,6 +11,22 @@ const pixels = (id: number) => `data:image/png;base64,${Buffer.from(`purpose-cre
 const picture = (id: number): ModelChatMessage => ({ role: 'user', content: [{ type: 'text', text: `capture ${id}` }, { type: 'image_url', image_url: { url: pixels(id) } }] })
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
+it('keeps a new HTML frame, then archives only its pixels for file delivery with same-source readback', () => {
+  const messages: ModelChatMessage[] = [picture(0), { role: 'assistant', content: '' },
+    { role: 'user', content: [{ type: 'text', text: '工具 html.observe 后的真实画面。toolCallId=one; resourceId=png;' },
+      { type: 'image_url', image_url: { url: pixels(1) } }] }]
+  const fileTurn = () => projectExecutionContext('run', messages, 1, 2, undefined, undefined, undefined, undefined, [], true)
+  expect(fileTurn().imagesArchived).toBe(0)
+  messages.push({ role: 'assistant', content: '' })
+  expect(projectExecutionContext('run', messages, 1).imagesArchived).toBe(0)
+  const delivery = fileTurn()
+  expect(delivery.messages[0]).toEqual(messages[0])
+  expect(JSON.stringify(delivery.messages[2])).not.toContain(pixels(1))
+  expect(JSON.stringify(delivery.messages[2])).toContain('run:run:2')
+  const original = readContextMessage(messages[2]!, contextReadSchema.parse({ sourceId: 'run:run:2', imageIndexes: [0] }))
+  expect(JSON.stringify(original.modelMessage)).toContain(pixels(1))
+})
+
 it('keeps a complete source available across unrelated operations until its own commit or context pressure', () => {
   const messages: ModelChatMessage[] = []
   const pair = (name: string, data: object) => {

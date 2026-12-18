@@ -6,7 +6,7 @@ export function htmlActionModelMessage(input: { toolCallId: string; target: stri
   toolName?: 'html.observe' | 'html.navigate' | 'html.click' | 'html.input' | 'view.observe' | 'view.click' | 'view.input' | 'view.check';
   observation: HtmlActionObservation; bytes: Uint8Array }): ModelChatMessage {
   const { observation, bytes } = input
-  if (observation.image.mimeType !== 'image/png' || bytes.byteLength !== observation.image.byteLength
+  if (!observation.image || observation.image.mimeType !== 'image/png' || bytes.byteLength !== observation.image.byteLength
     || !Buffer.from(bytes.subarray(0, 8)).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
     throw new Error('HTML 观察图像资源与回执不符')
   const identity = observation.identity

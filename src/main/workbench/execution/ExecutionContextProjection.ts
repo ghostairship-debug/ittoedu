@@ -161,8 +161,11 @@ export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records
     const action = data.actionReceipt
     const actionNotice = action?.application === 'applied' && action.observation === 'complete' && action.goal === 'unverified'
       ? '动作已应用，回执包含动作后的观察。请用本次结构与可用画面判断实际目标；只有缺少具体证据或状态随后变化时才补观察。' : ''
+    const stateOnly = tool.call.name === 'html.observe' && tool.result.kind === 'read'
+      && !(tool.result.data as { image?: unknown })?.image
     projected = { ...projected, data: { ...data, fullObservationSource: { sourceId,
-      notice: actionNotice + '按来源用 context.read 回读同次完整观察；imageIndexes 显式取回同次原图。历史图和句柄不代表当前活动页。' } } }
+      notice: stateOnly ? '仅观察文字和控件，未截图。context.read 可回读完整状态；看画布或布局用 html.observe 的 overview。'
+        : actionNotice + '按来源用 context.read 回读同次完整观察；imageIndexes 显式取回同次原图。历史图和句柄不代表当前活动页。' } } }
   }
   return projected
 }
@@ -370,7 +373,7 @@ function workingProgramReads(messages: readonly ModelChatMessage[], tools: Reado
 
 /** A disposable model working view. Original messages and native tool pairing remain owned by RunStore. */
 export function projectExecutionContext(runId: string, messages: readonly ModelChatMessage[], initialCount: number, retainToolTurns = 2, textLimit?: number, historicalMessageIndexes: ReadonlySet<number> = new Set(), hostMessageIndexes: ReadonlySet<number> = new Set(), metadata?: ContextProjectionMetadata,
-  journal: readonly ProgrammaticJournalEntry[] = []) {
+  journal: readonly ProgrammaticJournalEntry[] = [], archiveHtmlFrames = false) {
   // A newly requested observation batch must reach the next model turn intact.
   // Older working images are cached by individual image, not by a message that may contain six pages.
   const lastAssistant = messages.map(message => message.role).lastIndexOf('assistant')
@@ -379,6 +382,12 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   for (let index = messages.length - 1; index >= 0; index--) {
     const parts = messages[index]!.content
     if (!Array.isArray(parts)) continue
+    // The model has already received these frames and moved to file I/O.
+    // Keep the journal image and the normal context.read link for comparison.
+    const label = parts[0]
+    if (archiveHtmlFrames && index >= initialCount && index < lastAssistant && label && typeof label === 'object'
+      && !Array.isArray(label) && label.type === 'text' && typeof label.text === 'string'
+      && label.text.startsWith('工具 html.observe 后的真实画面。toolCallId=')) continue
     for (let partIndex = parts.length - 1; partIndex >= 0; partIndex--) {
       const part = parts[partIndex]
       if (!imagePart(part)) continue

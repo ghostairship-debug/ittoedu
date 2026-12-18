@@ -4,7 +4,7 @@ import type { ToolResult } from '../../shared/workbench/tools'
 import type { DocumentSaveExpectedDocument } from '../../shared/workbench/documentSave'
 
 export const fileSaveInputSchema = z.object({
-  target: z.string().min(1).max(200).describe('file.open/create 返回的 data.target 文档短句柄；不是文件路径、documentId 或正文 writableTarget。'),
+  target: z.string().min(1).max(200).describe('本次固定文档的 target 可直接保存，无需再打开。也可用 file.open/create 返回的 data.target。不要传路径、documentId 或正文 writableTarget。'),
   destination: z.string().min(1).max(1024).optional(),
 }).strict()
 

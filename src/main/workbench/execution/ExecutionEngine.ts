@@ -4055,7 +4055,13 @@ export class ExecutionEngine {
     const historySources = preparation.historySources
     const historyIndexes = new Set(historySources.keys())
     const hostDataIndexes = new Set(record.hostDataMessageIndexes ?? [])
-    const projection = projectExecutionContext(record.runId, record.messages, record.initialMessageCount, 2, undefined, historyIndexes, hostDataIndexes, preparation.metadata, record.tools)
+    const last = record.tools.at(-1)
+    const archiveHtmlFrames = !!(active.htmlCatalog && last && !record.steering?.length && !record.workflow
+      && active.tools.some(tool => tool.name === 'context.read')
+      && record.tools.every(tool => tool.requestId !== last.requestId
+        || (tool.call.name === 'file.open' || tool.call.name === 'file.save') && tool.result?.kind === 'read'))
+    const projection = projectExecutionContext(record.runId, record.messages, record.initialMessageCount, 2, undefined,
+      historyIndexes, hostDataIndexes, preparation.metadata, record.tools, archiveHtmlFrames)
     const textOnly = needsVisualAssistance(record.input)
     if (textOnly) projection.messages = projectImagesForTextModel(projection.messages)
     const boundedThrough = record.compacted?.boundedThroughMessage
