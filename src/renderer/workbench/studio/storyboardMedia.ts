@@ -138,10 +138,11 @@ export async function preparePreview(file: Blob, start: number, signal: AbortSig
   }
 }
 
-function animate(media: Source, seconds: number, present: () => void, progress: (t: number) => void, signal: AbortSignal, recording: boolean) {
+function animate(media: Source, seconds: number, present: (elapsed: number) => Promise<void>, progress: (t: number) => void, signal: AbortSignal, recorded: number | undefined) {
   signal.throwIfAborted()
   const movie = media instanceof HTMLVideoElement ? media : null
-  const origin = movie?.currentTime ?? performance.now() / 1000
+  const origin = movie?.currentTime ?? 0
+  const start = performance.now()
   return new Promise<void>((resolve, reject) => {
     let frame = 0, last = -1, lastTick = performance.now()
     const cancel = () => stop(signal.reason)
@@ -152,14 +153,14 @@ function animate(media: Source, seconds: number, present: () => void, progress: 
       if (error) reject(error)
       else resolve()
     }
-    const tick = () => {
+    const tick = async () => {
       try {
-        const elapsed = movie ? (movie.currentTime - origin) / movie.playbackRate : performance.now() / 1000 - origin
+        const elapsed = movie && recorded === undefined ? (movie.currentTime - origin) / movie.playbackRate
+          : (performance.now() - start) / 1000 + (recorded ?? 0)
         if (movie?.error || performance.now() - lastTick > 15000) throw new Error('视频播放中断，请检查素材并保持窗口可见。')
-        // Canvas capture only emits changed frames. Refresh stills as well, or
-        // the final still (including a one-image project) has no duration.
-        if (movie || recording && elapsed - last >= .05) present()
-        if (movie?.ended || elapsed >= seconds) return stop()
+        await present(movie?.ended && recorded === undefined ? seconds : Math.min(elapsed, seconds))
+        signal.throwIfAborted()
+        if ((movie?.ended && recorded === undefined) || elapsed >= seconds) return stop()
         if (elapsed - last >= .05) { progress(elapsed); last = elapsed; lastTick = performance.now() }
         frame = requestAnimationFrame(tick)
       } catch (error) { stop(error) }
@@ -172,24 +173,158 @@ function animate(media: Source, seconds: number, present: () => void, progress: 
 export const webmSupported = () => typeof MediaRecorder !== 'undefined' && typeof HTMLCanvasElement.prototype.captureStream === 'function'
   && MediaRecorder.isTypeSupported('video/webm')
 
-/** One decoder at a time. Pause the recorder between shots, mix local video audio
- * into a dedicated track, and dispose tracks/URLs even on cancellation or failure. */
+const sampleRate = 48000
+const sampleAt = (time: number) => Math.round(time * sampleRate)
+const overlap = sampleAt(.01)
+
+// Waveform-similarity overlap-add. Read grains at the original pitch and
+// advance their source positions at the chosen rate. Align both channels
+// together over a 10 ms overlap, including across successive output buffers.
+function stretch(input: AudioBuffer, rate: number, length: number, tail: Float32Array[], first: boolean) {
+  const output = new AudioBuffer({ sampleRate, length, numberOfChannels: 2 })
+  const hop = overlap
+  const source = [input.getChannelData(0), input.getChannelData(1)]
+  for (let start = 0; start < length; start += hop) {
+    const initial = first && start === 0
+    // Align grain centers. At either trim edge only read inside the cut.
+    const center = Math.round((start + hop) * rate) - hop
+    const limit = Math.max(0, input.length - Math.min(2 * hop, length - start))
+    let best = 0, error = Infinity
+    const low = Math.min(limit, Math.max(0, center - hop / 2))
+    const high = Math.min(limit, Math.max(0, center + hop / 2))
+    for (let pos = low; !initial && pos <= high; pos += 2) {
+      let diff = 0
+      for (let j = 0; j < hop && j < length - start && diff < error; j += 6) {
+        diff += (tail[0][j] - source[0][pos + j]) ** 2 + (tail[1][j] - source[1][pos + j]) ** 2
+      }
+      if (diff < error) { error = diff; best = pos }
+    }
+    for (let ch = 0; ch < 2; ch++) {
+      const dst = output.getChannelData(ch)
+      for (let j = 0; j < hop && start + j < length; j++) {
+        const t = initial ? 1 : j / hop
+        dst[start + j] = tail[ch][j] * (1 - t) + (source[ch][best + j] ?? tail[ch][j]) * t
+      }
+      tail[ch].set(source[ch].subarray(best + hop, best + 2 * hop))
+    }
+  }
+  return output
+}
+
+/** Timestamp both tracks from the edit. Live capture can drop cold video
+ * frames and discard the start of the audio each time a clip seeks. */
+async function timedWebm(canvas: HTMLCanvasElement, project: StoryProject, withAudio: boolean, signal: AbortSignal) {
+  if (typeof VideoEncoder !== 'function' || (withAudio && typeof AudioEncoder !== 'function')) return
+  const { AudioBufferSink, AudioBufferSource, BlobSource, BufferTarget, CanvasSource, Input,
+    MP4, OGG, WEBM, Output, WebMOutputFormat, canEncodeVideo, canEncodeAudio } = await import('mediabunny')
+  const settings = { bitrate: 4_000_000, hardwareAcceleration: 'prefer-software' as const }
+  if (!await canEncodeVideo('vp8', { ...settings, width: canvas.width, height: canvas.height })
+    || (withAudio && !await canEncodeAudio('opus'))) return
+  const inputs = new Map<string, InstanceType<typeof Input>>()
+  const tracks = new Map<string, InstanceType<typeof AudioBufferSink>>()
+  const dispose = () => { for (const input of inputs.values()) input.dispose() }
+  try {
+    for (const shot of project.story.shots) {
+      if (shot.duration === null || shot.muted || inputs.has(shot.asset)) continue
+      signal.throwIfAborted()
+      const input = new Input({ source: new BlobSource(project.media.get(shot.asset)!), formats: [WEBM, MP4, OGG] })
+      inputs.set(shot.asset, input)
+      if (!await input.canRead()) { dispose(); return }
+      const track = await input.getPrimaryAudioTrack()
+      if (track && !await track.canDecode()) { dispose(); return }
+      if (track) tracks.set(shot.asset, new AudioBufferSink(track))
+    }
+  } catch (error) { dispose(); throw error }
+  const target = new BufferTarget()
+  const output = new Output({ format: new WebMOutputFormat(), target })
+  const frames = new CanvasSource(canvas, { codec: 'vp8', ...settings })
+  output.addVideoTrack(frames)
+  const sound = tracks.size ? new AudioBufferSource({ codec: 'opus', bitrate: 128000 }) : undefined
+  if (sound) output.addAudioTrack(sound)
+  let fault: Error | undefined
+  target.onwrite = (_, end) => {
+    if (end > maxSources) fault = new Error('合成结果超过 128 MB，请缩短分镜后再试。')
+  }
+  try { await output.start() } catch (error) { dispose(); throw error }
+  return {
+    // Bound decoded PCM to one second of the timeline plus overlap. The
+    // packet's timestamp, not the first returned sample, determines placement.
+    audioFor(shot: StoryShot, elapsed: number, start: number, end: number) {
+      const track = !shot.muted && tracks.get(shot.asset)
+      const rate = shot.rate ?? 1
+      const tail = [new Float32Array(overlap), new Float32Array(overlap)]
+      const first = sampleAt(start), last = sampleAt(end)
+      let cursor = first
+      return async (until: number) => {
+        if (!sound) return
+        while (cursor < last && cursor < sampleAt(until)) {
+          const remaining = last - cursor
+          const length = remaining <= sampleRate + 2 * overlap ? remaining : sampleRate
+          const sourceStart = sourceAt(shot, elapsed + (cursor - first) / sampleRate)
+          if (!track) {
+            await sound.add(new AudioBuffer({ length, numberOfChannels: 2, sampleRate }))
+            cursor += length
+            continue
+          }
+          const count = rate === 1 ? length : Math.min(
+            Math.ceil(length * rate) + 3 * overlap, Math.ceil(remaining * rate))
+          const ctx = new OfflineAudioContext(2, count, sampleRate)
+          const stop = Math.min(sourceStart + count / sampleRate, sourceAt(shot, elapsed + end - start))
+          for await (const { buffer, timestamp } of track.buffers(sourceStart, stop)) {
+            signal.throwIfAborted()
+            const node = ctx.createBufferSource()
+            node.buffer = buffer
+            node.connect(ctx.destination)
+            node.start(Math.max(0, timestamp - sourceStart), Math.max(0, sourceStart - timestamp),
+              stop - Math.max(timestamp, sourceStart))
+          }
+          const pcm = await ctx.startRendering()
+          signal.throwIfAborted()
+          await sound.add(rate === 1 ? pcm : stretch(pcm, rate, length, tail, cursor === first))
+          cursor += length
+        }
+      }
+    },
+    async add(time: number, duration: number) {
+      if (fault) throw fault
+      await frames.add(time, duration)
+    },
+    async finish() {
+      await output.finalize()
+      if (fault) throw fault
+      return new Uint8Array(target.buffer!)
+    },
+    async release() {
+      dispose()
+      if (output.state !== 'finalized') await output.cancel()
+    },
+  }
+}
+
+/** Use one video element per continuous source interval. On devices without
+ * WebCodecs, retain the existing real-time MediaRecorder path. */
 export async function playStory(canvas: HTMLCanvasElement, project: StoryProject, from: number,
   record: boolean, progress: (seconds: number) => void, signal: AbortSignal) {
   const rows = storyTimeline(project.story.shots)
   const fps = 30, duration = (rows.at(-1)?.end ?? 0) - from
-  const stream = record ? canvas.captureStream(fps) : undefined
-  const audio = record && rows.some(({ shot }) => shot.duration && !shot.muted) ? new AudioContext() : undefined
-  const audioTrack = audio?.createMediaStreamDestination()
+  let stream: MediaStream | undefined
+  let timed: Awaited<ReturnType<typeof timedWebm>>
+  const withAudio = rows.some(({ shot }) => shot.duration && !shot.muted)
+  let audio: AudioContext | undefined
+  let audioTrack: MediaStreamAudioDestinationNode | undefined
   let recorder: MediaRecorder | undefined, recording: Promise<void> | undefined, fault: Error | undefined
   let bytes = 0, startedAt: number | undefined
   const chunks: Blob[] = []
   try {
-    if (audioTrack) {
-      stream!.addTrack(audioTrack.stream.getAudioTracks()[0])
-      await audio!.resume()
-    }
-    if (stream) {
+    if (record) timed = await timedWebm(canvas, project, withAudio, signal)
+    if (record && !timed) {
+      stream = canvas.captureStream(fps)
+      if (withAudio) {
+        audio = new AudioContext()
+        audioTrack = audio.createMediaStreamDestination()
+        stream.addTrack(audioTrack.stream.getAudioTracks()[0])
+        await audio.resume()
+      }
       recorder = new MediaRecorder(stream, { mimeType: 'video/webm', videoBitsPerSecond: 4_000_000 })
       recorder.onstart = () => { startedAt = performance.now() }
       recorder.ondataavailable = event => {
@@ -200,33 +335,76 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
       recorder.onerror = () => { fault = new Error('当前设备无法继续编码 WebM。') }
       recording = new Promise(resolve => { recorder!.onstop = () => resolve() })
     }
-    for (const { shot, start, end } of rows) {
-      if (end <= from) continue
+    let recorded = 0
+    for (let i = 0; i < rows.length; i++) {
+      const { shot, start } = rows[i]
+      if (rows[i].end <= from) continue
+      // Continuous source cuts change captions and fit, not the playback clock.
+      // Restarting the decoder for each one adds a startup delay to every cut.
+      let active = i
+      while (shot.duration !== null && i + 1 < rows.length) {
+        const next = rows[i + 1].shot
+        if (next.asset !== shot.asset || next.start !== rows[i].shot.end || next.muted !== shot.muted
+          || (next.rate ?? 1) !== (shot.rate ?? 1)) break
+        i++
+      }
+      const end = rows[i].end
       const offset = Math.max(start, from)
       signal.throwIfAborted()
       const decoded = await decode(project.media.get(shot.asset)!, signal, sourceAt(shot, offset - start))
       const video = decoded.element instanceof HTMLVideoElement ? decoded.element : undefined
       let connected: MediaElementAudioSourceNode | undefined
       try {
-        const draw = renderer(canvas, decoded.element, shot)
+        let draw = renderer(canvas, decoded.element, shot)
+        const drawAt = (time: number) => {
+          while (active < i && time >= rows[active].end) {
+            draw = renderer(canvas, decoded.element, rows[++active].shot)
+          }
+          draw()
+        }
+        const writeSound = timed?.audioFor(shot, offset - start, offset - from, end - from)
+        let nextFrame = offset
+        const present = async (elapsed: number) => {
+          const until = offset + elapsed
+          await writeSound?.(until - from)
+          // Stills only need refreshing when recording. A timed frame never
+          // crosses a cut, even when the browser missed an animation tick.
+          if (!timed) {
+            if (video || recorder) drawAt(until)
+            return
+          }
+          while (nextFrame <= until && nextFrame < end) {
+            drawAt(nextFrame)
+            const boundary = rows[active].end
+            const next = boundary - nextFrame <= 1 / fps + 1e-7 ? boundary : nextFrame + 1 / fps
+            await timed.add(nextFrame - from, next - nextFrame)
+            signal.throwIfAborted()
+            nextFrame = next
+          }
+        }
         if (video) {
           video.playbackRate = shot.rate ?? 1
-          video.muted = shot.muted
+          video.muted = !!timed || shot.muted
           if (!shot.muted && audio && audioTrack) {
             connected = audio.createMediaElementSource(video)
             connected.connect(audioTrack)
           }
         }
         signal.throwIfAborted()
-        if (recorder?.state === 'inactive') recorder.start(1000)
-        else if (recorder?.state === 'paused') recorder.resume()
         draw()
         await video?.play()
-        await animate(decoded.element, end - offset, draw, time => {
+        signal.throwIfAborted()
+        // MediaRecorder timestamps real recording time. Carry frame rounding
+        // across shots and exclude the paused decoder setup from that clock.
+        const began = performance.now()
+        if (recorder?.state === 'inactive') recorder.start(1000)
+        else if (recorder?.state === 'paused') recorder.resume()
+        await animate(decoded.element, end - offset, present, time => {
           if (fault) throw fault
           progress(offset + time)
-        }, signal, record)
+        }, signal, recorder ? recorded - (offset - from) : undefined)
         if (recorder?.state === 'recording') {
+          recorded += (performance.now() - began) / 1000
           if (end < rows.at(-1)!.end) recorder.pause()
           else if (duration < minSeconds + 1 / fps) {
             // Timestamp rounding can put the last frame of a 0.1 s story below
@@ -238,6 +416,7 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
         }
       } finally { connected?.disconnect(); decoded.release() }
     }
+    if (timed) return await timed.finish()
     if (recorder && recorder.state !== 'inactive') {
       // Chromium can queue an entire short clip before its cold encoder starts.
       // Pausing then blocks startup, and stopping on the start event itself
@@ -257,6 +436,8 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
   } finally {
     if (recorder && recorder.state !== 'inactive') recorder.stop()
     stream?.getTracks().forEach(track => track.stop())
+    audioTrack?.stream.getTracks().forEach(track => track.stop())
     if (audio) void audio.close()
+    await timed?.release()
   }
 }
