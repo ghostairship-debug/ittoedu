@@ -628,21 +628,7 @@ export function ChartProperties({
         if (Number.isFinite(parsed)) return commands.patchStyle({ valueMin: parsed })
       }}
     />
-    <BufferedInput
-      label="数值轴最大值（留空自动）"
-      value={style.valueMax ?? ''}
-      allowEmpty
-      validate={raw => !raw || Number.isFinite(Number(raw)) ? null : '请输入完整的有效数值，或留空使用自动范围。'}
-      onCommit={(raw) => {
-        const trimmed = raw.trim()
-        if (!trimmed) {
-          if (style.valueMax !== undefined) return commands.patchStyle({ valueMax: undefined })
-          return
-        }
-        const parsed = Number(trimmed)
-        if (Number.isFinite(parsed)) return commands.patchStyle({ valueMax: parsed })
-      }}
-    />
+    <ValueAxisMaximum value={style.valueMax} onChange={valueMax => commands.patchStyle({ valueMax })} />
   </>
   return (
     <section className="property-section" data-testid="chart-properties">
@@ -930,4 +916,22 @@ export function ChartProperties({
       />
     </section>
   )
+}
+
+export function ValueAxisMaximum({ value, onChange, whole }: {
+  value?: number
+  onChange(value?: number): void | Promise<void>
+  whole?: boolean
+}) {
+  return <BufferedInput
+    label="数值轴最大值（留空自动）"
+    value={value ?? ''}
+    allowEmpty
+    validate={raw => !raw.trim() || (whole ? Number.isSafeInteger(Number(raw)) && Number(raw) > 0 : Number.isFinite(Number(raw)))
+      ? null : whole ? '请输入正整数，或留空使用自动范围。' : '请输入完整的有效数值，或留空使用自动范围。'}
+    onCommit={raw => {
+      const next = raw.trim() ? Number(raw) : undefined
+      if (next !== value && (next === undefined || Number.isFinite(next))) return onChange(next)
+    }}
+  />
 }

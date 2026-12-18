@@ -748,6 +748,16 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     // owned by its own original. Retain our painted node via previous below.
     const slot = record.binding.textSlot
     const nodes = new Set([...(slot ? [] : values.get(baseline) ?? []), ...(record.kind === 'image' && resolvedOverride !== undefined ? values.get(resolvedOverride) ?? [] : [])])
+    // A renamed field may now have a sibling repeating its old caption.
+    // A competing field at the old address contradicts a text-only move.
+    if (record.kind === 'text' && !slot && nodes.size === 1 && values.size > 1 && !record.binding.context?.length) {
+      const [node] = nodes
+      const owner = containerOf(node!)
+      const step = record.binding.path.at(-1)
+      const prior = step && owner.parentElement?.children[step.index]
+      if (prior && prior !== owner && matches(prior, step) && sameScope(prior, record.scope)
+        && !fieldIdentity(record.binding.path, record.scope)?.keyed) return { status: 'unresolved' }
+    }
     if (slot) {
       const owners = elementsAt(record.binding.path)
       for (const [raw, candidates] of values)

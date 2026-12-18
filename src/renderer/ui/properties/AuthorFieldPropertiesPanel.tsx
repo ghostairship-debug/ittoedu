@@ -13,6 +13,7 @@ export interface AuthorFieldPropertiesContext {
   readonly trialFigure?: TrialFigureContext
   readonly lessonPath?: LessonPathContext
   readonly readout?: { allStates: boolean; change(allStates: boolean): void }
+  readonly textChoice?: { source: string; local: string; applied: boolean; choose(local: boolean): void }
   readonly commands: { edit(): void; selectOwner(): void }
 }
 
@@ -26,6 +27,14 @@ export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPr
     </PropertyDraftBoundary>}
     <section className="property-section" data-testid="author-field-properties-context">
       <h3 className="property-title"><Icon size={14} />{context.label}</h3>
+      {context.textChoice && <>
+        <p className="property-hint">源码文字 · {context.textChoice.source}</p>
+        <p className="property-hint">画布手改 · {context.textChoice.local}</p>
+        {!context.textChoice.applied && <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)}
+          onClick={() => context.textChoice!.choose(true)}>在此处恢复手改</button>}
+        <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)}
+          onClick={() => context.textChoice!.choose(false)}>采用源码文字并移除手改</button>
+      </>}
       {context.readout && <>
         <label className="form-field">位置范围
           <select className="form-input" disabled={Boolean(context.disabledReason)} value={context.readout.allStates ? 'all' : 'current'}

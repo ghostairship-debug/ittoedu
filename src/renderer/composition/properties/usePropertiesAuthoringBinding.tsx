@@ -40,6 +40,8 @@ import { isContentProgramImplementation } from '../../../shared/contentProgramIm
 import { isLinkableProgram } from '../embeddedProgram'
 import { imageSourceAssetId } from '../embeddedImage'
 import { readGlxTrialFigure, editGlxTrialFigure, refreshGlxTrialFigure } from '../../documentFiles/html/glxTrialFigure'
+import { workbookScale } from '../../../core/course/workbookScale'
+import { webTextChoice } from './webTextChoice'
 import { editTrialText } from '../../../core/course/trialFigureText'
 import { readTrialDataSource, refreshTrialDataSource } from '../../../core/course/trialDataSource'
 import { rebaseTrialPatch, trialFieldId } from '../../../core/course/trialAuthorField'
@@ -110,6 +112,9 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   const figure = useMemo(() => html ? readGlxTrialFigure(html, fieldPath ?? '') : undefined, [html, fieldPath])
   const dataSource = useMemo(() => html && !figure && !read.selectedField ? readTrialDataSource(html) : undefined,
     [html, figure, read.selectedField])
+  const scaleOwner = read.selectedField ? read.project?.instances[read.selectedField.instanceId] : read.selectedInstance
+  const scaleHtml = scaleOwner?.authoring?.workbookProgram && !fieldPath && !figure && !dataSource ? programHtml(scaleOwner) : undefined
+  const scale = useMemo(() => scaleHtml ? workbookScale(scaleHtml) : undefined, [scaleHtml])
   const textSession = useRef<TextPropertySession | null>(null)
   const cellSession = useRef<{ key: string; cellId: string; baseline: string; baselineContent: ReturnType<typeof tableCellContent>;
     group: string; composing: boolean; sharedDraft: boolean; pending?: { text: string; ack: Promise<void> } } | null>(null)
@@ -221,6 +226,17 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   })
   // The selected child and its whole program share a single editable source and history.
   const trialContext = (): SlideNativePropertiesContext['trialFigure'] => {
+    if (scale && scaleOwner && read.project && !read.error && !componentIsLocked(read.project, scaleOwner.id)) {
+      return { onStale: () => report(STALE), scale: {
+        maximum: scale.maximum,
+        change: maximum => commit(() => {
+          const target = liveTarget(), instanceId = scaleOwner.id
+          if (programHtml(editingInstance(target, instanceId)) !== scaleHtml || componentIsLocked(target.editingProject, instanceId))
+            throw new Error(STALE)
+          return submit([{ type: 'data.set', instanceId, path: ['html'], value: scale.change(maximum) }], target)
+        }),
+      } }
+    }
     const source = figure ?? dataSource
     if (!source || !trialOwner || !read.project || read.error || componentIsLocked(read.project, trialOwner.id)) return
     const shared = {
@@ -321,6 +337,11 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     const binding = (authorKey ? instance?.authoring?.records?.[authorKey]?.binding : undefined) ?? selected.field.binding
     const graphic = authorInlineGraphic(selected.field)
     return { kind: 'author-field', draftBindingKey: key, fieldKind: graphic ? 'graphic' : selected.field.kind, trialFigure, lessonPath,
+      textChoice: webTextChoice(instance, selected.field, prepare => run(() => {
+        const target = liveTarget()
+        if (disabledReason || componentIsLocked(target.editingProject, selected.instanceId)) throw new Error(disabledReason ?? STALE)
+        return submit(prepare(editingInstance(target, selected.instanceId)), target)
+      })),
       readout: binding?.textSlot && selected.field.bindingStatus === 'bound' ? {
         allStates: Boolean(binding.textSlot.allStates),
         change: allStates => run(() => {

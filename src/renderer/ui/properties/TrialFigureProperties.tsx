@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { trialTextFields, type TrialReading, type TrialTextEdit } from '../../../core/course/trialFigureText'
 import { readGlxTrialOriginLink, type GlxTrialFigure, type GlxTrialFigurePatch } from '../../documentFiles/html/glxTrialFigure'
 import { ColorInput } from '../ColorInput'
-import { ChartProperties } from './ChartProperties'
+import { ChartProperties, ValueAxisMaximum } from './ChartProperties'
 import { createChartPropertiesCommands } from './chartPropertiesCommands'
 import { NativeColorPreviewContext } from './NativeColorPreview'
 import { BufferedInput, PropertyDraftFieldBoundary, ToggleRow, usePropertyDraftBindingKey } from './PropertyControls'
@@ -26,7 +26,10 @@ interface EditableTrial extends GlxTrialFigure, TrialSourceContext {
   change(patch: GlxTrialFigurePatch): Promise<void>
 }
 
-export type TrialFigureContext = EditableTrial | (TrialSourceContext & { dataOnly: true })
+export type TrialFigureContext = {
+  scale: { maximum?: number; change(value?: number): Promise<void> }
+  onStale(): void
+} | EditableTrial | (TrialSourceContext & { dataOnly: true })
 
 function TrialBindings({ id, page, applied }: {
   id: string; page: NonNullable<TrialSourceContext['pageText']>; applied(): void
@@ -179,6 +182,11 @@ function ranges(values: number[]) {
 }
 
 export function TrialFigureProperties({ trial }: { trial: TrialFigureContext }) {
+  if ('scale' in trial) return <section className="property-section">
+    <h3 className="property-title">容量图</h3>
+    <ValueAxisMaximum whole value={trial.scale.maximum} onChange={trial.scale.change} />
+    <p className="property-hint">仅调整图形和刻度。上限低于原表容量时按容量显示，原表和判定保持不变。</p>
+  </section>
   if ('dataOnly' in trial) return <section className="property-section" data-testid="glx-trial-properties">
     <h3 className="property-title">Excel 试算数据</h3>
     <TrialSource key={trial.id} trial={trial} />
