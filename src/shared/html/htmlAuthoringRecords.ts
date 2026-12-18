@@ -3,7 +3,7 @@ import { componentAuthorRecordsSchema } from '../contracts/component-platform/sc
 import { domAuthoringFactorySource } from '../../components/web/authoringDom'
 import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDom'
 import { createAuthoringFrameGeometry } from '../../components/web/authoringFrame'
-import { decorateHtmlFrameAuthoring, type HtmlFrameSources } from './htmlFrameAuthoring'
+import { decorateHtmlFrameAuthoring, htmlFrameAuthoringBootstrapSource, type HtmlFrameSources } from './htmlFrameAuthoring'
 import { indexHtmlElements, scanHtmlSource, type HtmlSourceToken } from './htmlSourceScanner'
 
 export const HTML_AUTHORING_DATA_ID = 'cw-html-authoring-records'
@@ -84,8 +84,11 @@ export function extractHtmlAuthoringRecords(source: string): HtmlAuthoringAnalys
   return { authoringRecords: analysis.authoringRecords, frameSources: analysis.frameSources, source: analysis.source }
 }
 
-function authoringConsumerSource(): string {
-  return `(()=>{const w=window;const data=JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent);const bridge=w.__cwHtmlFrameAuthoring;w.__cwHtmlAuthoringConsumer?.dispose();w.__cwHtmlAuthoringRecords=data.records;bridge?.setRecords(data.records);bridge?.setSources(data.sources??{});w.__cwHtmlAuthoringConsumer=(${createNestedDomAuthoring.toString()})(document.documentElement,${domAuthoringFactorySource()},{records:()=>w.__cwHtmlAuthoringRecords,shadowRoot:host=>bridge?.shadowRoot(host),resourceReference:value=>bridge?.resourceReference(value),resolveResource:value=>bridge?.resolveResource(value),matchesResource:(value,live)=>bridge?.matchesResource(value,live)??false},(${createAuthoringFrameGeometry.toString()}));})();`
+function authoringConsumerSource(shared: boolean): string {
+  // New files already install the same factory before authored scripts.
+  // A served legacy file may have an older bridge or none at all.
+  const factory = shared ? 'bridge.domFactory' : domAuthoringFactorySource()
+  return `(()=>{const w=window;const data=JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent);const bridge=w.__cwHtmlFrameAuthoring;w.__cwHtmlAuthoringConsumer?.dispose();w.__cwHtmlAuthoringRecords=data.records;bridge?.setRecords(data.records);bridge?.setSources(data.sources??{});w.__cwHtmlAuthoringConsumer=(${createNestedDomAuthoring.toString()})(document.documentElement,${factory},{records:()=>w.__cwHtmlAuthoringRecords,shadowRoot:host=>bridge?.shadowRoot(host),resourceReference:value=>bridge?.resourceReference(value),resolveResource:value=>bridge?.resolveResource(value),matchesResource:(value,live)=>bridge?.matchesResource(value,live)??false},(${createAuthoringFrameGeometry.toString()}));})();`
     .replace(/<\/script/gi, '<\\/script')
 }
 
@@ -97,7 +100,9 @@ export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => read
   const consumer = regions.find(region => region.id === HTML_AUTHORING_CONSUMER_ID)
   if (!consumer || !regions.some(region => region.id === HTML_AUTHORING_DATA_ID)) return source
   const { start, end } = consumer.content
-  const current = authoringConsumerSource()
+  const bootstrap = regions.find(region => region.id === 'cw-html-frame-bootstrap' && region.full.end <= consumer.full.start)
+  const current = authoringConsumerSource(!!bootstrap &&
+    source.slice(bootstrap.content.start, bootstrap.content.end) === htmlFrameAuthoringBootstrapSource())
   return source.slice(start, end) === current ? source : source.slice(0, start) + current + source.slice(end)
 }
 
@@ -123,7 +128,7 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
   const bodyClose = decoratedTokens.filter(token => token.kind === 'end-tag' && token.name === 'body').at(-1)
   decorated = decorated.slice(0, bootstrap.full.start) + data + decorated.slice(bootstrap.full.start)
   changes?.push({ from: bootstrap.full.start, to: bootstrap.full.start, inserted: data.length })
-  const wrapper = `<script id="${HTML_AUTHORING_CONSUMER_ID}">${authoringConsumerSource()}</script>`
+  const wrapper = `<script id="${HTML_AUTHORING_CONSUMER_ID}">${authoringConsumerSource(true)}</script>`
   const at = bodyClose ? bodyClose.span.start + (bodyClose.span.start >= bootstrap.full.start ? data.length : 0) : decorated.length
   changes?.push({ from: at, to: at, inserted: wrapper.length })
   return decorated.slice(0, at) + wrapper + decorated.slice(at)

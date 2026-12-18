@@ -14,6 +14,7 @@ export type HtmlFrameTargetEvent = { event: 'targets' | 'edit-targets'; targets:
   | { event: 'selection'; handle: string; anchor: number; focus: number; word?: boolean }
   | { event: 'gesture'; handle: string; phase: 'start' | 'update' | 'end' | 'cancel'; pointerId: number; x: number; y: number; shift: boolean; alt: boolean }
 export interface HtmlFrameAuthoringBridge {
+  readonly domFactory?: typeof createDomAuthoring
   setRecords(records: Record<string, ComponentAuthorRecord>): void
   setSources(sources: HtmlFrameSources): void
   setEditMode(enabled: boolean): void
@@ -599,6 +600,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   win.addEventListener('scroll', schedule, true)
   win.addEventListener('resize', schedule)
   const api: HtmlFrameAuthoringBridge = {
+    domFactory: factory,
     setRecords(value) { records = value; recordsVersion++; adapter?.refresh(); for (const frame of children.keys()) sendState(frame); schedule() },
     setSources(value) { sources = value; sourcesVersion++; registerResources(); for (const frame of children.keys()) sendState(frame) },
     setEditMode(value) { if (editMode !== value) { confirmed.clear(); confirmationScan = undefined; selectingText = undefined; editingHandle = null; pointerTarget = undefined }

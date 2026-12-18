@@ -1,12 +1,27 @@
 import { expect, it, vi } from 'vitest'
 import * as scanner from '../../src/shared/html/htmlSourceScanner'
-import { analyzeHtmlAuthoringRecords, extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, readHtmlFrameSources } from '../../src/shared/html/htmlAuthoringRecords'
+import { analyzeHtmlAuthoringRecords, extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, readHtmlFrameSources, refreshHtmlAuthoringConsumer } from '../../src/shared/html/htmlAuthoringRecords'
 import { htmlFrameAuthoringBootstrapSource } from '../../src/shared/html/htmlFrameAuthoring'
 import { sourceEditsFromChanges } from '../../src/shared/document/sourceMerge'
 import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
 
 const record: ComponentAuthorRecord = { kind: 'text', binding: { kind: 'dom',
   path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: 'Original' }, overrides: { text: 'Changed' } }
+
+it('shares the installed factory while keeping legacy documents without a bootstrap readable', () => {
+  const saved = patchHtmlAuthoringRecords('<html><head></head><body><p>Original</p></body></html>', { field: record })
+  const bootstrap = scanner.indexHtmlElements(saved).elements.find(node => node.id === 'cw-html-frame-bootstrap')!
+  const legacy = saved.slice(0, bootstrap.full.start) + saved.slice(bootstrap.full.end)
+  expect(refreshHtmlAuthoringConsumer(saved)).toBe(saved)
+  expect(saved.slice(bootstrap.full.end)).toContain('bridge.domFactory')
+  const frame = document.createElement('iframe')
+  document.body.append(frame)
+  try {
+    const doc = frame.contentDocument!
+    doc.open(); doc.write(refreshHtmlAuthoringConsumer(legacy)); doc.close()
+    expect(doc.querySelector('p')?.textContent).toBe('Changed')
+  } finally { frame.remove() }
+})
 
 it('reuses caller-owned lexical facts and retains exact source changes and unrelated author bytes', () => {
   const source = '<html><head><script>const inert="cw-html-authoring-records";</script></head><body><p>Original</p><script type="application/json">' + 'KEEP'.repeat(10_000) + '</script></body></html>'
