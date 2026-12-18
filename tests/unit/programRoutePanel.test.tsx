@@ -274,3 +274,34 @@ it('opens a guarded route preview in the named sibling from a text selection wit
     expect(host.first.read().undoDepth).toBe(0)
   } finally { cleanup(); release() }
 })
+
+it('edits a direct guard and independently chosen feedback literals in a single undo step', async () => {
+  const guarded = html.replace('if (passengers < 3) return', 'if (!ready()) return').replace('</script>', [
+    'function ready(){',
+    "if (!Number.isInteger(passengers) || passengers < 1) { note.textContent='请填人数，至少3人'; return false }",
+    'if (passengers < 3) { note.textContent = `至少3人，还差${3-passengers}人`; return false }',
+    'return true }',
+    'function similar(){ if(passengers < 3) return false }',
+    '</script>',
+  ].join('\n'))
+  const { host, source } = await setup(guarded)
+  const fields = source().routes!.conditions
+  expect(fields).toHaveLength(1)
+  expect(fields[0].label).toContain('ready')
+  const set = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  set(/^判断条件 · ready/, '5')
+  expect(screen.getByLabelText(/^反馈算式 /)).toHaveValue(3)
+  set(/^反馈 · /, '第3组请填人数，至少5人')
+  fireEvent.click(screen.getByRole('button', { name: '将 2 个反馈字段中的 3 预填为 5' }))
+  expect(screen.getByLabelText(/^反馈算式 /)).toHaveValue(5)
+  expect(screen.getByLabelText(/^反馈文字 1/)).toHaveValue('至少5人，还差')
+  expect(source().html).toBe(guarded)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '应用' })) })
+  expect(source().html).toContain('if (passengers < 5)')
+  expect(source().html).toContain('第3组请填人数，至少5人')
+  expect(source().html).toContain('`至少5人，还差${5-passengers}人`')
+  expect(source().html).toContain('function similar(){ if(passengers < 3) return false }')
+  expect(host.first.read().undoDepth).toBe(1)
+  await act(async () => { await store().courseBridge.undo(host.first.documentId) })
+  expect(source().html).toBe(guarded)
+})

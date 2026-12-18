@@ -244,3 +244,19 @@ it('translates a page-owned jump and lookup in both copies, and discards outgoin
   redirected.view().jump()
   expect(redirected.view().id).toBe('a')
 })
+
+it('keeps separate helper feedback untouched unless requested and treats edited template copy as plain text', () => {
+  const guarded = source.replace('if(to===1 && score<2)', 'if(!enough())')
+    .replace('</script>', ';function enough(){if(score<3){note.textContent=`差${3-score}位`;return false}return true}</script>')
+  const condition = inspectProgramRoutes(guarded)!.conditions[0]
+  const edit = { kind: 'condition' as const, key: condition.key, value: 5 }
+  expect(applyProgramRouteEdit(guarded, edit)).toContain('if(score<5){note.textContent=`差${3-score}位`')
+  const value = '` ${score++} </script>'
+  const next = applyProgramRouteEdit(guarded, { ...edit, feedback: [{ key: condition.feedback![0].key, value }] })!
+  expect(inspectProgramRoutes(next)!.conditions[0].feedback![0].value).toBe(value)
+  expect(applyProgramRouteEdit(guarded, { ...edit, feedback: [{ key: 'unrelated', value }] })).toBeUndefined()
+  for (const alternative of ['if (!other())', 'if (!obj.enough())', 'if (!call(enough))']) {
+    expect(inspectProgramRoutes(guarded.replace('if(!enough())', alternative))?.conditions).toEqual([])
+  }
+  expect(inspectProgramRoutes(guarded.replace('function show(to)', 'function show(to, enough)'))?.conditions).toEqual([])
+})

@@ -5,11 +5,12 @@ import { escapeHtmlAttribute } from './htmlSourceEscaping'
 
 /** A projection of the current source revision. Keys of actions and conditions
  * are source addresses in this revision, never persisted navigation state. */
+export interface GuardField { key: string; label: string; value: string | number }
 export interface ProgramRoutes {
   name: string
   pages: { id: string; title: string; fields: { key: string; value: string }[]; copyId?: string; deleteIssue?: string }[]
   fixed: { key: string; label: string; target: string; title?: string; pageId?: string }[]
-  conditions: { key: string; label: string; value: number; description?: string }[]
+  conditions: { key: string; label: string; value: number; description?: string; feedback?: GuardField[] }[]
   relative: boolean
   orderIssue?: string
   structureIssue?: string
@@ -21,7 +22,7 @@ export type ProgramRouteEdit =
   | { kind: 'delete'; id: string; redirect?: string }
   | { kind: 'fixed'; key: string; target: string }
   | { kind: 'field'; id: string; key: string; value: string }
-  | { kind: 'condition'; key: string; value: number }
+  | { kind: 'condition'; key: string; value: number; feedback?: { key: string; value: string | number }[] }
 
 type Span = Pick<Node, 'start' | 'end'>
 type Patch = Span & { text: string }
@@ -40,7 +41,7 @@ type FixedAction = ProgramRoutes['fixed'][number] & { node: AnyNode; numeric: bo
 function insidePage(page: Page, node: AnyNode, ast: Syntax) {
   return ast.script(page.node) === ast.script(node) && page.node.start < node.start && node.end <= page.node.end
 }
-type Condition = ProgramRoutes['conditions'][number] & { node: AnyNode }
+type Condition = ProgramRoutes['conditions'][number] & { node: AnyNode; fields?: (GuardField & { node: AnyNode })[] }
 export interface RoutePlan {
   pageReads?: AnyNode[]
   name: string
@@ -151,6 +152,57 @@ function conditionDescription(test: AnyNode, branch: AnyNode, ast: Syntax) {
     const text = string(message.right)
     if (text) return subject + operator + number(test.right) + ' 时显示「' + text + '」'
   }
+}
+
+// Only follow a lexical, synchronous guard on the path to a cursor write.
+// Rendering, event listeners and indirect calls are not navigation guards.
+function directGuards(ast: Syntax, writes: AnyNode[]) {
+  const guards = new Set<AnyNode>()
+  for (const write of writes) {
+    const statement = ast.parent(write), block = statement && ast.parent(statement)
+    if (statement?.type !== 'ExpressionStatement' || block?.type !== 'BlockStatement') continue
+    for (const branch of block.body) {
+      if (branch === statement) break
+      if (branch.type !== 'IfStatement' || branch.alternate) continue
+      const stop = branch.consequent.type === 'BlockStatement' ? branch.consequent.body[0] : branch.consequent
+      if (stop?.type !== 'ReturnStatement') continue
+      const test = branch.test
+      const call = test.type === 'UnaryExpression' && test.operator === '!' ? test.argument : test
+      if (call.type !== 'CallExpression' || call.callee.type !== 'Identifier') continue
+      const binding = ast.ref(call.callee)
+      if (!binding || ast.nodes.some(n => n.type === 'AssignmentExpression' && ast.ref(n.left) === binding)) continue
+      const fn = ast.nodes.find(n => n.type === 'FunctionDeclaration' && n.id && ast.ref(n.id) === binding)
+      if (fn?.type === 'FunctionDeclaration' && !fn.async && !fn.generator) guards.add(fn)
+    }
+  }
+  return guards
+}
+
+// Separate editable literals from expressions. A matching numeral elsewhere
+// in the guard is not evidence that the author wants it to change too.
+function guardFields(fn: AnyNode, ast: Syntax) {
+  const fields: NonNullable<Condition['fields']> = []
+  if (fn.type !== 'FunctionDeclaration') return fields
+  for (const branch of fn.body.body) {
+    if (branch.type !== 'IfStatement' || branch.consequent.type !== 'BlockStatement') continue
+    const [message, stop] = branch.consequent.body
+    if (stop?.type !== 'ReturnStatement' || message?.type !== 'ExpressionStatement') continue
+    const assignment = message.expression
+    if (assignment.type !== 'AssignmentExpression' || assignment.operator !== '=' || assignment.left.type !== 'MemberExpression'
+      || !['textContent', 'innerText'].includes(property(assignment.left.property, assignment.left.computed) ?? '')) continue
+    const label = ast.source(branch.test), rhs = assignment.right
+    const add = (node: AnyNode, value: string | number, title: string) =>
+      fields.push({ key: ast.key(node), label: title + ' · ' + label, node, value })
+    if (rhs.type === 'Literal' && typeof rhs.value === 'string') add(rhs, rhs.value, '反馈')
+    if (rhs.type !== 'TemplateLiteral') continue
+    for (const [i, part] of rhs.quasis.entries()) {
+      if (part.value.cooked) add(part, part.value.cooked, '反馈文字 ' + (i + 1))
+      const expr = rhs.expressions[i]
+      if (expr?.type === 'BinaryExpression' && expr.operator === '-' && number(expr.left) !== undefined
+        && expr.right.type === 'Identifier') add(expr.left, number(expr.left)!, '反馈算式 ' + ast.source(expr))
+    }
+  }
+  return fields
 }
 
 /** A comparison that stops a forward/backward step at an endpoint is about
@@ -351,6 +403,7 @@ export function analyzeProgramRoutes(html: string) {
       }
       if (pages.some(page => !pure(page.node)) || assignments.some(a => a.type === 'AssignmentExpression' && ref(a.left) === identity))
         issue = '页面内容在运行时创建或替换'
+      const guards = directGuards(ast, writes)
       for (const node of nodes) {
         if (node.type === 'SwitchStatement' && destinations.has(ref(node.discriminant) ?? '')) {
           for (const branch of node.cases) if (branch.test) pin(branch.test)
@@ -373,11 +426,16 @@ export function analyzeProgramRoutes(html: string) {
           continue
         }
         if (number(value) === undefined) continue
-        if (!['<', '>', '<=', '>=', '===', '!=='].includes(node.operator) || !scopes.has(enclosing(node)!)) continue
+        const scope = enclosing(node)
+        if (!scope || !['<', '>', '<=', '>=', '===', '!=='].includes(node.operator) || !scopes.has(scope) && !guards.has(scope)) continue
         let owner = parent(node)
         while (owner?.type === 'LogicalExpression') owner = parent(owner)
         if (owner?.type !== 'IfStatement' && owner?.type !== 'ConditionalExpression') continue
-        conditions.push({ key: key(value), label: source(node), value: number(value)!, node: value,
+        const guard = guards.has(scope) && scope.type === 'FunctionDeclaration' ? scope : undefined
+        if (guard && (owner.type !== 'IfStatement' || owner.test !== node || parent(owner) !== guard.body
+          || (owner.consequent.type === 'BlockStatement' ? owner.consequent.body.at(-1) : owner.consequent)?.type !== 'ReturnStatement')) continue
+        conditions.push({ key: key(value), label: (guard ? guard.id?.name + ' · ' : '') + source(node), value: number(value)!, node: value,
+          fields: guard && guardFields(guard, ast),
           description: conditionDescription(node, owner, ast) })
       }
       if (!relative) issue = '未找到相对前进或后退'
@@ -425,7 +483,8 @@ export function inspectProgramRoutes(html: string): ProgramRoutes | undefined {
       id, title, fields: fields.map(({ key, value }) => ({ key, value })), copyId, deleteIssue,
     })),
     fixed: plan.fixed.map(({ key, label, target, title, pageId }) => ({ key, label, target, title, pageId })),
-    conditions: plan.conditions.map(({ key, label, value, description }) => ({ key, label, value, description })),
+    conditions: plan.conditions.map(({ key, label, value, description, fields }) => ({ key, label, value, description,
+      ...(fields?.length && { feedback: fields.map(({ key, label, value }) => ({ key, label, value })) }) })),
     relative: !plan.orderIssue, orderIssue: plan.orderIssue, structureIssue: plan.structureIssue,
   }
 }
@@ -533,7 +592,17 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
     case 'condition': {
       const condition = conditions.find(c => c.key === edit.key)
       if (!condition || !Number.isFinite(edit.value)) return
-      replace(condition.node, String(edit.value))
+      if (edit.value !== condition.value) replace(condition.node, String(edit.value))
+      for (const change of edit.feedback ?? []) {
+        const field = condition.fields?.find(item => item.key === change.key)
+        if (!field || typeof field.value !== typeof change.value) return
+        if (typeof change.value === 'number') {
+          if (!Number.isFinite(change.value)) return
+          replace(field.node, String(change.value))
+        } else if (field.node.type === 'TemplateElement') {
+          replace(field.node, literal(change.value).slice(1, -1).replace(/[`$]/g, '\\$&'))
+        } else replace(field.node, literal(change.value))
+      }
       break
     }
     default: return

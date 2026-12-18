@@ -1,3 +1,4 @@
+import type { GuardField } from '../../shared/html/programRoutes'
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -49,7 +50,7 @@ function PageRow({ page, index, sortable, disabled, expanded, data, toggle }: {
   </div>
 }
 
-type Draft = { html: string; id: string; label: string; value: string }
+type Draft = { html: string; id: string; label: string; value: string; feedback?: Record<string, { label: string; value: string }> }
 type Removal = { html: string; id: string; redirect: string }
 function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
   source: ProgramRouteSource; multiple: boolean; draft?: Draft; setDraft(next?: Draft): void
@@ -92,17 +93,59 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
   // never inherits its offsets or silently adopts a same-named target.
   function control(id: string, label: string, initial: string, edit: (value: string) => ProgramStructureEdit | undefined,
     input: (props: { 'aria-label': string; value: string; disabled: boolean; onChange(event: { target: { value: string } }): void }) => ReactNode,
-    caption = label, sharedField?: string) {
+    caption = label, sharedField?: string, feedback?: GuardField[]) {
     const pending = draft?.id === id && draft.html === html
-    const proposal = pending ? edit(draft.value) : undefined
+    let proposal = pending ? edit(draft.value) : undefined
+    const changes = pending ? draft.feedback : undefined
+    if (proposal?.kind === 'condition' && changes) {
+      const fields = feedback?.filter(field => changes[field.key]).map(({ key, value }) => ({
+        key, value: typeof value === 'number' ? Number(changes[key].value || NaN) : changes[key].value,
+      }))
+      if (fields?.some(field => typeof field.value === 'number' && !Number.isFinite(field.value))) proposal = undefined
+      else proposal.feedback = fields
+    }
+    const update = (value: string, next = changes) => {
+      setDraft(value === initial && !Object.keys(next ?? {}).length ? undefined : { id, label, value, html, feedback: next })
+    }
+    // Offer a draft only. Identical numbers can mean different things, and
+    // a field the author already edited must keep its independent wording.
+    const suggestions: NonNullable<Draft['feedback']> = {}
+    if (proposal?.kind === 'condition' && String(proposal.value) !== initial) {
+      const replacement = String(proposal.value)
+      for (const field of feedback ?? []) {
+        if (changes?.[field.key]) continue
+        const original = String(field.value)
+        const value = original.replace(/(?<![\w.])-?\d+(?:\.\d+)?(?!\w|\.\d)/g, n => n === initial ? replacement : n)
+        if (value !== original) suggestions[field.key] = { label: field.label, value }
+      }
+    }
+    const suggested = Object.keys(suggestions).length
     return <div key={id} className="program-route__control">
       <label title={caption === label ? undefined : label}><span>{caption}</span>
         {sharedField && <small>来自 {sharedField}，改动会同步到所有引用处。</small>}
         {input({ 'aria-label': label, value: pending ? draft.value : initial, disabled: !!draft && !pending,
-        onChange: event => {
-          const value = event.target.value
-          setDraft(value === initial ? undefined : { id, label, value, html })
-        } })}</label>
+        onChange: event => update(event.target.value) })}</label>
+      {feedback?.length && <>
+        <small>同一函数中的反馈独立生效。修改门槛时请逐项核对文字和算式，应用时只改已编辑的值。</small>
+        {pending && suggested > 0 && <button type="button" className="secondary-button"
+          onClick={() => update(draft.value, { ...changes, ...suggestions })}>
+          将 {suggested} 个反馈字段中的 {initial} 预填为 {draft.value}
+        </button>}
+        {feedback.map(field => {
+          const props = {
+            'aria-label': field.label, value: changes?.[field.key]?.value ?? String(field.value), disabled: !!draft && !pending,
+            onChange: (event: { target: { value: string } }) => {
+              const next = { ...changes }, value = event.target.value
+              if (value === String(field.value)) delete next[field.key]
+              else next[field.key] = { label: field.label, value }
+              update(pending ? draft.value : initial, next)
+            },
+          }
+          return <label key={field.key}><span>{field.label}</span>
+            {typeof field.value === 'number' ? <input {...props} type="number" step="any" /> : <textarea {...props} rows={2} />}
+          </label>
+        })}
+      </>}
       {pending && <div className="program-route__actions">
         <button type="button" className="secondary-button" onClick={() => setDraft(undefined)}>取消</button>
         <button type="button" className="primary-button" disabled={!proposal} onClick={() => proposal && void write(proposal)}>应用</button>
@@ -172,9 +215,9 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
       {fixed && !sortable && fixed.length > 1
         ? <details className="program-route__links"><summary>固定跳转 · {fixed.length} 个按钮</summary>{fixed}</details>
         : fixed}
-      {routes?.conditions.map(({ key, label, value, description }) => control('condition:' + key, '判断条件 · ' + label, String(value),
+      {routes?.conditions.map(({ key, label, value, description, feedback }) => control('condition:' + key, '判断条件 · ' + label, String(value),
         input => input && Number.isFinite(Number(input)) ? { kind: 'condition', key, value: Number(input) } : undefined,
-        props => <input {...props} type="number" step="any" />, description ? '判断条件 · ' + description : undefined))}
+        props => <input {...props} type="number" step="any" />, description && !feedback ? '判断条件 · ' + description : undefined, undefined, feedback))}
     </fieldset>
   </section>
 }
@@ -198,6 +241,8 @@ export function ProgramRoutePanel() {
       ? null : <div key={key} className="program-route program-route__control" role="alert">
         程序已变化，请复制「{draft.label}」的内容并重新选择。
         <textarea readOnly value={draft.value} aria-label="未应用的修改" />
+        {Object.entries(draft.feedback ?? {}).map(([key, field]) =>
+          <label key={key}>{field.label}<textarea readOnly value={field.value} /></label>)}
         <button type="button" className="secondary-button" onClick={() => change(key)}>放弃这次修改</button>
       </div>)}
     {editors.map(({ source, key }) => <ProgramRouteEditor key={key} source={source}
