@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { UserFacingError } from '../../../shared/errors'
 import { startProjectProcess } from '../localProjectProcess'
 import { linkVitePackages } from '../viteProjectCopy'
-import { readViteBuild, runViteBuild, viteBuildCommand } from './localViteBuild'
+import { readViteBuild, runViteBuild, viteBuildPlan } from './localViteBuild'
 import { readHtmlClosure, validateHtmlImport } from './readHtmlClosure'
 import type { readVersionProgramFiles } from './workspaceProgramFiles'
 
@@ -64,7 +64,9 @@ export async function buildProgramProjection(source: Awaited<ReturnType<typeof r
     const restore = local ? undefined : packageRestore(source.siblingFiles, priorManifest)
     const spec = await readViteBuild(root, true)
     if (!spec) throw new Error('未找到可单独运行的 Vite 构建命令。请核对 package.json。')
-    const { response } = await dialog.showMessageBox({
+    const plan = viteBuildPlan(spec, out)
+    const { response, checkboxChecked } = await dialog.showMessageBox({
+      ...plan.options,
       type: 'question', title: '构建网页工程', message: '允许在本机运行以下命令，将网页工程带入 GLX 吗？',
       detail: [label, '在临时副本构建，保留所选源码。项目配置和插件会以你的本机权限运行。只构建你信任的工程。',
         ...(restore ? [restore.refresh ? '依赖清单已改，将同时更新工程内的 package-lock.json。' :
@@ -72,9 +74,7 @@ export async function buildProgramProjection(source: Awaited<ReturnType<typeof r
           '仅本机缓存　npm ' + restore.offline.join(' '),
           '允许联网安装时，npm 可向依赖来源请求包名、版本及下载文件，优先使用缓存。',
           '联网安装　npm ' + restore.online.join(' ')] : ['使用项目已安装的依赖。']),
-        '项目脚本　' + (spec.script || '未设置 build'),
-        ...(spec.direct ? ['直接使用 Vite，不运行 TypeScript 工程编译。'] : []),
-        '执行命令　' + viteBuildCommand(out, spec.direct)].join('\n'),
+        ...plan.detail].join('\n'),
       buttons: restore ? ['离线构建并采用', '取消', '允许联网安装并构建'] : ['构建并采用', '取消'],
       defaultId: 1, cancelId: 1, noLink: true,
     })
@@ -84,7 +84,9 @@ export async function buildProgramProjection(source: Awaited<ReturnType<typeof r
       await restorePackages(root, response === 2 ? restore.online : restore.offline)
       if (!restore.locked || restore.refresh) generatedLock = await fs.readFile(path.join(root, 'package-lock.json'))
     } else if (localRoot) await linkVitePackages(localRoot, root, signal)
-    await runViteBuild(root, out, signal, spec.direct)
+    await runViteBuild(root, out, signal, plan.select(checkboxChecked).direct).catch(error => {
+      throw new Error(label + ' · ' + error.message)
+    })
     const htmlPath = path.join(out, 'index.html')
     const html = await fs.readFile(htmlPath, 'utf8')
     const closure = await readHtmlClosure({ htmlPath, sourceHtml: html, portableData: true })

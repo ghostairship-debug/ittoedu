@@ -714,9 +714,13 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       const root = parse(code, { ecmaVersion: 'latest', sourceType, allowHashBang: true }) as unknown as Node
       const inertPolyfills = new Set<Node>()
       for (const statement of root.body as Node[]) {
-        const expression = statement.expression as Node | undefined
-        if (statement.type === 'ExpressionStatement' && expression?.type === 'CallExpression'
-          && (expression.callee as Node).type === 'FunctionExpression' && modulepreloadShapes.has(modulepreloadShape(expression))) inertPolyfills.add(expression)
+        if (statement.type !== 'ExpressionStatement') continue
+        const top = statement.expression as Node
+        // Vite can join the polyfill and the first application call with a comma.
+        for (const expression of top.type === 'SequenceExpression' ? top.expressions as Node[] : [top]) {
+          if (expression.type === 'CallExpression' && (expression.callee as Node).type === 'FunctionExpression'
+            && modulepreloadShapes.has(modulepreloadShape(expression))) inertPolyfills.add(expression)
+        }
       }
       analysis = { root, inertPolyfills, closureProof: analyzeJavaScriptClosure(root, inertPolyfills) }
       cache?.set(code, analysis)

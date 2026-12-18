@@ -8,7 +8,7 @@ import type { DocumentHostService } from '../DocumentHostService'
 import { readViteDevScript } from '../htmlPreview/localDevelopment'
 import { captureProjectSources, viteProjectCopy } from '../viteProjectCopy'
 import { resolveHtmlPreviewResource } from '../htmlPreview/htmlPreviewResources'
-import { readViteBuild, runViteBuild, viteBuildCommand } from './localViteBuild'
+import { readViteBuild, runViteBuild, viteBuildPlan } from './localViteBuild'
 
 export interface HtmlBuildControl {
   signal: AbortSignal
@@ -38,14 +38,14 @@ export async function captureViteExport(
   const signal = control?.signal ?? new AbortController().signal
   const outDir = spec ? await fs.mkdtemp(path.join(tmpdir(), 'guoling-vite-')) : undefined
   let copy: Awaited<ReturnType<typeof viteProjectCopy>> | undefined
+  let version = ''
   try {
     const buildOptions = !spec ? [] : pending.length ? ['构建当前稿', '构建已存版'] : ['构建并导出']
     const buttons = [...buildOptions, ...(existing ? ['使用已有构建'] : []), '取消']
-    const details = spec && outDir ? [
+    const plan = spec && outDir ? viteBuildPlan(spec, outDir) : undefined
+    const details = plan ? [
       `项目目录　${root}`,
-      `项目脚本　${spec.script || '未设置 build'}`,
-      `执行命令　${viteBuildCommand(outDir, spec.direct)}`,
-      ...(spec.direct ? ['直接使用已安装的 Vite，不运行 TypeScript 工程编译。'] : []),
+      ...plan.detail,
       '项目配置和插件会以你的本机权限运行。只构建你信任的工程。',
       ...(pending.length ? [
         `当前稿含未保存的修改　${pending.slice(0, 4).join('、')}${pending.length > 4 ? ' 等' : ''}`,
@@ -55,15 +55,20 @@ export async function captureViteExport(
     if (existing) details.push(`已有构建　${existing}`,
       '使用已有构建时只带入当前网页的可视编辑记录，可能缺少后续源码修改。')
     if (signal.aborted) return null
-    const { response } = await dialog.showMessageBox(window, {
+    const { response, checkboxChecked } = await dialog.showMessageBox(window, {
+      ...plan?.options,
       type: 'question', title: spec ? '构建并导出离线网页' : '从已有构建导出离线网页',
       message: spec ? '允许在本机运行以下命令并导出离线网页吗？' : '使用现有的 dist/index.html 导出？',
       detail: details.join('\n'), buttons, defaultId: buttons.length - 1, cancelId: buttons.length - 1, noLink: true,
     })
     if (signal.aborted) return null
     if (existing && buttons[response] === '使用已有构建')
-      return { captured: await capture(existing), entry: existing, existingBuildRoot, fresh: false }
-    if (!spec || !outDir || !buildOptions.includes(buttons[response])) return null
+      return { captured: await capture(existing), entry: existing, existingBuildRoot, fresh: false,
+        status: '使用已有构建，未重新构建或检查类型。' }
+    if (!plan || !spec || !outDir || !buildOptions.includes(buttons[response])) return null
+    const chosen = plan.select(checkboxChecked)
+    const draft = buttons[response] === '构建当前稿'
+    version = draft ? '当前稿' : '已存版'
 
     const [confirmed, identity] = await Promise.all([
       readViteBuild(root), documents.registry.get(input.documentId).drainIdentity(),
@@ -76,23 +81,24 @@ export async function captureViteExport(
       throw new UserFacingError('网页已变化', '确认期间网页内容或文件位置已变化。', '请重新导出。')
     // Even a clean project can change while Vite is loading its graph. Start
     // the build only once every project file and the entry's records are held.
-    copy = await viteProjectCopy(root, buttons[response] === '构建当前稿' ? sources : [], signal)
+    copy = await viteProjectCopy(root, draft ? sources : [], signal)
     const selected = await readViteBuild(copy.directory)
     if (selected?.script !== spec.script || selected.direct !== spec.direct)
       throw new UserFacingError('构建命令已变化', '所选版本的命令与已确认的命令不同。', '请核对 package.json。')
     const frozenEntry = await fs.readFile(path.join(copy.directory, path.basename(sourcePath)), 'utf8')
     if (signal.aborted) return null
     control?.started()
-    await runViteBuild(copy.directory, outDir, signal, spec.direct)
+    await runViteBuild(copy.directory, outDir, signal, chosen.direct)
     if (signal.aborted) return null
     const entry = await resolveHtmlPreviewResource(await fs.realpath(outDir), 'index.html')
     if (!entry) throw new UserFacingError('构建未生成网页入口', '本次构建的独立目录中没有 index.html。',
       '请检查项目的入口和输出设置。未使用旧构建。')
-    return { captured: await capture(entry, frozenEntry), entry, existingBuildRoot, fresh: true }
+    return { captured: await capture(entry, frozenEntry), entry, existingBuildRoot, fresh: true,
+      status: version + ' · ' + chosen.status }
   } catch (error) {
     if (signal.aborted && error === signal.reason) return null
     if (error instanceof UserFacingError) throw error
-    throw new UserFacingError('未能完成项目构建', error instanceof Error ? error.message : '构建失败。',
+    throw new UserFacingError('未能完成项目构建', [version, error instanceof Error ? error.message : '构建失败。'].filter(Boolean).join(' · '),
       '请检查本机 Node.js、工程依赖和项目配置。未自动切换到旧构建。')
   } finally {
     await copy?.dispose()

@@ -15,9 +15,7 @@ export async function readViteBuild(root: string, restoringPackages = false): Pr
     const scripts = JSON.parse(manifest.replace(/^\uFEFF/, '')).scripts
     const script: unknown = scripts?.build
     if (typeof script === 'string' && viteBuild.test(script.trim())) return { script, direct: false }
-    // tsc -b can write to the original output directory independently of Vite.
-    // Only offer a separately confirmed local CLI in this known case or when
-    // there is no build script. Never silently skip a custom build step.
+    // Emitting tsc requires a separate opt-in. Keep the direct CLI as default.
     if (!isViteDevScript(scripts?.dev)) return
     if (script !== undefined && !(typeof script === 'string' && /^tsc[ \t]+-b[ \t]*&&[ \t]*vite[ \t]+build$/.test(script.trim()))) return
     if (restoringPackages || (await fs.stat(path.join(root, viteCli))).isFile()) return { script: script ?? '', direct: true }
@@ -36,18 +34,40 @@ export function viteBuildCommand(outDir: string, direct = false): string {
   return [program, ...args.map(value => value === outDir ? '"' + value + '"' : value)].join(' ')
 }
 
+export function viteBuildPlan(spec: { script: string; direct: boolean }, out: string) {
+  const optional = spec.direct && !!spec.script
+  const checked = !spec.direct && /^tsc\s/.test(spec.script.trim())
+  return {
+    detail: [
+      '项目脚本　' + (spec.script || '未设置 build'),
+      (checked ? '项目类型检查并构建' : '仅转译构建，未运行项目类型检查') + '　' + viteBuildCommand(out, spec.direct),
+      ...(optional ? ['勾选后改用　' + viteBuildCommand(out),
+        'tsc -b 会按项目配置写入编译结果，绝对路径可能指向临时副本以外。'] : []),
+    ],
+    options: optional ? { checkboxLabel: '运行项目脚本（含 tsc -b 类型检查）', checkboxChecked: false } : {},
+    select(optIn?: boolean) {
+      const compile = optional && !!optIn
+      return { direct: spec.direct && !compile, status: checked || compile
+        ? '项目 tsc 命令通过（检查范围依项目配置）。' : '仅转译构建，未运行项目类型检查。' }
+    },
+  }
+}
+
 /** Main owns the confirmation, selected version and temporary output directory. */
 export async function runViteBuild(root: string, outDir: string, signal: AbortSignal, direct = false): Promise<void> {
   signal.throwIfAborted()
   const { program, args } = invocation(outDir, direct)
   const { child, stop } = startProjectProcess(root, program, args)
-  let reason = '', fallback = ''
+  let reason = '', fallback = '', location = '', typeError = ''
   for (const stream of [child.stdout, child.stderr]) {
     createInterface({ input: stream }).on('line', (line: string) => {
       const text = stripVTControlCharacters(line).trim()
+      if (!typeError && /error TS\d+:/i.test(text)) typeError = text.slice(0, 400)
+      if (!location && !/^at /.test(text) && /\.\w+:\d+:\d+/.test(text))
+        location = text.replace(/^╭─\[\s*|\s*\]$/g, '').slice(0, 300)
       if (!reason && /error TS\d+|error: .|could not resolve|cannot find module|failed to resolve|could not load/i.test(text))
         reason = text.slice(0, 260)
-      if (!fallback && stream === child.stderr && text && !/^(at |npm |error during build|warning|warn\b)/i.test(text))
+      if (!fallback && stream === child.stderr && text && !/^(at |npm |error during build|.*build failed|warning|warn\b)/i.test(text))
         fallback = text.slice(0, 260)
     })
   }
@@ -59,7 +79,9 @@ export async function runViteBuild(root: string, outDir: string, signal: AbortSi
       signal.removeEventListener('abort', abort)
       if (signal.aborted) return
       if (code === 0) return resolve()
-      reject(new Error(`Vite 构建失败，${reason || fallback || '请检查项目依赖和构建脚本。'}`))
+      if (typeError) return reject(new Error('TypeScript 检查失败，' + typeError))
+      const message = reason || fallback || '请检查项目依赖和构建脚本。'
+      reject(new Error('Vite 构建失败，' + (location && !message.includes(location) ? location + '　' : '') + message))
     })
   })
 }

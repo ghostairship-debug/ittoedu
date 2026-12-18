@@ -31,7 +31,9 @@ async function fixture(withDist = false) {
     await fs.mkdir(path.dirname(dist))
     await fs.writeFile(dist, oldPage)
   }
-  const host = new DocumentHostService(path.join(root, 'journal'))
+  const journal = await fs.mkdtemp(path.join(tmpdir(), 'vite-journal-'))
+  onTestFinished(() => fs.rm(journal, { recursive: true, force: true, maxRetries: 3 }))
+  const host = new DocumentHostService(journal)
   const { documentId, epoch, revision, binding } = await host.open(entry)
   const window = new EventEmitter() as BrowserWindow
   const publish = () => exportHtmlDocument(window, host, { type: 'html-document', documentId, epoch, revision,
@@ -58,7 +60,7 @@ async function fixture(withDist = false) {
 
 it('builds only after confirming the exact command and exports its resources without creating a project dist', async () => {
   const { root, entry, output, publish } = await fixture()
-  expect((await publish())?.path).toBe(output)
+  expect(await publish()).toMatchObject({ path: output, warning: expect.stringContaining('仅转译') })
   expect(build).toHaveBeenCalledOnce()
   const [project, outDir] = build.mock.calls[0]
   expect(project).not.toBe(root)
@@ -84,10 +86,36 @@ it('distinguishes cancel from deliberately choosing the prior build, without exe
   expect(await publish()).toBeNull()
   expect(dialog.showSaveDialog).not.toHaveBeenCalled()
   choose('使用已有构建')
-  expect((await publish())?.path).toBe(output)
+  expect(await publish()).toMatchObject({ path: output, warning: expect.stringContaining('已有构建') })
   expect(await fs.readFile(output, 'utf8')).toContain(oldPage)
   expect(build).not.toHaveBeenCalled()
 })
+
+it('checks a project build only on request, reporting the chosen input and compiler location', async () => {
+  const { root, publish, manifest, dist } = await fixture(true)
+  const real = await vi.importActual<typeof import('../../src/main/workbench/htmlImport/localViteBuild')>(
+    '../../src/main/workbench/htmlImport/localViteBuild')
+  build.mockImplementation(real.runViteBuild)
+  vi.stubEnv('PATH', [path.resolve('node_modules/.bin'), process.env.PATH].join(path.delimiter))
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  await fs.mkdir(path.join(root, 'node_modules'))
+  await fs.symlink(path.resolve('node_modules/vite'), path.join(root, 'node_modules/vite'), 'junction')
+  await manifest('tsc -b && vite build')
+  await fs.writeFile(path.join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { noEmit: true, skipLibCheck: true } }))
+  const file = path.join(root, 'src/main.ts')
+  await fs.writeFile(file, '\nconst count: number = "3"; document.title = String(count)')
+  expect(await publish()).toMatchObject({ warning: expect.stringContaining('仅转译') })
+  expect(dialog.showMessageBox.mock.calls[0][1]).toMatchObject({ checkboxChecked: false, checkboxLabel: expect.stringContaining('tsc -b') })
+  dialog.showMessageBox.mockResolvedValue({ response: 0, checkboxChecked: true })
+  await expect(publish()).rejects.toThrow(/已存版.*TypeScript 检查失败.*main.ts\(2,7\).*TS2322/)
+  expect(dialog.showSaveDialog).toHaveBeenCalledOnce()
+  expect(await fs.readFile(dist, 'utf8')).toBe(oldPage)
+  await fs.writeFile(file, 'const count: number = 3; document.title = String(count)')
+  expect(await publish()).toMatchObject({ warning: expect.stringContaining('项目 tsc 命令通过（检查范围依项目配置）') })
+  await manifest('vite build')
+  await fs.writeFile(file, '\nconst x = ;')
+  await expect(publish()).rejects.toThrow(/Vite 构建失败.*main.ts:2:11/)
+}, 30_000)
 
 it('builds a chosen draft or disk version without saving modules or consuming later edits', async () => {
   const { host, choose, root, publish, output } = await fixture(true)

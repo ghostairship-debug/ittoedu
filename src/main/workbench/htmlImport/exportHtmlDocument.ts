@@ -37,6 +37,7 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
     bytes, sourcePaths, existingBuildRoot: build?.existingBuildRoot,
   }, sourcePath)
   if (!result) return null
+  if (build) warnings.unshift(build.status)
   if (captured.notice) warnings.push((build?.fresh ? '新构建中' : '已有构建中') + captured.notice)
   warnings.push(...portableHtmlWarnings(closure))
   return warnings.length ? { ...result, warning: warnings.join(' ') } : result
