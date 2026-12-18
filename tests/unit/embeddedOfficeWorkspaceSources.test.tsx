@@ -33,6 +33,7 @@ it('shares the GLX source controls across Word and PPT, including protected edit
     'design.json': '资料/海报.design.json', html: '资料/程序.html', image: '资料/封面.png' }
   const saved = new Map([[paths.docx, initialWord], [paths.pptx, nextDeck]])
   const subscribers = new Set<(e: WorkspaceFilesChange) => void>()
+  const findBase = vi.fn<() => Uint8Array | null>(() => null)
   const files = (async (req: WorkspaceFilesRequest) => {
     if (req.type === 'root') return { workspaceId, resolvedPath: req.directory, rootEntryId: 'root' }
     if (req.type === 'watch' || req.type === 'unwatch') return { workspaceId, watching: req.type === 'watch' }
@@ -41,6 +42,10 @@ it('shares the GLX source controls across Word and PPT, including protected edit
     if (req.type === 'workspace-links' && req.request.action === 'read') {
       const { path } = req.request, bytes = saved.get(path)!
       return { path, name: path.split('/').pop()!, bytes, version: resourceContentSha256(bytes) }
+    }
+    if (req.type === 'workspace-versions' && req.request.action === 'docx-base') {
+      expect(req.request).toMatchObject({ path: moved, version: resourceContentSha256(nextWord) })
+      return findBase()
     }
     if (req.type === 'workspace-versions' && req.request.action === 'list')
       return { versions: [{ name: '历史整件', commit, files: Object.values(paths).map(path => ({ path })) }] }
@@ -59,9 +64,10 @@ it('shares the GLX source controls across Word and PPT, including protected edit
     beginEditing = () => enterEditor(host.first.documentId, host.first.read().epoch, asset(doc).id)
     return <PropertiesPanelRouter context={usePropertiesAuthoringBinding({ onReplaceImage() {} })} />
   }
-  render(<WorkspaceMediaSourceProvider directory="D:/春游" files={files}>
+  const mount = () => render(<WorkspaceMediaSourceProvider directory="D:/春游" files={files}>
     <XlsxCourseTables><Inspector /></XlsxCourseTables>
   </WorkspaceMediaSourceProvider>)
+  const session = mount()
   const click = async (name: string) => {
     const button = await screen.findByRole('button', { name })
     await waitFor(() => expect(button).toBeEnabled())
@@ -111,6 +117,17 @@ it('shares the GLX source controls across Word and PPT, including protected edit
   await edit(1, '六年级组 陈老师')
   const east = await external(nextWord, '东门集合')
   saved.set(moved, east)
+  // A fresh workspace owner no longer has the in-session ancestor.
+  session.unmount()
+  mount()
+  fireEvent.click(await screen.findByText(/工作空间关联/))
+  expect(findBase).not.toHaveBeenCalled()
+  await click('刷新文档')
+  expect(await screen.findByText(/工程内的文档已单独修改/)).toBeTruthy()
+  expect((await readEmbeddedOffice(kernel, doc)).inspection).toMatchObject({
+    paragraphs: [{ text: '更新后的通知' }, { text: '六年级组 陈老师' }],
+  })
+  findBase.mockReturnValue(nextWord)
   await click('刷新文档')
   expect(asset(doc).workspaceLink?.version).toBe(resourceContentSha256(east))
   expect((await readEmbeddedOffice(kernel, doc)).inspection).toMatchObject({
@@ -123,6 +140,7 @@ it('shares the GLX source controls across Word and PPT, including protected edit
   saved.set(moved, await external(east, '北门集合'))
   await click('刷新文档')
   expect(await screen.findByText(/Word 修改冲突/)).toBeTruthy()
+  expect(findBase).toHaveBeenCalledTimes(2)
   expect((await readEmbeddedOffice(kernel, doc)).inspection).toMatchObject({
     paragraphs: [{ text: '南门集合' }, { text: '六年级组 陈老师' }],
   })

@@ -19,6 +19,8 @@ export const workspaceVersionsRequestSchema = z.object({
     z.object({ action: z.literal('create'), name: z.string().trim().min(1).max(200).regex(/^[^\r\n\0]+$/),
       entryIds, includeSources: z.boolean().optional() }).strict(),
     z.object({ action: z.literal('read'), commit, diskBlob: gitId.optional(), path: documentRelativePathSchema }).strict(),
+    z.strictObject({ action: z.literal('docx-base'), path: documentRelativePathSchema.refine(name => /\.docx$/i.test(name)),
+      version: z.string().regex(/^[0-9a-f]{64}$/) }),
     z.object({ action: z.literal('text'), commit, diskBlob: gitId.optional(), path: documentRelativePathSchema.refine(name => /\.(docx|pptx)$/i.test(name)) }).strict(),
     z.object({ action: z.literal('course-diff'), before: commit, after: z.union([commit, z.strictObject({ diskBlob: gitId })]),
       path: documentRelativePathSchema.refine(name => /\.(glx|design\.json)$/i.test(name)) }).strict(),
@@ -64,6 +66,7 @@ interface VersionsResponse {
   list: { versions: WorkspaceVersion[] }
   create: WorkspaceVersion
   read: { path: string; bytes: Uint8Array }
+  'docx-base': Uint8Array | null
   restore: WorkspaceVersionRestore
   archive: { bytes: Uint8Array; suggestedName: string }
 }

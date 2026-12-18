@@ -529,8 +529,15 @@ export function useEmbeddedWorkbookLinks() {
           origin = { path: selected.path, embedded: selected.embedded, commit: selected.mode === 'pinned' ? selected.commit : undefined }
           const { bytes, version, workbookChanges, workbookMoves } = await readFile(origin)
           if (expected !== undefined) checkComparedSource(expected, comparedVersion(version ?? await resourceContentSha256Async(bytes), workbookMoves))
-          input = { ...choice, bytes, version, workbookChanges, workbookMoves,
-            ...(format === 'docx' && choice.action === 'refresh' && { docxBase: session.wordBases.get(key) }) }
+          input = { ...choice, bytes, version, workbookChanges, workbookMoves }
+          if (format === 'docx' && choice.action === 'refresh' && !choice.overwrite && link &&
+            link.version !== asset?.officeVersion && link.version !== version) {
+            // Only an explicit refresh searches local history. A missing
+            // ancestor keeps the normal whole-document conflict.
+            const { files, workspaceId } = workspace()
+            input.docxBase = session.wordBases.get(key) ?? await files({ type: 'workspace-versions', workspaceId,
+              request: { action: 'docx-base', path: link.path, version: link.version } }) ?? undefined
+          }
         }
         try {
           const applicable = () => session.active && !editing.current.has(key) && (choice.action === 'unlink' || canFollow(documentId, epoch, origin))

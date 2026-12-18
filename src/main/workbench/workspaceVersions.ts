@@ -389,12 +389,13 @@ export async function openWorkspaceVersion(files: WorkspaceFiles, workspaceId: s
 }
 
 // Resolve the selected snapshot in isolation, including HTML dependencies.
+const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
 // Only hashes and labels survive each read, and only during this request.
 async function inspectVersionSources(snapshot: ReturnType<typeof versionReader>): Promise<WorkspaceVersionSources> {
   const { workspaceSourceUses } = await import('./workspaceLinks.js')
   const names = new Map(snapshot.paths.map(name => [key(name), name]))
   const revisions = new Map<string, { version?: string; missing?: string[] }>()
-  const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
   const skipped: string[] = []
   const documents = new Map<string, Awaited<ReturnType<typeof workspaceSourceUses>>>()
   const projects = new Map<string, ProjectBooks>()
@@ -493,6 +494,19 @@ export async function operateWorkspaceVersions(files: WorkspaceFiles, input: Wor
     return saveVersion(repo, files, root, request, storageRoot)
   }
   const versions = exists ? await history(repo) : []
+  if (request.action === 'docx-base') {
+    // Git blob ids deduplicate snapshots. Only the linked content revision
+    // identifies the common ancestor, never a path or a commit date alone.
+    const seen = new Set<string>()
+    for (const version of versions) {
+      const file = version.files.find(item => key(item.path) === key(request.path))
+      if (!file || seen.has(file.blob)) continue
+      seen.add(file.blob)
+      const bytes = await versionReader(repo, [version], version.commit).read(file.path)
+      if (digest(bytes) === request.version) return bytes
+    }
+    return null
+  }
   if (request.action === 'list') {
     if (!request.entryIds) return { versions }
     const selected = new Set((await selection(files, root, request.entryIds)).map(file => file.relative))
