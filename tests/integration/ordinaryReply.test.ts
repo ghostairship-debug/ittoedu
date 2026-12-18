@@ -190,6 +190,39 @@ it.each(['查一下工作区里的排期，告诉我哪天开场。', '请读 ./
   expect(isOrdinaryReply(run.input, run)).toBe(false)
 })
 
+it('distinguishes an explicit workspace path from an inline namesake', async () => {
+  const { service, send, requests, workspace } = await fixture([
+    { name: 'file.read', input: { path: '人数.txt' } }, '附件比磁盘多两人。'])
+  await writeFile(join(workspace.rootPath, '人数.txt'), '原人数为21')
+  const file = await service.attachments.receiveBytes({ name: '人数.txt', bytes: Buffer.from('报名人数为23'), source: { kind: 'paste' } })
+  await send('对比 ./人数.txt 和附件 人数.txt。', { permission: 'read-only',
+    attachments: [{ attachmentId: file.id, representationId: 'original-text', delivery: 'inline', role: 'reference' }] })
+  expect(requests[0].tools?.map(tool => tool.function.name)).not.toContain(modelToolWireName('file.write'))
+  const delivered = JSON.stringify(requests[1].messages)
+  expect(delivered).toContain('原人数为21')
+  expect(delivered).toContain('报名人数为23')
+})
+
+it.each(['./排期.txt', '工作区的排期.txt', '排期.txt'])('uses %s alongside inline material and receives one editable page', async path => {
+  const page = '<!doctype html><html><body><h1>周六 15:30 开场</h1><p>报名人数为23</p></body></html>'
+  const { service, send, requests, workspace, documents } = await fixture([
+    { name: 'file.read', input: { path: '排期.txt' } }, page])
+  await writeFile(join(workspace.rootPath, '排期.txt'), '周六开场，15:30。')
+  await writeFile(join(workspace.rootPath, '人数.txt'), '另一份材料')
+  const file = await service.attachments.receiveBytes({ name: '人数.txt', bytes: Buffer.from('报名人数为23'), source: { kind: 'paste' } })
+  const run = await send(`请读${path} 并结合附件 人数.txt 做一页含开场时间和报名人数的 HTML 通知。`, {
+    attachments: [{ attachmentId: file.id, representationId: 'original-text', delivery: 'inline', role: 'reference' }],
+  })
+  expect(requests).toHaveLength(2)
+  expect(requests[0].tools?.map(tool => tool.function.name)).toContain(modelToolWireName('file.read'))
+  expect(run.tools).toMatchObject([{ call: { name: 'file.read' }, result: { kind: 'read', data: { text: '周六开场，15:30。' } } }])
+  const delivered = JSON.stringify(requests[1].messages)
+  expect(delivered).toContain('报名人数为23')
+  expect(delivered).toContain('周六开场，15:30。')
+  expect(delivered).not.toContain('另一份材料')
+  expect(documents.registry.list()).toMatchObject([{ model: { source: page } }])
+})
+
 it('lists a workspace only through the authorized file operation', async () => {
   const { send, workspace, requests } = await fixture([{ name: 'file.list', input: {} }, '有一份记录。'])
   await writeFile(join(workspace.rootPath, '记录.txt'), '不应被读取')
@@ -198,6 +231,16 @@ it('lists a workspace only through the authorized file operation', async () => {
   expect(JSON.stringify(requests[0])).not.toContain('记录.txt')
   expect(run.tools).toMatchObject([{ call: { name: 'file.list' }, result: { kind: 'read', data: { entries: [{ name: '记录.txt' }] } } }])
   expect(JSON.stringify(requests[1])).not.toContain('不应被读取')
+})
+
+it('does not make a second draft when the file writer repeats the page', async () => {
+  const page = '<!doctype html><html><body><h1>周六开场</h1></body></html>'
+  const { send, documents, workspace } = await fixture([
+    { name: 'file.write', input: { path: 'index.html', content: page, mode: 'create' } }, page])
+  await send('把通知写到 index.html。')
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(page)
+  expect(documents.registry.list().length).toBeLessThanOrEqual(1)
+  expect(documents.registry.list().every(doc => doc.binding.kind === 'file')).toBe(true)
 })
 
 it('offers a new file destination and writes only on an actual model tool call', async () => {

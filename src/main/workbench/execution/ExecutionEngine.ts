@@ -2440,7 +2440,7 @@ export class ExecutionEngine {
       && !options?.userInitiatedCandidate
     const question = desktop && ordinarySelectedText(frozen)
     const standalone = desktop && (question || isOrdinaryReply(frozen))
-    const entries = standalone && this.options.files ? await mentionedWorkspaceEntries(frozen) : undefined
+    const entries = standalone && this.options.files ? await mentionedWorkspaceEntries(frozen, this.options.materials) : undefined
     const ordinaryReply = standalone && !entries
     if (!ordinaryReply && !frozen.studioProposal && !frozen.directOutput && frozen.selection.connection.capabilities.tools === 'unsupported') throw new Error('所选模型不支持文档工具，请在设置中选择支持工具的模型')
     // Queue/adjust submissions may carry an older fact string. Always rebuild it from the run journal.
@@ -5052,6 +5052,15 @@ export class ExecutionEngine {
     if (!ordinary) await this.event(record, 'interrupted-direct-output', 'text', { label: '已恢复原稿', text: reply })
     return true
   }
+  private async receiveOrdinaryPage(active: ActiveRun, requestId: string, reply: string | null) {
+    const { input } = active.record
+    if (!reply || input.documents.length || active.permission === 'read-only' || !this.options.createHtmlDraft) return
+    const page = primaryHtmlReply(reply, input.instruction)
+    if (!page) return false
+    await this.acceptDirectOutput(active, requestId, page)
+    return true
+  }
+
   /** The destination is determined by the host. Unbound replies can only
    * create a new, unsaved document, never change any open file or selection. */
   private async acceptDirectOutput(active: ActiveRun, requestId: string, reply: string): Promise<void> {
@@ -5119,7 +5128,7 @@ export class ExecutionEngine {
 
     try {
       const files = input.inputContext?.attachments ?? []
-      const { source, resources, missing, pageReceipt } = active.ordinaryReply
+      const { source, resources, missing, pageReceipt } = !input.directOutput
         ? await collectPageFiles(reply, files, this.options.materials, true, pageImageReader(input))
         : await prepareDirectHtml(reply, files, this.options.materials, pageImageReader(input))
       if (missing.length) record.remainingGoal = ['网页缺少本地资源：' + missing.join('、')]
@@ -5132,7 +5141,7 @@ export class ExecutionEngine {
         if (decision !== 'allow' && decision !== 'allow-all') {
           record.status = 'partial'
           record.remainingGoal = ['未创建网页草稿。']
-          if (!active.ordinaryReply) await this.event(record, `${requestId}:text.delta`, 'text', { label: '未应用的网页', text: reply })
+          if (input.directOutput) await this.event(record, `${requestId}:text.delta`, 'text', { label: '未应用的网页', text: reply })
           return
         }
       }
@@ -5140,7 +5149,7 @@ export class ExecutionEngine {
       record.status = missing.length ? 'partial' : 'completed'
       await this.publishHtmlDraft(record, draft.documentId, draft.revision, pageReceipt)
     } catch (error) {
-      if (!active.stopped && !active.ordinaryReply) await this.event(record, `${requestId}:text.delta`, 'text', { label: '网页原始回复', text: reply })
+      if (!active.stopped && input.directOutput) await this.event(record, `${requestId}:text.delta`, 'text', { label: '网页原始回复', text: reply })
       throw error
     }
   }
@@ -5820,10 +5829,7 @@ export class ExecutionEngine {
           if (await this.applySteering(active)) { active.steeringClosed = false; continue }
           if (!completed.assistant.content?.trim()) throw new ExecutionStopReason('model-empty-final', '模型没有返回可见回复。')
           await this.event(record, `${requestId}:text.delta`, 'text', { label: '最终回答' }, 'append')
-          const reply = textDeliveryBody(completed.assistant)
-          const page = !record.input.documents.length && reply && active.permission !== 'read-only' && this.options.createHtmlDraft && primaryHtmlReply(reply, record.input.instruction)
-          if (page) await this.acceptDirectOutput(active, requestId, page)
-          else record.status = 'completed'
+          if (!await this.receiveOrdinaryPage(active, requestId, textDeliveryBody(completed.assistant))) record.status = 'completed'
           break
         }
         if (completed.toolCalls.length || completed.assistant.content?.trim()) emptyFinalRecovered = false
@@ -5866,10 +5872,16 @@ export class ExecutionEngine {
             await this.checkpoint(record)
             continue
           }
-          record.status = decision.remaining.length || record.workflow && workflowUnfinished(record.workflow).length ? 'partial' : 'completed'
+          const partial = decision.remaining.length || record.workflow && workflowUnfinished(record.workflow).length
           const note = await this.goalNote(record)
-          if (record.status === 'partial' && note?.remaining.length) record.remainingGoal = [...note.remaining]
+          if (partial && note?.remaining.length) record.remainingGoal = [...note.remaining]
           if (completed.assistant.content) await this.event(record, `${requestId}:text.delta`, 'text', { label: '最终回答' }, 'append')
+          // Looking up workspace material still leaves the answer as the only
+          // possible manuscript. A writer or any other producer owns its output.
+          if (!partial && active.workspaceInput &&
+            record.tools.every(({ call }) => call.name === 'file.read' || call.name === 'file.list') &&
+            await this.receiveOrdinaryPage(active, requestId, textDeliveryBody(completed.assistant))) break
+          record.status = partial ? 'partial' : 'completed'
           break
         }
         const limited = completed.finishReason === 'length'

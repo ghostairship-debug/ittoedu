@@ -1,6 +1,7 @@
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
+import type { AttachmentReader } from '../../../shared/workbench/attachments'
 
 const inQuotation = (prefix: string) => /[“‘][^”’\n]*$/u.test(prefix)
 
@@ -56,7 +57,7 @@ function namesEntry(text: string, name: string, directory = false) {
 /** Undefined keeps the ordinary reply. An empty list requests file tools
  * for a directory action or a new destination, without inventing a match.
  * Neither the names nor the prompt grant authority or perform the action. */
-export async function mentionedWorkspaceEntries(input: ExecutionStart): Promise<string[] | undefined> {
+export async function mentionedWorkspaceEntries(input: ExecutionStart, materials?: AttachmentReader): Promise<string[] | undefined> {
   if (!input.workspaceRoot) return
   const text = input.instruction.trim().toLowerCase().replaceAll('\\', '/')
   if (/^(?:请)?(?:只(?:讨论|解释|举例)|如何|怎样|\bhow (?:to|do i)\b)/.test(text)) return
@@ -69,13 +70,17 @@ export async function mentionedWorkspaceEntries(input: ExecutionStart): Promise<
   const source = destination ? text.slice(0, destination.index) : undefined
   const target = source !== undefined && !inQuotation(source)
   const operation = directoryAction || target
-  // An inline attachment is already present. Its name is not a second local reference.
-  if (input.inputContext?.attachments.length || !locations.length && !/[./]/.test(text)) return operation ? [] : undefined
-  const local = text.replaceAll(path.resolve(input.workspaceRoot).toLowerCase().replaceAll('\\', '/') + '/', ' ')
-    .replace(/(?<![\w./-])\.\//g, ' ')
+  if (!locations.length && !/[./]/.test(text)) return operation ? [] : undefined
+  // An inline attachment accounts for its own name, not for other
+  // references. An explicit path still distinguishes a namesake on disk.
+  const rooted = text.replaceAll(path.resolve(input.workspaceRoot).toLowerCase().replaceAll('\\', '/') + '/', './')
+  const local = rooted.replace(/(?<![\w./-])\.\//g, ' ')
+  const inline = new Set(await Promise.all((input.inputContext?.attachments ?? []).map(async item =>
+    (await materials?.readSnapshot?.(item.attachmentId))?.name.toLowerCase())))
   const entries = await readdir(input.workspaceRoot, { withFileTypes: true }).catch(() => [])
   const names = entries.filter(entry => {
     const name = entry.name.toLowerCase()
+    if (inline.has(name) || inline.has(undefined)) return namesEntry(rooted, './' + name, entry.isDirectory())
     if (entry.isDirectory() && namesEntry(local, name, true)) return true
     const { name: stem, ext } = path.parse(name)
     if (entry.isFile() && ext && namesEntry(local, name)) return true
