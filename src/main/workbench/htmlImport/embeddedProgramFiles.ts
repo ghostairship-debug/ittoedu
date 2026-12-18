@@ -34,6 +34,7 @@ export const prepareEmbeddedProgramFiles: EmbeddedProgramRunner = async ({ insta
   if (!original || instance.authoring?.programLink) throw new Error('请选择有内嵌源码的独立网页。')
   const stored = new Map(original.files.map(file => [file.path, priorFiles[file.assetId]]))
   const priorEntry = stored.get(original.entry)
+  const priorManifest = stored.get('package.json')
   for (const [name, text] of Object.entries(changes)) {
     stored.set(name, new TextEncoder().encode(text))
   }
@@ -41,7 +42,8 @@ export const prepareEmbeddedProgramFiles: EmbeddedProgramRunner = async ({ insta
     recoverProgramBaseline(instance, priorFiles),
     readStoredProgram(original.entry, stored),
   ])
-  const projection = next.vite ? await (await import('./viteProgram.js')).buildProgramProjection(next, 'GLX · ' + original.entry) : next
+  const projection = next.vite ? await (await import('./viteProgram.js')).buildProgramProjection(next, 'GLX · ' + original.entry,
+    undefined, changes['package.json'] !== undefined && changes['package-lock.json'] === undefined ? priorManifest : undefined) : next
   // Commit the resolved lock with the source change and its playable projection.
   let revision = next
   if ('generatedLock' in projection && projection.generatedLock) {

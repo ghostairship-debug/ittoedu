@@ -35,8 +35,10 @@ async function viteInputs(base: string, source: ProgramSource) {
   } catch { return }
   const inputs = new Map<string, Uint8Array>([['package.json', manifest]])
   const rootData = new Map<string, string>()
+  const rootFiles = new Set<string>()
   async function visit(folder: string) {
     for (const { name, directory } of await source.entries(posix.join(base, folder))) {
+      if (!folder && !directory) rootFiles.add(key(name))
       if (name.startsWith('.') || /^(node_modules|dist|build|coverage|credentials?|secrets?|private)(\.|$)/i.test(name)) continue
       const ref = posix.join(folder, name)
       if (directory) {
@@ -54,15 +56,19 @@ async function viteInputs(base: string, source: ProgramSource) {
     if (!rootData.size) break
     if (!/\.[cm]?[jt]sx?$/i.test(file)) continue
     const text = decodeHtmlSource(bytes).text
-    if (!/\.json/i.test(text)) continue
+    if (!/\b(?:import|export|require)\b/.test(text)) continue
     for (const specifier of sourceImports(text, parseSourceSyntax) ?? []) {
       const path = specifier.split(/[?#]/, 1)[0]
       if (!/^(?:\.{1,2})?\//.test(path)) continue
       const ref = posix.isAbsolute(path) ? posix.normalize(path).slice(1) : posix.join(posix.dirname(file), path)
-      const name = rootData.get(key(ref))
+      if (ref.includes('/')) continue
+      // Vite tries the exact file and its default script extensions before JSON.
+      const candidate = ['', '.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json']
+        .map(ext => key(ref + ext)).find(name => rootFiles.has(name))
+      const name = candidate && rootData.get(candidate)
       if (!name) continue
       inputs.set(name, await source.read(workspacePath(posix.join(base, name))))
-      rootData.delete(key(ref))
+      rootData.delete(key(name))
     }
   }
   return inputs

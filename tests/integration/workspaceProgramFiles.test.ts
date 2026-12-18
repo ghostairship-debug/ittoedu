@@ -52,6 +52,25 @@ it('captures Vite root JSON imports, unused source modules and lock files withou
   expect(new TextDecoder().decode(result.siblingFiles.get('workbook.json'))).toBe('{"count":1}')
 })
 
+it('resolves extensionless Vite data imports against the scripts present in the captured revision', async ({ onTestFinished }) => {
+  const home = await mkdtemp(join(tmpdir(), 'vite-extensions-'))
+  onTestFinished(() => rm(home, { recursive: true, force: true }))
+  const sources = {
+    'app/index.html': '<script type="module" src="/src/main.ts"></script>',
+    'app/package.json': '{"scripts":{"build":"vite build"}}',
+    'app/src/main.ts': 'import schedule from "../workbook"; import rule from "../rule"; console.log(schedule, rule)',
+    'app/workbook.json': '{"capacity":21}',
+    'app/rule.ts': 'export default 2',
+    'app/rule.json': '{"unrelated":true}',
+  }
+  const { capture, put, save } = await scene(home, sources)
+  const revision = await save(Object.keys(sources))
+  await put('app/workbook.js', 'export default {}')
+  expect((await capture('app/index.html')).paths).not.toContain('app/workbook.json')
+  const historical = await capture('app/index.html', revision.commit)
+  expect(historical.paths).toEqual(['app/package.json', 'app/rule.ts', 'app/src/main.ts', 'app/workbook.json'])
+})
+
 it('follows local page, stylesheet, module and data references, and never patches a historical source from disk', async ({ onTestFinished }) => {
   const home = await mkdtemp(join(tmpdir(), 'html-reference-'))
   onTestFinished(() => rm(home, { recursive: true, force: true }))

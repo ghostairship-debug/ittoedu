@@ -62,3 +62,21 @@ it('offers offline resolution for an unlocked npm app and respects a different p
   await expect(buildProgramProjection(await capture(), 'app')).rejects.toThrow('pnpm-lock.yaml')
   expect(confirmBuild).toHaveBeenCalledTimes(1)
 })
+
+it('keeps ci for a script-only change and offers to relock when the embedded dependencies change', async () => {
+  const manifest = { scripts: { build: 'vite build' }, dependencies: { react: '19.2.7' } }
+  const files: Record<string, string> = {
+    'index.html': '<script type="module" src="/src/main.tsx"></script>',
+    'package.json': JSON.stringify(manifest), 'package-lock.json': '{}', 'src/main.tsx': 'export {}',
+  }
+  const app = await readVersionProgramFiles({ paths: Object.keys(files), read: async name => Buffer.from(files[name]) }, 'index.html')
+  const cancelled = (prior: object) => expect(buildProgramProjection(app, 'app', undefined,
+    Buffer.from(JSON.stringify(prior)))).rejects.toThrow('已取消构建')
+  await cancelled({ ...manifest, scripts: { build: 'vite build --mode staging' } })
+  expect(confirmBuild).toHaveBeenLastCalledWith(expect.objectContaining({ detail: expect.stringContaining('npm ci --offline ') }))
+  await cancelled({ scripts: manifest.scripts })
+  expect(confirmBuild).toHaveBeenLastCalledWith(expect.objectContaining({
+    detail: expect.stringContaining('npm install --package-lock=true --offline '),
+    buttons: ['离线构建并采用', '取消', '允许联网安装并构建'], cancelId: 1, defaultId: 1,
+  }))
+})

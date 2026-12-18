@@ -943,7 +943,9 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
             onHover: authorKey => send({ type: 'authoring.hover', authorKey }),
           }, fragmentBox.frameGeometry)
           cleanups.add(() => { ownedAuthoring?.dispose(); ownedAuthoring = undefined })
-          contentAuthoring = fragmentBox.authoring(documentRoot ? document.documentElement : root, {
+          // A native player wraps authored fragments in a document for script
+          // loading. Its body occupies the editor's fragment container slot.
+          contentAuthoring = fragmentBox.authoring(documentRoot && !authoredDocument?.transportFragment ? document.documentElement : root, {
             sourceHtml: () => originalHtml,
             inlineGraphics: true,
             viewportGeometry: true,
