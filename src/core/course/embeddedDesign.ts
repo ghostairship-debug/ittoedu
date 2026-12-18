@@ -7,7 +7,7 @@ import { readDesignArchive } from '../../shared/workbench/designArchive'
 import type { DocumentResources } from '../../shared/workbench/document'
 import { courseInsertionFrame, hasExplicitCourseInsertionPosition, placeCourseInsertionFrames } from './courseInsertionGeometry'
 import { definitionInsertionEdits, resolveCourseInsertionPlacement, type CourseInsertionOptions } from './courseElementInsertion'
-import { adoptSource, insertedSourceLink, planSourceLink, type SourceLinkInput } from './embeddedSourceLink'
+import { adoptSource, insertedSourceLink, planSourceLink, WorkspaceViewConflict, type SourceLinkInput } from './embeddedSourceLink'
 import { projectDesignLayerJumps, type JumpLayer } from './designLayerJumps'
 
 export type DesignModel = { project: CourseProjectV10; resources: DocumentResources }
@@ -134,7 +134,8 @@ export async function planDesignLink(model: DesignModel, instanceId: string, inp
   const adopted = adoptSource(asset, bytes, change, version)
   if ('edits' in adopted) return adopted.edits
   const revision = await render(change.bytes, version)
-  return planDesignRevision(model, { ...asset, workspaceLink: adopted.link }, revision)
+  return planDesignRevision(model, { ...asset, workspaceLink: adopted.link }, revision, asset.officeCells,
+    { confirmView: change.confirmView })
 }
 
 export function planEmbeddedDesignEdit(model: DesignModel, instanceId: string, expectedVersion: string, revision: DesignRevision) {
@@ -148,11 +149,16 @@ export function planEmbeddedDesignEdit(model: DesignModel, instanceId: string, e
  * preserve the original bytes. A new board also drops references owned by
  * removed text layers, including those removed in an external design file. */
 export function planDesignRevision(model: DesignModel, asset: ComponentAsset, revision?: DesignRevision,
-  cells = asset.officeCells): ComponentEdit[] {
+  cells = asset.officeCells, external?: { confirmView?: string }): ComponentEdit[] {
   const expectedBytes = model.resources.assets[asset.id]
   const { officeCells: previous, ...rest } = asset
   if (!revision && JSON.stringify(cells ?? {}) === JSON.stringify(previous ?? {})) return []
-  if (cells && revision) {
+  // Layer IDs are local to the board. A workspace replacement can reuse IDs
+  // for unrelated objects. Never transfer by stack order, name or image bytes.
+  const incoming = external && revision ? designArchive(revision.bytes).board : undefined
+  const differentBoard = incoming && incoming.id !== designArchive(expectedBytes).board.id
+  if (differentBoard) cells = undefined
+  else if (cells && revision) {
     const ids = new Set(textLayers(revision).map(layer => layer.id))
     cells = Object.fromEntries(Object.entries(cells).filter(([id]) => ids.has(id)))
   }
@@ -163,6 +169,7 @@ export function planDesignRevision(model: DesignModel, asset: ComponentAsset, re
     ...updated, designVersion: version, byteLength: bytes.byteLength, width, height,
   } }]
   let layers = revision.layers, ids: Set<string> | undefined
+  const dropped: [string, string, string][] = []
   for (const item of Object.values(model.project.instances)) {
     const view = item.authoring?.designView
     if (view?.assetId !== asset.id) continue
@@ -170,12 +177,28 @@ export function planDesignRevision(model: DesignModel, asset: ComponentAsset, re
     if (view.layerJumps) {
       layers ??= designArchive(bytes).board.layers
       ids ??= new Set(layers.map(layer => layer.id))
-      const before = Object.entries(view.layerJumps), kept = before.filter(([id]) => ids!.has(id))
+      const before = Object.entries(view.layerJumps), kept = before.filter(([id, page]) => {
+        if (!differentBoard && ids!.has(id)) return true
+        dropped.push([item.id, id, page])
+        return false
+      })
       const jumps = Object.fromEntries(kept)
       if (kept.length !== before.length) edits.push(jumpEdit(item.id, asset.id, jumps))
       display = projectDesignLayerJumps(html, { width, height, layers }, jumps)
     }
     edits.push({ type: 'data.set', instanceId: item.id, path: ['html'], value: display })
+  }
+  if (external) {
+    const removed = Object.keys(previous ?? {}).filter(id => !cells || !Object.hasOwn(cells, id))
+    if (differentBoard || removed.length || dropped.length) {
+      const token = JSON.stringify([asset.id, asset.designVersion, asset.workspaceLink, previous, dropped])
+      if (external.confirmView !== token) {
+        const loss = [removed.length && removed.length + ' 处表格关联', dropped.length && dropped.length + ' 处图层跳转'].filter(Boolean)
+        throw new WorkspaceViewConflict((differentBoard ? '来源是另一张画板。' : '来源已移除或重建原来的图层。')
+          + (loss.length ? '采用后将解除' + loss.join('和') + '。' : '')
+          + '如需保留原图层身份，请用「打开设计原件」编辑并导出。', token)
+      }
+    }
   }
   return edits
 }

@@ -159,7 +159,7 @@ export function EmbeddedOfficeSource({ source, name }: { source: WorkspaceSource
     finally { setBusy(false) }
   }
   const action = busy ? '正在处理…' : pause ? '暂停实时跟随'
-    : review ? (format === 'docx' ? '按原段落编号更新' : '按原页码更新')
+    : review ? (design ? '采用来源设计并更新关联' : format === 'docx' ? '按原段落编号更新' : '按原页码更新')
     : same ? '刷新' + object : link ? '更换关联' : '采用并关联'
   const mergeWord = same && !pinned && format === 'docx'
   const disabled = busy || loading || !path || !pause && (!!missing || locallyEdited && !overwrite && !mergeWord)

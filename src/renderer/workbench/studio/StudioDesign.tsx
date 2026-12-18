@@ -112,6 +112,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
   const [preedit, setPreedit] = useState<{ key: string; text: string }>()
   const canvas = useRef<HTMLCanvasElement>(null), stage = useRef<HTMLDivElement>(null)
   const project = useRef<HTMLInputElement>(null)
+  const original = useRef<HTMLInputElement>(null)
   const fileInput = useRef<HTMLInputElement>(null), textInput = useRef<HTMLTextAreaElement>(null)
   const stack = useRef<History>({ before: [], after: [] }), gesture = useRef<Gesture | undefined>(undefined)
   const board = desk?.boards.find(item => item.id === desk.active), visible = preview ?? board
@@ -348,17 +349,22 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     const pointer = gesture.current; gesture.current = undefined; setPreview(undefined)
     if (pointer?.next && !cancel) layers(pointer.next.layers)
   }
-  const importProject = async (file: File) => {
+  const importProject = async (file: File, preserveIds = false) => {
     if (busy || gesture.current) return
     setBusy(true)
     try {
-      const loaded = await unpackDesign(file)
+      const loaded = await unpackDesign(file, { preserveIds })
+      const existing = desk.boards.find(item => item.id === loaded.id)
+      if (existing && !window.confirm('本机已有同一画板「' + existing.name + '」。用文件中的版本替换本机画板？本次操作可以撤销。')) return
       const cache = new Map<Blob, HTMLImageElement>()
       for (const layer of loaded.layers) {
         if (layer.image && !cache.has(layer.image)) cache.set(layer.image, await decodeDesignImage(layer.image))
         if (!alive.current) return
       }
-      if (alive.current) { setImages(cache); switchTo(loaded.id, [...desk.boards, loaded]) }
+      if (alive.current) {
+        setImages(cache)
+        switchTo(loaded.id, existing ? desk.boards.map(item => item === existing ? loaded : item) : [...desk.boards, loaded])
+      }
     } catch (reason) { setError(message(reason)) }
     finally { setBusy(false) }
   }
@@ -424,7 +430,8 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     }}>移除此设计</button>
   </>
   const files = <>
-    <button type="button" onClick={() => project.current?.click()}><FileUp size={15}/>导入设计</button>
+    <button type="button" title="作为独立副本导入，重新分配图层标识" onClick={() => project.current?.click()}><FileUp size={15}/>导入设计</button>
+    <button type="button" title="保留画板和图层标识，便于导出后更新原工程" onClick={() => original.current?.click()}><FileUp size={15}/>打开设计原件</button>
     <button type="button" title="包含全部可编辑图层、隐藏图层及原始图片" onClick={() => void exportProject()}><FileDown size={15}/>导出可编辑设计</button>
   </>
   const reference = <button type="button" disabled={drawing} title="把整个画布的图层坐标、文字、名称和样式加入草稿，不包含图片文件"
@@ -526,7 +533,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
         <div className="design-row"><label>底色<input type="color" value={board.background} onChange={e => update({ background: e.target.value, transparent: false }, 'background')}/></label>
           <label><input type="checkbox" checked={board.transparent} onChange={e => update({ transparent: e.target.checked })}/>透明背景</label></div>
         {local && !studioMenuHost && <>
-          <div className="design-row">{files}</div>
+          <div className="design-row" style={{ flexWrap: 'wrap' }}>{files}</div>
           <div className="design-row">{manageDesign}</div>
           <span className="design-status" role="status">{feedback}</span>
         </>}
@@ -626,6 +633,10 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     {local && <input ref={project} type="file" aria-label="打开设计文件" hidden accept=".json" onChange={e => {
       const file = e.target.files?.[0]; e.target.value = ''
       if (file) void importProject(file)
+    }} />}
+    {local && <input ref={original} type="file" aria-label="选择设计原件" hidden accept=".json" onChange={e => {
+      const file = e.target.files?.[0]; e.target.value = ''
+      if (file) void importProject(file, true)
     }} />}
     {studioMenuHost && createPortal(<StudioPopover label="切换设计" className="design-switch" disabled={busy || drawing}
       title={`切换设计 · ${feedback}`} button={<>

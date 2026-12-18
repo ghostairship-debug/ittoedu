@@ -3,7 +3,7 @@ import { escapeHtmlAttribute } from '../../shared/html/htmlSourceEscaping'
 import type { PackedDesignLayer } from '../../shared/workbench/designArchive'
 
 export type JumpLayer = Pick<PackedDesignLayer,
-  'id' | 'name' | 'type' | 'x' | 'y' | 'width' | 'height' | 'rotation' | 'radius' | 'hidden' | 'opacity'>
+  'id' | 'name' | 'type' | 'x' | 'y' | 'width' | 'height' | 'rotation' | 'radius' | 'hidden' | 'opacity' | 'blend'>
 type Board = { width: number; height: number; layers: readonly JumpLayer[] }
 const start = '<!--guoling-design-jumps-->', end = '<!--/guoling-design-jumps-->'
 const attr = (value: string) => escapeHtmlAttribute(value, '"')
@@ -29,14 +29,22 @@ export function projectDesignLayerJumps(html: string, board: Board, links: Recor
   return replaceControls(html, () => {
     const buttons: string[] = []
     for (const layer of board.layers) {
-      if (layer.hidden || !layer.opacity || !Object.hasOwn(links, layer.id)) continue
+      if (layer.hidden || !layer.opacity) continue
+      const linked = Object.hasOwn(links, layer.id)
+      // Studio fills both primitives before stroking. Only those opaque fills
+      // can hide a lower button by geometry alone. Image and text boxes cannot.
+      const solid = (layer.type === 'rectangle' || layer.type === 'ellipse') && layer.opacity === 1
+        && (!layer.blend || layer.blend === 'source-over')
+      if (!linked && (!solid || !buttons.length)) continue
       const { x, y, width, height, rotation } = layer
       const radius = Math.min(layer.radius, width / 2, height / 2)
       const rounding = layer.type === 'ellipse' ? '50%' : pct(radius, width) + ' / ' + pct(radius, height)
-      buttons.push('<button type="button" data-guoling-nav="scene.go" data-guoling-page-id="' + attr(links[layer.id]) +
-        '" aria-label="' + attr(layer.name.trim() || '打开说明') + '" style="left:' + pct(x, board.width) +
+      const geometry = 'left:' + pct(x, board.width) +
         ';top:' + pct(y, board.height) + ';width:' + pct(width, board.width) + ';height:' + pct(height, board.height) +
-        ';transform:rotate(' + rotation + 'deg);border-radius:' + rounding + '"></button>')
+        ';transform:rotate(' + rotation + 'deg);border-radius:' + rounding
+      if (solid && buttons.length) buttons.push('<span aria-hidden="true" style="position:absolute;pointer-events:auto;' + geometry + '"></span>')
+      if (linked) buttons.push('<button type="button" data-guoling-nav="scene.go" data-guoling-page-id="' + attr(links[layer.id]) +
+        '" aria-label="' + attr(layer.name.trim() || '打开说明') + '" style="' + geometry + '"></button>')
     }
     if (!buttons.length) return ''
     return '<style>[data-design-controls] button{position:absolute;appearance:none;background:transparent;' +
