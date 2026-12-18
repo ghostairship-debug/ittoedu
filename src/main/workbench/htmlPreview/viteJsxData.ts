@@ -150,10 +150,27 @@ function propArgument(component: Node, owner: Node, field: string | undefined, e
   if (attr.type === 'JSXExpressionContainer') return { expression: attr.expression as Node, binding, field }
 }
 
+// The DOM gives us the rendered value, not the runtime condition. A dynamic
+// alternative could produce the same value, so require distinct literal evidence.
+function conditionalText(input: Node, value: string): DataText | null {
+  const matches: Node[] = []
+  const visit = (part: Node): boolean => {
+    const item = unwrap(part)
+    if (item.type === 'ConditionalExpression') return visit(item.consequent as Node) && visit(item.alternate as Node)
+    if (item.type !== 'Literal' || typeof item.value !== 'string') return false
+    if (item.value === value) matches.push(item)
+    return true
+  }
+  if (!visit(input) || matches.length !== 1) return null
+  const { start, end } = matches[0]!
+  return { from: start, to: end, description: '只改当前显示的条件分支。使用该分支的所有实例都会更新。' }
+}
+
 /** Only follow a direct constant in scope. A dynamic write, alias of the
  * object, or another binding of that name would make the origin ambiguous. */
 export function locateJsxData(root: Node, expression: Node, value: string, reactKey?: string, context?: Context): DataText | null {
   const target = unwrap(expression)
+  if (!context?.field && target.type === 'ConditionalExpression') return conditionalText(target, value)
   const prop = context?.caller && target.type === 'MemberExpression' && !target.computed
     ? member(target.object as Node) : undefined
   const field = context?.field ? { owner: target, field: context.field } : prop ?? member(target)

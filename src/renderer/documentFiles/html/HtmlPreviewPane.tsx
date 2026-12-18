@@ -88,6 +88,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   const container = useRef<HTMLDivElement>(null)
   const controller = useRef<HtmlPreviewController | null>(null)
   const selectedTarget = useRef<HtmlSelectedTarget | null>(null)
+  const appliedJsx = useRef<{ report: HtmlSelectedTarget['report']; value: string } | null>(null)
   const activeRef = useRef(active); activeRef.current = active
   const targetPublisher = useRef(onTargetChange); targetPublisher.current = onTargetChange
   const currentTarget = useRef(target); currentTarget.current = target
@@ -379,12 +380,15 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     pendingEdit.current = null
     clipboardWrite.current = null
     clipboardScope.current = {}
+    const resume = appliedJsx.current
+    appliedJsx.current = null
     const instance = new HtmlPreviewController(iframe, lease, {
       onInspectionLost() { setPicked(undefined); setPickSerial(n => n + 1) },
       onTarget(target, message, probes) {
         setPicked(probes)
         if (probes) setPickSerial(n => n + 1)
         const changed = target?.report.handle !== selectedTarget.current?.report.handle
+        if (changed && !synchronizingTarget.current) appliedJsx.current = null
         // A cleared field can still be waiting for its post-write refresh.
         // Its receipt owns the old draft, never the next field's editor.
         if (changed) inlineSubmitting.current = null
@@ -419,6 +423,8 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         setFrameReady(true)
         setModePending(editModeRef.current)
         instance.setEditMode(editModeRef.current)
+        if (resume && editModeRef.current && lease.development?.currentDraft)
+          instance.resumeSourceText(resume.report, resume.value)
         const restore = restoreAfterLoad.current
         if (restore) { restoreAfterLoad.current = null; instance.restore(restore.index, restore.scroll) }
       },
@@ -810,7 +816,11 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         </div>}
         {selected && quickBar && active && (editMode || contentEditing) && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
           partialSource={locatingPartialText}
-          key={selected.report.handle} onOpenDocument={onOpenDocument} commands={selectionCommands} target={selected} committed={committed} lease={lease} {...quickBar} editing={contentEditing} composing={inlineComposing}
+          key={selected.report.handle} onOpenDocument={onOpenDocument && ((path, value) => {
+            if (value !== undefined && selectedTarget.current?.report.handle === selected.report.handle)
+              appliedJsx.current = { report: selected.report, value }
+            return onOpenDocument(path)
+          })} commands={selectionCommands} target={selected} committed={committed} lease={lease} {...quickBar} editing={contentEditing} composing={inlineComposing}
           onInspect={picked && canInspect ? () => { controller.current?.clearSelection(); setPicked(picked) } : undefined}
           style={{ ...selected.report.textStyle, ...selected.report.authoring?.record.overrides.style,
             ...analysis.authoring.authoringRecords[selected.report.authoring?.authorKey ?? '']?.overrides.style }}

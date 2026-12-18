@@ -17,7 +17,9 @@ export function placeQuickBar(anchor: QuickBarAnchor, bounds: QuickBarBounds, si
   const lastTop = Math.max(topEdge, bottomEdge - size.height)
   // `aboveOffset` clears handles drawn above a selection, such as a canvas object's rotation handle.
   const above = anchor.top - aboveOffset - size.height
-  if (above >= topEdge) return { left, top: Math.min(above, lastTop), placement: 'above' }
+  // Preserve clearance from the selection. The outer margin can shrink
+  // before flipping the bar over the next line of controls.
+  if (above >= bounds.top) return { left, top: Math.min(above, lastTop), placement: 'above' }
   let below = Math.max(anchor.top + anchor.height + gap, topEdge)
   // A rotated selection can put the handle below its frame, under the flipped bar.
   for (const handle of anchor.rotationHandles ?? []) {

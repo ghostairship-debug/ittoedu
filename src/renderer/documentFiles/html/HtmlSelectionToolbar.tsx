@@ -26,7 +26,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   style: Record<string, string | undefined>
   onEdit(): void
   onInspect?(): void
-  onOpenDocument?(path: string): Promise<void>
+  onOpenDocument?(path: string, appliedText?: string): Promise<void>
   onStyle(patch: Record<string, string | null>): Promise<HtmlPreviewEditOutcome>
   prepareTarget(): Promise<HtmlSelectedTarget>
   commands?: Ref<HtmlSelectionToolbarHandle>

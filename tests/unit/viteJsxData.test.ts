@@ -20,6 +20,15 @@ function locate(source: string, jsx: string, value: string, key?: string, contex
   return locateJsxData(tree, target, value, key, context)
 }
 
+it('targets a unique visible conditional label without guessing the runtime state', () => {
+  const find = (expr: string) => locate('const a = <button>{' + expr + '}</button>', expr, '进校指引')
+  const expr = 'open ? "收起" : bus ? "接驳车" : "进校指引"'
+  const hit = find(expr)!
+  expect(('const a = <button>{' + expr + '}</button>').slice(hit.from, hit.to)).toBe('"进校指引"')
+  expect(find('open ? "进校指引" : "进校指引"')).toBeNull()
+  expect(find('open ? label : "进校指引"')).toBeNull()
+})
+
 it('follows the referenced declaration, not another matching literal', () => {
   const source = "const title = '夏夜', intro = { title: '夏夜' } as const; export function Vote(){ return <h1>{intro.title}</h1> }"
   const hit = locate(source, 'intro.title', '夏夜')!

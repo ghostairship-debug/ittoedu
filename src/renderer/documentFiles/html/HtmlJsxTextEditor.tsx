@@ -44,7 +44,7 @@ export function replaceJsxText({ source, from, to, expression, vueTemplate, name
 
 export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, entry, localEditable }: {
   lease: HtmlPreviewLease; call: Call; tag: string; original: string; entry: string; localEditable: boolean
-  openDocument(path: string): Promise<void>
+  openDocument(path: string, appliedText?: string): Promise<void>
 }) {
   const [location, setLocation] = useState<HtmlJsxText | null>()
   const [value, setValue] = useState(original)
@@ -77,7 +77,7 @@ export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, en
         const capture = captureSelection(snapshot, [{ kind: 'markdown-range', from, to }], location.name + ' · 第 ' + location.line + ' 行', source)
         await workbenchSelection.addToDraft({ ...capture, restrictToSelection: true })
       }
-      await openDocument(location.path)
+      await openDocument(location.path, action === 'apply' ? value : undefined)
       revealSource(snapshot.documentId, snapshot.epoch, source, from, to + source.length - location.source.length)
     } catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
     finally { setApplying(false) }

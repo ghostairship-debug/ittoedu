@@ -1,5 +1,6 @@
 import { Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { resolveComponentContainerSizing } from '../../shared/componentPresentation'
+import { equalComponentValue } from '../../shared/componentValue'
 import type { DocumentModel } from '../../shared/workbench/document'
 import type { ComponentCompilationInput, ComponentCompilationResult } from '../../core/components/compilation/types'
 import { builtinWebRouteSource } from '../../core/components/source/builtinSources'
@@ -296,6 +297,38 @@ export function CourseV10RuntimeView(props: CourseV10RuntimeViewProps) {
     return () => { off(); keys?.destroy(); tasks.dispose() }
   }, [world, navigation, model.project.playback, diagnostic])
   useEffect(() => props.bridge ? registerRuntimeLightEditDocument(documentId, world, props.bridge) : undefined, [documentId, world, props.bridge])
+  // Writing a label back to the program retires its override key. Undo puts it
+  // back. Follow the current selection across that transition only when the
+  // rebuilt document registers the same text at the same scoped DOM address.
+  const selectedLabel = useRef<{ key: string; text: string } | null>(null)
+  useEffect(() => {
+    const bridge = props.bridge, view = bridge?.read(), selected = view?.interactionSelection
+    if (!bridge || player || view?.activeDocumentId !== documentId || selected?.kind !== 'author-field') return
+    const { field, instanceId } = selected, binding = field.binding
+    if (field.kind !== 'text' || !binding || !field.authorKey) return
+    const source = model.project.instances[instanceId]?.authoring
+    if (!source?.programOriginal) return
+    const record = source.records?.[field.authorKey]
+    if (record) {
+      selectedLabel.current = record.overrides.text === undefined ? null : { key: field.authorKey, text: record.overrides.text }
+      return
+    }
+    const text = selectedLabel.current?.key === field.authorKey ? selectedLabel.current.text : undefined
+    if (text === undefined && !source.records) return
+    const restore = () => {
+      const live = bridge.read()
+      if (live.activeDocumentId !== documentId || live.interactionSelection !== selected) return
+      const matches = world.authorSpots().filter(spot => spot.instanceId === instanceId && spot.kind === 'text'
+        && spot.bindingStatus === 'bound' && spot.binding && spot.binding.textIndex === binding.textIndex
+        && spot.initialValue === (text ?? field.initialValue)
+        && (text !== undefined ? spot.binding.baseline === text : spot.authorKey && source.records?.[spot.authorKey]?.overrides.text === field.initialValue)
+        && equalComponentValue(spot.scope, field.scope) && equalComponentValue(spot.binding.path, binding.path))
+      if (matches.length === 1) bridge.selectAuthorSpot(documentId, matches[0]!)
+    }
+    const stop = world.subscribeAuthorSpots(restore)
+    restore()
+    return stop
+  }, [model.project, world, documentId, player, props.bridge])
   useEffect(() => {
     const pending = new Set<AbortController>(), timers = new Set<ReturnType<typeof setTimeout>>()
     const stop = onComponentMotionPreview(request => {

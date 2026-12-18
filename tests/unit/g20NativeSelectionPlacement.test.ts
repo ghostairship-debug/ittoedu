@@ -18,6 +18,13 @@ it('M21 puts the quick bar above the selection, left-aligned, like the text edit
   expect(position.top + bar.height).toBeLessThanOrEqual(anchor.top)
 })
 
+it('keeps a second row accessible when only the outer margin is tight', () => {
+  const anchor = { left: 500, top: canvas.top + 47, width: 200, height: 60 }
+  const position = placeQuickBar(anchor, canvas, bar)
+  expectInsideCanvas(position)
+  expect(position.top + bar.height).toBe(anchor.top - 8)
+})
+
 it('M21 flips below a selection at the top edge without covering it', () => {
   const anchor = { left: 500, top: 130, width: 200, height: 100 }
   const position = placeQuickBar(anchor, canvas, bar)

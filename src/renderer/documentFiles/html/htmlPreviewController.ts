@@ -45,6 +45,7 @@ export class HtmlPreviewController {
   private reloading = false
   private reloadFrameLoaded = false
   private selected: HtmlSelectedTarget | null = null
+  private resumeText?: { report: HtmlTargetReport; value: string }
   private contentEditing = false
   private writing = 0
   private pendingGesture: { start: HtmlPreviewGesture; latest: HtmlPreviewGesture; delivered: boolean } | null = null
@@ -136,7 +137,17 @@ export class HtmlPreviewController {
       if (this.resolvingSelection?.handle === message.handle) this.resolvingSelection.selection = selection
       if (this.selected?.report.handle === message.handle) this.events.onSelection?.(message.handle, selection)
     }
-    if (this.visible && this.editMode && message.event === 'edit-targets') this.queueConfirmation(message.scanId, message.targets)
+    if (this.visible && this.editMode && message.event === 'edit-targets') {
+      this.queueConfirmation(message.scanId, message.targets)
+      const pending = this.resumeText
+      if (pending && message.targets.some(item => item.kind === 'text' && item.rawText === pending.value
+        && item.domPath.length === pending.report.domPath.length && item.domPath.every(({ name, index }, i) =>
+          name === pending.report.domPath[i]!.name && index === pending.report.domPath[i]!.index)
+        && JSON.stringify(item.authoring?.record.scope) === JSON.stringify(pending.report.authoring?.record.scope))) {
+        this.resumeText = undefined
+        this.selectSource(pending.report.domPath, 'text', pending.value)
+      }
+    }
   }
 
   placeImage(patch: PlacedImagePatch) {
@@ -231,6 +242,7 @@ export class HtmlPreviewController {
   }
 
   setEditMode(enabled: boolean): void {
+    this.resumeText = undefined
     const requestId = crypto.randomUUID()
     this.modeRequest = { requestId, enabled }
     this.editMode = enabled
@@ -239,6 +251,12 @@ export class HtmlPreviewController {
     this.pendingConfirmation = null
     this.select(null)
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.edit-mode', loadId: this.lease.loadId, requestId, enabled }, '*')
+  }
+
+  // The component may mount after the frame is ready. Let its ordinary
+  // discovery report locate the new text, then request a fresh JSX call site.
+  resumeSourceText(report: HtmlTargetReport, value: string) {
+    this.resumeText = { report, value }
   }
 
   patch(patch: Extract<HtmlPreviewEditOutcome, { status: 'applied' }>['patch'] & { expected: string }): void {
@@ -311,6 +329,7 @@ export class HtmlPreviewController {
   }
 
   private async resolve(targets: HtmlTargetReport[], intent?: 'select' | 'edit', probes?: HtmlElementProbe[]): Promise<void> {
+    this.resumeText = undefined
     const serial = ++this.requestSerial
     if (targets.length !== 1) {
       if (this.events.beforeTargetChange && await this.events.beforeTargetChange(null) === false || serial !== this.requestSerial) return
