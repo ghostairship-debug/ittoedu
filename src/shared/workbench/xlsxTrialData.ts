@@ -16,7 +16,7 @@ export function trialDataRows(data: XlsxTrialSeries, origin?: TrialDataOrigin) {
     ...Object.fromEntries(cells.map(({ cell, values }) => [cell, values[i]])),
     numerator: decision?.numerator?.[i], denominator: decision?.denominator, achieved: decision?.achieved?.[i],
   }))
-  return { input, original, minimum, maximum, threshold: decision?.threshold?.value, rows, origin }
+  return { input, original, minimum, maximum, threshold: decision?.threshold?.value, strict: decision?.strict, rows, origin }
 }
 
 export const trialDataAssignment = (data: ReturnType<typeof trialDataRows>) =>

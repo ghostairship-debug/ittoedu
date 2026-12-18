@@ -14,6 +14,7 @@ export interface XlsxTrialDecision {
   cell: string
   reading: string
   threshold: { cell: string; value: number; label: string }
+  strict?: boolean
   achieved: boolean[]
   numerator?: number[]
   denominator?: number

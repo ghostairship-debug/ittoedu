@@ -7,7 +7,7 @@ type TrialInput = Pick<XlsxTrialSeries, 'input' | 'original' | 'minimum' | 'maxi
 
 // Only a direct comparison of a selected live reading with a fixed worksheet
 // number establishes a reference line. Never extrapolate from rounded results.
-const decisionFormula = /^=?\s*IF\s*\(\s*(\$?[A-Z]{1,3}\$?\d+)\s*(>=|<=)\s*(\$?[A-Z]{1,3}\$?\d+)\s*,\s*"((?:[^"]|"")*)"\s*,\s*"((?:[^"]|"")*)"\s*\)\s*$/i
+const decisionFormula = /^=?\s*IF\s*\(\s*(\$?[A-Z]{1,3}\$?\d+)\s*([<>]=?)\s*(\$?[A-Z]{1,3}\$?\d+)\s*,\s*"((?:[^"]|"")*)"\s*,\s*"((?:[^"]|"")*)"\s*\)\s*$/i
 const clean = (ref: string) => ref.replaceAll('$', '').toUpperCase()
 const sumRatio = /^=?\s*SUM\s*\(\s*([A-Z]+\d+:[A-Z]+\d+)\s*\)\s*\/\s*SUM\s*\(\s*([A-Z]+\d+:[A-Z]+\d+)\s*\)\s*$/i
 
@@ -25,13 +25,13 @@ export function xlsxTrialDecision(sheet: Worksheet, area: CellRange, trial: Tria
     const result = decisionFormula.exec(formula)
     if (!result || !visible(cell) || !rangeContains(area, position(cell)!)) return []
     const [, left, op, right, pass, fail] = result
-    const [reading, limit] = op === '>=' ? [clean(left), clean(right)] : [clean(right), clean(left)]
+    const [reading, limit] = op.startsWith('>') ? [clean(left), clean(right)] : [clean(right), clean(left)]
     if (!visible(reading) || !visible(limit) || !rangeContains(area, position(reading)!)
       || limit === trial.input || !pass || !fail || pass === fail) return []
-    return [{ cell, reading, limit, pass: pass.replaceAll('""', '"'), fail: fail.replaceAll('""', '"') }]
+    return [{ cell, reading, limit, strict: op.length === 1, pass: pass.replaceAll('""', '"'), fail: fail.replaceAll('""', '"') }]
   })
   if (matches.length !== 1 || sheet.state) return
-  const { cell, reading, limit, pass, fail } = matches[0]
+  const { cell, reading, limit, strict, pass, fail } = matches[0]
   const cells = new Map(sheet.cells.map(item => [item.cell, item]))
   const source = cells.get(reading), threshold = cells.get(limit)
   if (!source?.formula || !source.numberFormat?.includes('%') || threshold?.formula !== undefined
@@ -43,7 +43,7 @@ export function xlsxTrialDecision(sheet: Worksheet, area: CellRange, trial: Tria
   }
   const point = position(limit)!
   const facts: Omit<XlsxTrialDecision, 'achieved'> = {
-    cell, reading, threshold: { cell: limit, value: threshold.value, label: text(point.row, point.column - 1) || '参考线' },
+    ...(strict && { strict }), cell, reading, threshold: { cell: limit, value: threshold.value, label: text(point.row, point.column - 1) || '参考线' },
   }
   const resolved = { facts, pass, fail }
   // Preserve the exact numerator/denominator only for aligned sums of visible,

@@ -45,7 +45,7 @@ function decisionBrief(selection: VisibleSelection, series: XlsxTrialSeries, lab
   return [
     selection.label.split(/[\\/]/).pop() + ' · ' + label,
     '试算输入 ' + input + '，原值 ' + original + '，整数 ' + minimum + '–' + maximum + '。'
-      + threshold.label + ' ' + trialPercent.format(threshold.value) + gap + '。',
+      + threshold.label + (decision.strict ? ' > ' : ' ') + trialPercent.format(threshold.value) + gap + '。',
     ...(groups.length && groups.length <= 4 ? [groups.join('，')] : []),
     serializeTsv(indices.map(i => [
       String(minimum + i), results[i], ...(numerator && denominator ? [numerator[i] + '/' + denominator] : []), readings[i],
@@ -62,7 +62,7 @@ export function xlsxTrialAttachmentBrief(name: string, series: XlsxTrialSeries, 
   const counts = decision.numerator ? ',numerator,denominator' : ''
   return offer + '（建议宽度自适应，留足 310px，高约 ' + height + 'px）。含实报与试算、达标线、'
     + (counts ? '差额、' : '') + explanation + '，可输入、拖动、恢复。外层无需重复。自绘可加载 ' + xlsxTrialDataName(name)
-    + '，window.trialData 含 original、threshold（0–1）、rows[{value,' + decision.cell + ',' + decision.reading
+    + '，window.trialData 含 original、threshold（0–1）、' + (decision.strict ? 'strict（严格大于）、' : '') + 'rows[{value,' + decision.cell + ',' + decision.reading
     + counts + ',achieved}]。' + decision.cell + ' 是判定，' + decision.reading + ' 是读数。'
 }
 

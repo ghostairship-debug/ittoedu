@@ -75,6 +75,36 @@ function professionalTrial(html: string, figure: HtmlSourceNode) {
         { span: aria, text: '调整' + text })
     }
     if (next) edits.push({ span: input.span, text: trialJson(next) })
+    // Old exports inline the inclusive minimum. Preserve every other part
+    // of the author's projection, including custom labels and point formatting.
+    if (next?.decision?.strict) for (const child of figure.children) {
+      if (child.name !== 'script' || child.attributes.type || !child.contentSpan) continue
+      const { from, to } = child.contentSpan
+      const script = html.slice(from, to)
+      const start = script.search(/\)\(function\s*[\w$]*\s*\([^)]*\)\s*\{[^{}]*\.decision\b/)
+      if (start < 0) continue
+      const end = script.indexOf('},(function', start)
+      if (end < 0) continue
+      const projection = script.slice(start + 2, end + 1)
+      const minimum = /Math\.ceil\((Number\(\(([\w$]+)\s*\*\s*([\w$]+)\)\.toPrecision\(12\)\))\)/.exec(projection)
+      if (!minimum || projection.includes('.strict')) continue
+      const [, target, threshold, total] = minimum
+      const compact = projection.replace(/\s/g, '')
+      const owner = /([\w$]+)\.threshold\.value\b/.exec(compact)?.[1]
+      if (!owner || !compact.includes(threshold + '=' + owner + '.threshold.value')
+        || !compact.includes(total + '=' + owner + '.denominator')) continue
+      const offset = from + start + 2
+      const at = offset + minimum.index
+      edits.push({ span: { start: at, end: at + minimum[0].length },
+        text: '(' + owner + '.strict?Math.floor(' + target + ')+1:' + minimum[0] + ')' })
+      const label = owner + '.threshold.label'
+      const field = projection.search(/\breferenceLabel\s*:/)
+      const index = field < 0 ? -1 : projection.indexOf(label, field)
+      if (index >= 0) {
+        const position = offset + index + label.length
+        edits.push({ span: { start: position, end: position }, text: '+(' + owner + '.strict?" >":"")' })
+      }
+    }
     return edits.sort((a, b) => b.span.start - a.span.start).reduce((s, e) => replace(s, e.span, e.text), html)
   }
   return { data, view, series, update, viewOffset: presentation.span.start }

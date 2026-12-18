@@ -36,7 +36,8 @@ export function readTrialDataSource(html: string) {
 function facts(data: TrialData) {
   const actual = data.rows.find(row => row.value === data.original)?.numerator
   const total = data.rows[0]?.denominator
-  const required = total === undefined ? undefined : Math.ceil(Number((data.threshold! * total).toPrecision(12)))
+  const target = total === undefined ? undefined : Number((data.threshold! * total).toPrecision(12))
+  const required = target === undefined ? undefined : data.strict ? Math.floor(target) + 1 : Math.ceil(target)
   return { reference: Number((data.threshold! * 100).toPrecision(12)), percent: true, required,
     difference: required !== undefined && actual !== undefined ? required - actual : undefined }
 }

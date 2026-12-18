@@ -100,10 +100,11 @@ export function trialProjection(view: TrialPresentation, series: XlsxTrialSeries
   const threshold = decision.threshold.value
   const reference = Number((threshold * (percent ? 100 : 1)).toPrecision(12))
   const numerator = decision.numerator?.[index], denominator = decision.denominator
-  const required = denominator !== undefined ? Math.ceil(Number((threshold * denominator).toPrecision(12))) : undefined
+  const target = denominator === undefined ? undefined : Number((threshold * denominator).toPrecision(12))
+  const required = target === undefined ? undefined : decision.strict ? Math.floor(target) + 1 : Math.ceil(target)
   const difference = numerator !== undefined && required !== undefined ? required - numerator : undefined
   return { chart, labels, value, result, achieved: decision.achieved[index], percent, reference,
-    referenceLabel: decision.threshold.label + ' ' + reference + (percent ? '%' : ''),
+    referenceLabel: decision.threshold.label + (decision.strict ? ' > ' : ' ') + reference + (percent ? '%' : ''),
     focus, reading: labels[focus.id], numerator, denominator, required, difference,
     feedbackIndex: view.feedback.findIndex(f => f.result === result) }
 }

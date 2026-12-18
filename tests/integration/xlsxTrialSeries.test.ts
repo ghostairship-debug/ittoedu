@@ -74,6 +74,8 @@ it('uses workbook results for shifted references, a changed threshold and row-de
   expect(result.cells[0].values).toEqual(['等待', '等待', '等待', '到齐 A1', '到齐 A1'])
   sheet.getCell('I2').value = { formula: 'ROW()+C2' }
   expect((await run()).cells[1].values).toEqual(['2', '3', '4', '5', '6'])
+  sheet.getCell('I1').value = { formula: 'IF($F1<I$3,"到齐 A1","等待")' }
+  expect((await run()).decision).toMatchObject({ strict: true, achieved: [false, false, false, false, true] })
   sheet.getColumn(6).hidden = true
   expect((await run()).decision).toBeUndefined()
 }, 30000)

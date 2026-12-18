@@ -202,3 +202,21 @@ it('binds explicit page values to actuals once and protects independent edits, f
   expect(rendered(later.html).querySelector('table')?.textContent).toContain('23/40')
   expect(later.review).toContainEqual(expect.objectContaining({ text: '暂不公布（保留手改）' }))
 })
+
+it('keeps equality below a strict minimum after refreshing a professional chart', () => {
+  const shifted = results(.71)
+  const series = { ...shifted, decision: { ...shifted.decision, strict: true,
+    threshold: { ...shifted.decision.threshold, value: .7 } } }
+  const updated = refreshGlxTrialFigure(original, '', 'chart-x', table, series).html
+  expect(readGlxTrialFigure(updated, '')?.readings).toContainEqual(expect.objectContaining({ key: 'required', value: '43' }))
+  const dom = new JSDOM(updated, { runScripts: 'dangerously' })
+  try {
+    const doc = dom.window.document, slider = doc.querySelector<HTMLInputElement>('input[type=range]')!
+    for (const [n, outcome, gap] of [['24', '等待', '还差 1人'], ['25', '已达标', '刚好达标']]) {
+      slider.value = n
+      slider.dispatchEvent(new dom.window.Event('input'))
+      expect(doc.getElementById('trial-result')?.textContent).toBe(outcome)
+      expect(doc.getElementById('trial-gap')?.textContent).toBe(gap)
+    }
+  } finally { dom.window.close() }
+})

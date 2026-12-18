@@ -107,7 +107,7 @@ export async function calculateXlsxTrialSeries(pkg: OfficePackage, selection: Xl
       const { facts, pass, fail } = decision
       const verdict = computed.get(facts.cell)?.value, reading = computed.get(facts.reading)?.value
       if (typeof reading === 'number' && (verdict === pass || verdict === fail)
-        && (verdict === pass) === (reading >= facts.threshold.value)) {
+        && (verdict === pass) === (facts.strict ? reading > facts.threshold.value : reading >= facts.threshold.value)) {
         achieved.push(verdict === pass)
         readings.add(reading)
       }
