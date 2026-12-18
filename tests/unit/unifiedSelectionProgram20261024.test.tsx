@@ -5,6 +5,7 @@ import { loadBuiltinComponentSource } from '../../src/core/components/source/bui
 import { TEXT_DEFINITION, createTextData } from '../../src/components/text'
 import { createTableData, TABLE_DEFINITION } from '../../src/components/table'
 import { CHART_DEFINITION, createChartData } from '../../src/components/chart'
+import { defaultShapeData } from '../../src/components/shape'
 import { Workspace } from '../../src/renderer/ui/Workspace'
 import * as authorHits from '../../src/renderer/components/componentAuthorHit'
 import { InstanceView } from '../../src/renderer/documents/CourseV10DocumentView'
@@ -40,14 +41,17 @@ function pointer(target: Element | Window, type: string, x: number, y: number) {
   fireEvent(target, event)
 }
 
-async function fixture() {
+async function fixture(hit: 'root' | 'floating' | 'member' | 'table' | 'chart') {
   const project = createBlankProgramProject('程序根'), rootId = project.rootIds[0]
   project.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
   project.instances.floating = { id: 'floating', definitionId: TEXT_DEFINITION.id, data: JSON.parse(JSON.stringify(createTextData('浮层'))),
     frame: { width: 200, height: 60, transform: [1, 0, 0, 1, 20, 30] } }
   project.global.overlay.push('floating')
   project.definitions.group = { id: 'group', role: 'content', implementation: { kind: 'builtin', key: 'guoling.group' } }
-  project.instances.group = { id: 'group', definitionId: 'group', data: {}, childIds: [], frame: { width: 300, height: 200, transform: [1, 0, 0, 1, 10, 10] } }
+  project.instances.group = { id: 'group', definitionId: 'group', data: {}, childIds: ['member'], frame: { width: 300, height: 200, transform: [1, 0, 0, 1, 10, 10] } }
+  project.definitions.shape = { id: 'shape', role: 'content', implementation: { kind: 'builtin', key: 'guoling.shape' } }
+  project.instances.member = { id: 'member', definitionId: 'shape', data: JSON.parse(JSON.stringify(defaultShapeData())),
+    frame: { width: 80, height: 40, transform: [1, 0, 0, 1, 20, 30] } }
   project.instances[rootId].childIds = ['group']
   project.definitions[TABLE_DEFINITION.id] = TABLE_DEFINITION; project.definitions[CHART_DEFINITION.id] = CHART_DEFINITION
   project.instances.table = { id: 'table', definitionId: TABLE_DEFINITION.id, data: JSON.parse(JSON.stringify(createTableData({ rows: 1, columns: 1 }))),
@@ -70,7 +74,11 @@ async function fixture() {
       <button data-testid={`body-${id}`} onClick={h.business}>对象 {id}</button>
       <svg><path data-testid={`vector-${id}`} d="M0 0 L20 20" /></svg>
       {id === 'chart' && <svg data-native-chart-id="chart"><text data-chart-text="title" data-testid="chart-title" ref={node => {
-        if (node) { node.getBoundingClientRect = () => new DOMRect(30, 40, 160, 32); node.getBBox = () => ({ x: 0, y: 0, width: 160, height: 32 }) as DOMRect }
+        if (node) {
+          node.getBoundingClientRect = () => new DOMRect(30, 40, 160, 32)
+          node.getBBox = () => new DOMRect(0, 0, 160, 32)
+          node.getCTM = () => ({ a: 1, b: 0, c: 0, d: 1, e: 10, f: 10 }) as DOMMatrix
+        }
       }}>数据比较</text></svg>}
       {instance.childIds?.map(child => draw(child, current))}
     </div>
@@ -79,20 +87,24 @@ async function fixture() {
     get project() { return useEditorStore.getState().courseView.editingProject },
     get selectedInstanceIds() { return bridge.read().selectedInstanceIds },
     selectInstances: (ids: string[]) => bridge.selectInstances(host.first.documentId, ids), setPlaying() {},
-    navigation: { editorPort: () => undefined },
+    navigation: { editorPort: () => undefined, subscribe: () => () => {} },
     world: { targetElement: element }, renderInstance: draw }
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const width = Number.parseFloat(this.style.width) || 1000, height = Number.parseFloat(this.style.height) || 600
     const transform = /^matrix\(([^)]+)\)/.exec(this.style.transform)?.[1].split(',').map(Number)
     return new DOMRect(transform?.[4] ?? 0, transform?.[5] ?? 0, width, height)
   })
+  // jsdom has no paint stack. Supply only the painted leaf, leaving selection,
+  // group scope, native field lookup and pointer ownership to the workspace.
+  vi.spyOn(authorHits, 'visibleComponentAuthorHit').mockResolvedValue(hit === 'root'
+    ? { instanceId: rootId, authorKey: 'caption' } : { instanceId: hit })
   const ui = render(<Workspace onAddImage={() => {}} onAddVideo={() => {}} onSelectImageAsset={async () => null} />)
   return { host, bridge, rootId, ui }
 }
 
 it('program root selects without a phantom frame, and its business click stays out of author mode', async () => {
-  const { host, bridge, rootId, ui } = await fixture(), body = ui.getByTestId(`body-${rootId}`)
-  pointer(body, 'pointerdown', 100, 100); pointer(window, 'pointerup', 130, 100)
+  const { host, bridge, rootId, ui } = await fixture('root'), body = ui.getByTestId(`body-${rootId}`)
+  pointer(body, 'pointerdown', 100, 100); pointer(window, 'pointerup', 100, 100)
   await waitFor(() => expect(bridge.read().selectedInstanceIds).toEqual([rootId]))
   fireEvent.click(body)
   expect(h.business).not.toHaveBeenCalled()
@@ -101,12 +113,16 @@ it('program root selects without a phantom frame, and its business click stays o
   expect(ui.container.querySelector('[data-handle]')).toBeNull()
   expect(host.first.read().undoDepth).toBe(0)
   fireEvent.doubleClick(body)
-  expect(h.double).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(h.double).toHaveBeenCalledTimes(1))
   expect(useEditorStore.getState().slideContentEdit).toBeNull()
+  // A 30 px drag is a marquee. No fields are enclosed by this zero-height box.
+  pointer(body, 'pointerdown', 100, 100); pointer(window, 'pointerup', 130, 100)
+  await waitFor(() => expect(bridge.read().selectedInstanceIds).toEqual([]))
+  expect(host.first.read().undoDepth).toBe(0)
 })
 
 it('program free object SVG body uses the existing transform owner, including threshold and cancellation', async () => {
-  const { host, bridge, ui } = await fixture(), body = ui.getByTestId('vector-floating')
+  const { host, bridge, ui } = await fixture('floating'), body = ui.getByTestId('vector-floating')
   pointer(body, 'pointerdown', 30, 40); pointer(window, 'pointerup', 31, 40)
   await waitFor(() => expect(bridge.read().selectedInstanceIds).toEqual(['floating']))
   expect(host.first.read().undoDepth).toBe(0)
@@ -124,20 +140,20 @@ it('program free object SVG body uses the existing transform owner, including th
   expect(model.project.instances.floating.frame!.transform).toEqual([1, 0, 0, 1, 60, 50])
 })
 
-it('program double-click enters the existing ordinary group scope', async () => {
-  const { host, bridge, ui } = await fixture()
-  fireEvent.doubleClick(ui.getByTestId('body-group'))
+it('program double-click on a member enters its ordinary group scope', async () => {
+  const { host, bridge, ui } = await fixture('member')
+  fireEvent.doubleClick(ui.getByTestId('body-member'), { clientX: 50, clientY: 60 })
   await waitFor(() => expect(bridge.read().activeGroupId).toBe('group'))
+  expect(bridge.read().selectedInstanceIds).toEqual(['member'])
   expect(host.first.read().undoDepth).toBe(0)
 })
 
 it('program pointer keeps the frame accepted by input ACK even when pointerup arrived first', async () => {
-  const { host, ui } = await fixture()
+  const { host, ui } = await fixture('floating')
   let release!: () => void
   const waiting = new Promise<void>(resolve => { release = resolve })
   const current = useEditorStore.getState(), original = current.navigateCourseView
   useEditorStore.setState({ navigateCourseView: async select => { await waiting; return original(select) } })
-  vi.spyOn(authorHits, 'visibleComponentAuthorHit').mockResolvedValue({ instanceId: 'floating' })
   pointer(ui.getByTestId('vector-floating'), 'pointerdown', 30, 40)
   await act(async () => { await Promise.resolve() })
   await act(async () => {
@@ -156,7 +172,7 @@ it('program pointer keeps the frame accepted by input ACK even when pointerup ar
 })
 
 it.each(['table', 'chart'] as const)('program %s double-click enters the existing native cell or label editor', async kind => {
-  const { ui } = await fixture(), body = kind === 'chart' ? ui.getByTestId('chart-title') : ui.getByTestId('body-table')
+  const { ui } = await fixture(kind), body = kind === 'chart' ? ui.getByTestId('chart-title') : ui.getByTestId('body-table')
   pointer(body, 'pointerdown', 30, 40); pointer(window, 'pointerup', 30, 40)
   await act(async () => { await Promise.resolve() })
   expect(useEditorStore.getState().slideContentEdit).toBeNull()

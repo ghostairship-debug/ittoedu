@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TABLE_DEFINITION, createTableData, layoutTable } from '../../src/components/table'
-import { CHART_DEFINITION, createChartData } from '../../src/components/chart'
+import { CHART_DEFINITION, createChartData, renderChart } from '../../src/components/chart'
 import { useSlideNativeTextEditor } from '../../src/renderer/ui/workspaces/useSlideNativeTextEditor'
 import { NativeSelectionContext } from '../../src/renderer/workbench/NativeSelectionContext'
 import { authorFieldIdentity, type CourseInteractionSelection } from '../../src/renderer/documents/interactionSelection'
@@ -84,13 +84,36 @@ it('recovers chart labels from current SVG geometry and never invents an unpaint
   try {
     const target = selection('chart', ['categories', '0', 'label'])
     expect(f.result.current.resolveSelection(target)).toBeNull()
-    f.host.innerHTML = '<svg data-native-chart-id="chart"><text data-chart-category-id="a">甲</text></svg>'
-    const text = f.host.querySelector('text')!
-    Object.defineProperty(text, 'getBBox', { value: () => ({ x: 35, y: 90, width: 180, height: 24 }) })
+    f.host.append(renderChart(document, f.chart, 600, 300, 'chart'))
+    const text = f.host.querySelector<SVGTextElement>('text[data-chart-category-id="a"]')!
+    expect(text.textContent).toBe('甲')
+    // jsdom has no SVG layout. Keep the renderer's actual labels and supply
+    // only the browser measurements used for recovery and pointer hit-testing.
+    let box = new DOMRect(35, 90, 180, 32)
+    let matrix: DOMMatrix2DInit | null = null
+    Object.defineProperties(text, {
+      getBBox: { value: () => box },
+      getCTM: { value: () => matrix },
+      getBoundingClientRect: { value: () => new DOMRect(45, 110, 180, 32) },
+    })
+    expect(f.result.current.resolveSelection(target)).toBeNull()
+    matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }
     const resolved = f.result.current.resolveSelection(target)!
     expect(resolved.spot.localBounds).toEqual({ width: 180, height: 32, transform: [1, 0, 0, 1, 35, 90] })
     expect(resolved.spot.initialValue).toBe('甲')
     expect(f.begin).not.toHaveBeenCalled(); expect(f.selected).not.toHaveBeenCalled()
+    const point = { x: 60, y: 120 }
+    act(() => expect(f.result.current.capture('chart', point, point, true)?.()).toBe(true))
+    expect(f.selected).toHaveBeenCalledWith(expect.objectContaining({
+      dataPath: ['categories', '0', 'label'], initialValue: '甲', localBounds: resolved.spot.localBounds,
+    }), expect.any(Function), expect.any(Function))
+    expect(f.begin).not.toHaveBeenCalled()
+    box = new DOMRect(35, 90, 180, 24)
+    matrix = { a: 0.5, b: 0, c: 0, d: 0.5, e: 7, f: 13 }
+    expect(resolved.read()?.localBounds).toEqual({ width: 180, height: 24, transform: [0.5, 0, 0, 0.5, 24.5, 58] })
+    text.remove()
+    expect(resolved.read()).toBeUndefined()
+    expect(f.result.current.resolveSelection(target)).toBeNull()
   } finally { f.unmount(); f.host.remove() }
 })
 

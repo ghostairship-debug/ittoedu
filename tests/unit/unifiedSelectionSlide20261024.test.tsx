@@ -90,6 +90,7 @@ async function mount(initial = project(), spots: ComponentAuthorSpot[] = []) {
       activeStateId: v.activeStateId, assetUrls: {}, canvasMode: 'edit', contentEdit: owned.slideContentEdit, drawTool: null } },
     capture: documentId => h.kernel.captureTarget(documentId), commit,
     edit: (edits, group) => h.kernel.edit(edits, group), select: ids => h.kernel.selectInstances(ids),
+    selectCanvas: (ids, groupId) => h.bridge.selectInstances(h.first.documentId, ids, undefined, groupId),
     selectAuthorSpot: value => h.bridge.selectAuthorSpot(h.first.documentId, value),
     enterGroup: id => h.bridge.enterGroup(h.first.documentId, id), leaveGroup: () => h.bridge.leaveGroup(h.first.documentId),
     enterContainer: id => h.bridge.enterContainer(h.first.documentId, id), authorSpots: () => spots,
@@ -129,7 +130,9 @@ function realm(f: Awaited<ReturnType<typeof mount>>, type: 'component-author-poi
 function spot(geometry: boolean): ComponentAuthorSpot {
   const bounds = frame(20, 15, 110, 30)
   return { id: 'label', authorKey: 'label', instanceId: 'source', mountGeneration: 1, kind: 'text', initialValue: '内部文字', dataPath: ['label'], localBounds: bounds,
-    ...(geometry ? { geometry: { frame: bounds, parentToInstance: [1, 0, 0, 1, 0, 0], author: {}, boxInsets: { width: 0, height: 0 } } } : {}) }
+    ...(geometry ? { bindingStatus: 'bound' as const,
+      binding: { kind: 'dom' as const, path: [{ tag: 'p', index: 0, attributes: { id: 'label' } }], baseline: '内部文字' },
+      geometry: { frame: bounds, parentToInstance: [1, 0, 0, 1, 0, 0], author: {}, boxInsets: { width: 0, height: 0 } } } : {}) }
 }
 
 it('hands a realm whole-object double-click to its explicit editor without starting a pointer gesture', async () => {
@@ -482,15 +485,14 @@ it('opens a precise realm field context menu without leaving a transform gesture
   expect(f.h.model().project.instances.source.frame).toEqual(frame(430, 90, 300, 180))
 })
 
-it('selects the group over its text, enters one hierarchy on double click and returns through the view owner without changing the document', async () => {
+it('selects visible text directly in its group and returns through the view owner without changing the document', async () => {
   const initial = project(true), f = await mount(initial)
   await pointer(f, 1, [150, 100])
-  expect(f.h.bridge.read().selectedInstanceIds).toEqual(['group'])
-  expect(f.begin).not.toHaveBeenCalled()
-  await act(async () => { fireEvent.doubleClick(f.workspace, { clientX: 150, clientY: 100 }) })
-  expect(f.h.bridge.read().activeGroupId).toBe('group')
-  await pointer(f, 2, [150, 100])
   expect(f.h.bridge.read().selectedInstanceIds).toEqual(['text'])
+  expect(f.begin).not.toHaveBeenCalled()
+  expect(f.h.bridge.read().activeGroupId).toBe('group')
+  await act(async () => { fireEvent.doubleClick(f.workspace, { clientX: 150, clientY: 100 }) })
+  expect(f.begin).toHaveBeenCalled()
   // Workspace's keyboard router owns Escape; the standalone surface exposes the
   // same leaveGroup port that the router and visible return action invoke.
   await act(async () => { f.ports.leaveGroup?.() })

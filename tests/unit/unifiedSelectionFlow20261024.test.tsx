@@ -36,12 +36,34 @@ function mount(blocks: DocumentBlock[] = [paragraph('a', 'Alpha'), paragraph('b'
   const factory = vi.spyOn(sessions, 'createLayoutEditor'), change = vi.fn(() => true), selection = vi.fn()
   const handle = createRef<SharedDocumentEditorHandle>()
   const ui = render(<SharedDocumentEditor ref={handle} document={{ content: { blocks }, resources: emptyDocumentResources() }} revision="0" target={target}
+    objectLayout={renderObject ? { read: id => id === 'widget' ? { wrap: 'none' } : null, begin: vi.fn() } : undefined}
     renderObject={renderObject} blockMoveDisabledReason={id => disabled === id ? '对象已锁定' : null} onDraft={() => {}} onSelection={selection} onChange={change} onUndo={() => {}} onRedo={() => {}} />)
   const editor = factory.mock.results.at(-1)!.value as ReturnType<typeof sessions.createLayoutEditor>
   const block = (id: string) => ui.container.querySelector<HTMLElement>(`[data-flow-block-id="${id}"]`)!
   const position = (id: string) => { let result = -1; editor.view.state.doc.descendants((node, at) => { if (node.attrs.id === id) result = at }); return result }
   return { ui, handle, editor, change, selection, block, position }
 }
+// The paragraph handle owns native drag events. JSDOM has no DragEvent or DataTransfer.
+function dragHandle(h: ReturnType<typeof mount>, id: string) {
+  fireEvent.pointerOver(h.block(id))
+  const handle = h.ui.getByRole('button', { name: '段落操作' })
+  expect(handle.closest('[data-block-id]')).toHaveAttribute('data-block-id', id)
+  expect(handle).toHaveAttribute('draggable', 'true')
+  const data = new Map<string, string>()
+  const dataTransfer = {
+    get types() { return [...data.keys()] },
+    getData: (key: string) => data.get(key) ?? '',
+    setData: (key: string, value: string) => data.set(key, value),
+  }
+  const send = (type: string, clientX = 0, clientY = 0) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY })
+    Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
+    fireEvent(type === 'dragstart' || type === 'dragend' ? handle : h.editor.view.dom, event)
+  }
+  send('dragstart')
+  return send
+}
+
 function expectFlowDocumentActionsAndOneFormatBar(h: ReturnType<typeof mount>) {
   const documentActions = h.ui.getByRole('toolbar', { name: '正文工具' })
   expect(within(documentActions).getByRole('button', { name: /^正文$/ })).toBeVisible()
@@ -60,7 +82,7 @@ describe('Flow unified selection and continuous input', () => {
     const h = mount(), root = h.editor.view.dom
     expect(root.getAttribute('contenteditable')).toBe('false')
     fireEvent.pointerDown(h.block('a'), { clientX: 50, clientY: 50, button: 0, pointerId: 7 })
-    expect(vi.mocked(HTMLElement.prototype.setPointerCapture).mock.instances.at(-1)).toBe(h.block('a'))
+    expect(HTMLElement.prototype.setPointerCapture).not.toHaveBeenCalled()
     fireEvent.pointerUp(h.block('a'), { clientX: 50, clientY: 50, pointerId: 7 })
     expect(h.editor.view.state.selection).toBeInstanceOf(NodeSelection)
     expect(h.selection).toHaveBeenLastCalledWith({ kind: 'object', blockId: 'a', revision: '0' })
@@ -82,19 +104,34 @@ describe('Flow unified selection and continuous input', () => {
     expect(h.change).toHaveBeenCalledTimes(1)
   })
 
-  it('uses the same semantic column drop for a body drag and commits exactly once at the release coordinate', () => {
+  it('uses the same semantic column drop for a handle drag and commits exactly once at the release coordinate', () => {
     const h = mount([group('grid', [group('left', [paragraph('c', 'Left')]), group('right', [paragraph('d', 'Right')])])])
     fireEvent.pointerDown(h.block('c'), { clientX: 50, clientY: 180, button: 0, pointerId: 2 })
-    fireEvent.pointerMove(h.block('c'), { clientX: 370, clientY: 200, pointerId: 2 })
+    fireEvent.pointerUp(h.block('c'), { clientX: 50, clientY: 180, pointerId: 2 })
+    const drag = dragHandle(h, 'c')
+    drag('dragover', 370, 175)
     expect(document.querySelector('.document-block-drop-indicator')).toBeTruthy()
-    fireEvent.pointerUp(h.block('c'), { clientX: 380, clientY: 230, pointerId: 2 })
+    expect(h.change).not.toHaveBeenCalled()
+    drag('drop', 380, 230)
+    drag('dragend')
     expect(fromEditorDocument(h.editor.view.state.doc).blocks).toEqual([group('grid', [group('left', []), group('right', [paragraph('d', 'Right'), paragraph('c', 'Left')])])])
     expect(h.change).toHaveBeenCalledTimes(1)
     expect(h.editor.readSelection()).toMatchObject({ kind: 'object', blockId: 'c' })
     expect(h.editor.isInputActive()).toBe(false)
   })
 
-  it.each(['pointercancel', 'lostpointercapture', 'Escape'])('cancels a body preview through %s without a document write', kind => {
+  it('clears an actual handle preview on native drag cancellation without writing', () => {
+    const h = mount()
+    const drag = dragHandle(h, 'a')
+    drag('dragover', 40, 125)
+    expect(document.querySelector('.document-block-drop-indicator')).toBeTruthy()
+    drag('dragend')
+    expect(document.querySelector('.document-block-drop-indicator')).toBeNull()
+    expect(h.change).not.toHaveBeenCalled()
+    expect(fromEditorDocument(h.editor.view.state.doc).blocks.map(block => block.id)).toEqual(['a', 'b'])
+  })
+
+  it.each(['pointercancel', 'lostpointercapture', 'Escape'])('keeps body pointers out of reordering through %s without a document write', kind => {
     const h = mount()
     fireEvent.pointerDown(h.block('a'), { clientX: 40, clientY: 50, button: 0, pointerId: 3 })
     fireEvent.pointerMove(h.block('a'), { clientX: 40, clientY: 130, pointerId: 3 })
@@ -114,11 +151,15 @@ describe('Flow unified selection and continuous input', () => {
     expect(h.editor.readSelection()).toMatchObject({ kind: 'object', blockId: 'a' })
     expect(h.change).not.toHaveBeenCalled()
     expect(document.querySelector('.document-block-drop-indicator')).toBeNull()
+    fireEvent.pointerOver(h.block('a'))
+    const handle = h.ui.getByRole('button', { name: '段落操作' })
+    expect(handle).toBeDisabled()
+    expect(handle).toHaveAttribute('draggable', 'false')
   })
 
-  it('reuses the whole-block owner for realm pointers released while the current body input drains', async () => {
+  it('settles an early realm release after input drains and only reorders on an explicit handle drag', async () => {
     const h = mount()
-    act(() => h.handle.current!.focusBlock('a'))
+    act(() => h.handle.current!.focusBlock('b'))
     let acknowledge!: (ready: boolean) => void
     vi.spyOn(h.editor, 'drain').mockImplementationOnce(() => new Promise(resolve => { acknowledge = resolve }))
     act(() => {
@@ -126,7 +167,16 @@ describe('Flow unified selection and continuous input', () => {
       h.handle.current!.objectPointer({ blockId: 'a', phase: 'end', pointerId: 5, point: { x: 40, y: 150 } })
     })
     expect(h.change).not.toHaveBeenCalled()
+    expect(h.editor.isInputActive()).toBe(true)
     await act(async () => acknowledge(true))
+    expect(h.editor.readSelection()).toMatchObject({ kind: 'object', blockId: 'a' })
+    expect(h.editor.isInputActive()).toBe(false)
+    expect(h.change).not.toHaveBeenCalled()
+    expect(fromEditorDocument(h.editor.view.state.doc).blocks.map(block => block.id)).toEqual(['a', 'b'])
+    const drag = dragHandle(h, 'a')
+    drag('dragover', 40, 125)
+    drag('drop', 40, 150)
+    drag('dragend')
     expect(fromEditorDocument(h.editor.view.state.doc).blocks.map(block => block.id)).toEqual(['b', 'a'])
     expect(h.change).toHaveBeenCalledTimes(1)
     expect(h.editor.isInputActive()).toBe(false)
