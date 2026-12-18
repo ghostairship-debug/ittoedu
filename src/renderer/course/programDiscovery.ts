@@ -1,3 +1,4 @@
+import { routeTextPreviews } from './programRoutePreviews'
 import { verifiedAuthorRoute } from '../../components/web/authoringLocation'
 import { createBrowserUuid } from '../../shared/browser/createBrowserUuid'
 import type { ComponentAuthorRoute, ComponentAuthorRouteStep } from '../../shared/contracts/component-platform/runtime'
@@ -20,6 +21,7 @@ export interface ProgramLocation extends ComponentAuthorRoute {
   /** Only explicit, unambiguous choice identities are suitable for saved routes. */
   stable: boolean
   completion?: boolean
+  detail?: string
   title: string
   titlePath?: number[]
   parentId?: string
@@ -185,12 +187,17 @@ function locationsFor(html: string, { states, reset }: ObservedProgram, sources:
 /** Discover finite, reversible local choices. Other programs retain normal editing and playback. */
 export async function discoverProgramLocations(html: string, signal?: AbortSignal): Promise<ProgramLocation[]> {
   try {
+    if (signal?.aborted) return []
+    // Retain the existing scene identities and bookmarks for reversible
+    // choices. A guarded data route can instead expose its text statically.
     const source = programDiscoverySource(html)
-    if (!source || signal?.aborted) return []
+    if (!source) return routeTextPreviews(html)
     const observed = await probe(source.preview, source.start, signal)
-    if (!observed) return []
+    if (!observed) return signal?.aborted ? [] : routeTextPreviews(html)
     const sources = await traceSources(source.preview, source.start, source.literals, observed.states, signal)
-    return signal?.aborted ? [] : locationsFor(html, observed, sources)
+    if (signal?.aborted) return []
+    const locations = locationsFor(html, observed, sources)
+    return locations.length ? locations : routeTextPreviews(html)
   } catch {
     // Unsupported syntax or an unavailable preview is local to the directory.
     return []

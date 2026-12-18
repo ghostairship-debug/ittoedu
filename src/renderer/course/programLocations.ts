@@ -5,7 +5,7 @@ import { readRuntimeAuthorSpots, runtimeAuthorWorld, useRuntimeAuthorSpots } fro
 import { useEditorStore } from '../store/editorStore'
 import { programSections, type ProgramChapter } from './programSections'
 import { programBookmarkEdit, readProgramBookmarks } from './programBookmarks'
-import { currentPageProgram } from './currentPageProgram'
+import { pageLocationPrograms } from './currentPageProgram'
 import type { CourseV10ViewState } from '../documents/CourseV10DocumentBridge'
 import type { ProgramLocation, ProgramLocationText } from './programDiscovery'
 
@@ -51,7 +51,7 @@ export function projectLocations(raw: readonly ProgramLocation[], item: Componen
     const parent = scene.parentId && raw.find(r => r.id === scene.parentId)
     const titleField = own || (scene.titlePath && parent && parent.texts.find(x => address(x.path) === address(scene.titlePath)))
     const title = titleField ? value(titleField) : scene.title
-    return { id: scene.id, parentId: scene.parentId, stable: scene.stable, kind: 'scene', title,
+    return { id: scene.id, parentId: scene.parentId, stable: scene.stable, kind: 'scene', title, detail: scene.detail,
       texts: scene.texts.map(value), location: { route: scene }, scene }
   })
 }
@@ -78,7 +78,7 @@ function directory() {
       controller?.abort()
       const signal = (controller = new AbortController()).signal
       const sections = programSections(html)
-      const busy = /<script\b/i.test(html) && /<button\b/i.test(html)
+      const busy = /<script\b/i.test(html) && /<button\b|textContent/i.test(html)
       // A positional id names one revision only. Never move a bookmark or
       // current selection to whatever now happens to occupy that slot.
       const keep = sections.some(p => p.id === snapshot.currentId && p.stable !== false)
@@ -124,7 +124,7 @@ export function observedScene(places: Target[], spots: readonly Pick<ComponentAu
 }
 
 function activeProgram(view: CourseV10ViewState, id: string) {
-  return !!view.editingProject && !!view.rootInstanceId && currentPageProgram(view.editingProject, view.surfaceId ?? view.rootInstanceId, view.selectedInstanceId) === id
+  return !!view.editingProject && !!view.rootInstanceId && pageLocationPrograms(view.editingProject, view.surfaceId ?? view.rootInstanceId).includes(id)
 }
 
 export function useProgramLocations(documentId: string | null, rootInstanceId: string | null) {
@@ -165,11 +165,14 @@ export function useProgramLocations(documentId: string | null, rootInstanceId: s
     const place = places.find(p => p.id === id)
     if (!place || !item || !documentId || cache.busy) return
     const state = useEditorStore.getState()
+    const initial = state.courseBridge.read()
     await state.navigateCourseView(async doc => {
       const world = runtimeAuthorWorld(doc)
       const active = () => {
         const view = state.courseBridge.read()
-        return doc === documentId && activeProgram(view, root) && runtimeAuthorWorld(doc) === world
+        return view.selectedInstanceId === initial.selectedInstanceId && view.surfaceId === initial.surfaceId
+          && view.activeStateId === initial.activeStateId && view.snapshot?.epoch === initial.snapshot?.epoch
+          && doc === documentId && activeProgram(view, root) && runtimeAuthorWorld(doc) === world
           && useEditorStore.getState().canvasMode === 'edit' && sourceOf(view.editingProject?.instances[root]) === html
       }
       if (!world || !active()) return

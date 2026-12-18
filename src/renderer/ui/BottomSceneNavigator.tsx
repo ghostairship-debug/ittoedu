@@ -6,7 +6,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent as React
 import type { ComponentSurface, CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { CapturedComponentOperation, CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { useProgramLocations } from '../course/programLocations'
-import { currentPageProgram } from '../course/currentPageProgram'
+import { pageLocationPrograms } from '../course/currentPageProgram'
 import { ContextMenu, useContextMenu, type MenuCommand, type MenuPoint } from '../editing/commands/CommandMenu'
 import { pageCardCommands, type NewPageKind } from '../editing/commands/pageCommands'
 import { AddCourseContentMenu } from './AddCourseContentMenu'
@@ -40,7 +40,7 @@ export function buildBottomSceneCards(project: CourseProjectV10): NavigatorCard[
 export { BottomSceneNavigator as CourseBottomNavigation }
 const PAGE_DRAG_TYPE = 'application/x-guoling-page-card'
 
-function ProgramLocationButtons({ documentId, rootId }: { documentId: string; rootId: string }) {
+function ProgramLocationButtons({ documentId, rootId, name }: { name?: string; documentId: string; rootId: string }) {
   const { places, currentId, busy, activate, marks, setMarks } = useProgramLocations(documentId, rootId)
   const [picker, setPicker] = useState<{ label: '程序位置' | '讲解路线'; at: MenuPoint } | null>(null)
   // One destination can occur several times in a talk, each with its own name and order.
@@ -58,7 +58,7 @@ function ProgramLocationButtons({ documentId, rootId }: { documentId: string; ro
   const placeCommands = (): MenuCommand[] => [
     ...rows.map(({ place, path }) => ({
       id: place.id,
-      label: [...path, place].map(step => step.title).join(' → ') + (place.id === currentId ? '（当前）' : ''),
+      label: [...path, place].map(step => step.title).join(' → ') + (place.kind === 'scene' && place.detail ? ' · ' + place.detail : '') + (place.id === currentId ? '（当前）' : ''),
       run: () => void activate(place.id),
     })),
     { id: 'route.add', label: '加入讲解路线', group: 'route',
@@ -117,8 +117,8 @@ function ProgramLocationButtons({ documentId, rootId }: { documentId: string; ro
       onClick={event => {
         const rect = event.currentTarget.getBoundingClientRect()
         setPicker({ label, at: { x: rect.left, y: rect.top - 4, above: true } })
-      }}>{text}<ChevronUp size={12} aria-hidden="true" /></button>
-  return <div className="bottom-scene-card__locations" role="group" aria-label="程序内部位置" aria-busy={busy}
+      }}>{name && name + ' · '}{text}<ChevronUp size={12} aria-hidden="true" /></button>
+  return <div className="bottom-scene-card__locations" role="group" aria-label={name || "程序内部位置"} data-instance-id={rootId} aria-busy={busy}
     onClick={event => event.stopPropagation()} onContextMenu={event => { event.preventDefault(); event.stopPropagation() }}>
     {rows.length > 0 && trigger('程序位置', '位置 ' + rows.length, title || '查看程序位置')}
     {renaming === index && index >= 0 ? <RenameField label="讲解位置名称" value={marks[index].title}
@@ -291,8 +291,7 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
     {cards.map(card => {
       const active = (view.rootInstanceId ?? view.surfaceId) === card.key && editingScope !== 'global'
       const localActive = view.surfaceId === card.key && editingScope !== 'global'
-      const programId = card.kind === 'program' && active && !view.editingContainerId && canvasMode !== 'run'
-        ? currentPageProgram(project, card.key, view.selectedInstanceId) : undefined
+      const programs = active && canvasMode !== 'run' ? pageLocationPrograms(project, view.surfaceId ?? card.key) : []
       const renamingCard = renaming === card.key
       const draggable = !authorBlocked && !renamingCard
       const children = card.kind === 'flow' || card.kind === 'program' ? card.page.children : card.page.children.flatMap(group => group.children)
@@ -327,7 +326,8 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
           </button>}
         </div>
         {!collapsed && (slideId ? <SceneStateButtons key={slideId} documentId={documentId} surfaceId={slideId} nested={!!nestedSlide} /> : <div className="bottom-scene-card__children" role="group" aria-label={card.page.label + '的' + (card.kind === 'flow' ? '标题与章节' : card.kind === 'program' ? '位置与容器' : '镜头')}>
-          {programId && <ProgramLocationButtons key={JSON.stringify([documentId, programId])} documentId={documentId} rootId={programId} />}
+          {programs.map(id => <ProgramLocationButtons key={JSON.stringify([documentId, id])} documentId={documentId} rootId={id}
+            name={programs.length > 1 ? project.instances[id].name || id : undefined} />)}
           {card.kind === 'spatial' && <>
             <button type="button" className="bottom-scene-card__tool" aria-label="从当前画面添加镜头" title="从当前画面添加镜头" disabled={authorBlocked || !localActive} onClick={() => {
               const target = captureCamera(card.key)

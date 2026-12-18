@@ -7,7 +7,7 @@ import { componentSurface, componentSurfaces, type CourseProjectV10 } from '../.
 import type { CapturedComponentOperation, CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { useContextMenu, type MenuCommand } from '../editing/commands/CommandMenu'
 import { pageCardCommands, type NewPageKind } from '../editing/commands/pageCommands'
-import { currentPageProgram } from '../course/currentPageProgram'
+import { pageLocationPrograms } from '../course/currentPageProgram'
 import { LAST_COURSE_PAGE_REASON } from '../store/slices/courseStructureSlice'
 import { flowBodyIds, projectFlowBlock } from '../componentPlatform/surfaces/flow/documentProjection'
 import { plainDocumentText } from '../../shared/document/content'
@@ -133,7 +133,7 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
   const active = editingScope !== 'global' && activeSurfaceId === node.surfaceId
     && (node.instanceId ? selectedInstanceId === node.instanceId : node.frameId ? activeCameraFrameId === node.frameId : true)
   const owner = editingSurface ?? node.id
-  const programId = active && (isPage || isProgram) && project ? currentPageProgram(project, owner, selectedInstanceId) : undefined
+  const programs = active && (isPage || isProgram) && project ? pageLocationPrograms(project, owner) : []
   const live = () => {
     const state = useEditorStore.getState()
     if (state.courseView.activeDocumentId !== documentId) { state.setError('文档已切换，请重新选择页面。'); return null }
@@ -197,7 +197,8 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
       strategy={verticalListSortingStrategy}>{nested}</SortableContext> : nested}
     {(isPage || isProgram) && active && <ProgramRoutePanel key={'routes:' + documentId} />}
     {(isPage || isProgram) && active && <ProgramCameraPanel key={'cameras:' + documentId} documentId={documentId} rootInstanceId={owner} />}
-    {programId && <ProgramDirectory key={JSON.stringify([documentId, programId])} documentId={documentId} rootInstanceId={programId} />}
+    {programs.map(id => <ProgramDirectory key={JSON.stringify([documentId, id])} documentId={documentId} rootInstanceId={id}
+      name={programs.length > 1 ? project?.instances[id].name || id : undefined} />)}
   </>} />
   return <div className="course-page-tree__node" data-kind={node.kind} style={{ marginLeft: depth * 14 }}><div className="course-page-tree__row">{row}</div>{nested}</div>
 }

@@ -56,7 +56,7 @@ function ChapterRow({ place, children }: { place: ProgramPlace; children: ReactN
   </div>
 }
 
-export function ProgramDirectory({ documentId, rootInstanceId }: { documentId: string | null; rootInstanceId: string }) {
+export function ProgramDirectory({ documentId, rootInstanceId, name }: { name?: string; documentId: string | null; rootInstanceId: string }) {
   const { places, currentId, busy, activate } = useProgramLocations(documentId, rootInstanceId)
   const { activePanel } = useProEditorRailState()
   const running = useEditorStore(state => state.canvasMode === 'run')
@@ -82,7 +82,8 @@ export function ProgramDirectory({ documentId, rootInstanceId }: { documentId: s
       if (from && to && from !== to) void reorderProgramChapter(view, rootInstanceId, from, to)
     }
   }
-  return <section className="program-directory" aria-label="程序目录" data-testid="program-directory" aria-busy={busy}>
+  return <section className="program-directory" aria-label={name ? name + " · 程序目录" : "程序目录"} data-instance-id={rootInstanceId} data-testid="program-directory" aria-busy={busy}>
+    {name && <strong>{name}</strong>}
     <label className="add-search"><Search size={14} aria-hidden="true" />
       <input type="search" aria-label="搜索程序内容" placeholder="搜索标题或正文" value={input}
         onChange={event => setInput(event.currentTarget.value)}

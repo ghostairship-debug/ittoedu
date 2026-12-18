@@ -7,7 +7,7 @@ import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import type { CourseV10ViewState } from '../documents/CourseV10DocumentBridge'
 import { useEditorStore } from '../store/editorStore'
 import { programSections, type ProgramChapter } from './programSections'
-import { currentPageProgram } from './currentPageProgram'
+import { pageLocationPrograms } from './currentPageProgram'
 
 /** Move complete sibling ranges, leaving all other source including separators
  * and containing sections in place. The source offsets expire at commit. */
@@ -65,7 +65,7 @@ export function reorderProgramChapter(view: CourseV10ViewState, instanceId: stri
     const current = item?.data
     if (documentId !== view.activeDocumentId || live.snapshot?.epoch !== view.snapshot?.epoch || !live.rootInstanceId ||
       live.rootInstanceId !== view.rootInstanceId || live.surfaceId !== view.surfaceId || live.activeStateId !== view.activeStateId ||
-      currentPageProgram(target.editingProject, live.surfaceId ?? live.rootInstanceId, live.selectedInstanceId) !== instanceId ||
+      !pageLocationPrograms(target.editingProject, live.surfaceId ?? live.rootInstanceId).includes(instanceId) ||
       state.canvasMode !== 'edit' || state.editingScope === 'global' || live.snapshot?.humanEditingBlocked || componentIsLocked(target.project, instanceId) ||
       typeof html !== 'string' || !current || typeof current !== 'object' || Array.isArray(current) || current.html !== html)
       throw new Error('章节或编辑位置已变化，请重新拖动。')

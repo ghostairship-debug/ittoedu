@@ -1,5 +1,6 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeAll, expect, it } from 'vitest'
+import { registerRuntimeLightEditDocument } from '../../src/renderer/composition/runtime/runtimeLightEditCommands'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
 import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 import { changeProgramRoute, programRouteSources } from '../../src/renderer/course/programRouteCommands'
@@ -118,8 +119,8 @@ it('selects an embedded program under a program root and only changes the chosen
   await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '在画布中选中程序' }).at(-1)!) })
   expect(store().courseView.selectedInstanceId).toBe('visit')
   expect(host.first.read().undoDepth).toBe(0)
-  expect(screen.getByLabelText('展开程序位置')).toBeEnabled()
-  expect(screen.getByTestId('program-directory')).toHaveTextContent('展厅路线')
+  expect(within(screen.getByRole('group', { name: '展厅程序' })).getByLabelText('展开程序位置')).toBeEnabled()
+  expect(screen.getByLabelText('展厅程序 · 程序目录')).toHaveTextContent('展厅路线')
   fireEvent.click(screen.getByLabelText('编辑页面「取票处」'))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '复制此页' })) })
   expect(host.model().project.instances[id].data).toMatchObject({ html })
@@ -238,4 +239,38 @@ it('reorders only sibling Flow sections, keeping their contents and the other pa
   expect(moved.intro.childIds).toEqual(['note'])
   expect(moved.note.childIds).toEqual(['detail'])
   expect(host.first.read().undoDepth).toBe(1)
+})
+
+it('opens a guarded route preview in the named sibling from a text selection without dispatching its actions', async () => {
+  const project = createBlankProgramProject('主程序'), root = project.instances[project.rootIds[0]]
+  const input = html.replace('<main></main>', '<main></main><form><button>提交</button></form>')
+  root.data = { html: input }
+  project.instances.other = { ...root, id: 'other', name: '另一程序',
+    frame: { width: 400, height: 280, transform: [1,0,0,1,100,80] } }
+  project.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
+  project.instances.note = { id: 'note', definitionId: TEXT_DEFINITION.id,
+    data: JSON.parse(JSON.stringify(createTextComponentData('正文'))), frame: { width: 80, height: 30, transform: [1,0,0,1,0,0] } }
+  root.childIds = ['other', 'note']
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  const doc = host.first.documentId
+  const reveal = vi.fn(async () => true)
+  const release = registerRuntimeLightEditDocument(doc, {
+    revealAuthorLocation: reveal, authorSpots: () => [], subscribeAuthorSpots: () => () => {},
+  } as unknown as Parameters<typeof registerRuntimeLightEditDocument>[1], store().courseBridge)
+  try {
+    store().courseBridge.selectInstances(doc, ['note'])
+    render(<><ScenePanel /><BottomSceneNavigator documentId={doc} /></>)
+    const directory = await screen.findByLabelText('另一程序 · 程序目录')
+    expect(screen.getAllByLabelText('展开程序位置')).toHaveLength(2)
+    expect(store().courseView.selectedInstanceId).toBe('note')
+    expect(reveal).not.toHaveBeenCalled()
+    await act(async () => {
+      fireEvent.click(within(directory).getByRole('button', { name: /展厅.*仅预览/ }))
+      await store().courseBridge.drain()
+    })
+    expect(reveal).toHaveBeenCalledWith('other', { route: expect.objectContaining({ id: 'route:c' }) })
+    expect(store().courseView.selectedInstanceId).toBe('other')
+    expect(host.first.read().undoDepth).toBe(0)
+  } finally { cleanup(); release() }
 })

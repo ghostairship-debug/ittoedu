@@ -15,11 +15,14 @@ export function pagePrograms(project: CourseProjectV10, owner: string) {
   return result
 }
 
-/** A program can be the whole work or a child brought in as an interactive
- * page. Multiple programs on one page always require an explicit selection. */
-export function currentPageProgram(project: CourseProjectV10, owner: string, selectedId: string | null): string | undefined {
-  const programs = pagePrograms(project, owner).filter(id =>
+export function pageLocationPrograms(project: CourseProjectV10, owner: string) {
+  return pagePrograms(project, owner).filter(id =>
     componentDefinitionBuiltinKey(project.definitions[project.instances[id].definitionId]) === 'guoling.html-program')
+}
+
+/** Only commands without an explicit destination need a focused program. */
+export function currentPageProgram(project: CourseProjectV10, owner: string, selectedId: string | null): string | undefined {
+  const programs = pageLocationPrograms(project, owner)
   if (selectedId && programs.includes(selectedId)) return selectedId
   if (programs.length === 1 || programs[0] === owner) return programs[0]
 }

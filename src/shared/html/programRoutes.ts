@@ -42,6 +42,7 @@ function insidePage(page: Page, node: AnyNode, ast: Syntax) {
 }
 type Condition = ProgramRoutes['conditions'][number] & { node: AnyNode }
 export interface RoutePlan {
+  pageReads?: AnyNode[]
   name: string
   pages: Page[]
   fixed: FixedAction[]
@@ -193,7 +194,7 @@ function edgeComparison(test: Extract<AnyNode, { type: 'BinaryExpression' }>, in
 /** Follow the concrete page read, its cursor writes and any direct setter
  * parameters. Reordering is a source permutation plus a translation of fixed
  * indices. The program still owns all guards, listeners and rendering. */
-function analyze(html: string) {
+export function analyzeProgramRoutes(html: string) {
   if (!/<script\b/i.test(html)) return
   const { inputs, labels } = scripts(html)
   const ast = syntax(inputs)
@@ -408,7 +409,7 @@ function analyze(html: string) {
           }
         }
       }
-      candidates.push({ name: source(list.id), fixed, conditions, pinned, pages, orderIssue: issue, structureIssue, lastIndex })
+      candidates.push({ name: source(list.id), pageReads: reads.filter(m => m.computed && ref(m.property) === cursor), fixed, conditions, pinned, pages, orderIssue: issue, structureIssue, lastIndex })
     }
   }
   candidates.push(...dispatchRoutes(ast))
@@ -416,7 +417,7 @@ function analyze(html: string) {
 }
 
 export function inspectProgramRoutes(html: string): ProgramRoutes | undefined {
-  const plan = analyze(html)
+  const plan = analyzeProgramRoutes(html)
   if (!plan) return
   return {
     name: plan.name,
@@ -451,7 +452,7 @@ export function applyProgramRouteEdit(html: string, edit: ProgramRouteEdit): str
 /** Resolve every target against one snapshot. When a page moves, edits to its
  * own fields and internal links move with the record, including fixed links. */
 export function applyProgramRouteEdits(html: string, edits: readonly ProgramRouteEdit[]): string | undefined {
-  const plan = analyze(html)
+  const plan = analyzeProgramRoutes(html)
   if (!plan || !edits.length) return
   const { orderIssue, pages, fixed, ast, conditions, pinned } = plan
   const patches: Patch[] = []
@@ -573,7 +574,7 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
   if (resize && result) {
     // Parenthesized expressions can use a comma as an operator instead of
     // separating array rows. Confirm the resulting identities before writing.
-    const next = analyze(result)
+    const next = analyzeProgramRoutes(result)
     if (!next || next.pages.length !== ids.length || next.pages.some((page, i) => page.id !== ids[i])) return
   }
   return result
