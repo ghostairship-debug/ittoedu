@@ -1,8 +1,8 @@
 import { resolveProgramOriginal } from '../../core/course/embeddedProgram'
 import { createContext, createRef, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { FileCode2, FileLock2, Redo2, Undo2, X } from 'lucide-react'
-import { programCanvasEntry, programMemberText } from '../../core/course/embeddedProgramFiles'
+import { FileCode2, FileLock2, FilePlus2, Redo2, Undo2, X } from 'lucide-react'
+import { newProgramMemberIssue, programCanvasEntry, programMemberText } from '../../core/course/embeddedProgramFiles'
 import { documentSourceReplacement, type SourceEdit } from '../../shared/document/sourceMerge'
 import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle } from '../documentFiles/PlainTextDocumentEditor'
 import type { CapturedCourseTarget } from './CourseV10DocumentBridge'
@@ -24,7 +24,7 @@ function openFiles(target: CapturedCourseTarget, instanceId: string) {
     const bytes = target.resources.assets[assetId]
     const source = bytes && (changed?.get(path) ?? programMemberText(path, bytes))
     return {
-      path, entry: original.entry === path, visited: original.entry === path, missing: !bytes,
+      path, added: false, entry: original.entry === path, visited: original.entry === path, missing: !bytes,
       initial: source, source, revision: 0, undo: undefined as Step | undefined, redo: undefined as Step | undefined,
       editor: createRef<PlainTextDocumentEditorHandle>(), selection: createRef<Range>(),
     }
@@ -48,7 +48,7 @@ function editFile(file: Member, action: Action, selection: Range): Member {
 export function ProgramFilesDialog({ target, instanceId, apply, close }: {
   target: CapturedCourseTarget
   instanceId: string
-  apply(changes: Record<string, string>): Promise<void>
+  apply(changes: Record<string, string>, newFiles: Record<string, string>): Promise<void>
   close(): void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -56,6 +56,7 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
   const applying = useRef(false)
   const [files, setFiles] = useState(() => openFiles(target, instanceId))
   const [path, setPath] = useState(() => files.find(file => file.entry)!.path)
+  const [filename, setFilename] = useState<string>()
   const [issue, setIssue] = useState('')
   const [pending, setPending] = useState(false)
   const [composing, setComposing] = useState(false)
@@ -95,6 +96,19 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
     if (!file.visited) setFiles(all => all.map(item => item.path === file.path ? { ...item, visited: true } : item))
     setPath(file.path)
   }
+  function createFile() {
+    const name = filename?.trim().replaceAll('\\', '/') ?? ''
+    const problem = newProgramMemberIssue(name, files.map(file => file.path))
+    if (problem) return setIssue(problem)
+    const member: Member = {
+      path: name, added: true, entry: false, visited: true, missing: false, initial: undefined, source: '',
+      revision: 0, undo: undefined, redo: undefined, editor: createRef(), selection: createRef(),
+    }
+    setFiles(all => [...all, member])
+    setFilename(undefined)
+    setIssue('')
+    setPath(name)
+  }
   function dismiss() {
     if (applying.current) return
     if (dirty) setIssue('源码还有未应用的修改。要放弃这些修改，请点「取消」。')
@@ -103,6 +117,7 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
   async function submit(): Promise<boolean> {
     if (applying.current) return false
     const updates: Record<string, string> = Object.create(null)
+    const newFiles: Record<string, string> = Object.create(null)
     for (const file of files) {
       const draft = file.editor.current?.flush()
       if (!draft) continue
@@ -111,14 +126,15 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
         setIssue('请先完成「' + file.path + '」中的输入法选字。')
         return false
       }
-      if (draft.source !== file.initial) updates[file.path] = draft.source
+      if (file.added) newFiles[file.path] = draft.source
+      else if (draft.source !== file.initial) updates[file.path] = draft.source
     }
-    if (!Object.keys(updates).length) return true
+    if (!Object.keys(updates).length && !Object.keys(newFiles).length) return true
     applying.current = true
     setPending(true)
     setIssue('')
     try {
-      await apply(updates)
+      await apply(updates, newFiles)
       close()
       return true
     } catch (reason) {
@@ -139,12 +155,21 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
     <div className="program-files__body" inert={pending}
       onCompositionStartCapture={() => setComposing(true)} onCompositionEndCapture={() => setComposing(false)}>
       <nav aria-label="网页文件">
+        {filename === undefined ? <button type="button" onClick={() => setFilename('')}>
+          <FilePlus2 size={15} aria-hidden="true" />新建文件</button>
+          : <form onSubmit={event => { event.preventDefault(); createFile() }}>
+            <input className="form-input" aria-label="新文件相对路径" autoFocus placeholder="lib/rules.js"
+              value={filename} onChange={event => setFilename(event.target.value)} />
+            <div><button type="submit">创建</button>
+              <button type="button" onClick={() => { setFilename(undefined); setIssue('') }}>收起</button></div>
+          </form>}
         {files.map(file => {
           const Icon = file.source === undefined ? FileLock2 : FileCode2
           return <button type="button" key={file.path} aria-label={file.path} title={file.path}
             aria-pressed={file === current} onClick={() => select(file)}>
             <Icon size={15} aria-hidden="true" /><span>{file.path}</span>
             {file.entry && <small>入口</small>}
+            {file.added && <small>新增</small>}
             {file.source === undefined && <small>只读</small>}
             {file.source !== file.initial && <i aria-label="已修改" />}
           </button>
@@ -153,6 +178,11 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
       <section className="program-files__work">
         <div className="program-files__tools" role="toolbar" aria-label="当前文件编辑">
           <strong title={current.path}>{current.path}</strong>
+          {current.added && <button type="button" onClick={() => {
+            select(files.find(file => file.entry)!)
+            setFiles(all => all.filter(file => file.path !== current.path))
+            setIssue('')
+          }}>撤回新建</button>}
           <button type="button" aria-label="撤销" title="撤销（Ctrl+Z）" disabled={!current.undo}
             onClick={() => edit(current, 'undo')}><Undo2 size={16} /></button>
           <button type="button" aria-label="重做" title="重做（Ctrl+Y）" disabled={!current.redo}

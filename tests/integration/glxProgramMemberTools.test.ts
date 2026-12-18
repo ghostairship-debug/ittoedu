@@ -157,6 +157,23 @@ it('edits a nested script through its GLX virtual path, protects a newer revisio
   expect(display((await read('project.read', { path: page })).content)).toBe('3 票胜出')
   expect((await read('project.apply', { path, content: vote(4) })).commit).toBe('committed')
   expect(display((await read('project.read', { path: page })).content)).toBe('4 票胜出')
+
+  const main = programOriginal.directory + entry
+  const module = '规则/cap.js'
+  await read('project.read', { path: main })
+  const split = { path: main, edits: [{ old: '<script src="规则/vote.js"></script>',
+    new: '<script type="module">import { cap } from "./规则/cap.js";document.querySelector("output").textContent=cap</script>' }] }
+  const prior = await host.internalAPI.read(documentId)
+  expect(await execute('project.apply', { ...split, newFiles: { [script]: 'export const cap=1' } })).toMatchObject({ kind: 'error' })
+  expect((await read('project.apply', { ...split, newFiles: { [module]: 'export const cap=4' } })).commit).toBe('committed')
+  const together = await host.internalAPI.read(documentId)
+  expect(together.undoDepth).toBe(prior.undoDepth + 1)
+  expect((await read('project.read', { path: programOriginal.directory + module })).content).toBe('export const cap=4')
+  expect((await read('project.read', { path: main })).content).toContain(split.edits[0].new)
+  expect(await host.internalAPI.dispatch({ documentId, epoch, actor: 'human', baseRevision: together.revision,
+    operationId: 'undo-split', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
+  expect((await read('project.read', { path: main })).content).toBe(html)
+  expect((await read('project.list', {})).files.some(f => f.path === programOriginal.directory + module)).toBe(false)
 }, 20000)
 
 it('uses the selected compute output for a single program member, preserving edits elsewhere and rejecting a stale target', async ({ onTestFinished }) => {

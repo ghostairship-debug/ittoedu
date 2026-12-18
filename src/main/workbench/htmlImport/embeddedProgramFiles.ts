@@ -35,7 +35,6 @@ export const prepareEmbeddedProgramFiles: EmbeddedProgramRunner = async ({ insta
   const stored = new Map(original.files.map(file => [file.path, priorFiles[file.assetId]]))
   const priorEntry = stored.get(original.entry)
   for (const [name, text] of Object.entries(changes)) {
-    if (!stored.has(name)) throw new Error('未找到网页原文件「' + name + '」。')
     stored.set(name, new TextEncoder().encode(text))
   }
   const [originalAdopted, next] = await Promise.all([

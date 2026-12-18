@@ -8,6 +8,7 @@ import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords } from '../../sh
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { resourceContentSha256 } from '../../shared/resourceContent'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
+import { documentRelativePathSchema } from '../../shared/document/resources'
 import type { DocumentResources } from '../../shared/workbench/document'
 import type { EmbeddedProgramRunner } from '../../shared/workbench/embeddedProgramFiles'
 import { componentSourceFileText } from '../components/compilation/componentCompilationInput'
@@ -17,6 +18,17 @@ import { SourceLinkConflict } from './embeddedSourceLink'
 
 export function programMemberPath(path: string): boolean {
   return fileResourceMime(path).startsWith('text/') || /\.(?:svg|jsonl?|xml|map|webmanifest|[cm]ts|scss|less|vue|svelte|glsl|frag|vert)$/i.test(path)
+}
+
+export function newProgramMemberIssue(path: string, existing: Iterable<string>) {
+  if (!documentRelativePathSchema.safeParse(path).success || !programMemberPath(path))
+    return '请输入可编辑的文本文件相对路径，例如 lib/rules.js。'
+  const name = path.toLowerCase()
+  for (const file of existing) {
+    const other = file.toLowerCase()
+    if (name === other || name.startsWith(other + '/') || other.startsWith(name + '/'))
+      return `「${path}」与已有文件「${file}」路径冲突，请换一个路径。`
+  }
 }
 
 /** A UTF-8 signature belongs to the file. Editors receive the text without it. */
@@ -305,8 +317,8 @@ function reapplyViewFields(base: string, local: string, incoming: string) {
 type ProgramFilesTarget = { project: CourseProjectV10; resources: DocumentResources }
 
 export function planProgramMemberEdit(target: ProgramFilesTarget, instanceId: string,
-  changes: Record<string, string>, run: EmbeddedProgramRunner) {
-  return planProgramRevision(target, instanceId, changes, run)
+  changes: Record<string, string>, run: EmbeddedProgramRunner, newFiles?: Record<string, string>) {
+  return planProgramRevision(target, instanceId, changes, run, newFiles)
 }
 
 /** Replace the common folder from one captured entry and its dependencies. No live link. */
@@ -316,7 +328,7 @@ export function planSharedProgramImport(target: ProgramFilesTarget, instanceId: 
 
 /** One program revision supplies both the editable folder and the running page. */
 async function planProgramRevision(target: ProgramFilesTarget,
-  instanceId: string, changes: Record<string, string> | null, run: EmbeddedProgramRunner):
+  instanceId: string, changes: Record<string, string> | null, run: EmbeddedProgramRunner, newFiles?: Record<string, string>):
   Promise<{ edits: ComponentEdit[]; readPaths: string[][]; notices: string[]
     diagnostics?: Awaited<ReturnType<EmbeddedProgramRunner>>['diagnostics'] }> {
   const { project, resources } = target
@@ -338,14 +350,21 @@ async function planProgramRevision(target: ProgramFilesTarget,
   }
   const updates: Record<string, string> = Object.create(null)
   const canvas = shared ? undefined : programCanvasEntry(instance, resources.assets, 'materialize')
+  for (const [path, text] of Object.entries(newFiles ?? {})) {
+    const issue = newProgramMemberIssue(path, [...files.keys(), ...Object.keys(updates)])
+    if (issue) throw new Error(issue)
+    updates[path] = text
+  }
   for (const [path, text] of Object.entries(changes ?? {})) {
     const assetId = files.get(path)
     if (!assetId) throw new Error(`网页原稿中没有「${path}」，只能编辑已有文件。`)
     const bytes = priorFiles[assetId], before = canvas?.changed.get(path) ?? programMemberText(path, bytes)
     if (before === undefined) throw new Error(`「${path}」不能按 UTF-8 文本编辑，可取出网页原稿后处理。`)
-    if (text.includes('\0') || /[\uD800-\uDFFF]/u.test(text)) throw new Error(`「${path}」需要有效的 UTF-8 文本。`)
     if (text === before || text === programMemberWithBom(bytes, before)) continue
     updates[path] = programMemberWithBom(bytes, text)
+  }
+  for (const [path, text] of Object.entries(updates)) {
+    if (text.includes('\0') || /[\uD800-\uDFFF]/u.test(text)) throw new Error(`「${path}」需要有效的 UTF-8 文本。`)
   }
   if (changes && !Object.keys(updates).length) return { edits: [], readPaths: [], notices: [] }
   for (const [path, text] of canvas?.changed ?? []) updates[path] ??= programMemberWithBom(priorFiles[files.get(path)!], text)

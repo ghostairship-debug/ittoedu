@@ -228,6 +228,19 @@
         ]
       },
       "__schema22": {
+        "$ref": "#/$defs/__schema23",
+        "description": "仅网页原稿。与本次修改一同新建文件，键为原稿目录相对路径，值为全文。"
+      },
+      "__schema23": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "propertyNames": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "__schema24": {
         "items": {
           "additionalProperties": false,
           "properties": {
@@ -249,14 +262,14 @@
         },
         "type": "array"
       },
-      "__schema23": {
+      "__schema25": {
         "$ref": "#/$defs/__schema1",
         "description": "可传 file.create 返回的首个空白页 path，用它承载第一个首稿；省略则所有页面均新增。首条类型须与该页一致。"
       },
-      "__schema24": {
+      "__schema26": {
         "type": "string"
       },
-      "__schema25": {
+      "__schema27": {
         "additionalProperties": false,
         "properties": {
           "before": {
@@ -281,7 +294,7 @@
             "$ref": "#/$defs/__schema12"
           },
           "reveals": {
-            "$ref": "#/$defs/__schema22"
+            "$ref": "#/$defs/__schema24"
           },
           "title": {
             "type": "string"
@@ -534,6 +547,9 @@
           "intent": {
             "$ref": "#/$defs/__schema15"
           },
+          "newFiles": {
+            "$ref": "#/$defs/__schema22"
+          },
           "path": {
             "$ref": "#/$defs/__schema1"
           },
@@ -591,6 +607,9 @@
           "intent": {
             "$ref": "#/$defs/__schema16"
           },
+          "newFiles": {
+            "$ref": "#/$defs/__schema22"
+          },
           "path": {
             "$ref": "#/$defs/__schema1"
           },
@@ -644,7 +663,7 @@
             "$ref": "#/$defs/__schema12"
           },
           "reveals": {
-            "$ref": "#/$defs/__schema22"
+            "$ref": "#/$defs/__schema24"
           },
           "title": {
             "type": "string"
@@ -665,7 +684,7 @@
             "description": "内联页面 content 和 sharedCss 中图片、字体等相对资源的授权目录，可填工作区相对路径，如 assets。from 仍使用源文件所在目录。"
           },
           "firstPage": {
-            "$ref": "#/$defs/__schema23"
+            "$ref": "#/$defs/__schema25"
           },
           "intent": {
             "const": "surface.add",
@@ -674,7 +693,7 @@
           },
           "pages": {
             "items": {
-              "$ref": "#/$defs/__schema25"
+              "$ref": "#/$defs/__schema27"
             },
             "minItems": 1,
             "type": "array"
@@ -687,7 +706,7 @@
             "$ref": "#/$defs/__schema0"
           },
           "sharedCss": {
-            "$ref": "#/$defs/__schema24",
+            "$ref": "#/$defs/__schema26",
             "description": "本组 HTML 首稿共用的 CSS；每页仍可自由布局并用自己的规则覆盖。from HTML 中的相对资源沿该页源文件解析。"
           }
         },
@@ -706,7 +725,7 @@
             "description": "画面引用相对素材时默认从呈现脚本所在目录读取；若本作使用其他已授权素材目录，在这里指定。"
           },
           "firstPage": {
-            "$ref": "#/$defs/__schema23"
+            "$ref": "#/$defs/__schema25"
           },
           "intent": {
             "const": "surface.add",

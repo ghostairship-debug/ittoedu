@@ -50,6 +50,8 @@
 }
 .program-files nav button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
 .program-files nav button span { flex: 1; overflow-wrap: anywhere; }
+.program-files nav form input { width: 100%; box-sizing: border-box; }
+.program-files nav form div { display: flex; }
 .program-files nav :is(svg, small, i) { flex: none; }
 .program-files nav small { font-size: 11px; color: var(--text-secondary); }
 .program-files nav i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }

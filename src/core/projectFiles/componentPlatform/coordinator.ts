@@ -216,6 +216,7 @@ const textEditIntent = z.enum(['content', 'style']).optional().describe('edits�
 const region = componentFrameSchema.optional().describe('一次新内容放置范围；width/height 是局部测量视口，transform 将局部坐标映射到父容器。采用后由正式 frame 持有；已有对象 content/redo 保当前外框，改变外框用 object.update。省略时沿用当前目标和默认视口。')
 const common = { project: selector, path, region, intent: z.enum(['content', 'insert', 'style', 'redo', 'enhance']).optional() }
 const batchFileCommon = { path, region, intent: common.intent }
+const newFiles = z.record(z.string(), z.string()).optional().describe('仅网页原稿。与本次修改一同新建文件，键为原稿目录相对路径，值为全文。')
 const reveals = z.array(z.object({ title: z.string().trim(), show: z.array(z.string()) }).strict()).optional()
 const firstPage = path.optional().describe('可传 file.create 返回的首个空白页 path，用它承载第一个首稿；省略则所有页面均新增。首条类型须与该页一致。')
 const contentApplyFileSchema = z.union([
@@ -234,8 +235,8 @@ export const componentProjectFileSchemas = {
       imports: z.record(z.string().min(1), z.string().min(1).nullable()).refine(value => Object.keys(value).length > 0,
         '至少提供一个模块连接').describe('局部连接：键为源码中 import 的原始名称，值为已读取的 components 共享 Source 主入口路径；null 解除该名称的显式连接，恢复原工作区解析。由软件维护身份，不接收 definitionId/ownerId。'),
     }).strict(),
-    z.object({ ...common, content: z.string() }).strict(), z.object({ ...common, from: z.string().min(1), content: z.string().optional() }).strict(),
-    z.object({ project: selector, path, region, intent: textEditIntent, edits: textEdits, finish: z.boolean().optional() }).strict(),
+    z.object({ ...common, content: z.string(), newFiles }).strict(), z.object({ ...common, from: z.string().min(1), content: z.string().optional() }).strict(),
+    z.object({ project: selector, path, region, intent: textEditIntent, edits: textEdits, finish: z.boolean().optional(), newFiles }).strict(),
     z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add').describe('总是新增页面，不替换同名页；续改使用回执中的现有内容路径。'),
       kind: z.enum(['slide', 'flow', 'spatial']), title: z.string().optional(), before: path.optional(), content: z.string().optional(), from: z.string().min(1).optional(), region, reveals }).strict(),
     z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add').describe('按数组顺序准备正式页面及各页首稿，在同一次事务交回页面和内容目标。'),
@@ -319,7 +320,7 @@ function programOriginalInfo(project: CourseProjectV10, instance: CourseProjectV
   return { entry: original.entry, directory,
     ...(instance.authoring?.programView && { shared: true, sharedSource: instance.authoring.programView.assetId }),
     ...(modelJsonBytes(paths) <= MODEL_DELIVERY_BYTES / 4 ? { files: paths } : { fileCount: paths.length }),
-    note: '在 directory 后接原稿相对路径。project.apply 用 content、edits 或 from（如计算产物的 source）修改此文件并更新网页。完整路径见 project.list。' }
+    note: '在 directory 后接原稿相对路径。project.apply 用 content、edits 或 from 修改此文件并更新网页。拆分时用 content 或 edits 同传 newFiles（原稿相对路径到全文），一次更新。完整路径见 project.list。' }
 }
 
 /** For a single web work, expose the same paths as project.read without reading
@@ -1595,6 +1596,8 @@ export class ComponentProjectFileCoordinator {
       }
       let file = seen?.file ?? componentProjectScopeFiles(baseline.model.project, authoringFiles(baseline, scope?.state, input.path), scope ?? { kind: 'document' }).find(file => file.path === input.path)
       await prepareComponentProjectFileSource(file)
+      if ('newFiles' in input && input.newFiles && !file?.programMember)
+        return failure('program-original-required', memberHelp)
       if (input.intent === 'program.set') return this.setProgramEntry(runId, operationId, requestDigest, baseline, input, scope, preparedDocument !== undefined)
       if (input.path === 'pages' && input.intent === 'surface.title') {
         const pages = authoringFiles(current).filter(file => file.kind === 'structure' && surfaceIdOf(file))
@@ -1751,7 +1754,7 @@ export class ComponentProjectFileCoordinator {
           content = rebased
         }
         // Only the candidate changes: keep the captured file/baseline and the original request digest.
-        input = { project: input.project, path: input.path, intent: input.intent, region: input.region, content }
+        input = { project: input.project, path: input.path, intent: input.intent, region: input.region, content, newFiles: input.newFiles }
       }
       if (!seen && file) this.remember(runId, baseline, [file], true, scope)
       if (input.intent === 'surface.add' || input.intent === 'surface.move' || input.intent === 'surface.remove' || input.intent === 'surface.title') {
@@ -1942,7 +1945,7 @@ export class ComponentProjectFileCoordinator {
           baseline = current
         }
         const { edits, readPaths, notices, diagnostics = [] } = await planProgramMemberEdit(baseline.model, file.target.instanceId,
-          { [file.programMember.path]: content }, this.host.embeddedProgram)
+          { [file.programMember.path]: content }, this.host.embeddedProgram, 'newFiles' in input ? input.newFiles : undefined)
         const reported = new Set(diagnostics.map(item => item.message))
         const result = await apply(runId, operationId, requestDigest, baseline, { intent: 'canonical', target: file.target, edits, readPaths,
           diagnostics: [...diagnostics, ...notices.filter(message => !reported.has(message))

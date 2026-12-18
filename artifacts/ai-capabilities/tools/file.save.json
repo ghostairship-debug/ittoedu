@@ -10,7 +10,7 @@
         "type": "string"
       },
       "target": {
-        "description": "file.open/create 返回的 data.target 文档短句柄；不是文件路径、documentId 或正文 writableTarget。",
+        "description": "本次固定文档的 target 可直接保存，无需再打开。也可用 file.open/create 返回的 data.target。不要传路径、documentId 或正文 writableTarget。",
         "maxLength": 200,
         "minLength": 1,
         "type": "string"
