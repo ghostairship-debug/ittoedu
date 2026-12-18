@@ -1,6 +1,6 @@
 import type { ComponentAuthorRecord } from '../contracts/component-platform/runtime'
 import { componentAuthorRecordsSchema } from '../contracts/component-platform/schema'
-import { createDomAuthoring, domAuthoringFactorySource } from '../../components/web/authoringDom'
+import { domAuthoringFactorySource } from '../../components/web/authoringDom'
 import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDom'
 import { createAuthoringFrameGeometry } from '../../components/web/authoringFrame'
 import { decorateHtmlFrameAuthoring, type HtmlFrameSources } from './htmlFrameAuthoring'
@@ -84,6 +84,23 @@ export function extractHtmlAuthoringRecords(source: string): HtmlAuthoringAnalys
   return { authoringRecords: analysis.authoringRecords, frameSources: analysis.frameSources, source: analysis.source }
 }
 
+function authoringConsumerSource(): string {
+  return `(()=>{const w=window;const data=JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent);const bridge=w.__cwHtmlFrameAuthoring;w.__cwHtmlAuthoringConsumer?.dispose();w.__cwHtmlAuthoringRecords=data.records;bridge?.setRecords(data.records);bridge?.setSources(data.sources??{});w.__cwHtmlAuthoringConsumer=(${createNestedDomAuthoring.toString()})(document.documentElement,${domAuthoringFactorySource()},{records:()=>w.__cwHtmlAuthoringRecords,shadowRoot:host=>bridge?.shadowRoot(host),resourceReference:value=>bridge?.resourceReference(value),resolveResource:value=>bridge?.resolveResource(value),matchesResource:(value,live)=>bridge?.matchesResource(value,live)??false},(${createAuthoringFrameGeometry.toString()}));})();`
+    .replace(/<\/script/gi, '<\\/script')
+}
+
+/** A saved consumer can expose today's API but still replay older binding rules.
+ * Refresh its body in the served copy, keeping the source session and records intact. */
+export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => readonly HtmlSourceToken[]): string {
+  if (!source.includes(HTML_AUTHORING_CONSUMER_ID) || !source.includes(HTML_AUTHORING_DATA_ID)) return source
+  const regions = softwareRegions(source, tokens)
+  const consumer = regions.find(region => region.id === HTML_AUTHORING_CONSUMER_ID)
+  if (!consumer || !regions.some(region => region.id === HTML_AUTHORING_DATA_ID)) return source
+  const { start, end } = consumer.content
+  const current = authoringConsumerSource()
+  return source.slice(start, end) === current ? source : source.slice(0, start) + current + source.slice(end)
+}
+
 export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoringRecords, options: { sources?: HtmlFrameSources; tokens?: () => readonly HtmlSourceToken[] } = {},
   changes?: Array<{ from: number; to: number; inserted: number }>): string {
   // The caller may already have scanned this immutable source. Keep those
@@ -94,8 +111,6 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
   recordsFromData(previous)
   const sources = { ...sourcesFromData(previous), ...options.sources }
   const json = JSON.stringify({ version: 1, records: componentAuthorRecordsSchema.parse(records), ...(Object.keys(sources).length ? { sources } : {}) }).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
-  const consumer = `(()=>{const w=window;const data=JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent);const bridge=w.__cwHtmlFrameAuthoring;w.__cwHtmlAuthoringConsumer?.dispose();w.__cwHtmlAuthoringRecords=data.records;bridge?.setRecords(data.records);bridge?.setSources(data.sources??{});w.__cwHtmlAuthoringConsumer=(${createNestedDomAuthoring.toString()})(document.documentElement,${domAuthoringFactorySource()},{records:()=>w.__cwHtmlAuthoringRecords,shadowRoot:host=>bridge?.shadowRoot(host),resourceReference:value=>bridge?.resourceReference(value),resolveResource:value=>bridge?.resolveResource(value),matchesResource:(value,live)=>bridge?.matchesResource(value,live)??false},(${createAuthoringFrameGeometry.toString()}));})();`
-    .replace(/<\/script/gi, '<\\/script')
   let clean = source
   for (const region of regions.sort((a, b) => b.full.start - a.full.start)) {
     clean = clean.slice(0, region.full.start) + clean.slice(region.full.end)
@@ -108,7 +123,7 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
   const bodyClose = decoratedTokens.filter(token => token.kind === 'end-tag' && token.name === 'body').at(-1)
   decorated = decorated.slice(0, bootstrap.full.start) + data + decorated.slice(bootstrap.full.start)
   changes?.push({ from: bootstrap.full.start, to: bootstrap.full.start, inserted: data.length })
-  const wrapper = `<script id="${HTML_AUTHORING_CONSUMER_ID}">${consumer}</script>`
+  const wrapper = `<script id="${HTML_AUTHORING_CONSUMER_ID}">${authoringConsumerSource()}</script>`
   const at = bodyClose ? bodyClose.span.start + (bodyClose.span.start >= bootstrap.full.start ? data.length : 0) : decorated.length
   changes?.push({ from: at, to: at, inserted: wrapper.length })
   return decorated.slice(0, at) + wrapper + decorated.slice(at)

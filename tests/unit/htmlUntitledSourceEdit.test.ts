@@ -85,6 +85,30 @@ it('applies source commands only to the current draft version and epoch', async 
   expect(current()).toBe('<p>已编辑</p>')
 })
 
+it('replays a self-contained legacy page with the current consumer only in the offline copy', async () => {
+  const records = { title: { kind: 'text', overrides: { text: '已修改' },
+    binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: '原文' } } }
+  const data = `<script id="cw-html-authoring-records" type="application/json">${JSON.stringify({ version: 1, records })}</script>`
+  const authored = '<script>document.body.dataset.marker = "cw-html-authoring-consumer"</script>'
+  const old = '<script id="cw-html-authoring-consumer" data-keep="yes">document.body.dataset.obsolete = "ran"</script>'
+  const source = `<html><head>${data}</head><body><p>原文</p>${authored}${old}</body></html>`
+  const { session, current } = await draft(source)
+  const { model, binding } = session.read()
+  if (model.kind !== 'text') throw new Error('Expected text')
+  const closure = await captureDocumentHtml(model, binding)
+  expect(closure.localReferences).toHaveLength(0)
+  const bytes = await preparePortableHtml({ filename: 'page.html', text: model.source, closure },
+    { async compile() { throw new Error('Unexpected module') } })
+  const { window } = new JSDOM(bytes, { runScripts: 'dangerously' })
+  try {
+    expect(window.document.querySelector('p')!.textContent).toBe('已修改')
+    expect(window.document.body.dataset.marker).toBe('cw-html-authoring-consumer')
+    expect(window.document.body.dataset.obsolete).toBeUndefined()
+    expect(window.document.getElementById('cw-html-authoring-consumer')!.dataset.keep).toBe('yes')
+    expect(current()).toBe(source)
+  } finally { window.close() }
+})
+
 it('keeps the moved and resized image bound when the offline page embeds its relative URL', async () => {
   const src = 'assets/a.png?v=1#icon'
   const { session, edit, current } = await draft(`<html><body><img src="${src}"><img src="${src}"></body></html>`,

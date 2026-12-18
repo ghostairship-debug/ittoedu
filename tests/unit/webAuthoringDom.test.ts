@@ -160,6 +160,69 @@ describe('persistent local DOM authoring', () => {
     live.refresh()
     expect(desk.style.translate).toContain('-10px')
   })
+  it('retains only the frame when a scene replaces all labels, without guessing between matching controls', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    root.innerHTML = '<section aria-label="A"><button class="point pending" aria-label="Free"><b>Free</b><small>Open</small></button></section>'
+    const scene = root.querySelector('section')!, point = root.querySelector('button')!
+    Object.defineProperty(point, 'offsetParent', { value: scene })
+    Object.defineProperty(scene, 'clientWidth', { value: 500 })
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const live = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => live.dispose())
+    const title = live.describe(point.querySelector('b')!.firstChild!)!
+    records[title.authorKey] = { ...title.record, overrides: {
+      text: 'Available', style: { color: 'red' }, geometry: { textBlock: true, fractionX: -.02 },
+    } }
+    live.refresh()
+    expect(point.textContent).toBe('AvailableOpen')
+    point.className = 'point'
+    point.setAttribute('aria-label', 'Reserved')
+    point.innerHTML = '<div><img><div><small>Reserved</small><b>Anne</b></div></div>'
+    live.refresh()
+    expect(point.style.translate).toContain('-10px')
+    expect(point.textContent).toBe('ReservedAnne')
+    expect(point.querySelector('[style]')).toBeNull()
+    scene.setAttribute('aria-label', 'B')
+    live.refresh()
+    expect(point.style.translate).toBe('')
+    const other = document.createElement('button')
+    other.className = 'point'
+    scene.prepend(other)
+    scene.setAttribute('aria-label', 'A')
+    live.refresh()
+    expect([point.style.translate, other.style.translate]).toEqual(['', ''])
+    other.className = 'different'
+    live.refresh()
+    expect(point.style.translate).toContain('-10px')
+    delete records[title.authorKey]
+    live.refresh()
+    expect(point.style.translate).toBe('')
+  })
+  it('keeps the selected action in a keyed scene through a reorder and status swap, dropping ambiguous matches', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    root.innerHTML = `<script>function choose(stop) {return document.querySelector('[data-stop="' + stop + '"]')}</script>
+      <section data-scene-id="tram"></section>`
+    const item = (stop: string, status: string, label: string) => `<button class="place" data-stop="${stop}" data-status="${status}">
+      <b>${label}</b><span>Tickets</span></button>`
+    const scene = root.querySelector('section')!
+    scene.innerHTML = item('park', 'open', 'Park') + item('lake', 'waiting', 'Lake')
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const live = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => live.dispose())
+    const title = live.describe(scene.querySelector('b')!.firstChild!)!
+    expect(title.bindingStatus).toBe('bound')
+    expect(live.describe(scene.querySelector('span')!.firstChild!)!.bindingStatus).toBe('bound')
+    records[title.authorKey] = { ...title.record, overrides: { geometry: { textBlock: true, translateX: 20 } } }
+    live.refresh()
+    scene.innerHTML = item('lake','open','Stop') + item('park','waiting','Stop')
+    live.refresh()
+    const [other, selected] = scene.querySelectorAll('button')
+    expect(selected!.style.translate).toContain('20px')
+    expect(other!.style.translate).toBe('')
+    scene.insertAdjacentHTML('beforeend', item('park','open','Stop'))
+    live.refresh()
+    expect([...scene.querySelectorAll('button')].map(b => b.style.translate)).toEqual(['', '', ''])
+  })
   it('follows one item in its own region across a wrapped redraw and preserves the edit through conflicts', async () => {
     const root = document.createElement('div'); document.body.append(root)
     const row = (id: string, value = '蓝柄伞', wrap = true) => `<button data-id="${id}">${wrap

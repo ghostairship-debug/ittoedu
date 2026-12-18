@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { documentOperationDigest } from '../../../core/documents/documentDigest'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { refreshHtmlAuthoringConsumer } from '../../../shared/html/htmlAuthoringRecords'
 import { projectSiteEntry } from '../htmlImport/siteEntry'
 import { LocalDevelopment, readViteDevScript, type ConfirmDevelopment } from './localDevelopment'
 import type { ProjectSource } from '../viteProjectCopy'
@@ -158,7 +159,8 @@ function injectEarlyPreviewAgent(source: string, script: string): string {
   // Run before authored scripts so the agent can distinguish static DOM nodes
   // from nodes later created or replaced by page code. Doctype must stay first.
   let offset = source.charCodeAt(0) === 0xfeff ? 1 : 0
-  for (const token of scanHtmlSource(source).tokens) {
+  const { tokens } = scanHtmlSource(source)
+  for (const token of tokens) {
     if (token.span.end <= offset) continue
     if (token.kind === 'text' && /^\s*$/.test(source.slice(token.span.start, token.span.end))) {
       offset = token.span.end
@@ -168,7 +170,8 @@ function injectEarlyPreviewAgent(source: string, script: string): string {
     if (token.kind === 'doctype') offset = token.span.end
     break
   }
-  return `${source.slice(0, offset)}${script}${source.slice(offset)}`
+  const page = refreshHtmlAuthoringConsumer(source, () => tokens)
+  return `${page.slice(0, offset)}${script}${page.slice(offset)}`
 }
 
 export class HtmlPreviewService implements HtmlPreviewHost {

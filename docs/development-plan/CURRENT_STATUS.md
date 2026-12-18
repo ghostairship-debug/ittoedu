@@ -12,6 +12,8 @@
 
 [第四轮无标注网页](../../output/ai-native-r04/original/index.html)为独立作者按自然委托写的开发稿，和第三轮人工编排的 GLX 分别保留。人从地图入口和人数图实点，能看到同名场次、实际容量、位置表达式和线样式，再选回整图。[独立接手](../../output/ai-native-r04/takeover/record.md)改东门 20 为 19，新进程重开三人转候补，西门不变。两次跳源码曾被底栏挡住，修后无需滚动。[独审](../../output/ai-native-r04/independent/REVIEW.md)覆盖风筝稿的普通 SVG 复用实例和共享定义。换场与混合来源误报用源码探针复核。未宣称普通脚本普遍可反推，未替代同稿联合或外部竞争验收。
 
+第五轮从[第四轮普通程序](../../output/ai-native-r04/original/index.html)接着拖东门，位置和点击跟随按钮，文字可另改。[保存重开及导出](../../output/ai-native-r05/map-3hDlES/result.json)实点新旧边缘，地图宽 769 时左移 32，宽 642 时左移 26.72，西门不动。[布巷旧失败副本](../../output/ai-native-r05/tour/run-GaY1XY/result.json)在作者预览换布未回跳，重出离线家庭版保留原位移。[独立首次失败稿](../../output/ai-native-r05/takeover/first/index.html)在新版工作台[直接重开](../../output/ai-native-r05/takeover/26-legacy-cold.png)恢复 63 像素位移。历史独立文件未被重写。已验证普通按钮，程序重写合并、任意绘制和全工作台统一接手仍开放。
+
 开发组织按最新决定采用[轮次串行、轮内并行](AI_NATIVE_RECURSIVE_GOAL.md#rounds)。长期主智能体负责全局裁决与签收。跨轮默认新建干净上下文的轮次执行负责人，负责详细架构、核心实现、集成与实测。轮内按现场价值复用，独立验收另用干净上下文。此调整保留全部产品目标和验收范围。
 
 旧五层按下列范围签收。普通助手仍有专用交稿和工具扩张，旧式共页仍有容器切换和整页绕排反例，程序与原生同操作尚有差距。布巷两组均在工作台内，不能证明比独立裸 API 或外部通用 Agent 更快更好。详见[原目标与缺口](ai-native/10-decisions.md#goals)。

@@ -368,11 +368,11 @@ it('reports settled geometry when restoring a saved position starts a CSS transi
   } finally { await page.close() }
 })
 
-it('moves a positioned multiline button from any text run, keeping each run editable and old leaf changes local', async () => {
+it.each(['block', 'flex'])('moves a positioned multiline button with a %s label, keeping each run editable and old leaf changes local', async display => {
   const page = await openPage()
   const source = html.replace('</main>', '<button id="note" style="left:40%;top:50%;width:166px;height:104px;'
     + 'cursor:pointer;transform:rotate(-8deg);border-radius:0" onclick="this.dataset.clicked=1">'
-    + '<b style="display:block">标题</b><span>第一行<br>第二行</span></button></main>')
+    + `<b style="display:${display}">标题</b><span>第一行<br>第二行</span></button></main>`)
   try {
     const { labels } = await mount(page, source)
     const fields = ['标题', '第一行', '第二行'].map(text => labels.find(value => value.initialValue === text)!)

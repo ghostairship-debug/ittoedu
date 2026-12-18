@@ -4,7 +4,7 @@ import type { InMemoryComponentCompilation } from '../../../core/components/comp
 import type { ComponentProjectFileInput } from '../../../core/projectFiles/componentPlatform'
 import { ToolError } from '../../../core/tools/ToolError'
 import { UserFacingError } from '../../../shared/errors'
-import { HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
+import { HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, refreshHtmlAuthoringConsumer } from '../../../shared/html/htmlAuthoringRecords'
 import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
 import { extractHtmlResources } from './extractHtmlResources'
 import { relocateAuthorImages } from './authorImages'
@@ -37,8 +37,8 @@ export async function preparePortableHtml(group: ComponentProjectFileInput | Off
     ? '脚本需要在运行时请求数据或加载外部程序' : issue.reference ?? issue.message))
   if (offline) for (const resource of closure.remoteReferences) problems.add(resource.url)
   if (problems.size) throw unavailable([...problems].join('、'))
-  // Keep the authored bytes, encoding, script text and markup when nothing needs relocation.
-  if (!closure.localReferences.length) return offline ? encodePortableHtml(group.text) : group.bytes
+  // Offline copies replay current bindings even without image relocation. Sealed groups retain their original bytes.
+  if (!closure.localReferences.length) return offline ? encodePortableHtml(refreshHtmlAuthoringConsumer(group.text)) : group.bytes
   const media = new Map(closure.resources.map(resource =>
     [resource.key, 'data:' + resource.mediaType + ';base64,' + Buffer.from(resource.bytes).toString('base64')]))
   const embed = (text: string) => text.replace(/cw-resource(:|%3A)([a-f0-9]{64})/gi, (raw, colon: string, key: string) => {
@@ -50,6 +50,7 @@ export async function preparePortableHtml(group: ComponentProjectFileInput | Off
     const records = readHtmlAuthoringRecords(group.text)
     const handled = relocateAuthorImages(group.text, records, closure, message => warnings.push(message))
     if (handled.size) htmlSource = patchHtmlAuthoringRecords(htmlSource, records)
+    else if (offline) htmlSource = refreshHtmlAuthoringConsumer(htmlSource)
   }
   const document: WebRuntimeData = { html: embed(htmlSource) }
   if (closure.modules) {

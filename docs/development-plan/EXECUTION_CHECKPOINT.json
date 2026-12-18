@@ -33041,6 +33041,465 @@
         "output/ai-native-r04/side-yRNFvL/result.json"
       ],
       "gitFiles": []
+    },
+    "AI-NATIVE-R05": {
+      "id": "AI-NATIVE-R05",
+      "status": "verified",
+      "modifiedFiles": [
+        "src/components/web/authoringDom.ts",
+        "src/main/workbench/htmlImport/preparePortableHtml.ts",
+        "src/main/workbench/htmlPreview/HtmlPreviewService.ts",
+        "src/shared/html/htmlAuthoringRecords.ts",
+        "tests/unit/controlLabelGesture.test.ts",
+        "tests/unit/htmlUntitledSourceEdit.test.ts",
+        "tests/unit/webAuthoringDom.test.ts",
+        "docs/development-plan/CURRENT_STATUS.md",
+        "docs/development-plan/NEXT_EXECUTION.md",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json"
+      ],
+      "changes": [
+        "按钮可整体拖动及深改文字，不依赖重绘前的标题。新版在工作台预览与离线重出时使用现行编辑脚本，不改原稿。普通程序不要求额外作者标记。",
+        "布巷新笔与旧稿摆布再回馆 -10，外展不动，实点新旧边缘。首稿冷开曾回跳，修后开放日首拖再重开 -32，窄屏读者 -26.72。独立首次失败副本无需再拖或保存，冷开恢复 -63，换场正确。",
+        "同类按钮、父级场地、状态交换独立适配器实测通过。普通浏览器直接打开未重出的历史文件仍用旧脚本。未证明跨任意程序或 AI 大改。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "返回 G22 旧稿 F1 共页空间区和原生表，G23/M2 保留未存手改下的 AI 大改、冲突及重出。",
+      "goalRefs": [
+        "G22",
+        "G23"
+      ],
+      "evidence": [
+        "output/glx-recursive-1218/tour/compare-edit/check-UkWMl1/result.json",
+        "output/ai-native-r04/original/index.html",
+        "output/ai-native-r05/before-jQxi4X/result.json",
+        "output/ai-native-r05/map-9wzMp3/result.json",
+        "output/ai-native-r05/tour/run-0ud3DE/result.json",
+        "output/ai-native-r05/tour/run-stQxFB/result.json",
+        "output/ai-native-r05/map-Qqfd6Q/result.json",
+        "output/ai-native-r05/takeover/first/index.html",
+        "output/ai-native-r05/takeover/final/index.html",
+        "output/ai-native-r05/independent/result.json",
+        "output/ai-native-r05/independent/2026-12-18T14-54-25-312Z-5d6b2323c669/status.json",
+        "output/ai-native-r05/HANDOFF.md",
+        "output/ai-native-r05/map-3hDlES/result.json",
+        "output/ai-native-r05/tour/run-GaY1XY/result.json",
+        "output/ai-native-r05/takeover/26-legacy-cold.png",
+        "output/ai-native-r05/takeover/28-legacy-new-edge.png",
+        "output/ai-native-r05/independent/2026-12-18T14-59-34-578Z-5d6b2323c669/result.json",
+        "output/ai-native-r05/independent/2026-12-18T14-59-34-578Z-5d6b2323c669/status.json",
+        "output/ai-native-r01/dev-usage-through-r05.json"
+      ],
+      "updatedAt": "2026-12-18T15:03:04.127Z",
+      "commitMessage": "按钮位移在内容重绘、旧稿重开和离线导出后继续生效"
+    },
+    "R05-before": {
+      "id": "R05-before",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "失败实物，东门标题移动，按钮和副标题未动。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797605224833-4c7268c2",
+          "taskId": "R05-before",
+          "label": "R05 同一入口手拖与重绘 before",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:47:31.779Z",
+          "log": "output/execution-checkpoints/1797605224833-4c7268c2/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R05 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T15:01:46.755Z",
+      "goalRefs": [
+        "G22",
+        "G23"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797605224833-4c7268c2/command.log",
+        "output/ai-native-r05/before-jQxi4X/result.json"
+      ],
+      "gitFiles": []
+    },
+    "R05-build": {
+      "id": "R05-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "含实际写入脚本的开发主进程及渲染和播放器构建通过。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797605336533-739bd83e",
+          "taskId": "R05-build",
+          "label": "R05 同一入口手拖与重绘 build",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:49:08.235Z",
+          "log": "output/execution-checkpoints/1797605336533-739bd83e/command.log"
+        },
+        {
+          "jobId": "1797605648382-b7cbb5c6",
+          "taskId": "R05-build",
+          "label": "R05 同一入口手拖与重绘 build",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:54:26.241Z",
+          "log": "output/execution-checkpoints/1797605648382-b7cbb5c6/command.log"
+        },
+        {
+          "jobId": "1797605956747-e37179b5",
+          "taskId": "R05-build",
+          "label": "R05 同一入口手拖与重绘 build",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:59:35.511Z",
+          "log": "output/execution-checkpoints/1797605956747-e37179b5/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R05 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T15:01:51.798Z",
+      "goalRefs": [
+        "G22",
+        "G23"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797605336533-739bd83e/command.log",
+        "output/execution-checkpoints/1797605648382-b7cbb5c6/command.log",
+        "output/execution-checkpoints/1797605956747-e37179b5/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R05-types": {
+      "id": "R05-types",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "合并后 TypeScript 检查通过。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797605336756-173caff2",
+          "taskId": "R05-types",
+          "label": "R05 同一入口手拖与重绘 types",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:49:08.693Z",
+          "log": "output/execution-checkpoints/1797605336756-173caff2/command.log"
+        },
+        {
+          "jobId": "1797605648607-28b39060",
+          "taskId": "R05-types",
+          "label": "R05 同一入口手拖与重绘 types",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:54:11.799Z",
+          "log": "output/execution-checkpoints/1797605648607-28b39060/command.log"
+        },
+        {
+          "jobId": "1797605902301-50e7a17a",
+          "taskId": "R05-types",
+          "label": "R05 同一入口手拖与重绘 types",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:58:25.287Z",
+          "log": "output/execution-checkpoints/1797605902301-50e7a17a/command.log"
+        },
+        {
+          "jobId": "1797605956980-0ed7170d",
+          "taskId": "R05-types",
+          "label": "R05 同一入口手拖与重绘 types",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:59:30.526Z",
+          "log": "output/execution-checkpoints/1797605956980-0ed7170d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R05 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T15:01:50.969Z",
+      "goalRefs": [
+        "G22",
+        "G23"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797605336756-173caff2/command.log",
+        "output/execution-checkpoints/1797605648607-28b39060/command.log",
+        "output/execution-checkpoints/1797605902301-50e7a17a/command.log",
+        "output/execution-checkpoints/1797605956980-0ed7170d/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R05-map": {
+      "id": "R05-map",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "开放日首拖撤销、换场、保存重开、导出、窄屏实点已核。保留首次 0 位移重开失败。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797605356369-008baa3d",
+          "taskId": "R05-map",
+          "label": "R05 同一入口手拖与重绘 map",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:50:19.031Z",
+          "log": "output/execution-checkpoints/1797605356369-008baa3d/command.log"
+        },
+        {
+          "jobId": "1797605667366-90432436",
+          "taskId": "R05-map",
+          "label": "R05 同一入口手拖与重绘 map",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:55:30.198Z",
+          "log": "output/execution-checkpoints/1797605667366-90432436/command.log"
+        },
+        {
+          "jobId": "1797605748936-8409109e",
+          "taskId": "R05-map",
+          "label": "R05 同一入口手拖与重绘 map",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:56:14.287Z",
+          "log": "output/execution-checkpoints/1797605748936-8409109e/command.log"
+        },
+        {
+          "jobId": "1797605986794-af21e1ef",
+          "taskId": "R05-map",
+          "label": "R05 同一入口手拖与重绘 map",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T15:00:58.007Z",
+          "log": "output/execution-checkpoints/1797605986794-af21e1ef/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R05 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T15:01:47.602Z",
+      "goalRefs": [
+        "G22",
+        "G23"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797605356369-008baa3d/command.log",
+        "output/execution-checkpoints/1797605667366-90432436/command.log",
+        "output/execution-checkpoints/1797605748936-8409109e/command.log",
+        "output/execution-checkpoints/1797605986794-af21e1ef/command.log",
+        "output/ai-native-r05/map-9wzMp3/result.json",
+        "output/ai-native-r05/map-3hDlES/result.json"
+      ],
+      "gitFiles": []
+    },
+    "R05-tour": {
+      "id": "R05-tour",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "布巷新版写入，换布换场再回馆，位移 -10、其他场地保持 0，实测新旧两缘。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797605356598-fb908b1b",
+          "taskId": "R05-tour",
+          "label": "布巷巡展普通拖动、撤销、重开与离线换场",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:49:32.274Z",
+          "log": "output/execution-checkpoints/1797605356598-fb908b1b/command.log"
+        },
+        {
+          "jobId": "1797605412665-8622ba0a",
+          "taskId": "R05-tour",
+          "label": "布巷巡展普通拖动、撤销、重开与离线换场",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:50:44.766Z",
+          "log": "output/execution-checkpoints/1797605412665-8622ba0a/command.log"
+        },
+        {
+          "jobId": "1797605667587-eddddb0d",
+          "taskId": "R05-tour",
+          "label": "布巷巡展普通拖动、撤销、重开与离线换场",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:54:55.699Z",
+          "log": "output/execution-checkpoints/1797605667587-eddddb0d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R05 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T15:01:48.437Z",
+      "goalRefs": [
+        "G22",
+        "G23"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797605356598-fb908b1b/command.log",
+        "output/execution-checkpoints/1797605412665-8622ba0a/command.log",
+        "output/execution-checkpoints/1797605667587-eddddb0d/command.log",
+        "output/ai-native-r05/tour/run-0ud3DE/result.json"
+      ],
+      "gitFiles": []
+    },
+    "R05-tests": {
+      "id": "R05-tests",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "按钮手势及作者记录 26 项定向测试通过。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797605391369-800e68f2",
+          "taskId": "R05-tests",
+          "label": "R05 同一入口手拖与重绘 tests",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:49:57.447Z",
+          "log": "output/execution-checkpoints/1797605391369-800e68f2/command.log"
+        },
+        {
+          "jobId": "1797605667848-a89efe40",
+          "taskId": "R05-tests",
+          "label": "R05 同一入口手拖与重绘 tests",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:54:34.511Z",
+          "log": "output/execution-checkpoints/1797605667848-a89efe40/command.log"
+        },
+        {
+          "jobId": "1797605902076-de953270",
+          "taskId": "R05-tests",
+          "label": "R05 同一入口手拖与重绘 tests",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:58:28.475Z",
+          "log": "output/execution-checkpoints/1797605902076-de953270/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R05 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T15:01:52.654Z",
+      "goalRefs": [
+        "G22",
+        "G23"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797605391369-800e68f2/command.log",
+        "output/execution-checkpoints/1797605667848-a89efe40/command.log",
+        "output/execution-checkpoints/1797605902076-de953270/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R05-legacy": {
+      "id": "R05-legacy",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "从上次旧失败稿接手。旧版作者预览回跳与重出已通过分开。修后直接开原副本摆布，x=388.71 不变，未写原件。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797605776133-ae312b44",
+          "taskId": "R05-legacy",
+          "label": "布巷巡展普通拖动、撤销、重开与离线换场",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:56:33.028Z",
+          "log": "output/execution-checkpoints/1797605776133-ae312b44/command.log"
+        },
+        {
+          "jobId": "1797605987020-37c87be8",
+          "taskId": "R05-legacy",
+          "label": "布巷巡展普通拖动、撤销、重开与离线换场",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T15:00:39.385Z",
+          "log": "output/execution-checkpoints/1797605987020-37c87be8/command.log"
+        },
+        {
+          "jobId": "1797606058841-70c1b80c",
+          "taskId": "R05-legacy",
+          "label": "布巷巡展普通拖动、撤销、重开与离线换场",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T15:01:13.009Z",
+          "log": "output/execution-checkpoints/1797606058841-70c1b80c/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R05 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T15:01:49.259Z",
+      "goalRefs": [
+        "G22",
+        "G23"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797605776133-ae312b44/command.log",
+        "output/execution-checkpoints/1797605987020-37c87be8/command.log",
+        "output/execution-checkpoints/1797606058841-70c1b80c/command.log",
+        "output/ai-native-r05/tour/run-stQxFB/result.json",
+        "output/ai-native-r05/tour/run-GaY1XY/result.json"
+      ],
+      "gitFiles": []
+    },
+    "R05-old-format": {
+      "id": "R05-old-format",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "旧版本消费及 HTML 未命名稿 5 项针对性验证通过。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797605987286-a8545a09",
+          "taskId": "R05-old-format",
+          "label": "R05 同一入口手拖与重绘 tests",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T14:59:52.684Z",
+          "log": "output/execution-checkpoints/1797605987286-a8545a09/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R05 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T15:01:50.140Z",
+      "goalRefs": [
+        "G22",
+        "G23"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797605987286-a8545a09/command.log"
+      ],
+      "gitFiles": []
     }
   },
   "runs": {
@@ -53188,61 +53647,425 @@
       "exitCode": 0,
       "signal": null,
       "finishedAt": "2026-12-18T14:42:47.471Z"
+    },
+    "1797605224833-4c7268c2": {
+      "jobId": "1797605224833-4c7268c2",
+      "taskId": "R05-before",
+      "label": "R05 同一入口手拖与重绘 before",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:47:04.872Z",
+      "specFile": "output/execution-checkpoints/1797605224833-4c7268c2/spec.json",
+      "log": "output/execution-checkpoints/1797605224833-4c7268c2/command.log",
+      "statusFile": "output/execution-checkpoints/1797605224833-4c7268c2/result.json",
+      "supervisorPid": 61040,
+      "childPid": 77832,
+      "startedAt": "2026-12-18T14:47:05.055Z",
+      "lastHeartbeatAt": "2026-12-18T14:47:31.923Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:47:31.779Z"
+    },
+    "1797605336533-739bd83e": {
+      "jobId": "1797605336533-739bd83e",
+      "taskId": "R05-build",
+      "label": "R05 同一入口手拖与重绘 build",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:48:56.572Z",
+      "specFile": "output/execution-checkpoints/1797605336533-739bd83e/spec.json",
+      "log": "output/execution-checkpoints/1797605336533-739bd83e/command.log",
+      "statusFile": "output/execution-checkpoints/1797605336533-739bd83e/result.json",
+      "supervisorPid": 79856,
+      "childPid": 14676,
+      "startedAt": "2026-12-18T14:48:56.757Z",
+      "lastHeartbeatAt": "2026-12-18T14:49:08.375Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:49:08.235Z"
+    },
+    "1797605336756-173caff2": {
+      "jobId": "1797605336756-173caff2",
+      "taskId": "R05-types",
+      "label": "R05 同一入口手拖与重绘 types",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:48:56.835Z",
+      "specFile": "output/execution-checkpoints/1797605336756-173caff2/spec.json",
+      "log": "output/execution-checkpoints/1797605336756-173caff2/command.log",
+      "statusFile": "output/execution-checkpoints/1797605336756-173caff2/result.json",
+      "supervisorPid": 59188,
+      "childPid": 21136,
+      "startedAt": "2026-12-18T14:48:57.008Z",
+      "lastHeartbeatAt": "2026-12-18T14:49:08.839Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:49:08.693Z"
+    },
+    "1797605356369-008baa3d": {
+      "jobId": "1797605356369-008baa3d",
+      "taskId": "R05-map",
+      "label": "R05 同一入口手拖与重绘 map",
+      "status": "failed",
+      "requestedAt": "2026-12-18T14:49:16.407Z",
+      "specFile": "output/execution-checkpoints/1797605356369-008baa3d/spec.json",
+      "log": "output/execution-checkpoints/1797605356369-008baa3d/command.log",
+      "statusFile": "output/execution-checkpoints/1797605356369-008baa3d/result.json",
+      "supervisorPid": 31936,
+      "childPid": 13584,
+      "startedAt": "2026-12-18T14:49:16.590Z",
+      "lastHeartbeatAt": "2026-12-18T14:50:19.173Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:50:19.031Z"
+    },
+    "1797605356598-fb908b1b": {
+      "jobId": "1797605356598-fb908b1b",
+      "taskId": "R05-tour",
+      "label": "布巷巡展普通拖动、撤销、重开与离线换场",
+      "status": "failed",
+      "requestedAt": "2026-12-18T14:49:16.681Z",
+      "specFile": "output/execution-checkpoints/1797605356598-fb908b1b/spec.json",
+      "log": "output/execution-checkpoints/1797605356598-fb908b1b/command.log",
+      "statusFile": "output/execution-checkpoints/1797605356598-fb908b1b/result.json",
+      "supervisorPid": 80796,
+      "childPid": 59236,
+      "startedAt": "2026-12-18T14:49:16.868Z",
+      "lastHeartbeatAt": "2026-12-18T14:49:32.415Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:49:32.274Z"
+    },
+    "1797605391369-800e68f2": {
+      "jobId": "1797605391369-800e68f2",
+      "taskId": "R05-tests",
+      "label": "R05 同一入口手拖与重绘 tests",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:49:51.405Z",
+      "specFile": "output/execution-checkpoints/1797605391369-800e68f2/spec.json",
+      "log": "output/execution-checkpoints/1797605391369-800e68f2/command.log",
+      "statusFile": "output/execution-checkpoints/1797605391369-800e68f2/result.json",
+      "supervisorPid": 52008,
+      "childPid": 15256,
+      "startedAt": "2026-12-18T14:49:51.586Z",
+      "lastHeartbeatAt": "2026-12-18T14:49:57.584Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:49:57.447Z"
+    },
+    "1797605412665-8622ba0a": {
+      "jobId": "1797605412665-8622ba0a",
+      "taskId": "R05-tour",
+      "label": "布巷巡展普通拖动、撤销、重开与离线换场",
+      "status": "failed",
+      "requestedAt": "2026-12-18T14:50:12.702Z",
+      "specFile": "output/execution-checkpoints/1797605412665-8622ba0a/spec.json",
+      "log": "output/execution-checkpoints/1797605412665-8622ba0a/command.log",
+      "statusFile": "output/execution-checkpoints/1797605412665-8622ba0a/result.json",
+      "supervisorPid": 83312,
+      "childPid": 67952,
+      "startedAt": "2026-12-18T14:50:12.887Z",
+      "lastHeartbeatAt": "2026-12-18T14:50:44.906Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:50:44.766Z"
+    },
+    "1797605648382-b7cbb5c6": {
+      "jobId": "1797605648382-b7cbb5c6",
+      "taskId": "R05-build",
+      "label": "R05 同一入口手拖与重绘 build",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:54:08.419Z",
+      "specFile": "output/execution-checkpoints/1797605648382-b7cbb5c6/spec.json",
+      "log": "output/execution-checkpoints/1797605648382-b7cbb5c6/command.log",
+      "statusFile": "output/execution-checkpoints/1797605648382-b7cbb5c6/result.json",
+      "supervisorPid": 6940,
+      "childPid": 29392,
+      "startedAt": "2026-12-18T14:54:08.597Z",
+      "lastHeartbeatAt": "2026-12-18T14:54:26.391Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:54:26.241Z"
+    },
+    "1797605648607-28b39060": {
+      "jobId": "1797605648607-28b39060",
+      "taskId": "R05-types",
+      "label": "R05 同一入口手拖与重绘 types",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:54:08.689Z",
+      "specFile": "output/execution-checkpoints/1797605648607-28b39060/spec.json",
+      "log": "output/execution-checkpoints/1797605648607-28b39060/command.log",
+      "statusFile": "output/execution-checkpoints/1797605648607-28b39060/result.json",
+      "supervisorPid": 16928,
+      "childPid": 63652,
+      "startedAt": "2026-12-18T14:54:08.879Z",
+      "lastHeartbeatAt": "2026-12-18T14:54:11.931Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:54:11.799Z"
+    },
+    "1797605667366-90432436": {
+      "jobId": "1797605667366-90432436",
+      "taskId": "R05-map",
+      "label": "R05 同一入口手拖与重绘 map",
+      "status": "failed",
+      "requestedAt": "2026-12-18T14:54:27.403Z",
+      "specFile": "output/execution-checkpoints/1797605667366-90432436/spec.json",
+      "log": "output/execution-checkpoints/1797605667366-90432436/command.log",
+      "statusFile": "output/execution-checkpoints/1797605667366-90432436/result.json",
+      "supervisorPid": 47008,
+      "childPid": 24364,
+      "startedAt": "2026-12-18T14:54:27.579Z",
+      "lastHeartbeatAt": "2026-12-18T14:55:30.340Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:55:30.198Z"
+    },
+    "1797605667587-eddddb0d": {
+      "jobId": "1797605667587-eddddb0d",
+      "taskId": "R05-tour",
+      "label": "布巷巡展普通拖动、撤销、重开与离线换场",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:54:27.669Z",
+      "specFile": "output/execution-checkpoints/1797605667587-eddddb0d/spec.json",
+      "log": "output/execution-checkpoints/1797605667587-eddddb0d/command.log",
+      "statusFile": "output/execution-checkpoints/1797605667587-eddddb0d/result.json",
+      "supervisorPid": 7292,
+      "childPid": 86596,
+      "startedAt": "2026-12-18T14:54:27.856Z",
+      "lastHeartbeatAt": "2026-12-18T14:54:55.839Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:54:55.699Z"
+    },
+    "1797605667848-a89efe40": {
+      "jobId": "1797605667848-a89efe40",
+      "taskId": "R05-tests",
+      "label": "R05 同一入口手拖与重绘 tests",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:54:27.931Z",
+      "specFile": "output/execution-checkpoints/1797605667848-a89efe40/spec.json",
+      "log": "output/execution-checkpoints/1797605667848-a89efe40/command.log",
+      "statusFile": "output/execution-checkpoints/1797605667848-a89efe40/result.json",
+      "supervisorPid": 28128,
+      "childPid": 54656,
+      "startedAt": "2026-12-18T14:54:28.119Z",
+      "lastHeartbeatAt": "2026-12-18T14:54:34.653Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:54:34.511Z"
+    },
+    "1797605748936-8409109e": {
+      "jobId": "1797605748936-8409109e",
+      "taskId": "R05-map",
+      "label": "R05 同一入口手拖与重绘 map",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:55:48.975Z",
+      "specFile": "output/execution-checkpoints/1797605748936-8409109e/spec.json",
+      "log": "output/execution-checkpoints/1797605748936-8409109e/command.log",
+      "statusFile": "output/execution-checkpoints/1797605748936-8409109e/result.json",
+      "supervisorPid": 56544,
+      "childPid": 51516,
+      "startedAt": "2026-12-18T14:55:49.154Z",
+      "lastHeartbeatAt": "2026-12-18T14:56:14.427Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:56:14.287Z"
+    },
+    "1797605776133-ae312b44": {
+      "jobId": "1797605776133-ae312b44",
+      "taskId": "R05-legacy",
+      "label": "布巷巡展普通拖动、撤销、重开与离线换场",
+      "status": "failed",
+      "requestedAt": "2026-12-18T14:56:16.167Z",
+      "specFile": "output/execution-checkpoints/1797605776133-ae312b44/spec.json",
+      "log": "output/execution-checkpoints/1797605776133-ae312b44/command.log",
+      "statusFile": "output/execution-checkpoints/1797605776133-ae312b44/result.json",
+      "supervisorPid": 3464,
+      "childPid": 42916,
+      "startedAt": "2026-12-18T14:56:16.355Z",
+      "lastHeartbeatAt": "2026-12-18T14:56:33.164Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:56:33.028Z"
+    },
+    "1797605902076-de953270": {
+      "jobId": "1797605902076-de953270",
+      "taskId": "R05-tests",
+      "label": "R05 同一入口手拖与重绘 tests",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:58:22.113Z",
+      "specFile": "output/execution-checkpoints/1797605902076-de953270/spec.json",
+      "log": "output/execution-checkpoints/1797605902076-de953270/command.log",
+      "statusFile": "output/execution-checkpoints/1797605902076-de953270/result.json",
+      "supervisorPid": 77496,
+      "childPid": 34644,
+      "startedAt": "2026-12-18T14:58:22.302Z",
+      "lastHeartbeatAt": "2026-12-18T14:58:28.604Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:58:28.475Z"
+    },
+    "1797605902301-50e7a17a": {
+      "jobId": "1797605902301-50e7a17a",
+      "taskId": "R05-types",
+      "label": "R05 同一入口手拖与重绘 types",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:58:22.379Z",
+      "specFile": "output/execution-checkpoints/1797605902301-50e7a17a/spec.json",
+      "log": "output/execution-checkpoints/1797605902301-50e7a17a/command.log",
+      "statusFile": "output/execution-checkpoints/1797605902301-50e7a17a/result.json",
+      "supervisorPid": 43228,
+      "childPid": 34516,
+      "startedAt": "2026-12-18T14:58:22.566Z",
+      "lastHeartbeatAt": "2026-12-18T14:58:25.456Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:58:25.287Z"
+    },
+    "1797605956747-e37179b5": {
+      "jobId": "1797605956747-e37179b5",
+      "taskId": "R05-build",
+      "label": "R05 同一入口手拖与重绘 build",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:59:16.792Z",
+      "specFile": "output/execution-checkpoints/1797605956747-e37179b5/spec.json",
+      "log": "output/execution-checkpoints/1797605956747-e37179b5/command.log",
+      "statusFile": "output/execution-checkpoints/1797605956747-e37179b5/result.json",
+      "supervisorPid": 54404,
+      "childPid": 71128,
+      "startedAt": "2026-12-18T14:59:16.978Z",
+      "lastHeartbeatAt": "2026-12-18T14:59:35.658Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:59:35.511Z"
+    },
+    "1797605956980-0ed7170d": {
+      "jobId": "1797605956980-0ed7170d",
+      "taskId": "R05-types",
+      "label": "R05 同一入口手拖与重绘 types",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:59:17.071Z",
+      "specFile": "output/execution-checkpoints/1797605956980-0ed7170d/spec.json",
+      "log": "output/execution-checkpoints/1797605956980-0ed7170d/command.log",
+      "statusFile": "output/execution-checkpoints/1797605956980-0ed7170d/result.json",
+      "supervisorPid": 52008,
+      "childPid": 30496,
+      "startedAt": "2026-12-18T14:59:17.258Z",
+      "lastHeartbeatAt": "2026-12-18T14:59:30.686Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:59:30.526Z"
+    },
+    "1797605986794-af21e1ef": {
+      "jobId": "1797605986794-af21e1ef",
+      "taskId": "R05-map",
+      "label": "R05 同一入口手拖与重绘 map",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:59:46.831Z",
+      "specFile": "output/execution-checkpoints/1797605986794-af21e1ef/spec.json",
+      "log": "output/execution-checkpoints/1797605986794-af21e1ef/command.log",
+      "statusFile": "output/execution-checkpoints/1797605986794-af21e1ef/result.json",
+      "supervisorPid": 51428,
+      "childPid": 29788,
+      "startedAt": "2026-12-18T14:59:47.016Z",
+      "lastHeartbeatAt": "2026-12-18T15:00:58.150Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T15:00:58.007Z"
+    },
+    "1797605987020-37c87be8": {
+      "jobId": "1797605987020-37c87be8",
+      "taskId": "R05-legacy",
+      "label": "布巷巡展普通拖动、撤销、重开与离线换场",
+      "status": "failed",
+      "requestedAt": "2026-12-18T14:59:47.107Z",
+      "specFile": "output/execution-checkpoints/1797605987020-37c87be8/spec.json",
+      "log": "output/execution-checkpoints/1797605987020-37c87be8/command.log",
+      "statusFile": "output/execution-checkpoints/1797605987020-37c87be8/result.json",
+      "supervisorPid": 26376,
+      "childPid": 75956,
+      "startedAt": "2026-12-18T14:59:47.281Z",
+      "lastHeartbeatAt": "2026-12-18T15:00:39.522Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T15:00:39.385Z"
+    },
+    "1797605987286-a8545a09": {
+      "jobId": "1797605987286-a8545a09",
+      "taskId": "R05-old-format",
+      "label": "R05 同一入口手拖与重绘 tests",
+      "status": "passed",
+      "requestedAt": "2026-12-18T14:59:47.374Z",
+      "specFile": "output/execution-checkpoints/1797605987286-a8545a09/spec.json",
+      "log": "output/execution-checkpoints/1797605987286-a8545a09/command.log",
+      "statusFile": "output/execution-checkpoints/1797605987286-a8545a09/result.json",
+      "supervisorPid": 68780,
+      "childPid": 48844,
+      "startedAt": "2026-12-18T14:59:47.561Z",
+      "lastHeartbeatAt": "2026-12-18T14:59:52.832Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T14:59:52.684Z"
+    },
+    "1797606058841-70c1b80c": {
+      "jobId": "1797606058841-70c1b80c",
+      "taskId": "R05-legacy",
+      "label": "布巷巡展普通拖动、撤销、重开与离线换场",
+      "status": "passed",
+      "requestedAt": "2026-12-18T15:00:58.877Z",
+      "specFile": "output/execution-checkpoints/1797606058841-70c1b80c/spec.json",
+      "log": "output/execution-checkpoints/1797606058841-70c1b80c/command.log",
+      "statusFile": "output/execution-checkpoints/1797606058841-70c1b80c/result.json",
+      "supervisorPid": 86516,
+      "childPid": 47604,
+      "startedAt": "2026-12-18T15:00:59.068Z",
+      "lastHeartbeatAt": "2026-12-18T15:01:13.158Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T15:01:13.009Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "AI-NATIVE-R04",
+    "taskId": "AI-NATIVE-R05",
     "status": "verified",
-    "at": "2026-12-18T14:43:38.726Z",
+    "at": "2026-12-18T15:03:04.129Z",
     "evidence": [
-      "docs/development-plan/ai-native/04-mapping.md",
-      "output/ai-native-r03/present-u0ov5L/cold/社区夜间开放日.glx",
+      "output/glx-recursive-1218/tour/compare-edit/check-UkWMl1/result.json",
       "output/ai-native-r04/original/index.html",
-      "output/ai-native-r04/before-LPHTB7/result.json",
-      "output/ai-native-r04/after-RdHiKJ/result.json",
-      "output/ai-native-r04/takeover/record.md",
-      "output/ai-native-r04/independent/REVIEW.md",
-      "output/ai-native-r04/independent/reversal.json",
-      "output/ai-native-r04/after-CebjAC/result.json",
-      "output/ai-native-r04/independent/observations-page.html.json",
-      "output/ai-native-r04/independent/observations-index.html.json",
-      "output/ai-native-r04/independent/reversal-first.json",
-      "output/ai-native-r04/takeover/20-data.png",
-      "output/ai-native-r04/takeover/21-style.png",
-      "output/ai-native-r04/takeover/workspace/index.html",
-      "output/ai-native-r04/label-AVLhxb/01-edit-gate.png",
-      "output/ai-native-r01/dev-usage-through-r04.json",
-      "output/ai-native-r04/side-yRNFvL/result.json",
-      "output/ai-native-r04/HANDOFF.md"
+      "output/ai-native-r05/before-jQxi4X/result.json",
+      "output/ai-native-r05/map-9wzMp3/result.json",
+      "output/ai-native-r05/tour/run-0ud3DE/result.json",
+      "output/ai-native-r05/tour/run-stQxFB/result.json",
+      "output/ai-native-r05/map-Qqfd6Q/result.json",
+      "output/ai-native-r05/takeover/first/index.html",
+      "output/ai-native-r05/takeover/final/index.html",
+      "output/ai-native-r05/independent/result.json",
+      "output/ai-native-r05/independent/2026-12-18T14-54-25-312Z-5d6b2323c669/status.json",
+      "output/ai-native-r05/HANDOFF.md",
+      "output/ai-native-r05/map-3hDlES/result.json",
+      "output/ai-native-r05/tour/run-GaY1XY/result.json",
+      "output/ai-native-r05/takeover/26-legacy-cold.png",
+      "output/ai-native-r05/takeover/28-legacy-new-edge.png",
+      "output/ai-native-r05/independent/2026-12-18T14-59-34-578Z-5d6b2323c669/result.json",
+      "output/ai-native-r05/independent/2026-12-18T14-59-34-578Z-5d6b2323c669/status.json",
+      "output/ai-native-r01/dev-usage-through-r05.json"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-18T14:43:38.583Z",
-    "head": "1e26e0b35ccb4e0e47bcf43150174c6e683a1ba9",
+    "checkedAt": "2026-12-18T15:03:03.986Z",
+    "head": "5d6b2323c669b4df4d7ce31e98f018404eb91f96",
     "status": [
       " M docs/development-plan/CURRENT_STATUS.md",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
       " M docs/development-plan/NEXT_EXECUTION.md",
-      " M src/components/web/paintHit.ts",
-      " M src/player/htmlPreview/htmlPreviewAgent.ts",
-      " M src/player/htmlPreview/probeHtmlElements.ts",
-      " M src/renderer/documentFiles/PlainTextDocumentEditor.tsx",
-      " M src/renderer/documentFiles/html/HtmlElementInspector.tsx",
-      " M src/renderer/documentFiles/html/HtmlPreviewPane.tsx",
-      " M src/renderer/documentFiles/html/HtmlSelectionToolbar.tsx",
-      " M src/renderer/documentFiles/html/htmlElementInspector.css",
-      " M src/renderer/documentFiles/html/htmlPreviewController.ts",
-      " M src/renderer/documentFiles/html/htmlSourceAnalysis.ts",
-      " M src/renderer/documentFiles/html/htmlSourceClues.ts",
-      " M src/shared/html/programRouteSyntax.ts",
-      " M src/shared/workbench/htmlPreview.ts",
-      " M tests/unit/htmlElementInspector.test.ts",
-      "?? src/player/htmlPreview/elementPaintOrigin.ts",
-      "?? src/renderer/documentFiles/html/htmlProgramOrigin.ts",
-      "?? tests/integration/svgPaintStack.test.ts"
+      " M src/components/web/authoringDom.ts",
+      " M src/main/workbench/htmlImport/preparePortableHtml.ts",
+      " M src/main/workbench/htmlPreview/HtmlPreviewService.ts",
+      " M src/shared/html/htmlAuthoringRecords.ts",
+      " M tests/unit/controlLabelGesture.test.ts",
+      " M tests/unit/htmlUntitledSourceEdit.test.ts",
+      " M tests/unit/webAuthoringDom.test.ts"
     ]
   },
-  "lastSavedAt": "2026-12-18T14:43:38.726Z",
+  "lastSavedAt": "2026-12-18T15:03:04.129Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -66802,7 +67625,7 @@
         "taskIds": [
           "AI-NATIVE-J01"
         ],
-        "action": "G22 回同一画面首拖与运行，带入 G23/M2 已知手移丢失反例。保留 R04 普通原稿和独立改稿，J01 整件及既有承诺继续开放。"
+        "action": "返回 G22 旧稿 F1 共页空间区和原生表，G23/M2 保留未存手改下的 AI 大改、冲突及重出。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
       "contractHash": "39b4d5717bda48e220ac9d6d73746019e92cda86720a1ee7c7e756331440d651"
@@ -66812,7 +67635,7 @@
       "promise": "手改未存也能跨作者接续、调序与讲演",
       "kind": "capability",
       "source": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md",
-      "status": "unverified",
+      "status": "partial",
       "criteria": [
         {
           "id": "M2",
@@ -66874,7 +67697,7 @@
         "taskIds": [
           "AI-NATIVE-J02"
         ],
-        "action": "同稿跨会话、模型与重绘不丢手改，选区固定、冲突可处理，统一目录导航与固定分支、状态镜头、旧稿接手、撤销冷开有效"
+        "action": "返回 G22 旧稿 F1 共页空间区和原生表，G23/M2 保留未存手改下的 AI 大改、冲突及重出。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
       "contractHash": "e7ae49babd62bbc7ffb43626267e42f6e9869bfc48eca5b87e7777b8467f6d25"

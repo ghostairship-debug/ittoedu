@@ -119,7 +119,8 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
   type Property = { original: string | null; applied: string | null; priority?: string; computed?: string }
   type Styles = Map<string, Property>
   type Styled = HTMLElement | SVGElement
-  type Applied = { node: Target; element: Styled; content?: Property; attributes: Map<Element, Map<string, Property>>; styles: Styles;
+  // A button can retain its frame while the program replaces all its labels.
+  type Applied = { node?: Target; element: Styled; content?: Property; attributes: Map<Element, Map<string, Property>>; styles: Styles;
     control?: { element: Styled; styles: Styles }; basis?: Element; resize?: ResizeObserver }
   type ValueIndex = Map<string, Target[]>
   type ScanLookup = { elements: Map<string, Container[]>; scopes: WeakMap<Element, ComponentAuthorScope>;
@@ -153,6 +154,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
   const previews = new Map<string, { node: Target; record: ComponentAuthorRecord; geometry: ComponentAuthorGeometry }>()
   const previewOwners = new Map<string, string>()
   const active = new Map<string, Applied>(), statuses = new Map<string, string>()
+  const liveButtons = new WeakMap<ComponentAuthorBinding, WeakRef<HTMLButtonElement>>()
   let disposed = false, queued = false, refreshing = false, observationActive = true, dirty = false
   let explicitActive = true, runtimeActive = true
   let reactScopes = new WeakMap<Element, ComponentAuthorScope>()
@@ -379,8 +381,10 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       if (!(child instanceof win.HTMLElement) || !(child.localName === 'br' || inlineType.test(child.localName))
         || child.matches('[role],[contenteditable],[tabindex],[onclick]') || child.onclick || shadowOf(child)) return
       const style = win.getComputedStyle(child)
+      const run = style.display === 'inline' || (button || flex && child.parentElement === box) && style.display === 'block'
+        || button && /^(?:inline-)?(?:flex|grid)$/.test(style.display)
       if (style.position !== 'static' && !(prose && style.position === 'relative')
-        || style.float !== 'none' || style.display !== 'inline' && !((button || flex && child.parentElement === box) && style.display === 'block')
+        || style.float !== 'none' || !run
         || style.cursor === 'pointer' && (!button || css.cursor !== 'pointer')) return
     }
     return box
@@ -492,6 +496,20 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     lookup?.scopes.set(element, scope)
     return scope
   }
+  // Use attribute equality selectors from the author's program as additional
+  // path constraints. Sibling data values alone may merely show today's
+  // availability. This does not infer a data write or execute a handler.
+  let selectorNames: Set<string> | undefined
+  const buttonSelector = (name: string) => {
+    if (!selectorNames) {
+      selectorNames = new Set<string>()
+      for (const script of doc.scripts) {
+        if (script.src || script.id.startsWith('cw-html-') || (script.type && !/^(module|(?:text|application)\/javascript)$/i.test(script.type))) continue
+        for (const match of script.textContent.matchAll(/\[\s*(data-[\w-]+)\s*=/gi)) selectorNames.add(match[1]!.toLowerCase())
+      }
+    }
+    return selectorNames.has(name)
+  }
   const attributesOf = (element: Element): Record<string, string> => {
     const attributes: Record<string, string> = {}
     for (const name of ['id', 'role', 'aria-label', 'name', 'aria-controls', 'aria-labelledby']) {
@@ -501,7 +519,12 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       const value = element.getAttribute(name)
       if (value) attributes[name] = value
     }
-    if (element.localName === 'button' && element.getAttribute('value')) attributes.value = element.getAttribute('value')!
+    if (element.localName === 'button') {
+      if (element.getAttribute('value')) attributes.value = element.getAttribute('value')!
+      for (const { name, value } of element.attributes) if (name.startsWith('data-') && !name.startsWith('data-cw-')
+        && /^[\p{L}_][\p{L}\p{N}_-]*$/u.test(value) && !/^(true|false)$/i.test(value)
+        && buttonSelector(name)) attributes[name] = value
+    }
     if (element.matches('text[data-chart-value-tick="true"]') && element.closest('figure[data-trial-table][data-id] #trial-chart'))
       attributes['data-chart-value-tick'] = 'true'
     const href = element.localName === 'a' && element.getAttribute('href')
@@ -553,6 +576,28 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     return candidates
   }
   const sameScope = (element: Container, scope?: ComponentAuthorScope) => ordered(scopeOf(element.nodeType === 11 ? (element as ShadowRoot).host : element as Element)) === ordered(scope ?? {})
+  // A text-block drag belongs to the button, even when its caption and
+  // accessible summary have been replaced. Keep the entire surrounding scene
+  // and item scope. A sibling index or the new caption cannot break a tie.
+  const buttonFrame = (record: ComponentAuthorRecord) => {
+    if (!record.overrides.geometry?.textBlock || record.binding.context?.length) return
+    const address = blockAddress(record.binding, record.scope)
+    const step = address?.path.at(-1)
+    if (!address || step?.tag !== 'button') return
+    const live = liveButtons.get(record.binding)?.deref()
+    const attributes = { ...step.attributes }
+    // Selection can change the class list on a still-mounted control. Never
+    // drop that constraint when transferring the placement to a new element.
+    const changed = live && attributes.class && !matches(live, step)
+    if (changed) {
+      attributes.class = authorClasses('button', attributes.class!).filter(name => live.classList.contains(name)).join(' ')
+      address.path[address.path.length - 1] = { ...step, attributes }
+    }
+    if (!attributes.id && !attributes.value && !attributes.class && !Object.keys(attributes).some(name => name.startsWith('data-'))
+      && !Object.keys(address.scope).some(key => /^dom:0:.*-(id|key)$/.test(key))) return
+    const buttons = elementsAt(address.path).filter(element => sameScope(element, address.scope))
+    if (buttons.length === 1 && buttons[0] instanceof win.HTMLButtonElement && (!changed || buttons[0] === live)) return buttons[0]
+  }
   // Reuse the program's own current page or step, independently of its order
   // and of badges or counters inside the navigation control.
   const currentImageStep = () => {
@@ -640,7 +685,16 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     let values = scan.values.get(group)
     if (!values) {
       const identity = fieldIdentity(record.binding.path, record.scope)
-      const fields = identity && keyedFields(scan).get(identity.address)
+      let fields = identity && keyedFields(scan).get(identity.address)
+      // A scene key narrows the region, not the button. Apply the same
+      // control facts before checking for repeated fields inside that region.
+      const button = fields && record.binding.path.find(step => step.tag === 'button')
+      if (fields && button && Object.keys(button.attributes ?? {}).some(name => name.startsWith('data-'))) {
+        fields = fields.filter(field => {
+          const owner = field.closest('button')
+          return owner && matches(owner, button)
+        })
+      }
       // The original value may match just one duplicate. It cannot prove
       // which copy owns the edit when the item identity itself is repeated.
       if (identity && fields && fields.length > 1) {
@@ -685,12 +739,12 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       for (const [raw, candidates] of values)
         if (readoutTail(record.binding, raw) !== undefined)
           for (const node of candidates) if (owners.includes(containerOf(node))) nodes.add(node)
-      if (previous && !owners.includes(containerOf(previous.node))) previous = undefined
+      if (previous?.node && !owners.includes(containerOf(previous.node))) previous = undefined
     }
     if (record.kind === 'image' && options.matchesResource) for (const [value, candidates] of values)
       if (options.matchesResource(record.binding.baseline, value) || override !== undefined && options.matchesResource(override, value))
         for (const node of candidates) nodes.add(node)
-    if (previous && scan.nodeIndexes.get(previous.node)?.has(values) && valueOf(previous.node) === previous.content?.applied) nodes.add(previous.node)
+    if (previous?.node && scan.nodeIndexes.get(previous.node)?.has(values) && valueOf(previous.node) === previous.content?.applied) nodes.add(previous.node)
     if (record.binding.context?.length) {
       // One source can remain visible in several successive scenes. Values
       // of the same anchor are alternatives, distinct anchors must all match.
@@ -747,11 +801,11 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     styles.clear()
   }
   const restore = (state: Applied) => {
-    if (state.content && valueOf(state.node) === state.content.applied) {
+    if (state.node && state.content && valueOf(state.node) === state.content.applied) {
       if (state.node.nodeType === 3) state.node.nodeValue = state.content.original
       else setAttribute(state.node as HTMLImageElement, 'src', state.content.original)
     }
-    if (state.node.nodeType === 3) options.claimText?.(state.node as Text, null)
+    if (state.node?.nodeType === 3) options.claimText?.(state.node as Text, null)
     for (const [element, attributes] of state.attributes) for (const [name, property] of attributes)
       if (element.getAttribute(name) === property.applied) setAttribute(element, name, property.original)
     restoreStyles(state.element, state.styles)
@@ -760,6 +814,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
   }
   const apply = (record: ComponentAuthorRecord, state: Applied, contentBound: boolean) => {
     const element = state.element
+    if (!state.node) return applyPresentation({ ...record, overrides: { geometry: record.overrides.geometry } }, state, element)
     const value = !contentBound || graphic(state.node) ? undefined : record.kind === 'text' ? record.overrides.text : record.overrides.src
     const original = state.content && valueOf(state.node) === state.content.applied ? state.content.original : authorValueOf(state.node)
     const tail = record.binding.textSlot ? readoutTail(record.binding, original ?? '') : ''
@@ -801,7 +856,13 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       state.attributes.clear()
     }
     const geometry = record.overrides.geometry
-    const control = geometry?.control ? controlOf(element) : geometry?.textBlock ? textBlockOf(element) : geometry && svgLabelOf(element)
+    const button = geometry?.textBlock && element.closest('button')
+    if (button && within(button)) liveButtons.set(record.binding, new WeakRef(button))
+    const control = geometry?.control ? controlOf(element) : geometry?.textBlock ? button || textBlockOf(element) : geometry && svgLabelOf(element)
+    applyPresentation(record, state, control)
+  }
+  const applyPresentation = (record: ComponentAuthorRecord, state: Applied, control?: Styled) => {
+    const element = state.element, geometry = record.overrides.geometry
     if (state.control && control !== state.control.element) {
       restoreStyles(state.control.element, state.control.styles)
       state.control = undefined
@@ -925,7 +986,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
         if (previous && previous.node !== node) { restore(previous); active.delete(key) }
       }
       if (localImages.size) for (const [key, state] of active) {
-        const local = localImages.get(state.node)
+        const local = state.node && localImages.get(state.node)
         if (local && local !== key) { restore(state); active.delete(key) }
       }
       for (const [key, record] of Object.entries(records)) {
@@ -934,11 +995,17 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
           && within(preview.node) && sameScope(elementOf(preview.node), preview.record.scope)
           ? { node: preview.node, status: 'bound' as const } : resolve(record, previous)
         if (result.node && localImages.has(result.node) && localImages.get(result.node) !== key) result = { status: 'unmounted' }
-        if (previous && (!result.node || result.node !== previous.node || elementOf(result.node) !== previous.element)) { restore(previous); active.delete(key) }
-        if (result.node) {
-          const state = active.get(key) ?? { node: result.node, element: elementOf(result.node) as Styled, attributes: new Map(), styles: new Map() }
-          const oldValue = result.node.nodeType === 3 ? authorValueOf(result.node) : valueOf(result.node)
+        const element = result.node ? elementOf(result.node) as Styled : buttonFrame(record)
+        if (previous && (result.node !== previous.node || element !== previous.element)) { restore(previous); active.delete(key) }
+        if (element) {
+          const state = active.get(key) ?? { node: result.node, element, attributes: new Map(), styles: new Map() }
           active.set(key, state)
+          if (!result.node) {
+            apply(record, state, false)
+            status(key, result.status)
+            continue
+          }
+          const oldValue = result.node.nodeType === 3 ? authorValueOf(result.node) : valueOf(result.node)
           if (result.geometryOnly) {
             // A shared frame follows the SVG label. The other caption keeps
             // its own editable object and never inherits the prefix or style.
