@@ -45,6 +45,39 @@ async function setup(input = html, modules?: Record<string, string>) {
   return { host, id, source: () => programRouteSources(store().courseView)[0] }
 }
 
+it('edits one data row in the canvas entry module and leaves the shared draw and hit logic intact', async () => {
+  const entry = '<canvas></canvas><script type="module" src="./map.js"></script>'
+  const code = `const pins=[{id:'a',name:'东门',x:40},{id:'b',name:'西门',x:130}]
+    const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d')
+    for(const pin of pins) ctx.fillRect(pin.x,15,36,36)
+    export function hit(x){return pins.find(p=>x>=p.x&&x<p.x+36)}`
+  const modules = { 'map.js': code, 'unused.js': code }
+  const { host, id, source } = await setup(entry, modules)
+  expect(screen.getAllByLabelText('编辑数据「东门」')).toHaveLength(1)
+  const list = source().list!
+  await act(async () => { await changeProgramRoute(store().courseView, source(), {
+    kind: 'field', group: list.key, id: list.rows[0].id, key: 'x', value: 75,
+  }) })
+  expect(host.model().project.instances[id].data).toEqual({ html: entry, modules: { ...modules, 'map.js': code.replace('x:40', 'x:75') } })
+  expect(host.first.read().undoDepth).toBe(1)
+  await act(async () => { await store().courseBridge.undo(host.first.documentId) })
+  expect(source().module?.text).toBe(code)
+})
+
+it('distinguishes namesakes by their actual data keys after a source reorder', async () => {
+  const entry = '<script type="module" src="./map.js"></script>'
+  const code = `const pins=[{id:'west',name:'入口',x:30},{id:'east',name:'入口',x:150}]
+    pins.forEach(pin=>console.log(pin.x))`
+  const { source } = await setup(entry, { 'map.js': code })
+  const list = source().list!
+  await act(async () => { await changeProgramRoute(store().courseView, source(), {
+    kind: 'order', group: list.key, ids: list.rows.map(row => row.id).reverse(),
+  }) })
+  fireEvent.click(screen.getByLabelText('编辑数据「入口 · id:"east"」'))
+  expect(screen.getByLabelText('x')).toHaveValue(150)
+  expect(source().list!.rows[0].id).toBe('id:"east"')
+})
+
 it('edits the actual module entry once, preserving its src, unused files and fixed targets', async () => {
   const entry = '<main></main><script type="module" src="./guide.js"></script>'
   const code = html.split('<script>')[1].split('</script>')[0] + '\nexport { move }'

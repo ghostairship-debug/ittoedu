@@ -140,8 +140,8 @@ function spreadSources(ast: Syntax) {
   return sources
 }
 
-function inspect(html: string, pageName?: string) {
-  const ast = syntax(scripts(html).inputs)
+function inspect(html: string, pageName?: string, kind: 'html' | 'module' = 'html') {
+  const ast = syntax(scripts(html, kind).inputs)
   const sources = spreadSources(ast)
   const groups: { model: ProgramDataRows; nodes: AnyNode[]; values: Map<string, Span>[]; offset: number }[] = []
   for (const node of ast.nodes) {
@@ -198,6 +198,14 @@ function inspect(html: string, pageName?: string) {
     }
     if (rows.length !== node.elements.length || new Set(rows.map(row => row.id)).size !== rows.length ||
       unresolved && !rows.some(row => row.fields.length)) continue
+    // Key fields are deliberately not editable. Keep them visible when two
+    // captions coincide; never present a syntax offset as a business key.
+    const titles = new Set<string>(), repeated = new Set<string>()
+    for (const row of rows) {
+      if (titles.has(row.title)) repeated.add(row.title)
+      titles.add(row.title)
+    }
+    for (const row of rows) if (repeated.has(row.title) && !row.id.startsWith('@')) row.title += ' · ' + row.id
     const orderIssue = list.orderIssue || (unresolved ? '有些字段由程序生成。请在源码中核对顺序。' : checkOrder(list.binding, ast))
     const model = { name: list.name, key: ast.key(node), rows, orderIssue }
     groups.push({ model, nodes, values, offset: ast.script(node).offset })
@@ -205,14 +213,14 @@ function inspect(html: string, pageName?: string) {
   return groups
 }
 
-export function inspectProgramDataRows(html: string, pageName?: string): ProgramDataRows[] {
-  return inspect(html, pageName).map(group => group.model)
+export function inspectProgramDataRows(html: string, pageName?: string, kind: 'html' | 'module' = 'html'): ProgramDataRows[] {
+  return inspect(html, pageName, kind).map(group => group.model)
 }
 
 /** The caller checks the exact current HTML before applying the returned
  * source through its normal document transaction. */
-export function applyProgramDataEdit(html: string, edit: ProgramDataEdit): string | undefined {
-  const group = inspect(html).find(group => group.model.key === edit.group)
+export function applyProgramDataEdit(html: string, edit: ProgramDataEdit, kind: 'html' | 'module' = 'html'): string | undefined {
+  const group = inspect(html, undefined, kind).find(group => group.model.key === edit.group)
   if (!group) return
   const { nodes, values, model, offset } = group
   if (edit.kind === 'field') {

@@ -164,7 +164,7 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
       {routes.pages.map((page, index) => <option key={page.id} value={page.id}>{index + 1} · {page.title}</option>)}
     </select>, title ? '固定跳转 · ' + title : undefined))
   return <section className="program-route" aria-label={title} aria-busy={busy}>
-    <strong title={list?.name}>{title}{source.module && ' · ' + source.module.path}{multiple && source.name ? ' · ' + source.name : ''}{list && ' · ' + pages.length + ' 项'}</strong>
+    <strong title={list?.name}>{title}{source.module && ' · ' + source.module.path}{multiple && source.name ? ' · ' + source.name : ''}{list && multiple && ' · ' + list.name}{list && ' · ' + pages.length + ' 项'}</strong>
     {(multiple || view.rootInstanceId !== source.instanceId) && <button type="button" className="secondary-button"
       disabled={blocked || busy} aria-pressed={view.selectedInstanceId === source.instanceId}
       onClick={() => void focusProgramSource(view, source)}>{view.selectedInstanceId === source.instanceId ? '已选中画布中的程序' : '在画布中选中程序'}</button>}

@@ -9,7 +9,7 @@ import { useEditorStore } from '../store/editorStore'
 
 // The rail and the open directory share one read of the current author data.
 // No route is stored in the projection, player or author records.
-type RouteModule = { path: string; text: string; routes: ProgramRoutes }
+type RouteModule = { path: string; text: string; routes?: ProgramRoutes; lists: ProgramDataRows[] }
 const inspected = new WeakMap<object, { html: string; routes?: ProgramRoutes; lists: ProgramDataRows[]; modules: RouteModule[] }>()
 
 // Follow the same top-level entries as the player. Unused files, iframe entries
@@ -27,7 +27,8 @@ function routeModules(data: WebData): RouteModule[] {
     const text = data.modules[path]
     if (typeof text !== 'string') continue
     const routes = inspectProgramRoutes(text, 'module')
-    if (routes) modules.push({ path, text, routes })
+    const lists = inspectProgramDataRows(text, routes?.name, 'module')
+    if (routes || lists.length) modules.push({ path, text, routes, lists })
   }
   return modules
 }
@@ -62,7 +63,10 @@ export function programRouteSources(view: CourseV10ViewState): ProgramRouteSourc
       const source = { instanceId: id, name: item.name, html,
         linked: !!item.authoring?.programLink, locked: componentIsLocked(project, id) }
       if (read.routes) result.push({ ...source, routes: read.routes })
-      for (const module of read.modules) result.push({ ...source, module, routes: module.routes })
+      for (const module of read.modules) {
+        if (module.routes) result.push({ ...source, module, routes: module.routes })
+        for (const list of module.lists) result.push({ ...source, module, list })
+      }
       for (const list of read.lists) result.push({ ...source, list })
     }
   }
@@ -96,8 +100,9 @@ export function changeProgramRoute(view: CourseV10ViewState, source: ProgramRout
       !current || current.locked || current.html !== source.html || current.module?.text !== source.module?.text)
       throw new Error('程序或编辑位置已变化，请按当前页面重新选择。')
     const text = current.module?.text ?? current.html
-    const value = 'group' in edit ? edit.group === current.list?.key ? applyProgramDataEdit(current.html, edit) : undefined
-      : current.routes ? applyProgramRouteEdit(text, edit, current.module ? 'module' : 'html') : undefined
+    const kind = current.module ? 'module' : 'html'
+    const value = 'group' in edit ? edit.group === current.list?.key ? applyProgramDataEdit(text, edit, kind) : undefined
+      : current.routes ? applyProgramRouteEdit(text, edit, kind) : undefined
     if (value === undefined) throw new Error('无法确认这处修改的范围，已保留原程序。请在源码中核对。')
     if (value !== text) await state.courseBridge.edit([
       { type: 'data.set', instanceId: current.instanceId, path: current.module ? ['modules', current.module.path] : ['html'], value },
