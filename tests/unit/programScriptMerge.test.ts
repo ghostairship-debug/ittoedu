@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { mergedDocumentSource } from '../../src/shared/document/sourceMerge'
 import { planProgramScriptMerge } from '../../src/shared/html/programScriptMerge'
+import { planProgramMemberMerge } from '../../src/renderer/documents/programMemberMerge'
 
 const base = `const pins=[{id:"west",name:"门",x:90,y:120},{id:"east",name:"门",x:530,y:120}];
 const areas=[{id:"east",x:520,y:110},{id:"west",x:80,y:110}];
@@ -11,6 +12,27 @@ const revise = (text: string) => text.replace(/\[(\{[^}]+\}),(\{[^}]+\})\]/g, '[
 const local = move(base), remote = revise(base), expected = revise(local)
 
 describe('returning a program copy', () => {
+  it('keeps the local variable with its use when an external helper replaces a conditional', () => {
+    const original = `const title = '星光工坊'
+const limit = 3
+function update(n: number) {
+  const left = limit - n
+  return left < 0 ? '现场候补' : '可以报名'
+}
+const submit = (n: number) => n <= limit`
+    const mine = original.replace('星光工坊', '光学实验室').replace('现场候补', '南门候补')
+    const incoming = `const title = '星光工坊'
+const limit = 3
+function trial(n: number) { return n > limit ? '去北廊' : '可以报名' }
+function update(n: number) { return trial(n) }
+const submit = (n: number) => trial(n)`
+    const plan = planProgramMemberMerge('src/main.ts', original, mine, incoming)
+    expect(plan.conflicts).toHaveLength(1)
+    expect(mergedDocumentSource(plan)).toBe(mine)
+    for (const h of plan.conflicts) h.resolution = h.remote
+    expect(mergedDocumentSource(plan)).toBe(incoming.replace('星光工坊', '光学实验室'))
+  })
+
   it.each(['html', 'module'] as const)('follows both lists by key after row and property reordering in %s', kind => {
     const wrap = (text: string) => kind === 'html' ? '<script type="module">' + text + '</script>' : text
     const plan = planProgramScriptMerge(wrap(base), wrap(local), wrap(remote), kind)

@@ -246,9 +246,13 @@ function mergeRanges(base: string, edits: SourceEdit[]) {
   })
 }
 export function planDocumentSourceMerge(base: string, local: string, remote: string): DocumentSourceMerge {
+  return planSourceEditMerge(base, mergeEdits(base, local), mergeEdits(base, remote))
+}
+
+export function planSourceEditMerge(base: string, local: SourceEdit[], remote: SourceEdit[]): DocumentSourceMerge {
   const remaining = [
-    ...mergeRanges(base, mergeEdits(base, local)).map(edit => ({ ...edit, side: 'local' as const })),
-    ...mergeRanges(base, mergeEdits(base, remote)).map(edit => ({ ...edit, side: 'remote' as const })),
+    ...mergeRanges(base, local).map(edit => ({ ...edit, side: 'local' as const })),
+    ...mergeRanges(base, remote).map(edit => ({ ...edit, side: 'remote' as const })),
   ]
   const plan: DocumentSourceMerge = { base, edits: [], conflicts: [] }
   while (remaining.length) {

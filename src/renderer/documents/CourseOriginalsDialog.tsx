@@ -5,7 +5,9 @@ import { usedOriginalIds } from '../../core/course/embeddedSourceLink'
 import { capturedCourseViewIsCurrent } from './CourseV10DocumentBridge'
 import { planProgramView } from '../../core/course/programView'
 import { isLinkableProgram } from '../../core/course/embeddedProgram'
-import { planProgramMemberEdit, planSharedProgramImport, programCanvasEntry, programMemberText } from '../../core/course/embeddedProgramFiles'
+import { planProgramMemberEdit, planSharedProgramImport, programCanvasEntry, programMemberPath, programMemberText } from '../../core/course/embeddedProgramFiles'
+import { programWorkbooks } from '../../shared/contracts/component-platform/project'
+import { workbookDataPath } from '../../shared/workbench/workbookRuntime'
 import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import { selectSelectedNodeIds, useEditorStore } from '../store/editorStore'
@@ -353,7 +355,8 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
           onClick={() => void act(source, 'page')}>另存此网页（HTML）</button>}
         {!shared && !source.origin && (!folder || window.desktopAPI?.embeddedProgram) &&
           <ProgramCopyMerge key={source.id} entry={folder ? folder.entry : 'index.html'} disabled={disabled}
-            scripts={folder ? folder.files.map(file => file.path).filter(path => /\.[cm]?js$/i.test(path)) : []}
+            members={folder ? folder.files.map(file => file.path).filter(path => path !== folder.entry && programMemberPath(path)
+              && !(path.toLowerCase() === workbookDataPath(folder.entry).toLowerCase() && programWorkbooks(program.authoring).length)) : []}
             current={path => copyTarget(source.id, path).text} apply={(path, before, next) => mergeCopy(source.id, path, before, next)} />}
         {folder && panel?.workspaceId && !panel.link && <button type="button" disabled={disabled}
           title="在工作空间展开当前可对应的源码。画布局部覆盖与工作簿联动保留在工程中。保存源码会重载网页，互动进度可能重置。撤销关联不会删除目录。"
