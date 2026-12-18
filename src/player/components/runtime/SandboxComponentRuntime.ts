@@ -1199,7 +1199,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
         // The editor must never substitute the previous page's object at this point.
         if (lesson && observeHtml && authorKey && !reportedAuthorKeys.has(authorKey)) collectHtml()
         const surface = document.elementFromPoint(x, y)
-        let canvasRow
+        let canvasRow: Omit<ComponentCanvasRow, 'moduleText'> | undefined
         if (surface instanceof HTMLCanvasElement) {
           try {
             const probe = Reflect.get(surface, Symbol.for('guoling.canvasRowAt'))
@@ -1208,8 +1208,14 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
               if (matrix) {
                 const p = new DOMPoint(x, y).matrixTransform(new DOMMatrix([...matrix]).inverse())
                 const row = probe({ offsetX: p.x - surface.clientLeft, offsetY: p.y - surface.clientTop })
-                if (typeof row?.path === 'string' && typeof row.group === 'string' && typeof row.id === 'string')
+                if (typeof row?.path === 'string' && typeof row.group === 'string' && typeof row.id === 'string') {
                   canvasRow = { path: row.path, group: row.group, id: row.id }
+                  if (row.box) {
+                    const { x, y, w, h } = row.box
+                    const m = new DOMMatrix([...matrix]).multiply(new DOMMatrix(row.box.matrix))
+                    canvasRow.box = { x, y, w, h, matrix: [m.a, m.b, m.c, m.d, m.e + measuredPaintOrigin.left, m.f + measuredPaintOrigin.top] }
+                  }
+                }
               }
             }
           } catch { /* Keep the ordinary whole-canvas selection. */ }
@@ -1916,10 +1922,17 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
       const resolve = authorHits.get(message.requestId)
       authorHits.delete(message.requestId)
       const row = message.canvasRow
+      const box = row?.box
+      const validBox = box && Array.isArray(box.matrix) && box.matrix.length === 6 && box.matrix.every(Number.isFinite)
+        && [box.x, box.y, box.w, box.h].every(Number.isFinite) && box.w > 0 && box.h > 0
+      if (validBox) {
+        box.matrix[4] += sourceViewport?.left ?? 0
+        box.matrix[5] += sourceViewport?.top ?? 0
+      }
       const moduleText = typeof row?.path === 'string' && authorInstance && hasWebContentData(authorInstance.data)
         ? authorInstance.data.modules?.[row.path] : undefined
       resolve?.({ authorKey: typeof message.authorKey === 'string' ? message.authorKey : null, painted: message.painted !== false,
-        ...(typeof moduleText === 'string' ? { canvasRow: { path: row.path, group: row.group, id: row.id, moduleText } } : {}),
+        ...(typeof moduleText === 'string' ? { canvasRow: { path: row.path, group: row.group, id: row.id, moduleText, ...(validBox && { box }) } } : {}),
         ...(Array.isArray(message.paintedKeys) ? { paintedKeys: message.paintedKeys } : {}),
         mountGeneration: scope.generation })
       return

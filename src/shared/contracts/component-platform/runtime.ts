@@ -224,7 +224,11 @@ export interface ComponentAuthorPointerInput {
   ctrlKey?: boolean
   metaKey?: boolean
 }
-export interface ComponentCanvasRow { path: string; group: string; id: string; moduleText: string }
+export interface ComponentCanvasRow {
+  path: string; group: string; id: string; moduleText: string
+  /** Rectangle-local coordinates to component space at the time of the hit. */
+  box?: { x: number; y: number; w: number; h: number; matrix: AffineTransform }
+}
 export interface ComponentAuthorPointerEventDetail extends Omit<ComponentAuthorPointerInput, 'x' | 'y'> {
   instanceId: string
   mountGeneration?: number

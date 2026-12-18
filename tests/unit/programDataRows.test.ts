@@ -18,6 +18,13 @@ it('moves only the explicitly chosen axis of the keyed hit row after sorting, ig
   expect(applyProgramDataEdit(code, edit, 'module')).toBe(single)
   expect(applyProgramDataEdit(code, { ...edit, moveArea: zones.key }, 'module')).toBe(single.replace('key:"b",x:10,y:55','key:"b",x:10,y:-17'))
   expect(applyProgramDataEdit(code, { ...edit, moveArea: other.key }, 'module')).toBeUndefined()
+  const drag = { kind: 'move' as const, group: pins.key, id: pins.rows[0].id, x: 130, y: -7 }
+  const moved = code.replace('x:20,y:65', 'x:130,y:-7')
+  expect(applyProgramDataEdit(code, drag, 'module')).toBe(moved)
+  expect(applyProgramDataEdit(code, { ...drag, moveArea: zones.key }, 'module'))
+    .toBe(moved.replace('key:"b",x:10,y:55', 'key:"b",x:120,y:-17'))
+  expect(applyProgramDataEdit(code, { ...drag, moveArea: other.key }, 'module')).toBeUndefined()
+  expect(applyProgramDataEdit(code, { ...drag, y: NaN }, 'module')).toBeUndefined()
   for (const variant of [
     code.replace('canvas.add', 'another.add'),
     code.replace('canvas.add', 'function f(canvas){canvas.add') + '}',
@@ -42,6 +49,12 @@ it('observes the entry copy only, leaving ambiguous or untracked drawing on the 
     const candidate = input(variant)
     expect(canvasRowInput(candidate)).toBe(candidate)
   }
+})
+
+it('does not drag a shared coordinate through a single instance', () => {
+  const code = 'const common={y:40}, pins=[{id:"a",x:10,...common},{id:"b",x:20,...common}]'
+  const [list] = inspectProgramDataRows(code, undefined, 'module')
+  expect(applyProgramDataEdit(code, { kind: 'move', group: list.key, id: list.rows[0].id, x: 33, y: 44 }, 'module')).toBeUndefined()
 })
 
 const play = (html: string) => Function([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n') + '\nreturn {options,pick}')()

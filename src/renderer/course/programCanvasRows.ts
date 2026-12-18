@@ -7,7 +7,7 @@ import { number, property, scripts, string, syntax } from '../../shared/html/pro
 // actual objects (including after sorting); never infer identity from a value.
 function canvasRows(path: string) {
   const rows = new WeakMap<object, { path: string; group: string; id: string }>()
-  type Paint = { inverse: DOMMatrix; x: number; y: number; w: number; h: number; row?: ReturnType<typeof rows.get> }
+  type Paint = { inverse: DOMMatrix; x: number; y: number; w: number; h: number; row?: ReturnType<typeof rows.get>; movable: boolean }
   const paints: Paint[] = []
   let disabled = false
   let surface: HTMLCanvasElement | undefined
@@ -15,11 +15,21 @@ function canvasRows(path: string) {
     if (disabled || !surface || !surface.clientWidth || !surface.clientHeight) return
     const css = getComputedStyle(surface)
     const left = parseFloat(css.paddingLeft), top = parseFloat(css.paddingTop)
-    const point = new DOMPoint((event.offsetX - left) * surface.width / (surface.clientWidth - left - parseFloat(css.paddingRight)),
-      (event.offsetY - top) * surface.height / (surface.clientHeight - top - parseFloat(css.paddingBottom)))
+    const sx = (surface.clientWidth - left - parseFloat(css.paddingRight)) / surface.width
+    const sy = (surface.clientHeight - top - parseFloat(css.paddingBottom)) / surface.height
+    const point = new DOMPoint((event.offsetX - left) / sx, (event.offsetY - top) / sy)
     for (let i = paints.length - 1; i >= 0; i--) {
       const paint = paints[i], p = point.matrixTransform(paint.inverse)
-      if (p.x >= paint.x && p.x < paint.x + paint.w && p.y >= paint.y && p.y < paint.y + paint.h) return paint.row
+      if (!(p.x >= paint.x && p.x < paint.x + paint.w && p.y >= paint.y && p.y < paint.y + paint.h)) continue
+      if (!paint.row) return
+      // The label can be the frontmost hit. Only expose a handle for a
+      // single direct rectangle of that same object under the pointer.
+      const boxes = paints.filter(box => box.row === paint.row && box.movable)
+      if (boxes.length !== 1) return paint.row
+      const { x, y, w, h, inverse } = boxes[0], local = point.matrixTransform(inverse)
+      if (!(local.x >= x && local.x < x + w && local.y >= y && local.y < y + h)) return paint.row
+      const m = new DOMMatrix().scale(sx, sy).multiply(inverse.inverse()).translate(x, y)
+      return { ...paint.row, box: { x, y, w, h, matrix: [m.a, m.b, m.c, m.d, m.e + left + surface.clientLeft, m.f + top + surface.clientTop] } }
     }
   }
   return {
@@ -27,7 +37,7 @@ function canvasRows(path: string) {
       rows.set(value, { path, group, id })
       return value
     },
-    paint(ctx: CanvasRenderingContext2D, item: object, method: 'fillRect' | 'clearRect' | 'fillText', ...args: unknown[]) {
+    paint(ctx: CanvasRenderingContext2D, item: object, method: 'fillRect' | 'clearRect' | 'fillText', directXY: boolean, ...args: unknown[]) {
       const result = Reflect.apply(ctx[method], ctx, args)
       if (disabled) return result
       try {
@@ -57,7 +67,8 @@ function canvasRows(path: string) {
         if (paints.length >= 512 || ![x, y, w, h].every(Number.isFinite)) { disabled = true; return result }
         const row = method !== 'clearRect' && ctx.globalAlpha === 1 && typeof ctx.fillStyle === 'string' && ctx.fillStyle.startsWith('#')
           ? rows.get(item) : undefined
-        paints.push({ inverse: matrix.inverse(), x: Math.min(x, x + w), y: Math.min(y, y + h), w: Math.abs(w), h: Math.abs(h), row })
+        paints.push({ inverse: matrix.inverse(), x: Math.min(x, x + w), y: Math.min(y, y + h), w: Math.abs(w), h: Math.abs(h), row,
+          movable: directXY && w > 0 && h > 0 })
       } catch { disabled = true }
       return result
     },
@@ -93,6 +104,7 @@ export function canvasRowModule(source: string, path: string) {
     if (allowed.has(method)) continue
     if (!['fillRect', 'fillText', 'clearRect'].includes(method) || !call.arguments.length || member.start !== node.start || call.start !== node.start) return source
     let row = 'void 0'
+    let directXY = false
     let loop: AnyNode | undefined = call
     while (loop && loop.type !== 'ForOfStatement') loop = ast.parent(loop)
     if (loop?.left.type === 'VariableDeclaration' && method !== 'clearRect') {
@@ -105,12 +117,16 @@ export function canvasRowModule(source: string, path: string) {
         : call.arguments.some(field) && call.arguments.every(arg => field(arg) || number(arg) !== undefined)
       if (group && binding && item.type === 'Identifier' && direct) {
         row = item.name
+        directXY = method === 'fillRect' && ['x', 'y'].every((key, i) => {
+          const arg = call.arguments[i]
+          return arg?.type === 'MemberExpression' && field(arg) && property(arg.property, arg.computed) === key
+        })
         used.add(group)
       }
     }
     const open = /^\s*\(/.exec(source.slice(member.end, call.arguments[0].start))
     if (!open) return source
-    edits.push({ start: node.start, end: member.end + open[0].length, text: `__glxRows.paint(${node.name},${row},"${method}",` })
+    edits.push({ start: node.start, end: member.end + open[0].length, text: `__glxRows.paint(${node.name},${row},"${method}",${directXY},` })
   }
   if (!used.size) return source
   for (const { model, nodes } of used) nodes.forEach((node, i) => {

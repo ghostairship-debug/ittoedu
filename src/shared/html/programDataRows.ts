@@ -13,6 +13,7 @@ export interface ProgramDataRows {
 }
 export type ProgramDataEdit =
   | { kind: 'order'; group: string; ids: string[] }
+  | { kind: 'move'; group: string; id: string; x: number; y: number; moveArea?: string }
   | { kind: 'field'; group: string; id: string; key: string; value: Scalar; moveArea?: string }
 
 function scalar(node: AnyNode): Scalar | undefined {
@@ -231,21 +232,26 @@ export function applyProgramDataEdit(html: string, edit: ProgramDataEdit, kind: 
   const group = groups.find(group => group.model.key === edit.group)
   if (!group) return
   const { nodes, values, model, offset } = group
-  if (edit.kind === 'field') {
+  if (edit.kind !== 'order') {
     const index = model.rows.findIndex(row => row.id === edit.id)
-    const field = model.rows[index]?.fields.find(field => field.key === edit.key)
-    const span = values[index]?.get(edit.key)
-    if (!field || !span || typeof field.value !== typeof edit.value ||
-        typeof edit.value === 'number' && !Number.isFinite(edit.value)) return
-    const changes = [{ ...span, value: edit.value }]
-    if (edit.moveArea !== undefined) {
-      const area = field.area
-      if (!area || area.group !== edit.moveArea || typeof field.value !== 'number' || typeof edit.value !== 'number') return
-      const target = groups.find(item => item.model.key === area.group)
-      const position = target?.values[target.model.rows.findIndex(row => row.id === edit.id)]?.get(area.key)
-      const value = area.origin + (edit.value - field.value)
-      if (!position || !Number.isFinite(value)) return
-      changes.push({ ...position, value })
+    const changes: (Span & { value: Scalar })[] = []
+    const fields = edit.kind === 'field' ? [edit] : [{ key: 'x', value: edit.x }, { key: 'y', value: edit.y }]
+    for (const { key, value } of fields) {
+      const field = model.rows[index]?.fields.find(field => field.key === key)
+      const span = values[index]?.get(key)
+      if (!field || !span || typeof field.value !== typeof value || typeof value === 'number' && !Number.isFinite(value)) return
+      if (edit.kind === 'move' && (field.source || typeof value !== 'number')) return
+      if (field.value === value) continue
+      changes.push({ ...span, value })
+      if (edit.moveArea !== undefined) {
+        const area = field.area
+        if (!area || area.group !== edit.moveArea || typeof field.value !== 'number' || typeof value !== 'number') return
+        const target = groups.find(item => item.model.key === area.group)
+        const position = target?.values[target.model.rows.findIndex(row => row.id === edit.id)]?.get(area.key)
+        const next = area.origin + (value - field.value)
+        if (!position || !Number.isFinite(next)) return
+        changes.push({ ...position, value: next })
+      }
     }
     for (const change of changes.sort((a, b) => b.start - a.start))
       html = html.slice(0, change.start) + JSON.stringify(change.value).replace(/</g, '\\u003c') + html.slice(change.end)
