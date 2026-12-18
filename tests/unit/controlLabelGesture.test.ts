@@ -12,6 +12,7 @@ import { IDENTITY_MATRIX } from '../../src/core/components/geometry'
 import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { LocalAuthorTransformGesture } from '../../src/renderer/componentPlatform/surfaces/slide/freeTransformGesture'
+import { webTextChoice } from '../../src/renderer/composition/properties/webTextChoice'
 import { filterProgramLayers, programLayerTree } from '../../src/renderer/ui/programLayerTree'
 import { componentAuthorGeometryObservationSchema } from '../../src/shared/contracts/component-platform/schema'
 import type { ComponentAuthorRecord, ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
@@ -56,6 +57,62 @@ async function center(page: Page, selector = '#marker') {
 }
 
 type Label = Awaited<ReturnType<typeof mount>>['labels'][number]
+it('keeps a dragged button through startup counter writes without moving a replacement or adopting the old label', async () => {
+  const page = await openPage()
+  const record: ComponentAuthorRecord = { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'button', index: 1 }], baseline: '0' },
+    overrides: { text: '旧标题', geometry: { control: true, translateX: 84, translateY: 38 } } }
+  const button = '<button onclick="this.textContent=Number(this.textContent)+17">0</button>'
+  try {
+    for (const [source, changed, expected] of [
+      [button, button, '84px 38px'],
+      [button, button.replace('+17', '+19'), 'none'],
+      [button + button, button, 'none'],
+      [button, button + button, 'none'],
+    ]) {
+      await page.setContent('<h1>甲处</h1>' + changed + '<script>document.querySelectorAll("button").forEach(b=>b.textContent="2")</script>')
+      await page.addScriptTag({ content: `window.records=${JSON.stringify({ drag: record })};
+      window.adapter=${domAuthoringFactorySource()}(document.body,{
+        sourceHtml:()=>${JSON.stringify('<h1>甲处</h1>' + source)},records:()=>window.records
+      })` })
+      const counter = page.locator('button').first()
+      expect(await counter.evaluate(el => getComputedStyle(el).translate)).toBe(expected)
+      expect(await counter.textContent()).toBe('2')
+      if (expected === 'none') continue
+      await counter.click()
+      expect(await counter.textContent()).toBe('19')
+      expect(await counter.evaluate(el => {
+        const w = window as Harness
+        w.adapter.refresh()
+        const live = getComputedStyle(el).translate
+        const other = el.cloneNode(true) as HTMLElement
+        other.removeAttribute('style')
+        el.replaceWith(other)
+        w.adapter.refresh()
+        return [live, getComputedStyle(other).translate]
+      })).toEqual([expected, 'none'])
+    }
+  } finally { await page.close() }
+})
+
+it('lets the author release an equal local caption onto a new binding without dropping its presentation', () => {
+  const project = createBlankProgramProject(), instance = project.instances[project.rootIds[0]]
+  const binding = { kind: 'dom' as const, path: [{ tag: 'h1', index: 0 }], baseline: '周六' }
+  const presentation = { geometry: { translateX: 45 }, style: { color: 'red' } }
+  const prior: ComponentAuthorRecord = { kind: 'text', binding: { ...binding, baseline: '户外' }, overrides: { text: '周六', ...presentation } }
+  instance.authoring = { records: { old: prior } }
+  const field = { kind: 'text' as const, authorKey: 'next', bindingStatus: 'bound' as const, binding, initialValue: '周六' }
+  let result = project
+  const choice = webTextChoice(instance, field, prepare => {
+    result = applyComponentOperation(project, captureComponentOperation(project, prepare(instance)))
+  })
+  expect(choice?.applied).toBe(false)
+  choice!.choose(false)
+  expect(result.instances[instance.id].authoring?.records).toEqual({ next: { kind: 'text', binding, overrides: presentation } })
+  expect(instance.authoring.records).toEqual({ old: prior })
+  instance.authoring.records = { old: prior, peer: prior }
+  expect(webTextChoice(instance, field, () => {})).toBeUndefined()
+})
+
 it('keeps a local image move on its named program step through a reorder, temporary removal and edits to the other step', async () => {
   const page = await openPage()
   const source = html.replace('</main>', '<nav><button aria-current="step" aria-label="出发">1</button><button aria-label="到达">2</button></nav>'

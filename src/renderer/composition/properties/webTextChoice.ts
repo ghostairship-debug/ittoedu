@@ -23,7 +23,9 @@ export function webTextChoice(instance: ComponentInstance | undefined | null, fi
   if (matches.length !== 1 || !key) return
   const previous = records[key]!
   const local = previous.overrides.text
-  if (local === undefined || local === binding.baseline) return
+  // After a source rewrite the same visible words can belong to a new
+  // binding. The author can still adopt it and keep the old presentation.
+  if (local === undefined || applied && local === binding.baseline) return
   return { source: binding.baseline, local, applied, choose: keep => apply(current => {
     const live = current?.authoring?.records
     if (!current || !live || !equalComponentValue(live[key], previous) || (!applied && live[authorKey])

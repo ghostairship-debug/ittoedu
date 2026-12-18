@@ -944,6 +944,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
           }, fragmentBox.frameGeometry)
           cleanups.add(() => { ownedAuthoring?.dispose(); ownedAuthoring = undefined })
           contentAuthoring = fragmentBox.authoring(documentRoot ? document.documentElement : root, {
+            sourceHtml: () => originalHtml,
             inlineGraphics: true,
             viewportGeometry: true,
             records: () => Object.fromEntries(Object.entries(instance.authoring?.records ?? {}).filter(([, record]) => !record.scope?.['document:path'])),

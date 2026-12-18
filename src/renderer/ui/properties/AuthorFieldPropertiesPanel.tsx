@@ -29,7 +29,9 @@ export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPr
       <h3 className="property-title"><Icon size={14} />{context.label}</h3>
       {context.textChoice && <>
         <p className="property-hint">源码文字 · {context.textChoice.source}</p>
-        <p className="property-hint">画布手改 · {context.textChoice.local}</p>
+        {context.textChoice.source === context.textChoice.local
+          ? <p className="property-hint">手改与源码文字相同。采用源码只移除文字覆盖，保留手调的位置和样式。</p>
+          : <p className="property-hint">画布手改 · {context.textChoice.local}</p>}
         {!context.textChoice.applied && <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)}
           onClick={() => context.textChoice!.choose(true)}>在此处恢复手改</button>}
         <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)}
@@ -45,7 +47,7 @@ export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPr
         </label>
         <p className="property-hint">{context.readout.allStates ? '共用此标签的画面会一起移动。' : '读数变化时保留位置，其余画面不跟随。'}双击只改开头的文字，数值和单位随原程序更新。</p>
       </>}
-      {context.fieldKind === 'graphic' ? <p className="property-hint">在画布上拖动整幅图，拖动选框的角点可缩放。切到「试运行」可操作图中的互动内容。</p>
+      {context.fieldKind === 'graphic' ? <p className="property-hint">在画布上拖动选中的图形，拖动选框的角点可缩放。切到「试运行」可操作图中的互动内容。</p>
         : <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)} onClick={context.commands.edit}>
         {context.fieldKind === 'image' ? '替换这张图片' : '在作品中编辑文字'}
       </button>}

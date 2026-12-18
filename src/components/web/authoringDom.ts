@@ -99,6 +99,7 @@ export function textBlockAddress(binding: ComponentAuthorBinding, scope: Compone
  */
 export function createDomAuthoring(root: HTMLElement, options: {
   records(): Record<string, ComponentAuthorRecord>
+  sourceHtml?(): string | undefined
   inlineGraphics?: boolean
   /** The host projects viewport geometry together with DOM client rects. */
   viewportGeometry?: boolean
@@ -126,6 +127,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     control?: { element: Styled; styles: Styles }; basis?: Element; resize?: ResizeObserver }
   type ValueIndex = Map<string, Target[]>
   type ScanLookup = { elements: Map<string, Container[]>; scopes: WeakMap<Element, ComponentAuthorScope>;
+    sourceButtons?: DocumentFragment;
     imageStep?: NonNullable<ComponentAuthorGeometryObservation['imageStep']> | null;
     keyedFields?: Map<string, Element[]>;
     paths: WeakMap<Container, Path>; indices: WeakMap<Element, number>; indexedParents: WeakSet<Container>;
@@ -156,7 +158,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
   const previews = new Map<string, { node: Target; record: ComponentAuthorRecord; geometry: ComponentAuthorGeometry }>()
   const previewOwners = new Map<string, string>()
   const active = new Map<string, Applied>(), statuses = new Map<string, string>()
-  const liveButtons = new WeakMap<ComponentAuthorBinding, WeakRef<HTMLButtonElement>>()
+  const liveButtons = new WeakMap<ComponentAuthorBinding, WeakRef<HTMLButtonElement> | null>()
   let disposed = false, queued = false, refreshing = false, observationActive = true, dirty = false
   let explicitActive = true, runtimeActive = true
   let reactScopes = new WeakMap<Element, ComponentAuthorScope>()
@@ -568,18 +570,47 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
   const matches = (element: Element, step: Path[number]) => element.localName === step.tag
     && Object.entries(step.attributes ?? {}).every(([name, value]) => name === 'class'
       ? authorClasses(step.tag, value).every(token => element.classList.contains(token)) : element.getAttribute(name) === value)
+  const elementsFrom = (start: Container | DocumentFragment, path: Path): Container[] => {
+    let candidates: (Container | DocumentFragment)[] = [start]
+    for (const step of path) candidates = step.tag === '#shadow-root'
+      ? candidates.flatMap(parent => parent.nodeType === 1 ? shadowOf(parent as Element) ?? [] : [])
+      : candidates.flatMap(parent => [...parent.children].filter(child => matches(child, step)))
+    return candidates as Container[]
+  }
   const elementsAt = (path: Path): Container[] => {
     const key = JSON.stringify(path.map(({ tag, attributes }) => ({ tag, attributes })))
     const cached = lookup?.elements.get(key)
     if (cached) return cached
-    let candidates: Container[] = [root]
-    for (const step of path) candidates = step.tag === '#shadow-root'
-      ? candidates.flatMap(parent => parent.nodeType === 1 ? shadowOf(parent as Element) ?? [] : [])
-      : candidates.flatMap(parent => [...parent.children].filter(child => matches(child, step)))
+    const candidates = elementsFrom(root, path)
     lookup?.elements.set(key, candidates)
     return candidates
   }
   const sameScope = (element: Container, scope?: ComponentAuthorScope) => ordered(scopeOf(element.nodeType === 11 ? (element as ShadowRoot).host : element as Element)) === ordered(scope ?? {})
+  // A startup script can replace a counter before the first observation.
+  // Match its frame against inert markup, never its new text or sibling index.
+  const initialButton = (record: ComponentAuthorRecord) => {
+    const path = record.binding.path
+    if (path.at(-1)?.tag !== 'button' || record.binding.textSlot || record.binding.textIndex) return
+    const current = elementsAt(path).filter(element => sameScope(element, record.scope))
+    const button = current[0]
+    if (current.length !== 1 || !(button instanceof win.HTMLButtonElement)) return
+    const html = options.sourceHtml?.()
+    if (!html) return
+    const scan = lookup!
+    if (!scan.sourceButtons) {
+      const template = doc.createElement('template')
+      template.innerHTML = html
+      scan.sourceButtons = template.content
+    }
+    const original = elementsFrom(scan.sourceButtons, path[0]?.tag === 'body' ? path.slice(1) : path)
+    const source = original[0]
+    if (original.length !== 1 || !(source instanceof win.HTMLButtonElement) || source.children.length ||
+      source.textContent !== record.binding.baseline) return
+    const identity = ['id', 'name', 'value', 'onclick', 'data-guoling-compiled-event', 'data-cw-author-key']
+    if (!identity.some(name => source.getAttribute(name)) ||
+      !identity.every(name => source.getAttribute(name) === button.getAttribute(name))) return
+    return button
+  }
   // A text-block drag belongs to the button, even when its caption and
   // accessible summary have been replaced. Keep the entire surrounding scene
   // and item scope. A sibling index or the new caption cannot break a tie.
@@ -592,7 +623,13 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     const live = liveButtons.get(record.binding)?.deref()
     // A counter can replace its text node on every click. Its still-mounted
     // button owns the placement, never the next caption or a different button.
-    if (geometry.control) return live && within(live) && sameScope(live, address.scope) ? live : undefined
+    if (geometry.control) {
+      if (liveButtons.has(record.binding)) return live && within(live) && sameScope(live, address.scope) ? live : undefined
+      const button = initialButton(record)
+      // A later mutation must not claim an ambiguous or absent startup target.
+      liveButtons.set(record.binding, button ? new WeakRef(button) : null)
+      return button
+    }
     const attributes = { ...step.attributes }
     // Selection can change the class list on a still-mounted control. Never
     // drop that constraint when transferring the placement to a new element.
