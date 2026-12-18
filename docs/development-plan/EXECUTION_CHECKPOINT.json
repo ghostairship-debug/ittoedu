@@ -29044,6 +29044,53 @@
         "docs/development-plan/EXECUTION_CHECKPOINT.json"
       ],
       "commitMessage": "Integrate Phlowork editing lessons into the AI-native workbench plan"
+    },
+    "AI-NATIVE-GOAL-HANDOFF-20261218": {
+      "id": "AI-NATIVE-GOAL-HANDOFF-20261218",
+      "status": "verified",
+      "modifiedFiles": [
+        "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md",
+        "docs/development-plan/README.md",
+        "docs/development-plan/NEXT_EXECUTION.md",
+        "docs/development-plan/ai-native/README.md",
+        "docs/development-plan/ai-native/09-execution.md",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json"
+      ],
+      "changes": [
+        "新增 AI-native 长程 Goal 和可复制的启动语，接入开发导航、NEXT、总纲和第 09 章，保留旧五层原件。",
+        "覆盖 28 个工作包和六处同稿联合验收，明确第一原则、并行写域、递归停止、独立外部对照、模型边界、真实恢复与全局收口。",
+        "只验交接文档。G07 旧证据变化和 G02/G16 差额按原目标保留，未启动产品实施或付费实验。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797595982664-8d563e20",
+          "taskId": "AI-NATIVE-GOAL-HANDOFF-20261218",
+          "label": "核对新窗口 Goal 入口、六处汇合与 28 包、跨章节引用和命令",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T12:13:03.119Z",
+          "log": "output/execution-checkpoints/1797595982664-8d563e20/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "由用户在新窗口以启动语发起本轮实施，核对实际授予的费用范围与最新有效检查点后并行接续。",
+      "supportOnly": true,
+      "updatedAt": "2026-12-18T12:13:24.656Z",
+      "evidence": [
+        "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md",
+        "docs/development-plan/ai-native/09-execution.md",
+        "output/execution-checkpoints/1797595982664-8d563e20/command.log"
+      ],
+      "gitFiles": [
+        "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md",
+        "docs/development-plan/README.md",
+        "docs/development-plan/NEXT_EXECUTION.md",
+        "docs/development-plan/ai-native/README.md",
+        "docs/development-plan/ai-native/09-execution.md",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json"
+      ],
+      "commitMessage": "Add the long-running AI-native workbench goal and recovery handoff"
     }
   },
   "runs": {
@@ -46301,44 +46348,48 @@
       "exitCode": 0,
       "signal": null,
       "finishedAt": "2026-12-18T12:02:41.523Z"
+    },
+    "1797595982664-8d563e20": {
+      "jobId": "1797595982664-8d563e20",
+      "taskId": "AI-NATIVE-GOAL-HANDOFF-20261218",
+      "label": "核对新窗口 Goal 入口、六处汇合与 28 包、跨章节引用和命令",
+      "status": "passed",
+      "requestedAt": "2026-12-18T12:13:02.697Z",
+      "specFile": "output/execution-checkpoints/1797595982664-8d563e20/spec.json",
+      "log": "output/execution-checkpoints/1797595982664-8d563e20/command.log",
+      "statusFile": "output/execution-checkpoints/1797595982664-8d563e20/result.json",
+      "supervisorPid": 36812,
+      "childPid": 53304,
+      "startedAt": "2026-12-18T12:13:02.879Z",
+      "lastHeartbeatAt": "2026-12-18T12:13:03.249Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T12:13:03.119Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "AI-NATIVE-PHLOWORK-DESIGN-20261218",
+    "taskId": "AI-NATIVE-GOAL-HANDOFF-20261218",
     "status": "verified",
-    "at": "2026-12-18T12:03:07.391Z",
+    "at": "2026-12-18T12:13:24.658Z",
     "evidence": [
-      "docs/development-plan/ai-native/11-phlowork.md",
-      "docs/development-plan/ai-native/02-authoring.md",
-      "docs/development-plan/ai-native/04-mapping.md",
-      "docs/development-plan/ai-native/06-engineering.md",
-      "docs/development-plan/ai-native/08-acceptance.md",
+      "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md",
       "docs/development-plan/ai-native/09-execution.md",
-      "output/execution-checkpoints/1797595360974-5675252c/command.log"
+      "output/execution-checkpoints/1797595982664-8d563e20/command.log"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-18T12:03:07.257Z",
-    "head": "db3a776647c9622693c823a2ab178ace14c0421d",
+    "checkedAt": "2026-12-18T12:13:24.523Z",
+    "head": "8c890e182a81deb980baff4bcc295562db874784",
     "status": [
-      " M docs/development-plan/CURRENT_STATUS.md",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
       " M docs/development-plan/NEXT_EXECUTION.md",
-      " M docs/development-plan/ai-native/01-architecture.md",
-      " M docs/development-plan/ai-native/02-authoring.md",
-      " M docs/development-plan/ai-native/03-free-page.md",
-      " M docs/development-plan/ai-native/04-mapping.md",
-      " M docs/development-plan/ai-native/05-originals.md",
-      " M docs/development-plan/ai-native/06-engineering.md",
-      " M docs/development-plan/ai-native/07-production.md",
-      " M docs/development-plan/ai-native/08-acceptance.md",
+      " M docs/development-plan/README.md",
       " M docs/development-plan/ai-native/09-execution.md",
-      " M docs/development-plan/ai-native/10-decisions.md",
       " M docs/development-plan/ai-native/README.md",
-      "?? docs/development-plan/ai-native/11-phlowork.md"
+      "?? docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md"
     ]
   },
-  "lastSavedAt": "2026-12-18T12:03:07.391Z",
+  "lastSavedAt": "2026-12-18T12:13:24.658Z",
   "goals": {
     "G01": {
       "id": "G01",

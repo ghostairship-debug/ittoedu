@@ -5,6 +5,7 @@
 | 当前目的 | 读取位置 |
 |---|---|
 | 理解下一代产品定位和已交付范围 | [AI-native 总纲](ai-native/README.md) · [架构与分工](ai-native/01-architecture.md) · [历次决定、实证和差额](ai-native/10-decisions.md) |
+| 在新窗口持续推进全部 AI-native 目标 | [长程 Goal](AI_NATIVE_RECURSIVE_GOAL.md) · [可复制的启动语](AI_NATIVE_RECURSIVE_GOAL.md#launch) |
 | 接续下一阶段 | [当前状态](CURRENT_STATUS.md) → [执行方案](NEXT_EXECUTION.md) → [递归执行与首批工作](ai-native/09-execution.md#start) |
 | 核对并发写入/交接 | [任务板](TASK_BOARD.md)，确需协调才使用 [任务卡模板](TASK_CARD_TEMPLATE.md) |
 | 修改某条工程边界 | [架构合同](ARCHITECTURE_CONTRACT.md) 对应部分及其直接源码/消费者 |

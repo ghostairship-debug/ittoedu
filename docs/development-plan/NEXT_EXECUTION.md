@@ -2,6 +2,8 @@
 
 ## 当前入口 · AI-native 模块递归式开发 · 2026-12-18
 
+新窗口持续推进用[AI-native 长程 Goal](AI_NATIVE_RECURSIVE_GOAL.md)和[启动语](AI_NATIVE_RECURSIVE_GOAL.md#launch)。
+
 先用[总纲](ai-native/README.md)判断本次用户目标，再读[递归执行与首批任务](ai-native/09-execution.md#start)和对应工作包。第一原则已确立，实施范围看最新用户授权。下列早期阶段、旧分工与交接词保留作历史依据，不能直接作为新批次启动指令。
 
 第一处汇合是普通回答或 Agent 实际写出的工程直接成为可编辑工作稿，人能在统一自由页面接手。[Phlowork 整合设计](ai-native/11-phlowork.md#return)沿原工作包执行，优先验证同一有效稿、单处改源和继续编辑。普通入口、原生同操作、整页绕排和程序反写可从已有原稿并行。独立外部比较从题面与环境隔离开始。保留既有五层回执，按[历史承诺和新差额](ai-native/10-decisions.md)追踪未验项。

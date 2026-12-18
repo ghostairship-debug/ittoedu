@@ -69,6 +69,6 @@
 - **接手与恢复**按[操作参考](../WORKING_PROTOCOL.md)运行 `node scripts/execution-checkpoint.mjs reconcile`、`status`、`goal-audit`，核对 Git、任务、日志和实际文件。长命令沿现有 `run` 记录。未知运行先查实际副作用。不要重复发送已计费请求。全局审计出现历史证据差异时按[旧目标去向](10-decisions.md#goals)处理，独立工作照常推进。
 - **提交与交付**由主负责人复核影响范围和实际证据，用 `task` 登记验收及逐文件清单，按仓库授权提交推送。原件、其他会话和本机实证保留。构建、安装、部署、发布各按当次授权处理。不能把计划任务的验证登记成产品签收。
 
-## 可复制的接续提示词
+## 新窗口接续
 
-> 在 D:\果铃工作台 工作。先读取 DEVELOPMENT.md、docs/development-plan/CURRENT_STATUS.md、NEXT_EXECUTION.md 和 ai-native/README.md、ai-native/09-execution.md（后两份在 docs/development-plan 下）。以本次明确授权及最新用户决定为准。检查任务板、有效检查点、真实文件、进程与回执，按普通作者无需学习果铃、软件承担确定工作、人能同稿深改的第一原则继续。先找当前整件任务最影响结果的缺口，按对应包和父级验收并行推进。主负责人管架构、核心实现、集成、独立复核和最终验收。已过部分复用，失败沿原操作修回，收益成立立即上返。保留自由创作、必要通用工具和外部对照的独立性。逐项区分已实现、已验证、反例与未验。不要以本提示词推定任何未给出的实施、付费、迁移、安装或发布授权。
+复制[新窗口启动语](../AI_NATIVE_RECURSIVE_GOAL.md#launch)。[长程 Goal 正文](../AI_NATIVE_RECURSIVE_GOAL.md)统一规定第一原则、并行职责、递归返回、六处联合验收和最终收口。按本次实际授权执行，付费许可单列。
