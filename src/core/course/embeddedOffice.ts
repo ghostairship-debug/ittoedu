@@ -213,7 +213,35 @@ export async function planOfficeLink(model: Model, address: EmbeddedSourceAddres
     return view?.assetId === id ? [view] : []
   })
   const check = views.some(v => v.format === 'pptx' || v.start || v.end)
-  const before = check ? await run({ id, format, name, bytes, expectedVersion: version }) : undefined
+  const returned = format === 'docx' && asset.officeCells && snapshot.fieldInfo?.fields.some(f => f.source)
+  const before = check || returned ? await run({ id, format, name, bytes, expectedVersion: version }) : undefined
+  // Bundles externalize GLX markers as live Excel links. The workbook can
+  // change elsewhere while the same marked readings are being edited in Word.
+  // Keep the workspace baseline above on the untouched external document.
+  if (returned && asset.officeCells) {
+    const previous = new Map(before?.fieldInfo?.fields.map(field => [field.id, field]))
+    const groups = new Map<string, Record<string, string>>()
+    for (const field of snapshot.fieldInfo?.fields ?? []) {
+      const { source, id: key } = field
+      if (!source || !Object.hasOwn(asset.officeCells, key)) continue
+      const ref = asset.officeCells[key], book = model.project.assets[ref.assetId], old = previous.get(key)
+      if (!old || old.source || old.conflict || old.duplicateId || old.value !== field.value ||
+        'target' in ref || !('cell' in source) || source.mode !== 'live' || source.embedded ||
+        source.sheet !== ref.sheet || source.cell !== ref.cell || !book?.workbookVersion ||
+        source.path !== book.filename?.split(/[\\/]/).pop() ||
+        field.conflict || field.duplicateId) {
+        notice?.('「' + name + '」中的「' + field.value + '」未恢复工程内关联，请核对来源和文字。')
+        continue
+      }
+      const values = groups.get(source.path) ?? Object.create(null)
+      values[key] = field.value
+      groups.set(source.path, values)
+    }
+    for (const values of groups.values()) {
+      snapshot = await run({ id, format, name, bytes: snapshot.bytes, expectedVersion: snapshot.binding.fileVersion,
+        fieldEdit: { type: 'convertMany', values } })
+    }
+  }
   const sameFile = asset.workspaceLink?.path === adopted.link.path
   const review = new Set<string>(), ranges = new Map<OfficeView, OfficeView>()
   for (const view of views) {
