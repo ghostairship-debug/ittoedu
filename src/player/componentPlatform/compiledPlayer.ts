@@ -176,12 +176,12 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
   nativeProjectionCache.set(instance.id,{data:instance.data,authoring:instance.authoring,nativeData:data,resources:preparedAssets,projected:projected.data})
   return projected
  }
- const authorContent=(root:HTMLElement,read:()=>ComponentInstance,web=false,resourceRoot:HTMLElement=root)=>{
+ const authorContent=(root:HTMLElement,read:()=>ComponentInstance,web=false,resourceRoot:HTMLElement=root,authorRoot:HTMLElement=root)=>{
   const pageText=web?new DomTextOverrides([root],(read().data as unknown as WebRuntimeData).textOverrides??[]):undefined
   const bindings=()=>web?webBindings(read()):read().authoring?.resourceBindings??{}
   // Copy addresses without invoking the lease's per-resource lazy getters.
   const urls=()=>Object.defineProperties({}, {...Object.getOwnPropertyDescriptors(assetUrls),...Object.getOwnPropertyDescriptors(world.resourceUrls())}) as Record<string,string>
-  const author=createDomAuthoring(root,{records:()=>read().authoring?.records??{},
+  const author=createDomAuthoring(authorRoot,{records:()=>read().authoring?.records??{},
    ...(pageText?{originalText:(node:Text)=>pageText.originalText(node),claimText:(node:Text,text:string|null)=>pageText.setLocalText(node,text)}:{}),
    resolveResource:reference=>urls()[bindings()[reference]??reference]??assetLease.resolve(reference,bindings())??reference,
    matchesResource:(reference,liveUrl)=>assetLease.matches(reference,liveUrl,bindings()),
@@ -247,7 +247,10 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
    let current=context.instance
    const projected=resolveWebResourceBindings({...current,data:{...currentWebData(entry.program.semanticData!.data,current),html:replaceDeliveryAssets(restorePublishedWebMarkup(entry.program.html,entry.program.declarations,dom)),css:replaceDeliveryAssets(entry.program.css)} as any},id=>world.contentAssetUrl(id)??assetUrls[id],report).data as unknown as WebRuntimeData
    const env=createCompiledContentEnvironment(context,{html:projected.html,css:[world.courseThemeCss(),replaceDeliveryAssets(entry.program.css)].join('\n'),cssResourceBindings:webBindings(current)});if(isMeasuredWebFragmentBox(context.instance,entry.program.fragment?'fragment':'document',undefined,{implementation:{kind:'builtin',key:_key}})){const element=[...env.root.children].find(node=>!['style','script','template'].includes(node.localName));if(element){element.setAttribute('data-guoling-measured-root','');const normalizer=dom.createElement('style');normalizer.textContent=measuredFragmentRootCss('[data-guoling-measured-root]',context.layout?.read().mode==='flow-content');env.root.prepend(normalizer)}}context.scope.cleanup(env.dispose);await env.initialize(entry.factories,{classicPrograms:entry.classicPrograms,handlerFactories:entry.handlerFactories})
-   const author=authorContent(env.root,()=>current,true,env.root.parentElement??env.root);context.scope.cleanup(author.dispose)
+   // Match the authoring sandbox: document bindings start at html (path includes body),
+   // fragment bindings at the content container. Text rules still apply to body only.
+   const html=env.root.parentElement??env.root
+   const author=authorContent(env.root,()=>current,true,html,entry.program.fragment?env.root:html);context.scope.cleanup(author.dispose)
    connectFragments(context,env.root)
    const offResources=context.scope.events.subscribe('__runtime.resources',author.refresh)
    return{update(next){current=next;author.refresh()},dispose(){offResources();author.dispose();env.dispose()}}
