@@ -114,6 +114,27 @@ class XmlMerge {
       return result
     }
     const baseGroups = group(base), sideGroups = group(side), otherGroups = group(other), identities: string[] = []
+    // A repeated paragraph has no identity of its own. Its surrounding headings
+    // can still prove that ordinal positions changed, even if only the headings
+    // have paraIds and therefore belong to different key groups.
+    let moved: boolean | undefined
+    const siblingMoved = () => {
+      const anchors = (nodes: Node[]) => {
+        const positions = new Map<string, number>()
+        nodes.forEach((node, index) => {
+          const { explicit, key } = nodeKey(node)
+          const anchor = explicit ? key : this.signature(node)!
+          positions.set(anchor, positions.has(anchor) ? -1 : index)
+        })
+        return positions
+      }
+      const before = anchors(base)
+      for (const [anchor, index] of anchors(side)) {
+        const prior = before.get(anchor)
+        if (index >= 0 && prior !== undefined && prior >= 0 && prior !== index) return true
+      }
+      return false
+    }
     for (const [key, indexes] of sideGroups) {
       const old = baseGroups.get(key) ?? []
       const matched = new Set<number>()
@@ -127,6 +148,10 @@ class XmlMerge {
       const sideSignatures = indexes.map(index => this.signature(side[index])!)
       const duplicated = new Set(sideSignatures).size !== sideSignatures.length || [...exact.values()].some(matches => matches.length > 1)
       if (duplicated && old.length === indexes.length) {
+        const otherIndexes = otherGroups.get(key) ?? []
+        if (!sameOrder(old.map(i => this.signature(base[i])!), otherIndexes.map(i => this.signature(other[i])!))
+          && (moved ??= siblingMoved()))
+          conflict(location + '/' + nodeKey(side[indexes[0]!]!).label, '重复内容所在的顺序已变化，无法确定并发修改的归属')
         // Equal-size unkeyed groups cannot identify a particular copy of
         // repeated content. A value becoming equal to its neighbor is an edit.
         for (const [index, next] of indexes.entries()) identities[next] = `old:${old[index]}`

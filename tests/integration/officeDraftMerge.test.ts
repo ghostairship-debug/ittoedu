@@ -62,6 +62,17 @@ describe('Office draft merge', () => {
     expect(inspectOfficeContent(merged.bytes, 'docx')).toMatchObject({ paragraphs: [{ text: 'New' }, { text: 'New' }] })
   })
 
+  it('does not transfer an edit to the other class when identical directions move with their headings', async () => {
+    const create = (names: string[]) => applyOfficeContent(undefined, { operation: 'create', format: 'docx',
+      blocks: names.map(text => ({ type: 'paragraph' as const, text })) })
+    const { bytes } = await create(['一班', '西门', '二班', '西门'])
+    const reordered = await create(['二班', '西门', '一班', '西门'])
+    const local = await applyOfficeContent(bytes, { operation: 'edit', format: 'docx',
+      edits: [{ type: 'paragraph', index: 1, text: '东门' }] })
+    await expect(mergeOfficeContent(bytes, reordered, local.bytes)).rejects.toThrow('无法确定并发修改的归属')
+    await expect(mergeOfficeContent(bytes, local, reordered.bytes)).rejects.toThrow('无法确定并发修改的归属')
+  })
+
   it('rejects a new reference to a chart dependency that changed since observation', async () => {
     const base = await complexPptxFixture(), part = 'ppt/slides/slide1.xml'
     const proposal = new OfficePackage(base), slide = proposal.xml(part)
