@@ -45,6 +45,16 @@ it('retains source locations and raw program ownership beside a long embedded sc
   if (target.status === 'editable') expect(target.locator.expectedRaw).toBe('😀&amp;甲')
 })
 
+it('locates a moved SVG symbol instance without treating its reference as a replaceable image', () => {
+  const source = '<svg><g><use id="west" href="#pin"/><use id="east" href="#pin"/></g></svg>'
+  const record = { kind: 'image' as const, binding: { kind: 'dom' as const, baseline: '',
+    path: [{ tag: 'svg', index: 0 }, { tag: 'g', index: 0 }, { tag: 'use', index: 1, attributes: { id: 'east' } }] },
+    overrides: { geometry: { translateX: 12 } } }
+  const target = locateHtmlAuthorRecordSource(source, record, 'pin-position')
+  expect(target?.valueSpan).toBeNull()
+  expect(source.slice(target!.elementSpan.start, target!.elementSpan.end)).toBe('<use id="east" href="#pin"/>')
+})
+
 it('does not rebind a nested-document record to matching outer document text', () => {
   const record = { kind: 'text' as const, scope: { 'html:frame': 'frame-0' },
     binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], baseline: 'same', textIndex: 0 },
