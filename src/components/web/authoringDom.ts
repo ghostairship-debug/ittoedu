@@ -660,7 +660,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     for (const node of nodesWithin(root)) {
       if (node.nodeType !== 1) continue
       const element = node as Element
-      if (element.localName !== 'img' && !graphic(element) && ![...element.childNodes].some(child => child.nodeType === 3)) continue
+      if (element.localName !== 'img' && !graphic(element) && !textAt(element, 0)) continue
       const path = pathFor(element), scope = scopeOf(element)
       const identity = fieldIdentity(path, scope)
       if (!identity) continue
@@ -676,6 +676,20 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     return fields
   }
   type Resolution = { node?: Target; status: 'bound' | 'unmounted' | 'unresolved'; geometryOnly?: true }
+  // A source rewrite may add inline formatting around the entire label.
+  // Include it in the same candidate set as bare text, so a new bare sibling
+  // with the old wording cannot silently take ownership of the edit.
+  const textAt = (element: Container, index: number) => {
+    let field = element
+    while (index === 0 && field.children.length === 1) {
+      const child = field.children[0]!
+      if (!child.matches('span,b,strong,em,i,u,mark,small') || [...field.childNodes].some(node => node.nodeType === 3 && node.nodeValue?.trim())) break
+      field = child
+    }
+    const texts = [...field.childNodes].filter(node => node.nodeType === 3) as Text[]
+    if (field === element) return texts[index]
+    if (!field.children.length && texts.length === 1 && eligible(texts[0]!)) return texts[0]
+  }
   const resolve = (record: ComponentAuthorRecord, previous?: Applied): Resolution => withLookup<Resolution>(() => {
     if (record.kind === 'image' && record.binding.imageSource?.unresolved) return { status: 'unresolved' }
     const scan = lookup!
@@ -718,7 +732,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       values = new Map()
       for (const element of candidates) {
         const node = record.kind === 'image' ? graphic(element) ? element : (element as Element).localName === 'img' ? element as HTMLImageElement : undefined
-          : [...element.childNodes].filter(node => node.nodeType === 3)[record.binding.textIndex ?? 0] as Text | undefined
+          : textAt(element, record.binding.textIndex ?? 0)
         if (!node) continue
         const value = node.nodeType === 3 ? authorValueOf(node) : valueOf(node)
         const bucket = values.get(value) ?? []; bucket.push(node); values.set(value, bucket)

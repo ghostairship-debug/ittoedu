@@ -6,6 +6,7 @@ import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
 import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
 import { createDomAuthoring } from '../../src/components/web/authoringDom'
+import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
 import { HTML_AUTHORING_CONSUMER_ID, extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
 import type { HtmlSelectedTarget } from '../../src/renderer/documentFiles/html/htmlPreviewController'
@@ -18,6 +19,34 @@ import { HtmlPreviewPane } from '../../src/renderer/documentFiles/html/HtmlPrevi
 import { HtmlLightEditOverlay } from '../../src/renderer/documentFiles/html/HtmlLightEditOverlay'
 import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
+
+it('keeps a wrapped title editable and never transfers it to a new same-word sibling', () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  root.innerHTML = '<section id="poll"><h1>Before</h1></section>'
+  const records: Record<string, ComponentAuthorRecord> = {}
+  const consumer = createDomAuthoring(root, { records: () => records })
+  try {
+    const title = () => root.querySelector('h1')!
+    const { authorKey, record } = consumer.describe(title().firstChild!)!
+    const edit = { ...record, overrides: { text: 'After' } }
+    records[authorKey] = edit
+    title().innerHTML = '<span>Before</span>'
+    consumer.refresh()
+    expect(title().textContent).toBe('After')
+    expect(consumer.describe(title().firstElementChild!.firstChild!)?.authorKey).toBe(authorKey)
+    delete records[authorKey]
+    consumer.refresh()
+    expect(title().textContent).toBe('Before')
+    title().insertAdjacentHTML('afterend', '<h1>Before</h1>')
+    records[authorKey] = edit
+    consumer.refresh()
+    expect([...root.querySelectorAll('h1')].map(node => node.textContent)).toEqual(['Before', 'Before'])
+    root.querySelector('h1 + h1')!.remove()
+    consumer.refresh()
+    expect(title().textContent).toBe('After')
+  } finally { consumer.dispose(); root.remove() }
+})
 
 function observation() {
   const container = document.createElement('div'); document.body.append(container)
