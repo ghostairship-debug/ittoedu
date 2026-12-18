@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
 import { HtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
@@ -65,6 +67,35 @@ it('serves the current untitled source and its own relative files without lookin
     expect(readFile).not.toHaveBeenCalled()
     expect(captured).not.toHaveBeenCalled()
   } finally { vi.restoreAllMocks(); service.dispose() }
+})
+
+it.each([false, true])('first save resolves files beside the entry, renewing a frame with missing resources: %s', async missing => {
+  const { snapshot, service, open } = fixture()
+  const folder = await fs.mkdtemp(path.join(tmpdir(), 'html-first-save-'))
+  try {
+    snapshot.model = { kind: 'text', source: missing ? '<img src="pin.svg">' : '<button>Book</button>', resources: { assets: {}, components: {} } }
+    const draft = await open()
+    if (missing) expect((await service.handleProtocolRequest(new Request(new URL('pin.svg', draft.url)))).status).toBe(404)
+    const entry = path.join(folder, 'index.html')
+    await fs.writeFile(entry, snapshot.model.source)
+    await fs.writeFile(path.join(folder, 'pin.svg'), '<svg/>')
+    await fs.writeFile(path.join(folder, 'seats.json'), '[6,9]')
+    snapshot.binding = { kind: 'file', path: entry, version: null, bindingVersion: 1 }
+    service.releaseChangedBinding(snapshot)
+    const resource = () => service.handleProtocolRequest(new Request(new URL('seats.json', draft.url)))
+    expect((await resource()).status).toBe(404)
+    const saved = await open(1)
+    if (missing) {
+      expect(saved.loadId).not.toBe(draft.loadId)
+      expect(await (await service.handleProtocolRequest(new Request(new URL('pin.svg', saved.url)))).text()).toBe('<svg/>')
+    } else {
+      expect(saved).toMatchObject({ leaseId: draft.leaseId, loadId: draft.loadId, url: draft.url, bindingVersion: 1 })
+      expect(await (await resource()).text()).toBe('[6,9]')
+    }
+    expect((await service.automationContext(saved.leaseId, saved.loadId, snapshot.revision)).bindingPath).toBe(entry)
+    expect((await open(1)).loadId).not.toBe(saved.loadId)
+    expect((await resource()).status).toBe(404)
+  } finally { service.dispose(); await fs.rm(folder, { recursive: true, force: true }) }
 })
 
 it('rejects non-HTML drafts and retires an untitled lease on replacement and first save', async () => {

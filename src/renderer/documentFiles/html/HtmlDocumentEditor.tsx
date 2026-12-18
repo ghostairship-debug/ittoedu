@@ -127,7 +127,8 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const revision = committed.revision
   const bindingVersion = htmlPreviewBindingVersion(binding)
   const filename = binding.kind === 'file' ? binding.path : binding.suggestedName
-  const lease = previewLease?.documentId === documentId && previewLease.epoch === epoch && previewLease.bindingVersion === bindingVersion
+  const lease = previewLease?.documentId === documentId && previewLease.epoch === epoch
+    && (previewLease.bindingVersion === bindingVersion || previewLease.bindingVersion === 0 && binding.kind === 'file')
     ? previewLease : null
   const deferredReload = useRef<string | null>(null)
   const serviceChanged = useCallback((development: HtmlDevelopmentStatus) => {
@@ -138,16 +139,22 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     else reloadPreview.current?.()
   }, [lease])
   const service = useHtmlDevelopmentService(lease, tabId, active, composing, serviceChanged)
-  // First save replaces the preview lease, but the document and its reading position survive.
+  // The tab owns the live frame across first save. Main replaces obsolete loads on open.
+  const openedLease = useRef<HtmlPreviewLease | null>(null)
+  useEffect(() => () => {
+    const opened = openedLease.current
+    openedLease.current = null
+    if (opened) leaseQueue.current = leaseQueue.current.then(async () => {
+      await window.desktopAPI.workspaceFiles?.({ type: 'html-preview.release', leaseId: opened.leaseId, tabId }).catch(() => {})
+    })
+  }, [documentId, epoch, tabId])
   const viewPosition = useMemo(() => ({ current: { index: 0, scroll: 0 } }), [documentId, epoch])
   useEffect(() => {
     const files = window.desktopAPI?.workspaceFiles
     if (!files) { setLease(null); setPreviewError('HTML 预览服务尚未就绪，可切换到源码继续编辑。'); return }
     let live = true
-    let opened: HtmlPreviewLease | null = null
     let opening = false
     let requestedRevision: number | null = null
-    setLease(null)
     setPreviewError(null)
     // A source reload creates a real new lease through the same owner. Keep the
     // mounted pane and its view/drafts while Main replaces only this tab's lease.
@@ -162,8 +169,8 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
           requestedRevision = null
           try {
             const value = await files({ type: 'html-preview.open', documentId, epoch, expectedBindingVersion: bindingVersion, tabId })
-            opened = value
             if (live) {
+              openedLease.current = value
               setLease(value)
               if (requestedRevision !== null && requestedRevision <= value.revision) requestedRevision = null
             } else await files({ type: 'html-preview.release', leaseId: value.leaseId, tabId })
@@ -177,7 +184,6 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       live = false
       requestedRevision = null
       if (reloadPreview.current === open) reloadPreview.current = null
-      if (opened) leaseQueue.current = leaseQueue.current.then(async () => { await files({ type: 'html-preview.release', leaseId: opened!.leaseId, tabId }).catch(() => {}) })
     }
   }, [filename, documentId, epoch, bindingVersion, tabId, retry])
 

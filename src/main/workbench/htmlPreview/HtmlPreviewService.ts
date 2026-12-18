@@ -115,6 +115,7 @@ interface ActiveLease {
   resourceSources: HtmlResourceSource[]
   collectResources(source: string, snapshot: DocumentSnapshot): Promise<HtmlResourceSource[]>
   readDraftResource?(snapshot: DocumentSnapshot, relativePath: string): Uint8Array | undefined
+  missingDraftResource?: boolean
   openedSources?: ReadonlyMap<string, Uint8Array>
   frameSources: HtmlFrameSources
   snapshot: DocumentSnapshot
@@ -359,15 +360,37 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (!ownerNow || !sameOwner(current.owner, ownerNow.owner) || current.frame.webContentsId !== ownerNow.frame.webContentsId
       || snapshotNow.documentId !== snapshot.documentId || snapshotNow.epoch !== snapshot.epoch || snapshotNow.revision !== snapshot.revision
       || snapshotNow.model.kind !== 'text' || !sameBinding(snapshotNow.binding, binding)) throw new Error('HTML preview changed while opening')
-    const token = randomBytes(32).toString('hex')
+    // A first save moves a live draft to disk. Keep the frame and its script state,
+    // but replace the resource resolver with the validated directory above.
+    const source = snapshot.model.source
+    const draft = binding.kind === 'file' && Array.from(this.leases.values()).find(old =>
+      old.binding.kind === 'untitled' && old.tabId === request.tabId && !old.missingDraftResource
+      && old.webContentsId === current.frame.webContentsId && sameOwner(old.owner, current.owner)
+      && old.public.documentId === snapshot.documentId && old.public.epoch === snapshot.epoch
+      && old.snapshot.model.kind === 'text' && old.snapshot.model.source === source)
+    const token = draft ? draft.token : randomBytes(32).toString('hex')
     const lease: HtmlPreviewLease = {
-      leaseId: randomUUID(), documentId: snapshot.documentId, epoch: snapshot.epoch,
+      leaseId: draft ? draft.public.leaseId : randomUUID(), documentId: snapshot.documentId, epoch: snapshot.epoch,
       revision: snapshot.revision, bindingVersion: htmlPreviewBindingVersion(binding),
-      loadId: randomUUID(), url: htmlPreviewFileUrl(token, entryName),
+      loadId: draft ? draft.public.loadId : randomUUID(), url: draft ? draft.public.url : htmlPreviewFileUrl(token, entryName),
       ...(localModels?.length && { localModels }),
       ...(development && { development: development.status }),
     }
     this.policy.replacePreviewLease({ leaseId: lease.leaseId, connectOrigins: [], remoteAssetUrls: resourceUrls }, current.owner)
+    if (draft) {
+      draft.public = lease
+      draft.binding = binding
+      draft.rootRealPath = rootRealPath
+      draft.entryRealPath = entryRealPath
+      draft.snapshot = snapshotNow
+      draft.resourceSources = resourceSources
+      draft.collectResources = collectResources
+      draft.openedSources = openedSources
+      draft.development = development
+      delete draft.readDraftResource
+      this.byToken.set(token, draft)
+      return lease
+    }
     let unregisterFrame: () => void
     try { unregisterFrame = this.registerFrame(lease.url, current.frame.webContentsId) }
     catch (error) {
@@ -447,7 +470,11 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     const kind = 'model' in snapshot ? snapshot.model.kind : snapshot.kind
     for (const lease of this.leases.values()) {
       if (lease.public.documentId !== snapshot.documentId) continue
-      if (snapshot.epoch !== lease.public.epoch || kind !== 'text' || !sameBinding(snapshot.binding, lease.binding)) this.removeLease(lease)
+      if (snapshot.epoch === lease.public.epoch && kind === 'text' && lease.binding.kind === 'untitled' && snapshot.binding.kind === 'file') {
+        // No file access until open() validates the new binding and directory.
+        this.byToken.delete(lease.token)
+        this.policy.releasePreviewLease(lease.public.leaseId, lease.owner)
+      } else if (snapshot.epoch !== lease.public.epoch || kind !== 'text' || !sameBinding(snapshot.binding, lease.binding)) this.removeLease(lease)
     }
   }
 
@@ -645,7 +672,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (!filename || !contentType) return notFound(method)
     try {
       const held = lease.readDraftResource?.(snapshot, target.relativePath) ?? lease.openedSources?.get(filename)
-      if (lease.readDraftResource && !held) return notFound(method)
+      if (lease.readDraftResource && !held) { lease.missingDraftResource = true; return notFound(method) }
       let bytes: Uint8Array | null = method === 'HEAD' ? null : held ?? new Uint8Array(await fs.readFile(filename))
       if (bytes && contentType.startsWith('text/css')) {
         try {

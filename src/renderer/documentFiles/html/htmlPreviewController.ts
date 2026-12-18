@@ -3,7 +3,7 @@ import {
   acceptHtmlPreviewPageMessage, htmlPreviewPageMessageSchema, HTML_PREVIEW_TARGET_MAX,
   type HtmlElementProbe, type HtmlPointProbeRequest, type HtmlPreviewEditOutcome, type HtmlPreviewLease, type HtmlPreviewResolvedTarget, type HtmlPreviewRequest,
 } from '../../../shared/workbench/htmlPreview'
-import { htmlPreviewTargetReportSchema } from '../../../shared/workbench/htmlPreview'
+import { htmlPreviewBindingVersion, htmlPreviewTargetReportSchema } from '../../../shared/workbench/htmlPreview'
 import type { z } from 'zod'
 import { readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
@@ -38,6 +38,7 @@ export interface HtmlPreviewControllerEvents {
 /** Renderer broker. The opaque page only reports observations; all writes go through Main. */
 export class HtmlPreviewController {
   private revision: number
+  private bindingVersion: number
   private lastSeq = -1
   private active = true
   private visible = true
@@ -65,11 +66,13 @@ export class HtmlPreviewController {
     private readonly events: HtmlPreviewControllerEvents,
   ) {
     this.revision = lease.revision
+    this.bindingVersion = lease.bindingVersion
     window.addEventListener('message', this.onMessage)
   }
 
   updateCommitted(snapshot: DocumentSnapshot, analysis?: HtmlSourceAnalysis, patchedText = false): void {
     if (snapshot.documentId !== this.lease.documentId || snapshot.epoch !== this.lease.epoch) return
+    this.bindingVersion = htmlPreviewBindingVersion(snapshot.binding)
     const changed = snapshot.revision > this.revision
     this.revision = Math.max(this.revision, snapshot.revision)
     if (snapshot.model.kind === 'text' && snapshot.model.source !== this.recordsSource) {
@@ -360,7 +363,7 @@ export class HtmlPreviewController {
       || target.resolved.locator.revision !== this.revision) return { status: 'rejected', reason: 'stale-revision' }
     const request: Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }> = { type: 'html-preview.edit',
       operationId: crypto.randomUUID(), documentId: this.lease.documentId, epoch: this.lease.epoch,
-      baseRevision: this.revision, bindingVersion: this.lease.bindingVersion,
+      baseRevision: this.revision, bindingVersion: this.bindingVersion,
       leaseId: this.lease.leaseId, loadId: this.lease.loadId, target: target.report.handle,
       change: change.kind === 'image' ? { ...change, bytes: Uint8Array.from(change.bytes) } : change }
     this.events.onEditing()
