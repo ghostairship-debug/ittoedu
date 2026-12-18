@@ -4,8 +4,8 @@
 
 | 当前目的 | 读取位置 |
 |---|---|
-| 理解下一代产品定位和已交付范围 | [综合工作台与 GLX 总体架构](GLX_CREATION_SYSTEM_DESIGN.md) · [自由页面](GLX_CREATION_SYSTEM_DESIGN.md#free-page) · [二期方案](GLX_PHASE_2_PROPOSAL.md) · [工作空间实测](WORKSPACE_RESULTS.md) |
-| 接续下一阶段 | [当前状态](CURRENT_STATUS.md) → [执行方案](NEXT_EXECUTION.md) → [自由页面与整稿生产交接](GLX_COMPLEX_EDITING_HANDOFF.md) |
+| 理解下一代产品定位和已交付范围 | [AI-native 总纲](ai-native/README.md) · [架构与分工](ai-native/01-architecture.md) · [历次决定、实证和差额](ai-native/10-decisions.md) |
+| 接续下一阶段 | [当前状态](CURRENT_STATUS.md) → [执行方案](NEXT_EXECUTION.md) → [递归执行与首批工作](ai-native/09-execution.md#start) |
 | 核对并发写入/交接 | [任务板](TASK_BOARD.md)，确需协调才使用 [任务卡模板](TASK_CARD_TEMPLATE.md) |
 | 修改某条工程边界 | [架构合同](ARCHITECTURE_CONTRACT.md) 对应部分及其直接源码/消费者 |
 | 选择验证、处理独审或交付 | [操作参考](WORKING_PROTOCOL.md) 对应部分 |
