@@ -17,9 +17,9 @@ import { componentIsLocked } from '../../composition/crossSurfaceCommands'
 import { componentDefinitionPresentation } from '../properties/componentDefinitionPresentation'
 import { frameContainsPoint, frameCorners, frameToSpaceMatrix, invertMatrix, multiplyMatrices, transformPoint, type AffineMatrix, type GeometryPoint } from '../../../core/components/geometry'
 import { AuthorSpotTransformGesture, FreeTransformGesture } from '../../componentPlatform/surfaces/slide/freeTransformGesture'
-import { componentFrameStyle, freeSurfaceTargets, freeTargetBounds, selectedFreeTargets, hitFreeGroupEdge, sameFreeTarget,
+import { componentFrameStyle, freeTargetBounds, selectedFreeTargets, hitFreeGroupEdge, sameFreeTarget,
   type FreeObjectTarget, type FreeResizeHandle } from '../../componentPlatform/surfaces/slide'
-import { createSlideWorkspaceAuthoringController, listSlideWorkspaceHitTargets, proposeSlideLineHandle, type SlideWorkspaceAuthoringResult } from '../workspaceSlideAuthoring'
+import { createSlideWorkspaceAuthoringController, listSlideWorkspaceHitTargets, proposeSlideLineHandle, slideWorkspaceTargets, type SlideWorkspaceAuthoringResult } from '../workspaceSlideAuthoring'
 import { createStageViewportTransform, clampStageViewportZoom, stageViewportPanRange } from '../../authoring/stageViewportTransform'
 import { getDefaultLineGeometry, resolveNativeLinePoints, normalizeStraightLineAuthoring, normalizeElbowLineAuthoring } from '../../../shared/nativeLineGeometry'
 import { visibleComponentAuthorHit, type VisibleComponentAuthorHit } from '../../components/componentAuthorHit'
@@ -27,7 +27,7 @@ import { nativeInlineAuthorTarget } from '../../authoring/nativeInlineAuthoring'
 import { snapLinePoint, collectLineSnapAxes } from '../../authoring/slideLineAuthoring'
 import type { NativeLineGeometry } from '../../../shared/contracts/native-v1/types'
 import { shapeDataSchema } from '../../../components/shape'
-import { SlideLayerSelectionOverlay, selectionHandleGesture } from './SlideLayerSelectionOverlay'
+import { SlideLayerSelectionOverlay, selectionHandleGesture, spatialSelectionBounds, spatialSelectionClip } from './SlideLayerSelectionOverlay'
 import { useSlideNativeTextEditor } from './useSlideNativeTextEditor'
 import { useEmbeddedOfficeEditor } from './EmbeddedOfficeEditor'
 import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSourceContext'
@@ -38,13 +38,13 @@ import { courseInsertionViewPlacement, type CourseInsertionOptions } from '../..
 import type { ImportedImageAsset } from '../../project/assetManager'
 import { authorSpotEditCapabilities, authorSpotEdits, authorSpotGeometryEdits, authorSpotImageEdits } from '../../componentPlatform/surfaces/slide/authorSpots'
 import { createTeacherControllerHudGeometry, teacherControllerReferenceSize, isViewportComponent, projectTeacherControllerInstances, restoreTeacherControllerFrameEdits, type TeacherControllerDisplayPort } from '../../../shared/teacherControllerViewportGeometry'
-import { CourseNavigationControls } from './CourseNavigationControls'
+import { CourseNavigationControls, ExpandRegionButton } from './CourseNavigationControls'
 import { MIXED_GLOBAL_GEOMETRY, mixedGlobalGeometryEdits, type MixedGlobalGeometryRequest } from './mixedGlobalGeometry'
 import { ImageSafeAreaGuides } from './ImageSafeAreaGuides'
 import { CanvasEditableOutlines } from './CanvasEditableOutlines'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { authorFieldIdentity, interactionSelectionIdentity, selectionMatchesSpot, type CourseInteractionSelection } from '../../documents/interactionSelection'
-import { inlineFlowRegion, resolveGroupSelectionIntent } from '../../documents/containerEditingContext'
+import { directPageRegion, inlineFlowRegion, resolveGroupSelectionIntent } from '../../documents/containerEditingContext'
 import type { ComponentAuthorPointerEventDetail } from '../../../shared/contracts/component-platform/runtime'
 import { flowContentClientMatrix } from '../flow/flowParagraphLayout'
 import { SlideFlowDropGuide, slideFlowPress } from '../flow/slideFlowDrop'
@@ -209,6 +209,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     return Array.from(stage.querySelectorAll<HTMLElement>('[data-component-container-preview],[data-component-instance],[data-component-object]'))
       .find(host => host.dataset.componentContainerPreview === id || host.dataset.componentInstance === id || host.dataset.componentObject === id) ?? null
   }, [])
+  const renderRoot = (id: string) => renderRoots.current.get(id) ?? outlineHost(id)?.querySelector<HTMLElement>(':scope > [data-component-runtime-root]')
   const [viewport, setViewport] = useState({ x: 0, y: 0, width: 960, height: 640 })
   const [view, setView] = useState({ zoom: 1, x: 0, y: 0 })
   const viewRef = useRef(view); viewRef.current = view
@@ -220,7 +221,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   const [linePreview, setLinePreview] = useState<{ instanceId: string; frame: ComponentFrame; geometry: NativeLineGeometry } | null>(null)
   useLayoutEffect(() => {
     if (!linePreview) return
-    const slot = renderRoots.current.get(linePreview.instanceId)
+    const slot = renderRoot(linePreview.instanceId)
     slot?.dispatchEvent(new CustomEvent('component-shape-line-preview', { detail: linePreview }))
     return () => { slot?.dispatchEvent(new CustomEvent('component-shape-line-preview', { detail: null })) }
   }, [linePreview])
@@ -321,9 +322,11 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   const hudGesture = useRef<{ pointerId: number; start: GeometryPoint; hadMove: boolean; value: FreeTransformGesture; edits: ComponentEdit[]; captured: CapturedCourseTarget } | null>(null)
   const gestureDisplay = useRef<{ original: CourseProjectV10; display: CourseProjectV10; geometry: typeof controllerGeometry.current; offset: { x: number; y: number } } | null>(null)
   const mapping = (): AffineMatrix => {
-    const rect = stageRef.current?.getBoundingClientRect()
-    return rect ? [rect.width / canvas.width, 0, 0, rect.height / canvas.height, rect.left, rect.top] : [scale, 0, 0, scale, 0, 0]
+    const rect = stageRef.current?.getBoundingClientRect(), transform = stageTransformRef.current
+    return rect ? [rect.width / transform.stage.width, 0, 0, rect.height / transform.stage.height, rect.left, rect.top]
+      : [transform.scale, 0, 0, transform.scale, 0, 0]
   }
+  const spatial = { host: outlineHost, mapping }
   useEffect(() => {
     const request = (event: Event) => {
       const input = (event as CustomEvent<MixedGlobalGeometryRequest>).detail
@@ -339,7 +342,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     return current.project && current.surfaceId && current.documentId
       ? { project: { ...current.project, global: current.project.rootIds.includes(current.surfaceId) || current.editingScope === 'global'
           ? { underlay: current.project.global.underlay.filter(id => !isViewportComponent(current.project!, id)), overlay: current.project.global.overlay.filter(id => !isViewportComponent(current.project!, id)) } : { underlay: [], overlay: [] } }, surfaceId: current.surfaceId, documentId: current.documentId, selectedInstanceIds: current.selectedInstanceIds,
-          activeStateId: current.activeStateId, editingScope: current.editingScope, activeGroupId: current.activeGroupId } : null
+          activeStateId: current.activeStateId, editingScope: current.editingScope, activeGroupId: current.activeGroupId, spatial } : null
   }
   const authoring = useRef<ReturnType<typeof createSlideWorkspaceAuthoringController> | null>(null)
   if (!authoring.current) authoring.current = createSlideWorkspaceAuthoringController({
@@ -376,7 +379,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   const baseGestureContext=JSON.stringify([snapshot.documentId,snapshot.epoch,snapshot.rootInstanceId,snapshot.editingContainerId,snapshot.surfaceId,snapshot.activeStateId,snapshot.canvasMode,snapshot.editingScope])
   const office = useEmbeddedOfficeEditor(outlineHost, baseGestureContext)
   const [body, setBody] = useState<{ id: string; at: GeometryPoint & { scrollTop?: number; scrollLeft?: number } } | null>(null)
-  const selectedBody = inlineFlowRegion(project, snapshot.surfaceId, snapshot.selectedInstanceIds.length === 1 ? snapshot.selectedInstanceIds[0] : null)
+  const selectedRegion = directPageRegion(project, snapshot.surfaceId, snapshot.selectedInstanceIds.length === 1 ? snapshot.selectedInstanceIds[0] : null)
+  const selectedBody = selectedRegion?.container?.kind === 'flow' ? selectedRegion : undefined
   useLayoutEffect(() => { setBody(null) }, [baseGestureContext])
   // File drops, undo and layer selection can change the outer target without a
   // canvas press. Retire the local editor as soon as another object owns input.
@@ -478,7 +482,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     const current = latest.current.ports.read()
     if (!current.project || !current.surfaceId) return null
     return nativeInlineAuthorTarget(current.project, current.surfaceId, workspaceRef.current, instanceId, mapping())
-      ?? freeSurfaceTargets(current.project, current.surfaceId).find(value => value.instanceId === instanceId) ?? null
+      ?? slideWorkspaceTargets(current.project, current.surfaceId, spatial).find(value => value.instanceId === instanceId) ?? null
   }
   const nativeText = useSlideNativeTextEditor({
     project: project ?? { schemaVersion: 11, id: '', revision: 0, title: '', definitions: {}, instances: {}, rootIds: [], global: { underlay: [], overlay: [] }, assets: {} },
@@ -574,11 +578,11 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         hittable: true, locked: componentIsLocked(project!, target.instanceId) }
     }), exclude, canvas), scale, disabled).point
   const resolveVisibleAt = async (client: GeometryPoint): Promise<VisibleComponentAuthorHit | null> => {
-    const group = hitFreeGroupEdge(listSlideWorkspaceHitTargets(state()), client, mapping())
+    const group = hitFreeGroupEdge(listSlideWorkspaceHitTargets(state(), surfacePoint(client.x, client.y)), client, mapping())
     // The whole placement belongs to its professional editor. The generated
     // HTML owns no independently editable fields.
     const hit = await visibleComponentAuthorHit(workspaceRef.current, client, id =>
-      hasEmbeddedDocumentView(latest.current.snapshot.project?.instances[id]) ? null : renderRoots.current.get(id))
+      hasEmbeddedDocumentView(latest.current.snapshot.project?.instances[id]) ? null : renderRoot(id))
     return hit ?? (group ? { instanceId: group.instanceId, authorKey: null } : null)
   }
   const spotFromHit = (hit: VisibleComponentAuthorHit | null, at: GeometryPoint) => {
@@ -721,7 +725,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       const raw = targets.find(value => value.instanceId === request.instanceId)
       if (!current.project || current.canvasMode !== 'edit' || current.drawTool || !raw) return
       event.preventDefault(); event.stopPropagation()
-      const content = renderRoots.current.get(request.instanceId), rendered = content && flowContentClientMatrix(content)
+      const content = renderRoot(request.instanceId), rendered = content && flowContentClientMatrix(content)
       const client = rendered ? transformPoint(rendered, request.localPoint)
         : transformPoint(mapping(), transformPoint(frameToSpaceMatrix(raw.frame, raw.parentToSurface), request.localPoint))
       const at = surfacePoint(client.x, client.y)
@@ -914,7 +918,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   }
   if (previewInstances !== effectiveProject.instances) effectiveProject = { ...effectiveProject, instances: previewInstances }
   const targets = globalEditing ? listSlideWorkspaceHitTargets({ project: effectiveProject, surfaceId: surface.id,
-    documentId: snapshot.documentId ?? '', selectedInstanceIds: snapshot.selectedInstanceIds, editingScope: 'global' }) : freeSurfaceTargets(effectiveProject, surface.id)
+    documentId: snapshot.documentId ?? '', selectedInstanceIds: snapshot.selectedInstanceIds, editingScope: 'global' }) : slideWorkspaceTargets(effectiveProject, surface.id, spatial)
   const selected = selectedFreeTargets(targets, snapshot.selectedInstanceIds)
   const editableSelected = selected.filter(target => !componentIsLocked(project, target.instanceId))
   const activeBody = body && body.id === selectedBody?.id ? body : null
@@ -928,6 +932,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     } catch (error) { ports.report(error instanceof Error ? error.message : String(error)) }
   }
   const selectedContent = selected.filter(target => target.instanceId !== activeBody?.id && !isViewportComponent(project, target.instanceId))
+  const clipPath = spatialSelectionClip(snapshot.selectedInstanceIds, outlineHost)
   const hudTargets = targets.filter(target => isViewportComponent(project, target.instanceId)
     && isComponentVisibleAtSurface(project.instances[target.instanceId], surface.id))
   const selectedHud = selected.filter(target => hudTargets.some(value => value.instanceId === target.instanceId))
@@ -1462,6 +1467,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           const left = Math.min(...points.map(point => point.x)), top = Math.min(...points.map(point => point.y))
           return { left, top, width: Math.max(...points.map(point => point.x)) - left, height: Math.max(...points.map(point => point.y)) - top }
         }
+        const clipped = spatialSelectionBounds(outlineHost(id))
+        if (clipped) return clipped
         const target = targets.find(value => value.instanceId === id), rect = stageRef.current?.getBoundingClientRect()
         if (!target && unframedSelection) return unframedSelection
         if (!target || !rect) return null
@@ -1481,8 +1488,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         <span title={caption}>{caption}</span>
         {activeBody && bodyObject && <button type="button" className="canvas-label__hidden" title="也可直接把对象拖出正文区，自由放置"
           onClick={() => void moveToSlide(bodyObject)}>移回画布</button>}
-        {snapshot.canvasMode === 'edit' && selectedBody && <button type="button" className="canvas-label__hidden" data-testid="container-edit-enter"
-          title="单独展开正文区，调整阅读宽度和布局" onClick={() => ports.enterContainer?.(selectedBody.id)}>展开正文</button>}
+        {snapshot.canvasMode === 'edit' && selectedRegion &&
+          <ExpandRegionButton region={selectedRegion} onExpand={ports.enterContainer} />}
         {snapshot.canvasMode === 'edit' && hidden.length > 0 && <button type="button" className="canvas-label__hidden" onClick={event => {
           const rect = event.currentTarget.getBoundingClientRect(); canvasMenu.open({ x: rect.left, y: rect.bottom + 4 }, '隐藏的对象', hiddenMenu())
         }}>{hidden.length} 个隐藏对象</button>}
@@ -1505,7 +1512,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           {(project.rootIds.includes(surface.id) || snapshot.editingScope === 'global' ? project.global.underlay : []).map(id => <SlideInstance key={id} id={id} project={stageDisplayProject!} surfaceId={surface.id} preview={stagePreview} ports={ports} renderRoots={renderRoots.current} clipCanvas={canvas} authorGuides={snapshot.canvasMode === 'edit'} />)}
           {(project.rootIds.includes(surface.id) ? componentSurfaces(project) : [surface]).filter(value => value.kind === 'slide' && (value.id === surface.id || visitedSurfaces.has(value.id))).map(value => <div key={value.id} hidden={globalEditing || value.id !== surface.id} style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate' }}>
             <ComponentBackgroundPaint background={resolveComponentSurfaceBackground(project, value)} resolveAsset={id => snapshot.assetUrls[id]} />
-            {value.childIds.map(id => id !== activeBody?.id && <SlideInstance key={id} id={id} project={project} surfaceId={value.id} preview={stagePreview}
+            {value.childIds.map(id => id !== activeBody?.id && <SlideInstance key={id} id={id}
+              project={project.instances[id]?.container?.kind === 'spatial' ? effectiveProject : project} surfaceId={value.id} preview={stagePreview}
               flowPreview={preview.flow?.kind === 'line' && preview.flow.drop.sourceId === id}
               ports={ports} renderRoots={renderRoots.current} authorGuides={snapshot.canvasMode === 'edit'} />)}
           </div>)}
@@ -1524,7 +1532,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         {snapshot.canvasMode === 'edit' && nativeText.editor}
         {(preview.guides.length > 0 || preview.marquee || drawPreview || linePoints) && snapshot.canvasMode === 'edit' && <svg className="canvas-line-overlay" data-testid="canvas-line-overlay"
           width={canvas.width} height={canvas.height} viewBox={'0 0 ' + canvas.width + ' ' + canvas.height}
-          style={{ position: 'absolute', left: 0, top: 0, zIndex: 13, pointerEvents: 'none', overflow: 'visible' }}>
+          style={{ position: 'absolute', left: 0, top: 0, zIndex: 13, pointerEvents: 'none', overflow: 'visible',
+            clipPath: clipPath && !preview.marquee && !drawPreview ? spatialSelectionClip(snapshot.selectedInstanceIds, outlineHost, invertMatrix(mapping())) : undefined }}>
           {preview.guides.map((guide, index) => <line key={index} x1={guide.axis === 'x' ? guide.value : 0} y1={guide.axis === 'y' ? guide.value : 0}
             x2={guide.axis === 'x' ? guide.value : canvas.width} y2={guide.axis === 'y' ? guide.value : canvas.height} stroke="#ff4d9d" strokeWidth={1 / scale} />)}
           {preview.marquee && <rect x={Math.min(preview.marquee.start.x, preview.marquee.end.x)} y={Math.min(preview.marquee.start.y, preview.marquee.end.y)}
@@ -1537,10 +1546,10 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         </svg>}
       </div>
     </div>
-    {snapshot.canvasMode === 'edit' && !preciseSelection && <><SlideLayerSelectionOverlay targets={selectedContent} scale={scale} surfaceToPointer={chromeMatrix} lineHandles={Boolean(linePoints)} movable={canTransformSelection} resizable={canTransformSelection} rotatable={canTransformSelection} />
+    {snapshot.canvasMode === 'edit' && !preciseSelection && <><SlideLayerSelectionOverlay targets={selectedContent} scale={scale} surfaceToPointer={chromeMatrix} clipPath={clipPath} lineHandles={Boolean(linePoints)} movable={canTransformSelection} resizable={canTransformSelection} rotatable={canTransformSelection} />
       <div data-controller-selection="true"><SlideLayerSelectionOverlay targets={selectedHud} scale={viewportScale} surfaceToPointer={hudPointerMatrix} movable={canTransformSelection} resizable={canTransformSelection} rotatable={canTransformSelection} /></div></>}
     {snapshot.canvasMode === 'edit' && selectedInternal && <div data-internal-selection="true">
-      <SlideLayerSelectionOverlay targets={[{ ...selectedInternal.target, frame: internalPreview ?? selectedInternal.transformFrame,
+      <SlideLayerSelectionOverlay clipPath={clipPath} targets={[{ ...selectedInternal.target, frame: internalPreview ?? selectedInternal.transformFrame,
         parentToSurface: [1, 0, 0, 1, 0, 0], ancestors: [], preserveAspectRatio: selectedInternal.spot.kind === 'image' }]} scale={scale} surfaceToPointer={chromeMatrix} movable={canTransformField} resizable={canTransformField} rotatable={canTransformField} />
     </div>}
     {snapshot.canvasMode === 'edit' && unframedSelection && <div data-selection-only="true" style={{ position: 'fixed', pointerEvents: 'none', border: '1px solid #2563eb', left: unframedSelection.left, top: unframedSelection.top, width: unframedSelection.width, height: unframedSelection.height }} />}

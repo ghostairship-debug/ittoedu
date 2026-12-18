@@ -1,6 +1,6 @@
 import { composeMatrices, invertMatrix, translationMatrix, type AffineMatrix } from '../../core/components/geometry'
 import { courseObjectMoveEdits, sameContainer } from '../../core/course/courseObjectEdits'
-import { componentClientMatrix } from '../../player/components/runtime/componentClientMatrix'
+import { componentClientMatrix, spatialWorldClientMatrix } from '../../player/components/runtime/componentClientMatrix'
 import { componentContainerForInstance, componentSurface, owningContainer,
   type ComponentContainer, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import { isOrdinaryEditingGroup } from '../documents/containerEditingContext'
@@ -16,13 +16,8 @@ function childPlane(root: HTMLElement, project: CourseProjectV10, id: string, ac
   const region = id === active || !surface ? root : root.querySelector<HTMLElement>(`[data-component-surface="${CSS.escape(id)}"]`)
   if (!region) return null
   if (surface?.kind === 'spatial') {
-    // The world is a zero-sized transform origin, including when it has no
-    // children. Use the painted camera, not the stored home pose.
     const world = region.querySelector<HTMLElement>(id === active ? '[data-spatial-world]' : '[data-component-spatial-world]')
-    const parent = world?.parentElement && componentClientMatrix(world.parentElement)
-    if (!world || !parent) return null
-    const m = new DOMMatrixReadOnly(world.style.transform)
-    return composeMatrices(parent, [m.a, m.b, m.c, m.d, m.e, m.f])
+    return spatialWorldClientMatrix(world)
   }
   const plane = surface?.kind === 'flow'
     ? region.querySelector<HTMLElement>(id === active ? '.flow-paper' : '[data-component-flow-plane="paper-overlay"]')

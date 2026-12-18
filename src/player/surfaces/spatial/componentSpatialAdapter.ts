@@ -51,6 +51,8 @@ export function createComponentSpatialAdapter(options: {
       if (!node) {
         const outer = document.createElement('div'), content = document.createElement('div'), children = document.createElement('div')
         outer.dataset.componentInstanceId = id
+        outer.dataset.componentInstance = id
+        outer.dataset.componentPlacement = 'free'
         content.dataset.componentRuntimeRoot = id
         // The formal border box owns placement. Its padding content box owns
         // runtime layout; child world coordinates retain their separate layer.

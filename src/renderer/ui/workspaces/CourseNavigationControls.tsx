@@ -4,6 +4,17 @@ import { createPortal } from 'react-dom'
 import { useCourseNavigationToolbarSlot } from '../../documents/CourseEditorChromeContext'
 import type { TeacherControllerDisplayPort } from '../../../shared/teacherControllerViewportGeometry'
 
+/** Keep the page stationary when the first click of a double click changes selection. */
+export function ExpandRegionButton({ region, onExpand }: {
+  region: { id: string; container?: { kind: string } }
+  onExpand?(id: string): void
+}) {
+  const spatial = region.container?.kind === 'spatial'
+  return <button type="button" className="canvas-label__hidden" data-testid="container-edit-enter"
+    title={spatial ? '单独展开空间区，平移画布和调整镜头' : '单独展开正文区，调整阅读宽度和布局'}
+    onClick={() => onExpand?.(region.id)}>{spatial ? '展开空间' : '展开正文'}</button>
+}
+
 /** One host chrome for the existing runtime/navigation owner on each presentation surface. */
 export function CourseNavigationControls({ canvasMode, onCanvasModeChange, navigation, beforeNavigate, resetPlayback, report, runTitle = '从当前位置试运行', children }: {
   canvasMode: 'edit' | 'run'

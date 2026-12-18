@@ -30,6 +30,15 @@ function createComponentClientMatrix(multiply: typeof multiplyMatrices, project:
 /** Actual content local coordinates to client coordinates, including parent transforms. */
 export const componentClientMatrix = createComponentClientMatrix(multiplyMatrices, transformPoint)
 
+/** The spatial world has no size. Compose the camera painted at its origin
+ * with the actual viewport, even when none of the children is visible. */
+export function spatialWorldClientMatrix(world?: HTMLElement | null): AffineMatrix | null {
+  const viewport = world?.parentElement && componentClientMatrix(world.parentElement)
+  if (!world || !viewport) return null
+  const m = new DOMMatrixReadOnly(world.style.transform)
+  return multiplyMatrices(viewport, [m.a, m.b, m.c, m.d, m.e, m.f])
+}
+
 /** Same coordinate reader, with explicit dependencies for a separate realm. */
 export function componentClientMatrixRealmSource(): string {
   return `(${createComponentClientMatrix.toString()})(${multiplyMatrices.toString()},${transformPoint.toString()})`

@@ -24,6 +24,11 @@
 .canvas-container-path > span { flex: 1; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); }
 .canvas-retained-text { max-height: 25vh; overflow: auto; padding: 4px 10px; font-size: 12px; }
 .canvas-mode-switch .program-edit-hint { padding-inline: 6px; color: var(--text-secondary); font-size: 12px; }
+/* A moving iframe has its own pointer capture. During editing the page
+   reads its paint, but keeps the whole gesture in page coordinates. */
+[data-program-viewport="edit"] [data-component-spatial-world] iframe {
+  pointer-events: none !important;
+}
 .workspace .canvas-stage-stack {
   border-radius: 0;
   outline: 1px solid color-mix(in srgb, var(--border-strong) 45%, transparent);

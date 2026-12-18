@@ -1,6 +1,28 @@
-import { frameCorners, multiplyMatrices, type AffineMatrix, type GeometryPoint } from '../../../core/components/geometry'
+import { frameCorners, IDENTITY_MATRIX, multiplyMatrices, type AffineMatrix, type GeometryPoint } from '../../../core/components/geometry'
+import { componentClientMatrix } from '../../../player/components/runtime/componentClientMatrix'
+import { fieldViewportClip } from './CanvasEditableOutlines'
+import { visibleBounds } from '../../editing/quickbar/placeQuickBar'
 import { freeSelectionBounds, type FreeObjectTarget, type FreeResizeHandle } from '../../componentPlatform/surfaces/slide'
 import { freeTargetFrame } from '../../componentPlatform/surfaces/slide/targets'
+
+const spatialViewport = (element?: HTMLElement | null) =>
+  element?.closest('[data-component-spatial-world]')?.closest<HTMLElement>('[data-component-container-preview]')
+
+/** A fixed selection overlay is outside the region's native overflow clip.
+ * Restore that clip on its chrome and handles, leaving the actual frame intact. */
+export function spatialSelectionClip(ids: readonly string[], host: (id: string) => HTMLElement | null | undefined,
+  clientToLocal: AffineMatrix = IDENTITY_MATRIX) {
+  const viewport = ids.length && spatialViewport(host(ids[0]))
+  if (!viewport || !ids.every(id => viewport.contains(host(id) ?? null))) return
+  const matrix = componentClientMatrix(viewport)
+  if (matrix) return fieldViewportClip(viewport, multiplyMatrices(clientToLocal, matrix))
+}
+
+export function spatialSelectionBounds(element?: HTMLElement | null) {
+  if (!element || !spatialViewport(element)) return
+  const { left, top, right, bottom } = visibleBounds(element)
+  return { left, top, width: right - left, height: bottom - top }
+}
 
 export function slideSelectionChrome(targets: readonly FreeObjectTarget[], scale = 1) {
   if (!targets.length) return null
@@ -28,14 +50,14 @@ export function selectionHandleGesture(handle: FreeResizeHandle | 'rotate' | 'mo
     handle: handle && handle !== 'move' && handle !== 'rotate' ? handle : undefined }
 }
 
-export function SlideLayerSelectionOverlay({ targets, scale, surfaceToPointer, lineHandles, movable, resizable = true, rotatable = true }: {
-  targets: readonly FreeObjectTarget[]; scale: number; surfaceToPointer?: AffineMatrix; lineHandles?: boolean; movable?: boolean; resizable?: boolean; rotatable?: boolean
+export function SlideLayerSelectionOverlay({ targets, scale, surfaceToPointer, lineHandles, clipPath, movable, resizable = true, rotatable = true }: {
+  targets: readonly FreeObjectTarget[]; scale: number; surfaceToPointer?: AffineMatrix; lineHandles?: boolean; clipPath?: string; movable?: boolean; resizable?: boolean; rotatable?: boolean
 }) {
   const overlay = slideSelectionChrome(surfaceToPointer ? targets.map(target => ({ ...target, parentToSurface: multiplyMatrices(surfaceToPointer, target.parentToSurface) })) : targets, surfaceToPointer ? 1 : scale)
   if (!overlay) return null
   const pixelScale = surfaceToPointer ? 1 : scale
   const size = 8 / pixelScale
-  return <div className="teacher-controller-overlay" data-testid="slide-layer-selection-overlay" aria-hidden="true" style={{ position: surfaceToPointer ? 'fixed' : 'absolute', inset: 0, pointerEvents: 'none' }}>
+  return <div className="teacher-controller-overlay" data-testid="slide-layer-selection-overlay" aria-hidden="true" style={{ position: surfaceToPointer ? 'fixed' : 'absolute', inset: 0, pointerEvents: 'none', clipPath }}>
     <svg width="100%" height="100%" style={{ overflow: 'visible', position: 'absolute' }}>
       <polygon points={overlay.corners.map(p => p.x + ',' + p.y).join(' ')} fill="none" stroke="#2563eb" strokeWidth={1 / pixelScale} />
       {movable && !lineHandles && <polygon data-handle="move" points={overlay.corners.map(p => p.x + ',' + p.y).join(' ')} fill="none" stroke="transparent"

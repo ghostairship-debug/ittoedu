@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { visibleBounds } from '../../editing/quickbar/placeQuickBar'
 import './embeddedWorkbookEditor.css'
 
-/** The slide and spatial canvas can be scaled or rotated. Native editors need
+/** Canvas placements can be scaled or rotated. Native editors need
  * screen coordinates, anchored to their placement and bounded by the canvas. */
 export function EmbeddedOfficeEditorFrame({ host, format, name, finish, extract, save, error, children }: {
   host: HTMLElement | null
@@ -25,7 +25,7 @@ export function EmbeddedOfficeEditorFrame({ host, format, name, finish, extract,
       dialog.showModal()
       return () => dialog.close()
     }
-    const element = panel.current, canvas = host.closest('.canvas-viewport')
+    const element = panel.current, canvas = host.closest('.canvas-viewport, [data-program-viewport]')
     if (!element || !canvas) return
     const place = () => {
       const rect = host.getBoundingClientRect(), box = visibleBounds(canvas)

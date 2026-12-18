@@ -14,6 +14,8 @@
 
 第五轮从[第四轮普通程序](../../output/ai-native-r04/original/index.html)接着拖东门，位置和点击跟随按钮，文字可另改。[保存重开及导出](../../output/ai-native-r05/map-3hDlES/result.json)实点新旧边缘，地图宽 769 时左移 32，宽 642 时左移 26.72，西门不动。[布巷旧失败副本](../../output/ai-native-r05/tour/run-GaY1XY/result.json)在作者预览换布未回跳，重出离线家庭版保留原位移。[独立首次失败稿](../../output/ai-native-r05/takeover/first/index.html)在新版工作台[直接重开](../../output/ai-native-r05/takeover/26-legacy-cold.png)恢复 63 像素位移。历史独立文件未被重写。已验证普通按钮，程序重写合并、任意绘制和全工作台统一接手仍开放。
 
+第六轮在程序页和自由页直接操作空间区物件。[潮间带实操](../../output/ai-native-r06/coast-el4Nup/report.json)改表、首拖、撤销和冷开再改，保留镜头、换站和独立计数。[模拟接手](../../output/ai-native-r06/takeover/README.md)改 7 为 8，合计从 16 变 17，右移 10 像素后重开，公式仍在。[非默认取景复核](../../output/ai-native-r06/independent/framing-sWhnhK/evidence.json)消除选框越界改错邻居。展开入口移到已有工具栏，避免换选挤动画布后点 B3 误入 B4。加载早期一次快拖未提交，首屏稳定后实测无预选直接拖动有效。程序页正文双击仍会进入容器。
+
 开发组织按最新决定采用[轮次串行、轮内并行](AI_NATIVE_RECURSIVE_GOAL.md#rounds)。长期主智能体负责全局裁决与签收。跨轮默认新建干净上下文的轮次执行负责人，负责详细架构、核心实现、集成与实测。轮内按现场价值复用，独立验收另用干净上下文。此调整保留全部产品目标和验收范围。
 
 旧五层按下列范围签收。普通助手仍有专用交稿和工具扩张，旧式共页仍有容器切换和整页绕排反例，程序与原生同操作尚有差距。布巷两组均在工作台内，不能证明比独立裸 API 或外部通用 Agent 更快更好。详见[原目标与缺口](ai-native/10-decisions.md#goals)。

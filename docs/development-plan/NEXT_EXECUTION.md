@@ -4,7 +4,7 @@
 
 新窗口持续推进用[AI-native 长程 Goal](AI_NATIVE_RECURSIVE_GOAL.md)和[启动语](AI_NATIVE_RECURSIVE_GOAL.md#launch)。
 
-接续 G22 的[已验操作](CURRENT_STATUS.md)。[F1](ai-native/03-free-page.md#f1) 从旧海岸稿空间区的原表和物件开始，页面上直接点选、改格、拖动与撤销。把这个操作带回[开放日稿](../../output/ai-native-r03/present-u0ov5L/cold/社区夜间开放日.glx)，保留专业编辑和已有取景。继续开放普通交稿、整程序、空间与原生内容同页接手、真实选层和联合验收。后续按检查点的实际进度进入。
+接续 G22 的[已验操作](CURRENT_STATUS.md)。[F1/F2](ai-native/03-free-page.md#f1) 从[海岸原稿](../../output/glx-recursive-1217/mixed/office/回接-Ww2lYh/潮间带手记.glx)在程序页直接双击旁边的正文，改字和拖图，周围程序、原表、当前状态和历史保持，回到[开放日稿](../../output/ai-native-r03/present-u0ov5L/cold/社区夜间开放日.glx)核对同一手势。之后衔接普通交稿、整程序、原生内容同稿联合验收，按检查点实际进度进入。
 
 先用[总纲](ai-native/README.md)判断本次用户目标，再读[开发轮次与首轮示范](ai-native/09-execution.md#start)和对应工作包。第一原则已确立，实施范围看最新用户授权。下列早期阶段、旧分工与交接词保留作历史依据，不能直接作为新批次启动指令。
 

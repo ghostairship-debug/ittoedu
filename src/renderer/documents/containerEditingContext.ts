@@ -17,12 +17,27 @@ export interface ContainerEditingContext {
 
 type GroupEditingProject = ContainerEditingProject & Pick<CourseProjectV10, 'definitions'>
 
+/** Framed regions share the page toolbar even when their editing gestures differ. */
+export function directPageRegion(project: Pick<CourseProjectV10, 'instances'> | null, scopeId: string | null, id?: string | null) {
+  if (!project || !scopeId || !id) return
+  const page = project.instances[scopeId], area = project.instances[id]
+  return (!page?.container || page.container.kind === 'slide') && page?.childIds?.includes(id)
+    && (area?.container?.kind === 'flow' || area?.container?.kind === 'spatial')
+    && area.frame && !area.implementationOverride ? area : undefined
+}
+
 /** A direct reading region uses its existing frame on the current free canvas. */
 export function inlineFlowRegion(project: ContainerEditingProject | null, surfaceId: string | null, id?: string | null) {
-  if (!project || !surfaceId || !id) return
-  const page = project.instances[surfaceId], area = project.instances[id]
-  return page?.container?.kind === 'slide' && page.childIds?.includes(id)
-    && area?.container?.kind === 'flow' && area.frame && !area.implementationOverride ? area : undefined
+  if (!surfaceId || project?.instances[surfaceId]?.container?.kind !== 'slide') return
+  const area = directPageRegion(project, surfaceId, id)
+  return area?.container?.kind === 'flow' ? area : undefined
+}
+
+/** A space painted directly on a program or slide can expose its placed objects
+ * without changing the page being edited. Its camera still owns their coordinates. */
+export function inlineSpatialRegion(project: Pick<CourseProjectV10, 'instances'> | null, scopeId: string | null, id?: string | null) {
+  const area = directPageRegion(project, scopeId, id)
+  return area?.container?.kind === 'spatial' ? area : undefined
 }
 
 /** The selection level is independent of whether its target owns a free frame. */
@@ -48,7 +63,9 @@ export function resolveGroupSelectionIntent(project: GroupEditingProject, scopeI
     visited.add(id)
     const owner = owningContainer(ownership, id)
     if (owner?.kind === 'global' || owner?.kind === 'instance' && owner.instanceId === scopeId) return { instanceId, groupId }
-    if (owner?.kind !== 'instance' || project.instances[owner.instanceId]?.container) break
+    if (owner?.kind !== 'instance') break
+    if (inlineSpatialRegion(project, scopeId, owner.instanceId)) return { instanceId, groupId }
+    if (project.instances[owner.instanceId]?.container) break
     id = owner.instanceId
     if (isOrdinaryEditingGroup(project, id)) groupId = id
   }
@@ -66,7 +83,10 @@ export function editingLevelInstanceId(project: Pick<CourseProjectV10, 'instance
     const owner = owningContainer(project, id)
     if (owner?.kind === 'global' || owner?.kind === 'instance' && owner.instanceId === scopeId)
       return editingLevelFromAncestry(instanceId, ancestors, activeGroupId, deep)
-    if (owner?.kind !== 'instance' || project.instances[owner.instanceId]?.container) return null
+    if (owner?.kind !== 'instance') return null
+    if (inlineSpatialRegion(project, scopeId, owner.instanceId))
+      return editingLevelFromAncestry(instanceId, ancestors, activeGroupId, deep)
+    if (project.instances[owner.instanceId]?.container) return null
     ancestors.unshift(owner.instanceId); id = owner.instanceId
   }
   return null
@@ -89,7 +109,7 @@ export function groupEditingPath(project: GroupEditingProject, scopeId: string |
       visited.add(id)
       const next = isOrdinaryEditingGroup(project, id) ? [...path, id] : path
       if (id === groupId) return next
-      if (!instance.container) {
+      if (!instance.container || inlineSpatialRegion(project, scopeId, id)) {
         const result = find(instance.childIds ?? [], next)
         if (result) return result
       }

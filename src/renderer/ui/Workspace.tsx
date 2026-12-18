@@ -11,8 +11,8 @@ import { SpatialWorkspaceConnector } from './workspaces/SpatialWorkspaceConnecto
 import { useWorkspaceRoute } from './workspaces/WorkspaceRouteContext'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { selectActiveSlideContentEdit, selectEditingScope, useEditorStore } from '../store/editorStore'
-import { containerEditingPath, globalContainerEditingLocation, inlineFlowRegion, isOrdinaryEditingGroup, resolveGroupSelectionIntent } from '../documents/containerEditingContext'
-import { componentDefinitionBuiltinKey, componentIsLocked, componentSurface, isComponentVisibleAtSurface, owningContainer } from '../../shared/contracts/component-platform/project'
+import { containerEditingPath, directPageRegion, globalContainerEditingLocation, isOrdinaryEditingGroup, resolveGroupSelectionIntent } from '../documents/containerEditingContext'
+import { componentDefinitionBuiltinKey, componentIsLocked, componentSurface, hasEmbeddedDocumentView, isComponentVisibleAtSurface } from '../../shared/contracts/component-platform/project'
 import type { ComponentFrame, CourseProjectV10 } from '../../shared/contracts/component-platform'
 import { useCourseV10Runtime } from '../components/CourseV10RuntimeView'
 import { requestComponentAuthorHit, visibleComponentAuthorHit } from '../components/componentAuthorHit'
@@ -22,17 +22,18 @@ import { useProgramLocations } from '../course/programLocations'
 import { useContextMenu } from '../editing/commands/CommandMenu'
 import type { ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import { NativeSelectionContext } from '../workbench/NativeSelectionContext'
-import { frameCorners, IDENTITY_MATRIX, invertMatrix, multiplyMatrices, transformPoint, translationMatrix, type AffineMatrix, type GeometryPoint } from '../../core/components/geometry'
+import { frameCorners, IDENTITY_MATRIX, invertMatrix, multiplyMatrices, transformPoint, translationMatrix, type GeometryPoint } from '../../core/components/geometry'
 import { authorSpotEditCapabilities } from '../componentPlatform/surfaces/slide/authorSpots'
-import { FreeTransformGesture, hitFreeGroupEdge, type FreeObjectTarget, type FreeResizeHandle } from '../componentPlatform/surfaces/slide'
+import { FreeTransformGesture, hitFreeGroupEdge, measuredFreeTarget, type FreeResizeHandle } from '../componentPlatform/surfaces/slide'
+import { useEmbeddedOfficeEditor } from './workspaces/EmbeddedOfficeEditor'
 import { selectedRoots } from '../../core/course/courseObjectEdits'
 import { capturedCourseViewIsCurrent, type CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { flowContentClientMatrix } from './flow/flowParagraphLayout'
-import { selectionHandleGesture, SlideLayerSelectionOverlay } from './workspaces/SlideLayerSelectionOverlay'
+import { selectionHandleGesture, SlideLayerSelectionOverlay, spatialSelectionBounds, spatialSelectionClip } from './workspaces/SlideLayerSelectionOverlay'
 import { OBJECT_EDIT_EVENT, requestImageEdit } from '../editing/commands/objectContextMenu'
 import { useSlideNativeTextEditor } from './workspaces/useSlideNativeTextEditor'
 import { componentInstanceDisplayName } from './properties/componentDefinitionPresentation'
-import { CourseNavigationControls } from './workspaces/CourseNavigationControls'
+import { CourseNavigationControls, ExpandRegionButton } from './workspaces/CourseNavigationControls'
 import { CanvasEditableOutlines } from './workspaces/CanvasEditableOutlines'
 import { authorInlineGraphic } from '../../shared/html/inlineGraphic'
 
@@ -67,10 +68,13 @@ export function Workspace({
     return componentInstanceDisplayName(instance, instance ? view.project?.definitions[instance.definitionId] : undefined)
   })
   const scopeLabel = (editingPlane ? editingPlane === 'underlay' ? '共享底层 / ' : '共享浮层 / ' : '') + editingLabels.join(' / ')
-  // The canvas already offers the reading region's expanded view in its
-  // existing toolbar. A second row here would shift the pointer between clicks.
-  const inlineBody = inlineFlowRegion(view.project, view.surfaceId, selected?.id)
-  const scopeControls = view.activeDocumentId && (view.editingContainerId || canEnterSelected && !inlineBody) ? <nav aria-label="容器编辑位置" className="canvas-container-path">
+  const inlineRegion = directPageRegion(view.project, view.surfaceId ?? view.rootInstanceId ?? null, selected?.id)
+  const enterContainer = (id: string) => {
+    void useEditorStore.getState().navigateCourseView(documentId => {
+      bridge.enterContainer(documentId, id); useEditorStore.getState().setEditingScope('scene')
+    })
+  }
+  const scopeControls = view.activeDocumentId && (view.editingContainerId || canEnterSelected && !inlineRegion) ? <nav aria-label="容器编辑位置" className="canvas-container-path">
     {view.editingContainerId && <button type="button" data-testid="container-edit-return" onClick={() => {
       const documentId = view.activeDocumentId!
       void useEditorStore.getState().navigateCourseView(() => {
@@ -81,12 +85,8 @@ export function Workspace({
       })
     }}>返回上层</button>}
     <span title={scopeLabel}>{scopeLabel}</span>
-    {canEnterSelected && !inlineBody && selected && selected.id !== view.surfaceId && <button type="button" data-testid="container-edit-enter" onClick={() => {
-      const documentId = view.activeDocumentId!, containerId = selected.id
-      void useEditorStore.getState().navigateCourseView(() => {
-        bridge.enterContainer(documentId, containerId); useEditorStore.getState().setEditingScope('scene')
-      })
-    }}>进入容器编辑</button>}
+    {canEnterSelected && !inlineRegion && selected && selected.id !== view.surfaceId &&
+      <button type="button" data-testid="container-edit-enter" onClick={() => enterContainer(selected.id)}>进入容器编辑</button>}
   </nav> : null
   const retainedView = retained.length ? <details className="canvas-retained-text">
     <summary>保留的文字原稿（{retained.length}）</summary>
@@ -110,7 +110,9 @@ export function Workspace({
       </main>
     )
   }
-  if (route.kind === 'program') return frame(<ProgramWorkspace rootInstanceId={route.rootInstanceId} onSelectImageAsset={onSelectImageAsset} onDropWorkspaceMedia={onDropWorkspaceMedia} />)
+  if (route.kind === 'program') return frame(<ProgramWorkspace rootInstanceId={route.rootInstanceId}
+    expandRegion={canEnterSelected && inlineRegion && <ExpandRegionButton region={inlineRegion} onExpand={enterContainer} />}
+    onSelectImageAsset={onSelectImageAsset} onDropWorkspaceMedia={onDropWorkspaceMedia} />)
   if (route.kind === 'flow') return frame(<FlowWorkspaceConnector onDropWorkspaceMedia={onDropWorkspaceMedia} onSelectImageAsset={onSelectImageAsset} onSelectMediaAsset={onSelectMediaAsset} />)
   if (route.kind === 'spatial') return frame(<SpatialWorkspaceConnector onDropWorkspaceMedia={onDropWorkspaceMedia} onSelectImageAsset={onSelectImageAsset} />)
   return frame(
@@ -155,8 +157,12 @@ function programBox(points: readonly GeometryPoint[]) {
   return { left, top, width: Math.max(...x) - left, height: Math.max(...y) - top }
 }
 
+function programAffordanceHost(element: HTMLElement) {
+  return element.closest<HTMLElement>('[data-component-container-preview], .workspace--program')
+}
+
 /** A program consumes the actual workspace viewport and the existing component runtime. */
-function ProgramWorkspace({ rootInstanceId, onSelectImageAsset, onDropWorkspaceMedia }: { rootInstanceId: string } & Pick<WorkspaceProps, 'onSelectImageAsset' | 'onDropWorkspaceMedia'>) {
+function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, onDropWorkspaceMedia }: { rootInstanceId: string; expandRegion?: ReactNode } & Pick<WorkspaceProps, 'onSelectImageAsset' | 'onDropWorkspaceMedia'>) {
   const runtime = useCourseV10Runtime()
   const canvasMode = useEditorStore(state => state.canvasMode)
   const view = useEditorStore(state => state.courseView), bridge = useEditorStore(state => state.courseBridge)
@@ -181,6 +187,8 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset, onDropWorkspaceM
     }
   }, [acceptsMedia])
   const contentDraft = useEditorStore(selectActiveSlideContentEdit)
+  const [, refreshNavigation] = useState(0)
+  useEffect(() => runtime.navigation.subscribe(() => refreshNavigation(value => value + 1)), [runtime.navigation])
   const [preview, setPreview] = useState<Record<string, ComponentFrame>>({})
   const [marquee, setMarquee] = useState<ReturnType<typeof programBox> | null>(null)
   const objectPointer = useRef<{ pointerId: number; start: GeometryPoint; latest: GeometryPoint; ended: boolean; cancelled: boolean;
@@ -191,22 +199,16 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset, onDropWorkspaceM
     const current = bridge.read()
     return id === rootInstanceId ? id : resolveGroupSelectionIntent(current.editingProject ?? runtime.project, rootInstanceId, id)?.instanceId ?? null
   }
-  const targetElement = (id: string) => runtime.world.targetElement?.(id)
-    ?? [...(viewport.current?.querySelectorAll<HTMLElement>('[data-component-instance]') ?? [])].find(element => element.dataset.componentInstance === id)
-  const wholeTarget = (id: string, project: CourseProjectV10 = runtime.project): FreeObjectTarget | null => {
-    const instance = project.instances[id], element = targetElement(id), parent = owningContainer(project, id)
-    // The program root fills its viewport. Its measured box is not an author frame.
-    if (id === rootInstanceId || !instance?.frame || !element || element.dataset.componentPlacement !== 'free' || !parent) return null
-    const matrix = flowContentClientMatrix(element)
-    if (!matrix) return null
-    // An input ACK can resize the author frame before React paints it. Remove
-    // the transform actually rendered now; only its parent/client map is observed.
-    const css = /^matrix\(([^)]+)\)$/.exec(element.style.transform)?.[1].split(',').map(Number)
-    const renderedTransform: AffineMatrix = css?.length === 6 ? [css[0], css[1], css[2], css[3], css[4], css[5]] : instance.frame.transform
-    return { instanceId: id, frame: instance.frame, parentToSurface: multiplyMatrices(matrix, invertMatrix(renderedTransform)), ordinaryGroup: isOrdinaryEditingGroup(project, id),
-      parent, ancestors: [], preserveAspectRatio: componentDefinitionBuiltinKey(project.definitions[instance.definitionId]) === 'guoling.image',
-      ...(componentDefinitionBuiltinKey(project.definitions[instance.definitionId]) === 'guoling.text' ? { resizeMode: 'box' as const } : {}) }
+  const targetElement = (id: string) => {
+    const target = runtime.world.targetElement?.(id)
+    const frame = target?.closest<HTMLElement>('[data-component-instance]')
+    return frame?.dataset.componentInstance === id ? frame : target
+      ?? [...(viewport.current?.querySelectorAll<HTMLElement>('[data-component-instance]') ?? [])].find(element => element.dataset.componentInstance === id)
   }
+  const office = useEmbeddedOfficeEditor(targetElement, JSON.stringify([runtime.documentId, view.snapshot?.epoch, rootInstanceId, canvasMode]))
+  // The program root fills its viewport. Its measured box is not an author frame.
+  const wholeTarget = (id: string, project: CourseProjectV10 = runtime.project) =>
+    id === rootInstanceId ? null : measuredFreeTarget(project, id, targetElement(id))
   const nativeTarget = (id: string) => {
     const target = wholeTarget(id, bridge.read().editingProject ?? runtime.project), box = viewport.current?.getBoundingClientRect()
     return target && box ? { ...target, parentToSurface: multiplyMatrices(translationMatrix(-box.left, -box.top), target.parentToSurface) } : null
@@ -218,7 +220,8 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset, onDropWorkspaceM
       return target ? [target] : []
     })
     const group = hitFreeGroupEdge(groups, point)
-    const hit = await visibleComponentAuthorHit(viewport.current, point, id => runtime.world.contentElement?.(id))
+    const hit = await visibleComponentAuthorHit(viewport.current, point, id =>
+      hasEmbeddedDocumentView(project.instances[id]) ? null : runtime.world.contentElement?.(id))
     return hit ?? (group ? { instanceId: group.instanceId, authorKey: null } : null)
   }
   const nativeText = useSlideNativeTextEditor({ project: runtime.project, surfaceId: runtime.surfaceId ?? rootInstanceId,
@@ -335,6 +338,13 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset, onDropWorkspaceM
   const editObject = (rawId: string, client?: GeometryPoint) => {
     const id = objectId(rawId), instance = id && runtime.project.instances[id]
     if (!id || !instance || componentIsLocked(runtime.project, id)) return
+    if (hasEmbeddedDocumentView(instance)) {
+      void state().navigateCourseView(documentId => {
+        bridge.selectInstances(documentId, [id], runtime.surfaceId)
+        office.open(instance, client)
+      })
+      return
+    }
     if (componentDefinitionBuiltinKey(runtime.project.definitions[instance.definitionId]) === 'guoling.image') {
       bridge.selectInstances(runtime.documentId, [id], runtime.surfaceId)
       const epoch = bridge.read().snapshot?.epoch
@@ -353,7 +363,7 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset, onDropWorkspaceM
   }
   const authorInteraction = useComponentAuthorInteraction({ root, documentId: runtime.documentId, surfaceId: runtime.surfaceId ?? null,
     enabled: canvasMode === 'edit', selectImage: onSelectImageAsset, report: message => state().setError(message), wholeInstanceEditor: false, workspaceOwnsObjectSelection: true,
-    resolveObjectTarget: objectId, onObjectDoubleClick: editObject,
+    resolveObjectTarget: objectId, onObjectDoubleClick: editObject, affordanceHost: programAffordanceHost,
     onObjectPointer: (detail, point) => {
       if (detail.phase === 'start') {
         const id = objectId(detail.instanceId)
@@ -411,6 +421,7 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset, onDropWorkspaceM
     const target = objectPointer.current?.gesture?.targets.find(value => value.instanceId === id) ?? wholeTarget(id)
     return target ? [{ ...target, frame: preview[id] ?? target.frame }] : []
   }) : []
+  const clipPath = spatialSelectionClip(view.selectedInstanceIds, targetElement)
   const movable = selectedTargets.length > 0 && selectedTargets.every(target => !componentIsLocked(runtime.project, target.instanceId)) && !contentDraft
   const shownProject = Object.keys(preview).length ? { ...runtime.project, instances: { ...runtime.project.instances,
     ...Object.fromEntries(Object.entries(preview).map(([id, frame]) => [id, { ...runtime.project.instances[id], frame }])) } } : runtime.project
@@ -464,9 +475,10 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset, onDropWorkspaceM
     } }}
     style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', minWidth: 0, minHeight: 0, flex: 1 }}>
     <NativeSelectionContext documentId={runtime.documentId} revision={runtime.project.revision} surfaceId={runtime.surfaceId ?? rootInstanceId}
-      itemIds={runtime.selectedInstanceIds} enabled={canvasMode === 'edit'} textEditing={Boolean(contentDraft)}
+      itemIds={runtime.selectedInstanceIds} enabled={canvasMode === 'edit'} textEditing={Boolean(contentDraft || office.editor)}
       authorSpot={authorInteraction.selectedSpot} authorBounds={selectionBounds} bounds={id => {
-        const rect = targetElement(id)?.getBoundingClientRect(); return rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : null
+        const element = targetElement(id), rect = spatialSelectionBounds(element) ?? element?.getBoundingClientRect()
+        return rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : null
       }} />
     <CourseNavigationControls canvasMode={canvasMode} navigation={runtime.navigation.editorPort()}
       beforeNavigate={() => state().commitTextEdit()} onCanvasModeChange={mode => {
@@ -477,9 +489,10 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset, onDropWorkspaceM
         await runtime.resetPlayback(playing)
       }} report={message => state().setError(message)}>
       <button type="button" onClick={() => runtime.selectInstances([rootInstanceId])}>选择程序</button>
+      {canvasMode === 'edit' && expandRegion}
       {canvasMode === 'edit' && <ProgramEditHint documentId={runtime.documentId} rootId={rootInstanceId} spot={authorInteraction.selectedSpot} />}
     </CourseNavigationControls>
-    <div ref={viewport} data-program-viewport="" style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }}
+    <div ref={viewport} data-program-viewport={canvasMode} style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }}
       onDragOver={event => {
         if (canvasMode !== 'edit' || !onDropWorkspaceMedia || !event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE)) return
         event.preventDefault(); event.dataTransfer.dropEffect = 'copy'
@@ -517,12 +530,13 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset, onDropWorkspaceM
       {canvasMode === 'edit' && !contentDraft && authorBounds && authorInteraction.selectedSpot &&
         <span aria-hidden="true" data-author-field-identity={authorFieldIdentity(authorInteraction.selectedSpot.instanceId, authorInteraction.selectedSpot)}
           style={{ position: 'fixed', ...authorBounds, pointerEvents: 'none' }} />}
-      {canvasMode === 'edit' && (authorTarget ? <SlideLayerSelectionOverlay targets={[authorTarget]} scale={1} surfaceToPointer={IDENTITY_MATRIX}
+      {canvasMode === 'edit' && (authorTarget ? <SlideLayerSelectionOverlay targets={[authorTarget]} scale={1} surfaceToPointer={IDENTITY_MATRIX} clipPath={clipPath}
         movable={fieldTransformable} resizable={fieldTransformable} rotatable={fieldTransformable} />
         : authorBounds ? <div data-program-field-selection="" aria-hidden="true" style={{ position: 'fixed', ...authorBounds, border: '1px solid var(--accent)', pointerEvents: 'none' }} />
-          : selectedTargets.length > 0 ? <SlideLayerSelectionOverlay targets={selectedTargets} scale={1} surfaceToPointer={IDENTITY_MATRIX}
+          : selectedTargets.length > 0 ? <SlideLayerSelectionOverlay targets={selectedTargets} scale={1} surfaceToPointer={IDENTITY_MATRIX} clipPath={clipPath}
             movable={movable} resizable={movable} rotatable={movable} /> : null)}
     </div>
     {authorInteraction.editor}
+    {office.editor}
   </main>
 }

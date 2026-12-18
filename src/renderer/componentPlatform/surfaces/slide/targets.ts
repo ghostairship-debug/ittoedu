@@ -1,5 +1,6 @@
 import { componentContainers } from '../../../../shared/contracts/component-platform/project'
-import { frameContainsPoint, frameCorners, frameToSpaceMatrix, IDENTITY_MATRIX, multiplyMatrices, transformPoint, translationMatrix, type AffineMatrix, type GeometryPoint } from '../../../../core/components/geometry'
+import { frameContainsPoint, frameCorners, frameToSpaceMatrix, IDENTITY_MATRIX, invertMatrix, multiplyMatrices, transformPoint, translationMatrix, type AffineMatrix, type GeometryPoint } from '../../../../core/components/geometry'
+import { componentClientMatrix } from '../../../../player/components/runtime/componentClientMatrix'
 import { distanceToLinePoints, lineStrokeHit, resolveNativeLinePoints } from '../../../../shared/nativeLineGeometry'
 import { shapeDataSchema } from '../../../../components/shape/data'
 import type { ComponentFrame } from '../../../../shared/contracts/component-platform/frame'
@@ -20,6 +21,22 @@ export interface FreeObjectTarget {
   stroke?: { points: GeometryPoint[]; width: number }
 }
 export interface FreeBounds { left: number; top: number; right: number; bottom: number; width: number; height: number }
+
+/** When the live viewport or a camera owns placement, measure its mapping.
+ * An input ACK can change the author frame before paint. Remove only the
+ * transform currently rendered, retaining the real parent and local frame. */
+export function measuredFreeTarget(project: CourseProjectV10, id: string, element: HTMLElement | null | undefined, ancestors: string[] = []): FreeObjectTarget | null {
+  const instance = project.instances[id], parent = owningContainer(project, id)
+  if (!instance?.frame || !element || element.dataset.componentPlacement !== 'free' || !parent) return null
+  const matrix = componentClientMatrix(element)
+  if (!matrix) return null
+  const css = /^matrix\(([^)]+)\)$/.exec(element.style.transform)?.[1].split(',').map(Number)
+  const rendered: AffineMatrix = css?.length === 6 ? [css[0], css[1], css[2], css[3], css[4], css[5]] : instance.frame.transform
+  const key = componentDefinitionBuiltinKey(project.definitions[instance.definitionId])
+  return { instanceId: id, frame: instance.frame, parentToSurface: multiplyMatrices(matrix, invertMatrix(rendered)),
+    parent, ancestors, ordinaryGroup: key === 'guoling.group' && !instance.container, preserveAspectRatio: key === 'guoling.image',
+    ...(key === 'guoling.text' ? { resizeMode: 'box' as const } : {}) }
+}
 
 /** Derived from the one author tree. No measured DOM bounds become author frames. */
 export function freeSurfaceTargets(project: CourseProjectV10, surfaceId: string): FreeObjectTarget[] {

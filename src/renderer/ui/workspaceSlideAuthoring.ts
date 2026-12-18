@@ -1,19 +1,22 @@
 import { componentContainers } from '../../shared/contracts/component-platform/project'
-import { frameToSpaceMatrix, invertMatrix, multiplyMatrices, transformPoint, type AffineMatrix, type GeometryPoint } from '../../core/components/geometry'
+import { frameContainsPoint, frameToSpaceMatrix, invertMatrix, multiplyMatrices, transformPoint, type AffineMatrix, type GeometryPoint } from '../../core/components/geometry'
 import { isComponentVisibleAtSurface, type ComponentFrame, type ComponentEdit, type CourseProjectV10 } from '../../shared/contracts/component-platform'
 import { normalizeElbowLineAuthoring, normalizeStraightLineAuthoring, resolveNativeLinePoints } from '../../shared/nativeLineGeometry'
 import type { NativeLineGeometry } from '../../shared/contracts/native-v1/types'
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
-import { resolveGroupSelectionIntent } from '../documents/containerEditingContext'
+import { inlineSpatialRegion, resolveGroupSelectionIntent } from '../documents/containerEditingContext'
 import { prepareFlowObjectDrop, prepareFlowObjectFreeDrop } from '../../core/course/courseFlowObjectDrop'
 import { slideFlowFreeFrame, slideFlowInsertion, slideFlowPress, type SlideFlowPress, type SlideFlowPreview } from './flow/slideFlowDrop'
+import { spatialWorldTargets } from '../componentPlatform/surfaces/spatial/targets'
+import { spatialWorldClientMatrix } from '../../player/components/runtime/componentClientMatrix'
 import { FreeTransformGesture, freeSurfaceTargets, hitFreeObject, marqueeFreeTargets, multiSelectionDragTargets, sameFreeTarget, selectedFreeTargets,
   type FreeObjectTarget, type FreeResizeHandle, type FreeSnapGuide } from '../componentPlatform/surfaces/slide'
 
 export interface SlideAuthoringPointer { x: number; y: number; additive?: boolean; altKey?: boolean; shiftKey?: boolean }
 /** The original down intent survives a content ACK without repeating its screen hit. */
 export type SlideWorkspacePointerHit = ({ kind: 'object'; instanceId: string } | { kind: 'blank' }) & { activeGroupId?: string | null }
-export interface SlideWorkspaceAuthoringState { project: CourseProjectV10; surfaceId: string; documentId: string; selectedInstanceIds: readonly string[]; activeStateId?: string | null; activeGroupId?: string | null; editingScope?: 'scene' | 'global' }
+interface SlideSpatialProjection { host(id: string): HTMLElement | null; mapping(): AffineMatrix }
+export interface SlideWorkspaceAuthoringState { project: CourseProjectV10; surfaceId: string; documentId: string; selectedInstanceIds: readonly string[]; activeStateId?: string | null; activeGroupId?: string | null; editingScope?: 'scene' | 'global'; spatial?: SlideSpatialProjection }
 export interface SlideWorkspaceAuthoringPorts {
   read(): SlideWorkspaceAuthoringState | null
   capture(): CapturedCourseTarget
@@ -46,16 +49,38 @@ export function proposeSlideLineHandle(target: FreeObjectTarget, geometry: Nativ
   return { frame, geometry: value.lineGeometry }
 }
 
+/** Keep world frames in their authored parent. Only their live camera and viewport
+ * are projected into the page, in the same paint order as the owning region. */
+export function slideWorkspaceTargets(project: CourseProjectV10, surfaceId: string, spatial?: SlideSpatialProjection) {
+  const page = freeSurfaceTargets(project, surfaceId)
+  if (!spatial || !project.instances[surfaceId]?.childIds?.some(id => project.instances[id]?.container?.kind === 'spatial')) return page
+  return page.flatMap(target => {
+    const area = inlineSpatialRegion(project, surfaceId, target.instanceId)
+    if (!area) return [target]
+    const world = spatial.host(area.id)?.querySelector<HTMLElement>('[data-component-spatial-world]')
+    const camera = spatialWorldClientMatrix(world)
+    if (!camera) return [target]
+    const toPage = multiplyMatrices(invertMatrix(spatial.mapping()), camera)
+    const children = spatialWorldTargets(project, area.id).map(child => ({
+      ...child, parent: child.ancestors.length ? child.parent : { kind: 'instance' as const, instanceId: area.id },
+      ancestors: [area.id, ...child.ancestors], parentToSurface: multiplyMatrices(toPage, child.parentToSurface),
+    }))
+    return [target, ...children]
+  })
+}
+
 /** Derived eligibility. Hidden or locked ancestors protect the whole branch. */
-export function listSlideWorkspaceHitTargets(state: SlideWorkspaceAuthoringState | null): FreeObjectTarget[] {
+export function listSlideWorkspaceHitTargets(state: SlideWorkspaceAuthoringState | null, at?: GeometryPoint): FreeObjectTarget[] {
   if (!state) return []
-  return freeSurfaceTargets(state.project, state.surfaceId).filter(target => {
+  return slideWorkspaceTargets(state.project, state.surfaceId, state.spatial).filter(target => {
     const root = target.ancestors[0] ?? target.instanceId
     const global = state.project.global.underlay.includes(root) || state.project.global.overlay.includes(root)
     if (state.editingScope === 'global' && !global) return false
+    const area = inlineSpatialRegion(state.project, state.surfaceId, target.ancestors[0])
+    if (at && area?.frame && !frameContainsPoint(area.frame, at)) return false
     return [target.instanceId, ...target.ancestors].every(id => {
       const instance = state.project.instances[id]
-      return instance && isComponentVisibleAtSurface(instance, state.surfaceId)
+      return instance && isComponentVisibleAtSurface(instance, area && id !== area.id ? area.id : state.surfaceId)
     })
   })
 }
@@ -76,9 +101,9 @@ export function createSlideWorkspaceAuthoringController(ports: SlideWorkspaceAut
   let output = empty()
   const cancelGesture = () => { gesture = null; marquee = null; output = empty(); return output }
   const captureHit = (pointer: SlideAuthoringPointer, surfaceToPointer: AffineMatrix): SlideWorkspacePointerHit => {
-    const state = ports.read(), targets = listSlideWorkspaceHitTargets(state)
+    const state = ports.read()
     const at = transformPoint(invertMatrix(surfaceToPointer), point(pointer))
-    const leaf = hitFreeObject(targets, at, surfaceToPointer)
+    const leaf = hitFreeObject(listSlideWorkspaceHitTargets(state, at), at, surfaceToPointer)
     return leaf ? { kind: 'object', instanceId: leaf.instanceId, activeGroupId: state?.activeGroupId ?? null }
       : { kind: 'blank', activeGroupId: state?.activeGroupId ?? null }
   }
@@ -112,7 +137,7 @@ export function createSlideWorkspaceAuthoringController(ports: SlideWorkspaceAut
         return output = empty()
       }
       const leaf = targets.find(target => target.instanceId === intent.instanceId)
-      const selectedGroup = leaf?.ancestors.find(id => ids.includes(id))
+      const selectedGroup = leaf?.ancestors.find(id => ids.includes(id) && !inlineSpatialRegion(state.project, state.surfaceId, id))
       selected = selectedGroup ? selectedFreeTargets(targets, ids).filter(target => !locked(target))
         : multiSelectionDragTargets(targets, ids, intent.instanceId, locked)
       if (selected) click = resolved
@@ -126,11 +151,13 @@ export function createSlideWorkspaceAuthoringController(ports: SlideWorkspaceAut
       ? slideFlowPress(state.project, state.surfaceId, id, ports.host(id), pointer) : undefined
     // Moving a member on the canvas keeps its parent. An insertion would
     // detach it, so only offer the enclosing composition to the reading order.
-    const dragId = single?.ancestors[0] ?? id
+    const area = inlineSpatialRegion(state.project, state.surfaceId, single?.ancestors[0])
+    const dragId = area ? undefined : single?.ancestors[0] ?? id
+    const snapTargets = targets.filter(target => inlineSpatialRegion(state.project, state.surfaceId, target.ancestors[0])?.id === area?.id)
     gesture = { target: ports.capture(), origin: point(pointer), moved: false, click, dragId: press?.sourceId ?? dragId, press, edits: [], value: new FreeTransformGesture({
       mode: handle === 'rotate' ? 'rotate' : handle && handle !== 'move' ? 'resize' : 'drag', handle: handle === 'rotate' || handle === 'move' ? undefined : handle,
-      targets: selected, pointer: point(pointer), surfaceToPointer, snapTargets: targets,
-      designSize: componentContainers(state.project).find(surface => surface.id === state.surfaceId)?.designSize,
+      targets: selected, pointer: point(pointer), surfaceToPointer, snapTargets,
+      designSize: area ? undefined : componentContainers(state.project).find(surface => surface.id === state.surfaceId)?.designSize,
     }) }
     return output = empty()
   }
@@ -205,7 +232,8 @@ export function createSlideWorkspaceAuthoringController(ports: SlideWorkspaceAut
   return { captureHit, pointerDown, pointerMove, pointerUp, cancelGesture,
     ownsCurrentGesture() { const current=ports.read();return Boolean(gesture && current && current.documentId===gesture.target.documentId && current.surfaceId===gesture.target.surfaceId && (current.activeGroupId ?? null)===(gesture.target.activeGroupId ?? null)) },
     contextTarget(pointer: GeometryPoint, surfaceToPointer: AffineMatrix) {
-      const state=ports.read(),leaf=hitFreeObject(listSlideWorkspaceHitTargets(state),transformPoint(invertMatrix(surfaceToPointer),pointer),surfaceToPointer)
+      const state = ports.read(), at = transformPoint(invertMatrix(surfaceToPointer), pointer)
+      const leaf = hitFreeObject(listSlideWorkspaceHitTargets(state, at), at, surfaceToPointer)
       const intent=state && leaf && resolveGroupSelectionIntent(state.project,state.surfaceId,leaf.instanceId)
       if(!intent)return null
       if(!state!.selectedInstanceIds.includes(intent.instanceId)){
