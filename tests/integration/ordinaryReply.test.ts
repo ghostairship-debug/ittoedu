@@ -316,7 +316,7 @@ it.each(['./排期.txt', '工作区的排期.txt', '排期.txt'])('uses %s along
   expect(documents.registry.list()).toMatchObject([{ model: { source: page } }])
 })
 
-it.each(['列出工作区中的全部文件。', '当前目录里有哪些文件？', '把工作区的文件列出来。', 'What files are in the current directory?'])(
+it.each(['列出工作区中的全部文件。', '当前目录里有哪些文件？', '你看下当前目录里都有哪些文件，列个清单。', '把工作区的文件列出来。', 'What files are in the current directory?'])(
   'lists a workspace only through the authorized file operation (%s)', async instruction => {
   const { send, workspace, requests } = await fixture([{ name: 'file.list', input: {} }, '有一份记录。'])
   await writeFile(join(workspace.rootPath, '记录.txt'), '不应被读取')
@@ -421,7 +421,10 @@ it('keeps a discussion direct even when the topic matches a filename and a diffe
   expect(JSON.stringify(requests[2].messages)).toContain('15:30')
 })
 
-it.each(['只讨论“列出工作区中的全部文件”是什么意思。', '网页里放一行“保存为index.html”的教程。', '请写一段教程，介绍“列出工作区文件”这句提示语。'])('leaves a quoted example as an ordinary reply (%s)', async text => {
+it.each([
+  '只讨论“列出工作区中的全部文件”是什么意思。', '网页里放一行“保存为index.html”的教程。', '请写一段教程，介绍“列出工作区文件”这句提示语。',
+  '帮我写一行教程，举例用「列出工作区文件」这句话。', '把下面这句翻成英文：列出工作区文件。',
+])('leaves a quoted example as an ordinary reply (%s)', async text => {
   const { send, requests, workspace } = await fixture(['说明。'])
   await writeFile(join(workspace.rootPath, 'index.html'), '<h1>已有文件</h1>')
   await send(text)

@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
 import type { AttachmentReader } from '../../../shared/workbench/attachments'
 
-const inQuotation = (prefix: string) => /[“‘][^”’\n]*$/u.test(prefix)
+const inQuotation = (prefix: string) => /(?:“[^”\n]*|‘[^’\n]*|「[^」\n]*|『[^』\n]*)$/u.test(prefix)
 
 /** A discussion can withhold an edit, never grant one. Both the inline
  * button and the ordinary composer use the user's unmodified instruction. */
@@ -47,7 +47,7 @@ function namesEntry(text: string, name: string, directory = false) {
     if (/[\w./-]/.test(text[i - 1] ?? '')) continue
     // A quoted filename is a reference. A filename inside a longer quoted
     // instruction, e.g. a line of tutorial copy, is part of that quotation.
-    if (inQuotation(text.slice(0, i)) && !/[“‘]/.test(text[i - 1])) continue
+    if (inQuotation(text.slice(0, i)) && !/[“‘「『]/.test(text[i - 1])) continue
     const tail = text.slice(i + name.length)
     if (directory ? tail.startsWith('/') : !/^(?:[\w/-]|\.\w)/.test(tail)) return true
   }
@@ -59,17 +59,20 @@ function namesEntry(text: string, name: string, directory = false) {
  * Neither the names nor the prompt grant authority or perform the action. */
 export async function mentionedWorkspaceEntries(input: ExecutionStart, materials?: AttachmentReader): Promise<string[] | undefined> {
   if (!input.workspaceRoot) return
+  // A supplied line of translation copy is content, including any commands
+  // inside it. Keep references in the request itself and later sentences.
   const text = input.instruction.trim().toLowerCase().replaceAll('\\', '/')
+    .replace(/((?:翻译|翻译?[成为]|译[成为])(?:\p{L}{1,8}文|\p{L}{1,8}语)?\s*[：:])[^。！？；\n]*/gu, '$1')
   if (/^(?:请)?(?:只(?:讨论|解释|举例)|如何|怎样|\bhow (?:to|do i)\b)/.test(text)) return
   const locations = [...text.matchAll(/(?:工作区|工作空间|当前目录|当前文件夹|本目录|本地文件|\b(?:workspace|current (?:folder|directory))\b)([^，。！？；\n]*)/gu)]
+    .filter(match => !inQuotation(text.slice(0, match.index)))
   const directoryAction = locations.some(match => {
     const prefix = text.slice(0, match.index)
-    if (inQuotation(prefix)) return false
     // A directory can be the subject of a question as well as the target
     // of a command. Its contents still come only from an authorized list.
     return /(?:列出|查看|查找|浏览|搜索|读取|查一下|\b(?:list|read|search|show)(?: the)?)\s*$/.test(prefix)
       || /\b(?:what|which) files are in (?:the )?$/.test(prefix)
-      || /^\s*(?:里|中|下)?(?:有哪些文件|有什么文件|的?(?:全部|所有)?文件(?:列出来?|有哪些|有什么))/.test(match[1])
+      || /^\s*(?:里|中|下)?都?(?:有哪些文件|有什么文件|的?(?:全部|所有)?文件(?:列出来?|有哪些|有什么))/.test(match[1])
   })
   // A local destination may imply a source referred to by its stem. Only
   // look for that stem before the destination, not inside the target name.
