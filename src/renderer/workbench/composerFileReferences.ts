@@ -38,7 +38,9 @@ export function captureFileContext(files: readonly FocusedWorkbenchFile[], pinne
     const identity = fileReferenceIdentity(automatic)
     if (!removed.has(identity) && !pins.some(pin => fileReferenceIdentity(pin) === identity)) pins.push(automatic)
   }
-  return { openFiles: structuredClone([...files]), references: pins }
+  // Untitled tabs are referenced by document ID and selection. They have no
+  // file binding until the first save, even while another tab is active.
+  return { openFiles: structuredClone(files.filter(file => file.path)), references: pins }
 }
 
 /** Preparing input can advance file bytes. Refresh versions without changing the target

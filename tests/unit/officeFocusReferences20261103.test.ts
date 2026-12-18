@@ -10,6 +10,22 @@ const ppt = { path: 'D:\\work\\slides.pptx', name: 'slides.pptx', format: 'pptx'
 const sheet = { path: 'D:\\work\\table.xlsx', name: 'table.xlsx', format: 'xlsx', fileVersion: 'x1', bindingVersion: 1 }
 
 describe('professional-file focus and message references', () => {
+  it('sends an unsaved interactive page by document identity alongside real files', () => {
+    const focus = new OfficeFocusController()
+    const draft = { path: '', name: '未命名课件.glx', format: 'glx', documentId: 'glx' }
+    focus.setOpenFiles([draft, sheet], draft.path)
+    const page = { documentId: 'glx', epoch: 'e', revision: 2, writable: [{ kind: 'document' }],
+      selection: [{ kind: 'course-surface', surfaceId: 'one' }] }
+    const captured = captureFileContext(focus.capture(), [], new Set())
+    const request = executionDesktopRequestSchema.parse({ type: 'send', workspaceId: 'w', conversationId: 'c',
+      submissionId: 'b249603b-3aa1-450a-9ee3-9cc2c2af4398', expectedRevision: 1, text: '能看到这页吗？', documents: [page],
+      fileContext: refreshFileContextVersions(captured, focus.capture()), permission: 'workspace' })
+    expect(request.type === 'send' && request.documents).toEqual([page])
+    expect(request.type === 'send' && request.fileContext).toEqual({ openFiles: [{ ...sheet, active: false }], references: [] })
+    focus.setOpenFiles([draft, sheet], sheet.path)
+    expect(captureFileContext(focus.capture(), [], new Set()).references).toEqual([fileFocusReference(focus.current())])
+  })
+
   it('follows the active page/object and worksheet while retaining only open files', () => {
     const focus = new OfficeFocusController()
     focus.setOpenFiles([ppt, sheet], ppt.path)
