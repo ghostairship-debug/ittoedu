@@ -78,7 +78,7 @@ export interface DocumentTabsController {
   mediaFiles(request: MediaFilesRequest): Promise<MediaFileSnapshot>
   updateMediaSnapshot(id: string, snapshot: MediaFileSnapshot): void
   reloadPptx(id: string): Promise<PptxPreviewSnapshot>
-  editPptx(id: string, edits: PptxObjectEdit[]): Promise<void>
+  editPptx(id: string, edits: PptxObjectEdit[], chartText?: 'linked'): Promise<void>
   commitPptx(id: string, binding: FileArtifactBinding, bytes: Uint8Array): Promise<PptxPreviewSnapshot>
   officeEditorRef(id: string): (editor: OfficeEditorHandle | null) => void
   movePptxHistory(id: string, action: 'undo' | 'redo'): Promise<void>
@@ -700,10 +700,10 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     officeMutations.current.set(id, work)
     return work
   }
-  async function editPptx(id: string, edits: PptxObjectEdit[]) {
+  async function editPptx(id: string, edits: PptxObjectEdit[], chartText?: 'linked') {
     const binding = tabsRef.current.find(tab => tab.id === id)?.pptxSnapshot?.binding
     if (!binding) throw new Error('演示文稿尚未就绪')
-    await mutatePptx(id, { type: 'pptx-preview.edit', binding, content: { format: 'pptx', edits } })
+    await mutatePptx(id, { type: 'pptx-preview.edit', binding, content: { format: 'pptx', edits, chartText } })
   }
   async function commitPptx(id: string, binding: FileArtifactBinding, bytes: Uint8Array) {
     return mutatePptx(id, { type: 'pptx-preview.commit', binding, bytes: Uint8Array.from(bytes) })

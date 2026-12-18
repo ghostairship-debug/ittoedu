@@ -5,7 +5,7 @@ import type { OfficeContentInspection, PptxObjectEdit, PptxObjectInspection, Ppt
 type SlideIdentity = Pick<Extract<OfficeContentInspection, { format: 'pptx' }>['slides'][number], 'index' | 'part' | 'partVersion'>
 interface Props {
   object: PptxObjectInspection; slide: SlideIdentity; disabled: boolean
-  onApply(edits: PptxObjectEdit[]): Promise<void>
+  onApply(edits: PptxObjectEdit[], chartText?: 'linked'): Promise<void>
   onDirtyChange(dirty: boolean): void
 }
 type Scope = { paragraph?: number; run?: number }
@@ -61,16 +61,18 @@ export function PptxObjectPanel({ object, slide, disabled, onApply, onDirtyChang
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) => { setDraft(previous => ({ ...previous, [key]: value })); setError(null) }
   const discard = () => { forceReset.current = true; setReset(value => value + 1); setError(null) }
   const changed = (key: keyof Draft) => JSON.stringify(draft[key]) !== JSON.stringify(baseline[key])
-  const commit = async (edits: PptxObjectEdit[] | (() => Promise<PptxObjectEdit[]>)) => {
+  const commit = async (edits: PptxObjectEdit[] | (() => Promise<PptxObjectEdit[]>), chartText?: 'linked') => {
     setError(null); setApplying(true)
     try {
       if (stale) throw new Error('这个对象已经有新的修改。当前输入已保留，请先核对原件；不会自动覆盖。')
-      await onApply(typeof edits === 'function' ? await edits() : edits)
+      const changes = typeof edits === 'function' ? await edits() : edits
+      if (chartText) await onApply(changes, chartText)
+      else await onApply(changes)
       forceReset.current = true; setReset(value => value + 1)
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setApplying(false) }
   }
-  const apply = async () => {
+  const apply = async (chartText?: 'linked') => {
     const edits: PptxObjectEdit[] = [], scopeTarget = parseScope(scope)
     if (changed('text')) edits.push(scopeTarget.run !== undefined && scopeTarget.paragraph !== undefined
       ? { ...target(), type: 'runText', paragraph: scopeTarget.paragraph, run: scopeTarget.run, text: draft.text }
@@ -106,7 +108,7 @@ export function PptxObjectPanel({ object, slide, disabled, onApply, onDirtyChang
           series: series.index, point: point.index, value: Number(input) })
       }
     }
-    if (edits.length) await commit(edits)
+    if (edits.length) await commit(edits, chartText)
   }
   const replaceImage = (file: File | undefined) => {
     if (!file) return
@@ -128,7 +130,18 @@ export function PptxObjectPanel({ object, slide, disabled, onApply, onDirtyChang
     {error && <p role="alert">{error}</p>}
     <fieldset disabled={disabled || applying}>
       {object.chart && (object.chart.series.some(series => series.values.length) ? <>
-        {object.chart.embeddedWorkbook && <p>应用修改时一并更新内嵌工作簿。</p>}
+        {object.chart.embeddedWorkbook && <>
+          <p>应用修改会写入内嵌表。若表已在外部换过，请取消当前输入，再按表中已存值刷新图表。</p>
+          <button type="button" disabled={dirty || stale} onClick={() => {
+            const chart = object.chart!
+            void commit([{ ...target(), type: 'chartRefresh', chartPart: chart.part, chartVersion: chart.partVersion }],
+              chart.linkedTextCount ? 'linked' : undefined)
+          }}>{object.chart.linkedTextCount ? '从内嵌表刷新图表及关联文字' : '从内嵌表刷新图表'}</button>
+        </>}
+        {!!object.chart.linkedTextCount && <>
+          <p>正文或讲者备注有 {object.chart.linkedTextCount} 处关联。仅应用修改会保留原文字。同步时跳过手改值。</p>
+          <button type="button" disabled={!changed('chartValues') || stale} onClick={() => void apply('linked')}>应用并同步关联文字</button>
+        </>}
         {object.chart.series.map((series, row) => {
           const name = series.name || `系列 ${series.index + 1}`
           return series.values.length > 0 && <section key={row}>

@@ -24,7 +24,7 @@ export interface PptxFilePreviewProps {
   onReload?(): Promise<void> | void
   inspection?: Extract<OfficeContentInspection, { format: 'pptx' }>
   history?: OfficeHistorySnapshot
-  onEdit?(edits: PptxObjectEdit[]): Promise<void>
+  onEdit?(edits: PptxObjectEdit[], chartText?: 'linked'): Promise<void>
   onUndo?(): Promise<void>
   onRedo?(): Promise<void>
   onDraftDirtyChange?(dirty: boolean): void
@@ -293,10 +293,10 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
     catch (reason) { setActionError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setBusy(false) }
   }
-  const commitEdits = async (edits: PptxObjectEdit[]) => {
+  const commitEdits = async (edits: PptxObjectEdit[], chartText?: 'linked') => {
     if (!onEdit || busy) throw new Error('当前正在处理上一项修改，请稍后再试')
     setBusy(true); setActionError(null)
-    try { await onEdit(edits) }
+    try { await onEdit(edits, chartText) }
     catch (reason) { setActionError(reason instanceof Error ? reason.message : String(reason)); throw reason }
     finally { setBusy(false) }
   }

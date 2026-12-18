@@ -174,7 +174,7 @@ function EmbeddedOfficeEditor({ target, close }: { target: OfficeTarget & { owne
             resetSlides(n => n + 1)
           }}
           onCommit={async (binding, bytes) => slideSnapshot(await apply(commitEmbeddedOffice(kernel, instanceId, binding, bytes, owner)))}
-          onEdit={async edits => { await apply(editEmbeddedOffice(kernel, instanceId, current.binding, { format: 'pptx', edits }, owner)) }}
+          onEdit={async (edits, chartText) => { await apply(editEmbeddedOffice(kernel, instanceId, current.binding, { format: 'pptx', edits, chartText }, owner)) }}
           onReload={() => read().then(setSnapshot, report)} />}
     </Suspense>
   </EmbeddedOfficeEditorFrame>

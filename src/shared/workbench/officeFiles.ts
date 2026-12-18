@@ -148,14 +148,17 @@ function pptxEditSchemas<P extends z.ZodString | z.ZodOptional<z.ZodString>, V e
 const { part, partVersion } = pptxObjectTarget.shape
 const { pptxObjectEdit, pptxAdvancedEdit } = pptxEditSchemas(part.unwrap(), partVersion.unwrap())
 const agentPptx = pptxEditSchemas(part, partVersion)
-export type PptxObjectEdit = z.infer<typeof pptxObjectEdit> | Extract<PptxAdvancedEdit, { type: 'chartValue' }>
+const chartRefresh = pptxObjectTarget.required({ shapeId: true, part: true, partVersion: true }).extend({
+  type: z.literal('chartRefresh'), chartPart: part.unwrap(), chartVersion: partVersion.unwrap(),
+})
+export type PptxObjectEdit = z.infer<typeof pptxObjectEdit> | Extract<PptxAdvancedEdit, { type: 'chartValue' }> | z.infer<typeof chartRefresh>
 export type PptxTextStyle = z.infer<typeof pptxTextStyle>
 export interface OfficeHistoryEntry { id: string; actor: 'human' | 'ai'; label: string; at: string }
 export interface OfficeHistorySnapshot { undoDepth: number; redoDepth: number; entries: OfficeHistoryEntry[]; notice?: string }
 export type PptxAdvancedEdit = z.infer<typeof pptxAdvancedEdit>
 const pptxEdit = z.object({
   chartText,
-  format: z.literal('pptx'), operation: z.literal('edit'), edits: z.array(z.union([pptxObjectEdit, pptxAdvancedEdit])).min(1),
+  format: z.literal('pptx'), operation: z.literal('edit'), edits: z.array(z.union([pptxObjectEdit, pptxAdvancedEdit, chartRefresh])).min(1),
 })
 
 /** Semantic tool content does not repeat the mechanical create/edit operation. */
@@ -191,6 +194,7 @@ export interface OfficeContentResult {
 export interface PptxObjectFrame { x: number; y: number; width: number; height: number; rotation: number }
 export interface PptxChartInspection {
   part: string; partVersion: string; embeddedWorkbook?: string
+  linkedTextCount?: number
   series: Array<{
     index: number; name: string; values: PptxChartPoint[]; categories?: string[]; xValues?: PptxChartPoint[]; yValues?: PptxChartPoint[]
     /** Retain the cache span when it includes slots without an explicit number. */

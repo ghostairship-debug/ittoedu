@@ -71,6 +71,23 @@ function textRoots(pkg: OfficePackage, part: string, target: Target) {
   return run === undefined ? [p] : children(p, NS.drawing, 'r').slice(run, run + 1)
 }
 
+// References can be on other slides or in their speaker notes.
+export function inspectChartLinks(pkg: OfficePackage, inspection: Inspection) {
+  const charts = inspection.slides.flatMap(slide => slide.shapes.flatMap(shape => shape.chart ?? []))
+  if (!charts.length) return
+  const counts = new Map<string, number>()
+  for (const { part, notesPart } of inspection.slides) for (const file of [part, notesPart]) {
+    if (!file) continue
+    for (const field of descendants(pkg.xml(file), namespace, 'chartText')) {
+      if ((field.parentNode as Element).getAttribute('uri') !== uri) continue
+      const source = field.getAttribute('source') ?? ''
+      const chart = source.slice(0, source.lastIndexOf('#'))
+      counts.set(chart, (counts.get(chart) ?? 0) + 1)
+    }
+  }
+  for (const chart of charts) if (counts.has(chart.part)) chart.linkedTextCount = counts.get(chart.part)
+}
+
 /** Called after a linked write. Ordinary text and chartText:true remain one-shot writes. */
 export function syncChartLinks(pkg: OfficePackage, request: Request, inspection: Inspection, diagnostics: OfficeDiagnostic[]) {
   const sources = new Map<string, string>()
@@ -163,7 +180,7 @@ export function syncChartLinks(pkg: OfficePackage, request: Request, inspection:
   } else {
     for (const edit of request.edits) {
       // Recalculating the embedded workbook can change other series on this same chart.
-      if (edit.type === 'chartValue') edited.add(edit.chartPart)
+      if (edit.type === 'chartValue' || edit.type === 'chartRefresh') edited.add(edit.chartPart)
       else if ('text' in edit) bind(edit, edit.text)
       else if (edit.type === 'replacePhrase') bind(edit, edit.to)
     }

@@ -7,7 +7,7 @@ import { XMLSerializer } from '@xmldom/xmldom'
 import { addChart, colors, composePptxSlide, measure } from './pptxComposition'
 import { vectorStrokes, type VectorLine } from './pptxVector'
 import { chartTextWriter, composeChartText } from './officeChartFacts'
-import { syncChartLinks } from './pptxChartLinks'
+import { inspectChartLinks, syncChartLinks } from './pptxChartLinks'
 import { addPptxTable } from './pptxTable'
 import { paragraphText, replaceParagraphs, replacePptxPhrase } from './pptxParagraphs'
 import { editSpeakerNotes, inspectSpeakerNotes } from './pptxSpeakerNotes'
@@ -423,8 +423,9 @@ export async function editPptx(pkg: OfficePackage, request: OfficeRequest<'pptx'
   const parts = slideParts(pkg)
   // Resolve only the text the author supplied for this edit. Apply chart values
   // first so every reference in one batch sees the same final set of points.
+  const changesChart = (edit: typeof request.edits[number]) => edit.type === 'chartValue' || edit.type === 'chartRefresh'
   const edits = request.chartText
-    ? [...request.edits.filter(e => e.type === 'chartValue'), ...request.edits.filter(e => e.type !== 'chartValue')]
+    ? [...request.edits.filter(e => changesChart(e)), ...request.edits.filter(e => !changesChart(e))]
     : request.edits
   let write: ReturnType<typeof chartTextWriter> | undefined
   for (const entry of edits) {
@@ -445,7 +446,7 @@ export async function editPptx(pkg: OfficePackage, request: OfficeRequest<'pptx'
     const targets = objects(pkg, part).filter(object => edit.shapeId !== undefined ? object.shapeId === edit.shapeId : object.name === edit.shape)
     if (targets.length !== 1) throw new Error(`PPT 对象须唯一：${edit.shapeId ?? edit.shape}（匹配 ${targets.length}）`)
     const object = targets[0]
-    if (edit.type === 'chartValue') { await editChartValue(pkg, part, object.node, edit); continue }
+    if (edit.type === 'chartValue' || edit.type === 'chartRefresh') { await editChartValue(pkg, part, object.node, edit); continue }
     let changed = false
     if (edit.type === undefined || edit.type === 'text') {
       const body = children(object.node, NS.slide, 'txBody')[0]
@@ -496,7 +497,7 @@ export async function editPptx(pkg: OfficePackage, request: OfficeRequest<'pptx'
 
 export function inspectPptx(pkg: OfficePackage): Extract<OfficeContentInspection, { format: 'pptx' }> {
   const size = descendants(pkg.xml(pkg.main()), NS.slide, 'sldSz')[0]
-  return { format: 'pptx', width: numericAttribute(size, 'cx') / EMU_PER_POINT, height: numericAttribute(size, 'cy') / EMU_PER_POINT,
+  const inspection: Extract<OfficeContentInspection, { format: 'pptx' }> = { format: 'pptx', width: numericAttribute(size, 'cx') / EMU_PER_POINT, height: numericAttribute(size, 'cy') / EMU_PER_POINT,
     slides: orderedSlides(pkg).map(({ part, slideId }, index) => ({ index, part, ...(slideId && { slideId }), partVersion: pkg.partVersion(part), ...inspectSpeakerNotes(pkg, relationshipOfType(pkg, part, 'notesSlide')),
       animations: inspectAnimations(pkg, part), shapes: objects(pkg, part).map(object => {
       const frame = frameOf(object, effectiveTransform(pkg, part, object)), properties = propertyContainer(object)
@@ -520,4 +521,6 @@ export function inspectPptx(pkg: OfficePackage): Extract<OfficeContentInspection
         crop: cropOf(object), cells: object.kind === 'table' ? tableCells(object).map(row => row.map(cell => descendants(cell, NS.drawing, 'p').map(paragraphText).join('\n'))) : undefined,
         chart: inspectChart(pkg, part, object.node), ...(autoFields.length ? { autoFields } : {}), editable }
     }) })) }
+  inspectChartLinks(pkg, inspection)
+  return inspection
 }

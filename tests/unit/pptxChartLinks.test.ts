@@ -48,6 +48,35 @@ it('persists linked values and refreshes only the marked text from the last valu
   expect(read(again.bytes).slide.notes).toBe('最高 甲\n变化 -10')
 })
 
+it('reconnects swapped workbook rows before editing the named class, including notes and manual overrides', async () => {
+  const made = await applyOfficeContent(undefined, { format: 'pptx', operation: 'create', chartText: 'linked', slides: [
+    { title: '两班共 {{实到.sum}} 人', chart: { type: 'column', categories: ['一班', '二班'], series: [{ name: '实到', values: [41, 41] }] } },
+    { title: '现场', body: ['一班 {{实到[一班]}}，二班 {{实到[二班]}}'], notes: '合计 {{实到.sum}}' },
+  ] })
+  const a = read(made.bytes)
+  const manual = await a.edit([{ type: 'runText', slide: 1, shapeId: a.shape('body').shapeId, paragraph: 0, run: 3, text: '待确认' }])
+  const file = new OfficePackage(manual.bytes)
+  const chart = a.source.shapes.find(s => s.chart)!.chart!
+  expect(chart.linkedTextCount).toBe(4)
+  const path = chart.embeddedWorkbook!
+  const swapped = await applyOfficeContent(file.parts[path], { format: 'xlsx', operation: 'edit', edits: [
+    { sheet: 'Sheet1', cell: 'A2', value: '二班' }, { sheet: 'Sheet1', cell: 'A3', value: '一班' },
+    { sheet: 'Sheet1', cell: 'B2', value: 37 },
+  ] })
+  file.setBinary(path, swapped.bytes)
+  const b = read(file.save())
+  const refreshed = await applyOfficeContent(file.save(), { format: 'pptx', operation: 'edit', chartText: 'linked', edits: [{
+    type: 'chartRefresh', slide: 0, part: b.source.part, partVersion: b.source.partVersion,
+    chartPart: chart.part, chartVersion: chart.partVersion, shapeId: b.source.shapes.find(s => s.chart)!.shapeId,
+  }] })
+  const c = read(refreshed.bytes)
+  expect(c.source.shapes.find(s => s.chart)!.chart!.series[0].categories).toEqual(['二班', '一班'])
+  expect(c.slide.notes).toBe('合计 78')
+  const d = read((await c.edit([c.update(1, 49)], 'linked')).bytes)
+  expect(d.shape('body').text).toBe('一班 49，二班 待确认')
+  expect(d.slide.notes).toBe('合计 86')
+})
+
 it('protects hand edits and keeps native run formatting, literal text and object geometry', async () => {
   const a = read((await applyOfficeContent(undefined, deck)).bytes)
   const shapeId = a.shape('body').shapeId

@@ -45,7 +45,7 @@ export interface PptxFileEditorProps {
   onSave?(): Promise<boolean>
   onSaveAs?(): Promise<boolean>
   onCommit(binding: FileArtifactBinding, bytes: Uint8Array): Promise<PptxPreviewSnapshot>
-  onEdit?(edits: PptxObjectEdit[]): Promise<void>
+  onEdit?(edits: PptxObjectEdit[], chartText?: 'linked'): Promise<void>
   onUndo(): Promise<void>
   onRedo(): Promise<void>
   onReload(): Promise<unknown>
@@ -912,10 +912,10 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         {propertyTarget && propertySlide && propertyObject && props.onEdit && <PptxObjectPanel
           key={propertyTarget.part + ':' + propertyTarget.shapeId} object={propertyObject} slide={propertySlide}
           disabled={saving || !ready} onDirtyChange={propertyDirtyChanged}
-          onApply={async edits => {
+          onApply={async (edits, chartText) => {
             if (session.current?.editor.isDirty()) throw new Error('画布中有尚未保存的修改，请先保存再应用精细属性。')
             if (!sameBinding(source.current.binding, latest.current.snapshot.binding)) throw new Error('属性输入基于旧版本，未覆盖新内容。请取消输入并重新选择对象。')
-            await latest.current.onEdit!(edits)
+            await latest.current.onEdit!(edits, chartText)
           }} />}
         </div>
       </div>}

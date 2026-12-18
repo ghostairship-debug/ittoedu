@@ -199,7 +199,7 @@ export function WorkspaceContentHost({ props, layout }: {
                 ref={tabs.officeEditorRef(tab.id)} snapshot={tab.pptxSnapshot} name={tab.name} active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}
                 autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
                 onCommit={(binding, bytes) => tabs.commitPptx(tab.id, binding, bytes)}
-                onEdit={edits => tabs.editPptx(tab.id, edits)}
+                onEdit={(edits, chartText) => tabs.editPptx(tab.id, edits, chartText)}
                 onFocusChange={focus => officeFocus.updateLocation(tab.path, focus)}
                 onUndo={() => tabs.movePptxHistory(tab.id, 'undo')} onRedo={() => tabs.movePptxHistory(tab.id, 'redo')}
                 onDirtyChange={dirty => tabs.updateDirty(tab.id, dirty)}
