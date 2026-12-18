@@ -62,7 +62,7 @@ Windows worktree 的共享依赖若为 junction/symlink，清理只移除本轮�
 
 本地开关为 `git config --local guoling.autoPush origin/main`，只在跟踪该目标的 `main` 上使用。新克隆默认关闭。用 `git config --local --unset guoling.autoPush` 关闭本机当前仓库的自动提交和推送。
 
-1. 主 Agent 集成并验收一个独立任务后，照常执行 `node scripts/execution-checkpoint.mjs task <patch.json>`。本次 `verified` 补丁列出 `evidence`、`modifiedFiles`，保留任务原有目标关联。用 `commitMessage` 指定提交标题，省略时取首条变更说明或任务 ID。
+1. 主 Agent 核对集成结果并验收一个独立任务后，照常执行 `node scripts/execution-checkpoint.mjs task <patch.json>`。本次 `verified` 补丁列出 `evidence`、`modifiedFiles`，保留任务原有目标关联。执行 [AI-native 长程 Goal](AI_NATIVE_RECURSIVE_GOAL.md#rounds) 时由轮次执行负责人合并、实测并交回变更清单，长期主智能体核对后统一登记与提交。用 `commitMessage` 指定提交标题，省略时取首条变更说明或任务 ID。
 2. 默认按本次 `modifiedFiles` 的仓库相对路径逐文件提交，增删改都可包含。清单含目录、产物或不属于本次提交的文件时，另给 `gitFiles` 替代清单。仅列完整归属本任务的文件，同一文件混有其他工作时先分开。不要带入凭据、个人资料和本地日志。检查点仅在确需交接且检查过内容时明确列入。
 3. `gitFiles: []` 跳过本次 Git 操作。无文件和 `supportOnly` 的辅助任务默认跳过，后者可显式提供 `gitFiles`。仅从其他状态进入 `verified` 时触发，不沿用旧清单。单项测试通过、重复登记、恢复检查点和审计均不触发。
 4. 检查命令回执中的 `git.status`。只有 `pushed` 表示已读回远端提交号，核对 `target`、`commit` 和 `files`。未改变文件不制造空提交。若部分暂存、分支不符或本地已有未同步提交，保留现场。推送失败会返回非零并保留本地提交与验收结果。先查 `git status -sb` 和 `git ls-remote origin refs/heads/main`，确认尚未收到且历史可快进后按报错中的精确提交号补推。不要强推、盲重放或把失败报成已同步。
