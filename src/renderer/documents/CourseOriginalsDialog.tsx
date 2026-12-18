@@ -21,6 +21,9 @@ import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import { ProgramFilesDialog } from './ProgramFilesDialog'
 import { ProgramCopyMerge } from './ProgramCopyMerge'
 import { ProgramWorkbookSettings } from './ProgramWorkbookSettings'
+import { programOffsets, removeProgramOffset } from './programOffsets'
+import { equalComponentValue } from '../../shared/componentValue'
+import type { JsonValue } from '../../shared/contracts/component-platform/project'
 import { originalImageExtension } from '../../shared/document/fileResourceMime'
 import { EmbeddedSources, matchesSource } from '../lessonWorkspace/view/WorkspaceLinksDialog'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
@@ -266,6 +269,22 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     if (filter === 'linked' && !item.origin || filter === 'review' && !status(item)) return false
     return matchesSource(item, keyword, panels.get(item.id)?.dependencies)
   })
+  async function resetOffset(instanceId: string, offset: ReturnType<typeof programOffsets>[number]) {
+    setIssue(''); setNotice(''); setPending('正在更新网页位置…')
+    try {
+      const { kernel, target } = capture()
+      const records = target.project.instances[instanceId]?.authoring?.records
+      if (!records || !equalComponentValue(records[offset.key], offset.record)) throw new Error('网页已变化，请刷新原件列表。')
+      const next = removeProgramOffset(records, offset.key, offset.axis)
+      await commitEmbeddedEdits(kernel, { ...target, activeStateId: null }, [
+        { type: 'authoring.set', instanceId, path: ['records'], value: next as unknown as JsonValue },
+      ])
+      setNotice('已取消「' + offset.label + '」的' + (offset.axis === 'X' ? '横向' : '纵向') + '位移。可在画布撤销。')
+      setInventory(await inspect(documentId, epoch))
+    } catch (reason) { setIssue(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setPending('') }
+  }
+
   function actions(source: WorkspaceEmbeddedSource) {
     const original = source.format !== 'html' && source.format !== 'image'
     const program = source.format === 'html' && project?.instances[source.id]
@@ -273,7 +292,22 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     const folder = shared ? project?.assets[shared.assetId]?.programDirectory : program && program.authoring?.programOriginal
     const panel = panels.get(source.id)
     const disabled = !!pending || stale
+    const pages = source.format === 'xlsx' ? source.readers.filter(reader => reader.format === 'html')
+      : source.format === 'html' ? source.views.map(view => ({ id: view.instanceId, location: view.location })) : []
     return <div className="workspace-links__actions">
+      {pages.map(({ id, location }) => {
+        const offsets = programOffsets(project?.instances[id]?.authoring?.records)
+        return offsets.length > 0 && <fieldset key={id} disabled={disabled}>
+          <legend>{location} · 网页手动位移</legend>
+          <span>手动位移会叠加在网页计算的位置上。改表或改源码后若位置不对，可单独取消。</span>
+          {offsets.map((offset, index) => <div key={offset.key + offset.axis}>
+            <span>{index + 1}. {offset.label}</span>{' '}
+            <button type="button" onClick={() => void resetOffset(id, offset)}>
+              取消{offset.axis === 'X' ? '横向' : '纵向'}位移（{offset.amount}）
+            </button>
+          </div>)}
+        </fieldset>
+      })}
       {source.origin && <div>
         <span>{source.origin.path}{source.origin.embedded && ' · ' + source.origin.embedded.name}
           {source.origin.commit && ' · ' + source.origin.commit.slice(0, 8)}</span>
