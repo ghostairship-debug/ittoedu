@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
 import { closeM23 } from './helpers/g20M23Harness'
+import { chooseM20Workspace, m20Row } from './helpers/g20M20Harness'
 import { submitHtmlDraft } from './helpers/submitHtmlDraft'
 
 const root = resolve(__dirname, '../..')
@@ -177,6 +178,59 @@ async function humanText(page: Page, target: import('@playwright/test').Locator,
   await expect(input).toBeVisible(); await input.fill(text); await input.press('Escape')
   await expect(input).toHaveCount(0); await expect(target).toHaveText(text)
 }
+
+test('running HTML edits ordinary text on double click and keeps program controls live', async ({}, info) => {
+  const workspace = info.outputPath('workspace'), name = '分支.html', filename = join(workspace, name)
+  mkdirSync(workspace, { recursive: true })
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>第一幕</title></head>
+    <body><h1 style="width:fit-content">第一幕</h1>
+    <button onclick="document.querySelector('output').textContent++"><span>继续</span></button>
+    <div id="custom" style="width:fit-content"><span>双击加分</span></div><output>0</output>
+    <script>
+      const increment = () => document.querySelector('output').textContent++
+      document.body.addEventListener('click', () => {})
+      document.querySelector('h1').addEventListener('click', increment)
+      document.querySelector('h1').removeEventListener('click', increment)
+      document.querySelector('#custom').addEventListener('dblclick', increment, { once: true })
+    </script>
+    </body></html>`
+  writeFileSync(filename, html)
+  const { app, page } = await launch(info.outputPath('profile'))
+  try {
+    await chooseM20Workspace(app, page, workspace)
+    await m20Row(page, name).dblclick()
+    const editor = page.locator('section.lesson-document-editor--html:visible')
+    const preview = editor.frameLocator('iframe[title="HTML 预览"]')
+    const editMode = editor.getByRole('button', { name: '编辑', exact: true })
+    const input = editor.getByRole('textbox', { name: '编辑此处文字', exact: true })
+    await expect(editMode).toBeEnabled()
+    await preparePreviewInput(app)
+    const frame = editor.locator('iframe[title="HTML 预览"]')
+    const originalBox = await frame.boundingBox()
+    await preview.locator('h1').dblclick()
+    await input.fill('第二幕')
+    expect(await frame.boundingBox()).toEqual(originalBox)
+    await input.press('Escape')
+    await expect(input).toHaveCount(0)
+    await expect(preview.locator('h1')).toHaveText('第二幕')
+    await expect(editMode).toHaveAttribute('aria-pressed', 'false')
+    expect((await snapshot(page, filename)).model).toMatchObject({ source: html.replace('>第一幕</h1>', '>第二幕</h1>') })
+    const label = preview.locator('button span')
+    await label.dblclick()
+    await expect(preview.locator('output')).toHaveText('2')
+    await editor.getByRole('button', { name: '撤销', exact: true }).click()
+    await expect(preview.locator('h1')).toHaveText('第一幕')
+    await preview.locator('#custom span').dblclick()
+    await expect(preview.locator('output')).toHaveText('3')
+    await expect(input).toHaveCount(0)
+    await humanText(page, preview.locator('#custom span'), '加分已用完')
+    await editMode.click()
+    await expect(editor.getByRole('button', { name: '完成编辑', exact: true })).toBeEnabled()
+    expect(await frame.boundingBox()).toEqual(originalBox)
+    await humanText(page, label, '下一步')
+    await expect(preview.locator('output')).toHaveText('3')
+  } finally { await closeM23(app) }
+})
 
 test('P1 ordinary HTML keeps a human–Agent–human edit chain, history, cold reopen and standalone delivery', async ({}, info) => {
   test.setTimeout(180_000)

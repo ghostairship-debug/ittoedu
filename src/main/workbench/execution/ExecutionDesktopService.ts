@@ -53,7 +53,7 @@ import type { ElementChangeView, ElementRevertResult } from '../../../shared/wor
 import { snapshotSelectedLessonMaterials } from './MaterialReadTools'
 import type { DelegationJobService, DelegationJobSnapshot } from '../delegation/DelegationJobService'
 import type { ExecutionDelegationChildIdentity, ExecutionDelegationChildView } from '../../../shared/workbench/delegation'
-import { emptyExecutionProjection } from '../../../shared/workbench/executionEvents'
+import { emptyExecutionProjection, HTML_DRAFT_COMMIT_ITEM_ID } from '../../../shared/workbench/executionEvents'
 import { taskTargetDeclaration } from '../../../shared/workbench/taskTargetContext'
 import { componentFrameSchema, componentRootInstance } from '../../../shared/contracts/component-platform'
 import { freezeSpeechSelection } from '../speechSelection'
@@ -434,6 +434,7 @@ export class ExecutionDesktopService {
       if (!workspace) throw refused('工作空间已不存在')
       const cwd = (await this.options.authorizeWorkspaceRoot(workspace.rootPath)).resolvedPath
       const controller = new AcpExecutionController({ ...input, cwd,
+        htmlDocuments: this.options.documents,
         runtimeDirectory: path.join(this.options.directory, 'acp'),
         receiveImage: async (runId, image, assertActive) => receiveAcpImage(image, { cwd, root: workspace.rootPath, assertActive,
           images: (await import('../workbenchToolServices.js')).workbenchImageService(),
@@ -1389,6 +1390,11 @@ export class ExecutionDesktopService {
           const run = await this.engine.read(input.runId)
           if (!run || run.input.conversationId !== input.conversationId || run.status !== 'completed')
             throw refused('这条回复已不可用或尚未完成。')
+          // A paged timeline may still show the old action without the
+          // adjacent draft card. Reuse the current revision, including edits.
+          const received = await this.events.findEvent(input.conversationId, `${run.runId}:${HTML_DRAFT_COMMIT_ITEM_ID}`)
+          const documentId = received?.data.documentId
+          if (documentId && this.options.documents.registry.has(documentId)) return { documentId, missing: [] }
           const page = await collectPageFiles(input.source, run.input.inputContext?.attachments ?? [], this.attachments, true, pageImageReader(run.input))
           const draft = await this.options.documents.createHtmlDraft(page.source, page.resources, undefined,
             () => !this.closing && (timelineClient?.isCurrent() ?? true))

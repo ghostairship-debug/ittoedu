@@ -59,6 +59,7 @@ export interface HtmlPreviewPaneProps {
   tabId: string
   viewPosition?: { current: { index: number; scroll: number } }
   textDrafts: HtmlTextDrafts
+  onInlineDraftChange?(id: number | undefined): void
   onUndo(): void
   onRedo(): void
   onSave?(): void
@@ -77,7 +78,7 @@ export interface HtmlPreviewPaneProps {
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
-export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, viewPosition, textDrafts, onUndo, onRedo, onSave, active = true, toolbarLeading,
+export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, viewPosition, textDrafts, onInlineDraftChange, onUndo, onRedo, onSave, active = true, toolbarLeading,
   pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, target, onTargetChange, onOpenDocument, onRevealSource }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const frame = useRef<HTMLIFrameElement>(null)
@@ -493,17 +494,20 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   }, [active, frameReady, target, analysis, committed.revision, lease.loadId])
   useEffect(() => { if (active && stale) refreshPreservingView() }, [active, stale, lease.url])
 
-  const finishInline = (value: string, retainSelection = true): Promise<boolean> => {
+  const finishInline = (value: string, retainSelection?: boolean): Promise<boolean> => {
     if (inlineSubmitting.current) return inlineSubmitting.current
     const target = selectedTarget.current, broker = controller.current
     if (!target || target.report.kind !== 'text' || !broker) return Promise.resolve(true)
     const inputSource = latestSource.current
     textDrafts.change(target, inputSource, value)
     const complete = () => {
+      // A double click in playback owns just this input. Retire its selection
+      // on completion unless a toolbar action or another hit is taking over.
+      if (!editModeRef.current && retainSelection === undefined) { broker.clearSelection(); return }
       // A handoff retires the input without selecting its old address again.
       // The controller publishes the next target after this owner has settled.
       broker.setContentEditing(false)
-      if (!retainSelection) { contentEditingRef.current = false; setContentEditing(false) }
+      if (retainSelection === false) { contentEditingRef.current = false; setContentEditing(false) }
     }
     if (value === target.report.rawText) { complete(); return Promise.resolve(true) }
     const pending: Promise<boolean> = broker.editText(value, target).then(result => {
@@ -533,6 +537,15 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   const departing = composition?.leftPage ? composition : null
   const inlineTarget = departing?.target ?? (contentEditing ? selected : null)
   const inlineSource = departing?.source ?? source
+  const inlineDraft = inlineTarget?.report.kind === 'text' && inlineTarget.resolved.status === 'editable'
+    ? textDrafts.find(inlineTarget, inlineSource) : undefined
+  const visibleDraftId = active && !departing && !issue ? inlineDraft?.id : undefined
+  useLayoutEffect(() => {
+    onInlineDraftChange?.(visibleDraftId)
+    return () => onInlineDraftChange?.(undefined)
+  }, [visibleDraftId, onInlineDraftChange])
+  const editHint = hand ? '拖动画布，按 Esc 返回' : inspecting ? '拖动元素或图组，单击查看属性，按 Esc 退出'
+    : editMode ? '单击选中，拖动对象，双击编辑，按 Esc 完成编辑' : '双击文字可直接修改'
   const inlineBox = inlineTarget && { left: canvas.left + inlineTarget.report.rect.x * canvas.scale,
     top: canvas.top + inlineTarget.report.rect.y * canvas.scale, transform: `scale(${canvas.scale})`, transformOrigin: 'top left' }
   const canTransform = Boolean(selected?.report.geometry && selectedBox && selected.resolved.status === 'editable' && selected.report.authoring?.authorKey)
@@ -559,7 +572,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     const captured = selectedTarget.current
     if (!captured) throw new Error('对象已变化，请重新选择。')
     const value = textDrafts.find(captured, latestSource.current)?.value ?? captured.report.rawText
-    if (contentEditingRef.current && captured.report.kind === 'text' && !await finishInline(value)) throw new Error('文字尚未应用，输入已保留。')
+    if (contentEditingRef.current && captured.report.kind === 'text' && !await finishInline(value, true)) throw new Error('文字尚未应用，输入已保留。')
     const current = selectedTarget.current
     if (!current || current.report.handle !== captured.report.handle) throw new Error('对象已变化，请重新选择；输入已保留。')
     if (current.report.rawText !== value || current.resolved.status === 'editable' && current.resolved.locator.revision !== currentRevision.current) {
@@ -645,7 +658,8 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         <button type="button" title="平移画布 · 按 Esc 返回" aria-label="平移画布" aria-pressed={hand}
           disabled={contentEditing || inspecting} onClick={() => setHand(!hand)}><Hand size={16} /></button>
         <button type="button" className="html-preview-pane__edit" aria-pressed={editMode} disabled={!frameReady || modePending || inlineComposing || Boolean(modeIssue)}
-          onClick={() => { setHand(false); setInspecting(false); void setEditing(!editModeRef.current) }}>{editMode ? '完成编辑' : '编辑'}</button>
+          title={editMode ? `完成编辑，恢复网页交互。${editHint}` : '双击普通文字可直接修改。要拖动对象或编辑控件，点此进入编辑模式。'}
+          onClick={() => { setHand(false); setInspecting(false); void setEditing(!editModeRef.current) }}>{modePending ? '切换中…' : editMode ? '完成编辑' : '编辑'}</button>
         <button ref={inspectorButton} type="button" aria-pressed={inspecting} disabled={!canInspect || contentEditing}
           title={contentEditing || pendingSourceDraft || retainedDrafts.length ? '请先完成当前输入' : '直接调整容器、图形等元素，定位相关源码'}
           onClick={() => {
@@ -671,15 +685,13 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
             setPhone(value => !value)
           }}><Smartphone size={16} /></button>
         {canvas.controls}
+        <span role="status" className="html-preview-pane__edit-hint" title={editHint}>{editHint}</span>
       </FitRow>
     </div>
-    {editMode && <span role="status" className="html-preview-pane__edit-hint">
-      {hand ? '拖动画布，按 Esc 返回编辑' : inspecting ? '拖动元素或图组，单击查看属性，按 Esc 退出' : '单击选中，拖动对象，双击编辑，按 Esc 完成编辑'}
-    </span>}
     {ambiguous && <span className="html-preview-pane__notice" role="status">分页结构不明确，按连续页面预览。</span>}
     {responsiveNotice && <p role="status" className="html-preview-pane__notice">{responsiveNotice}</p>}
-    {(modePending || modeIssue || !frameReady) && <p role={modeIssue ? 'alert' : 'status'} className="html-preview-pane__notice">
-      {modeIssue ?? (modePending ? '正在准备编辑模式…' : '正在连接预览…')}
+    {(modeIssue || !frameReady) && <p role={modeIssue ? 'alert' : 'status'} className="html-preview-pane__notice">
+      {modeIssue ?? '正在连接预览…'}
       <button type="button" onClick={refreshPreservingView}>重新连接预览</button>
     </p>}
     {reloadIssue && <p role="alert" className="html-preview-pane__notice">{reloadIssue}
@@ -725,18 +737,18 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
               width: 10, height: 10, padding: 0, border: '1px solid var(--accent)', background: 'var(--panel-bg)', pointerEvents: 'auto',
               cursor: handleCursor(handle), touchAction: 'none' }} />)}
         </div>}
-        {selected && quickBar && active && editMode && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
+        {selected && quickBar && active && (editMode || contentEditing) && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
           key={selected.report.handle} onOpenDocument={onOpenDocument} commands={selectionCommands} target={selected} committed={committed} lease={lease} {...quickBar} editing={contentEditing} composing={inlineComposing}
           style={{ ...selected.report.textStyle, ...selected.report.authoring?.record.overrides.style,
             ...analysis.authoring.authoringRecords[selected.report.authoring?.authorKey ?? '']?.overrides.style }}
           onEdit={() => contentEditing ? finishContentEditing() : controller.current?.beginContentEditing()} prepareTarget={prepareSelectedTarget}
           onStyle={async patch => { const target = await prepareSelectedTarget(); return controller.current!.editStyle(patch, target) }} />}
-        {inlineTarget?.report.kind === 'text' && inlineTarget.resolved.status === 'editable' && inlineBox && active && editMode && <div data-component-professional-editor="" aria-hidden={departing ? true : undefined}
+        {inlineTarget?.report.kind === 'text' && inlineTarget.resolved.status === 'editable' && inlineBox && active && <div data-component-professional-editor="" aria-hidden={departing ? true : undefined}
           style={{ ...inlineBox, position: 'absolute', zIndex: 20, pointerEvents: departing ? 'none' : 'auto', opacity: departing ? 0 : undefined }}>
           <CanvasPlainTextEditor key={inlineTarget.report.handle} editorRef={inlineEditor} presentation="inline" bounds={{ x: 0, y: 0, width: inlineTarget.report.rect.width, height: inlineTarget.report.rect.height }}
             onFormatShortcut={!departing && inlineTarget.report.geometry ? format => selectionCommands.current?.toggleFormat(format) : undefined}
             multiline label="编辑此处文字" textStyle={inlineTarget.report.textStyle} selectionIntent={departing ? undefined : inlineSelection} initialCaret={inlineTarget.report.selection?.anchor}
-            value={textDrafts.find(inlineTarget, inlineSource)?.value ?? inlineTarget.report.rawText}
+            value={inlineDraft?.value ?? inlineTarget.report.rawText}
             onDraftChange={(value, composing) => {
               setComposition(input => composing ? input ?? { target: inlineTarget, source: inlineSource, leftPage: false } : null)
               textDrafts.change(inlineTarget, inlineSource, value)

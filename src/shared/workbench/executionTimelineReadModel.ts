@@ -129,10 +129,11 @@ export function isExecutionDelegationItem(item: Pick<ExecutionItem, 'type' | 'so
     || item.data.toolName === 'workflow.interaction-review')
 }
 
-/** The new draft is a document session. It has no saved-file receipt or path. */
+/** A built-in draft has a commit. Opening an Agent's file only observes an existing write. */
 export function htmlDraftDocumentId(item: Pick<ExecutionItem, 'source' | 'type' | 'itemId' | 'data'>): string | undefined {
-  return item.source === 'builtin' && item.type === 'document.commit' && item.itemId === HTML_DRAFT_COMMIT_ITEM_ID
-    && (item.data.applicationStatus ?? item.data.status) === 'applied' ? item.data.documentId : undefined
+  if (item.itemId !== HTML_DRAFT_COMMIT_ITEM_ID) return
+  if (item.source === 'external-mcp') return item.type === 'edit' && item.data.status === 'ready' ? item.data.documentId : undefined
+  return item.type === 'document.commit' && (item.data.applicationStatus ?? item.data.status) === 'applied' ? item.data.documentId : undefined
 }
 
 function timelineGroupable(item: ExecutionItem, ends: ReadonlyMap<string, ExecutionItem>): boolean {

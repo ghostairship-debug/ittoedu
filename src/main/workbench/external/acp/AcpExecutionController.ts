@@ -1,16 +1,17 @@
 import { formatExecutionFileContext } from '../../../../shared/workbench/fileContext';
 import { randomUUID } from 'node:crypto';
 import type { ConversationPatch, ConversationRecord } from '../../../../shared/workbench/conversations';
-import type { ExecutionBlobRef, ExecutionEventInput, ExecutionProjection } from '../../../../shared/workbench/executionEvents';
+import { HTML_DRAFT_COMMIT_ITEM_ID, type ExecutionBlobRef, type ExecutionEventInput, type ExecutionProjection } from '../../../../shared/workbench/executionEvents';
 import type { AcpDesktopRequest, AcpDesktopResult, AcpSendInput } from '../../../../shared/workbench/acpDesktop';
 import type { AcpHandoffReadInput, AcpHostEvent, AcpHostSnapshot, AcpSessionSegment, AcpStructuredHandoff } from '../../../../shared/workbench/acp';
 import type { ExecutionPermissionMode } from '../../../../shared/workbench/executionPermission';
 import { AcpAgentHost, type AcpDomainBinding } from './AcpAgentHost';
 import { AcpHandoffFacts } from './AcpHandoffFacts';
 import { acpImageResult, type AcpImageResult } from './AcpImageResult';
+import { AcpHtmlEntry, type HtmlDocuments } from './AcpHtmlEntry';
 
 type Identity = { workspaceId: string; conversationId: string };
-interface Turn { runId: string; taskId: string; text: string; finalText: string; startedAt: number; generation: number; images: Promise<void>[] }
+interface Turn { runId: string; taskId: string; text: string; finalText: string; startedAt: number; generation: number; images: Promise<void>[]; html?: AcpHtmlEntry }
 interface SubmissionAuthority { generation: number; segmentId?: string }
 export interface AcpExecutionControllerOptions extends Identity {
   cwd: string;
@@ -21,6 +22,7 @@ export interface AcpExecutionControllerOptions extends Identity {
   readExecution?(): Promise<ExecutionProjection>;
   readExecutionBlob?(ref: ExecutionBlobRef): Promise<Uint8Array>;
   receiveImage?(runId: string, image: AcpImageResult, assertActive: () => void): Promise<string>;
+  htmlDocuments?: HtmlDocuments;
   /** Refine nonempty conversation history using the existing durable event sequence. */
   canReplaceUnpersistedSession?(segment: AcpSessionSegment, acceptedRunIds: readonly string[]): Promise<boolean>;
   /** Prepare current document scopes only for a new submission, never for an ACK lookup. */
@@ -149,11 +151,14 @@ export class AcpExecutionController {
     if (!this.currentAuthority(authority)) return this.stopAcceptedBeforePrompt(turn);
     try { await this.emit(turn, 'state', 'run.state', { status: 'running', label: '原生 Agent 处理中', phase: 'waiting-response' }); }
     catch (error) { if (this.turn === turn) this.turn = undefined; throw error; }
-    if (!this.currentAuthority(authority)) return this.stopAcceptedBeforePrompt(turn);
+    const htmlDocuments = input.permission !== 'read-only' ? this.options.htmlDocuments : undefined;
+    if (htmlDocuments) turn.html = await AcpHtmlEntry.begin(this.options.cwd, !documents.length && !input.fileContext?.references.length);
+    if (!this.currentAuthority(authority)) { turn.html?.close(); return this.stopAcceptedBeforePrompt(turn); }
     const documentPrompt = documents.length ? input.text + '\n\n果铃文档引用（当前版本与范围，调用领域工具前重新读取）：\n'
       + JSON.stringify(documents.map(({ documentId, epoch, revision, writable, selection }) => ({ documentId, epoch, revision, writable, selection }))) : input.text;
     const fileContext = formatExecutionFileContext(input.fileContext);
     const prompt = documentPrompt + (fileContext ? '\n\n' + fileContext : '');
+    const stopObservingSaves = htmlDocuments && turn.html?.excludeWorkbenchSaves(htmlDocuments);
     this.settlingTurn = this.host.prompt(prompt, { taskId: turn.taskId, documents, fileContext: input.fileContext,
       capabilityProfile: input.capabilityProfile, skills: input.skills }).then(async result => {
       const cancelled = result.stopReason === 'cancelled';
@@ -161,6 +166,11 @@ export class AcpExecutionController {
       await Promise.all(turn.images);
       if (turn.finalText) await this.options.update(current => current.messages.some(message => message.messageId === `${turn.taskId}:reply`) ? null : ({
         messages: [...current.messages, { messageId: `${turn.taskId}:reply`, role: 'assistant', text: turn.finalText, createdAt: Date.now(), attachmentIds: [], runId: turn.runId }] }));
+      const active = () => this.turn === turn && this.authorityGeneration === turn.generation;
+      if (result.stopReason === 'end_turn' && active() && turn.html && htmlDocuments) {
+        const receipt = await turn.html.receive(htmlDocuments, turn.runId, turn.finalText, active);
+        if (receipt && active()) await this.emit(turn, HTML_DRAFT_COMMIT_ITEM_ID, 'edit', receipt);
+      }
       await this.emit(turn, 'end', 'run.end', { status: cancelled ? 'stopped' : 'completed', label: cancelled ? '原生会话已停止' : '原生 Agent 本轮结束', phase: 'ended' });
     }, async error => {
       await Promise.all(turn.images);
@@ -170,6 +180,7 @@ export class AcpExecutionController {
       // The accepted user message already preserves the input. Returning it to the composer
       // would mint a fresh submission on the next Send and could replay an uncertain side effect.
     }).finally(async () => {
+      stopObservingSaves?.(); turn.html?.close();
       try { await this.options.flush(); }
       finally {
         if (this.turn === turn) this.turn = undefined;
@@ -241,6 +252,7 @@ export class AcpExecutionController {
       void this.emit(turn, 'reply', 'text', { text: content.text, status: 'running' }, 'append').catch(() => undefined);
     } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
       if (typeof update.toolCallId !== 'string') return;
+      turn.html?.observe(update.toolCallId, update);
       void this.emit(turn, `native:${update.toolCallId}`, 'tool', { label: typeof update.title === 'string' ? `原生工具 · ${update.title}` : '原生工具',
         status: typeof update.status === 'string' ? update.status : 'running', toolName: typeof update.kind === 'string' ? `native.${update.kind}` : 'native.tool' }).catch(() => undefined);
     }

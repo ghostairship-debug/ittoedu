@@ -61,6 +61,7 @@ type Command = Init | HtmlPointProbeRequest | Patch | Navigate | Restore | EditM
 
 interface RuntimeNodeTracking {
   isRuntimeNode(node: Node): boolean
+  receivedGesture(event: Event): boolean
   withoutTracking(work: () => void): void
   destroy(): void
 }
@@ -69,6 +70,7 @@ interface RuntimeNodeTracking {
 function trackScriptMutations(doc: Document): RuntimeNodeTracking {
   const win = doc.defaultView as (Window & typeof globalThis) | null
   const marked = new WeakSet<Node>()
+  const gestures = new WeakSet<Event>()
   const restores: Array<() => void> = []
   let suppressed = false
   let documentWritten = false
@@ -99,6 +101,24 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
     restores.push(() => Object.defineProperty(owner, name, descriptor))
   }
   if (win) {
+    // A gesture belongs to the hit control, including a label inside it.
+    // Page-wide delegation alone does not turn every paragraph into a control.
+    // Mirror the listener identity/options so the browser handles removal,
+    // once and AbortSignal without replacing the author's callback.
+    const markers = new WeakMap<object, EventListener>()
+    for (const name of ['addEventListener', 'removeEventListener'] as const) {
+      const native = win.EventTarget.prototype[name]
+      method(win.EventTarget.prototype, name, (self, [type, listener, options]) => {
+        if (type !== 'click' && type !== 'dblclick' || !(self instanceof win.Element) || self === doc.body || self === doc.documentElement
+          || !listener || typeof listener !== 'function' && typeof listener !== 'object') return
+        let markGesture = markers.get(listener)
+        if (!markGesture && name === 'addEventListener') {
+          markGesture = event => { gestures.add(event) }
+          markers.set(listener, markGesture)
+        }
+        if (markGesture) Reflect.apply(native, self, [type, markGesture, options])
+      })
+    }
     method(win.Document.prototype, 'createElement', () => {}, mark)
     method(win.Document.prototype, 'createElementNS', () => {}, mark)
     method(win.Document.prototype, 'createTextNode', () => {}, mark)
@@ -130,6 +150,7 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
     method(win.Document.prototype, 'writeln', () => { documentWritten = true })
   }
   return {
+    receivedGesture: event => gestures.has(event),
     isRuntimeNode(node) {
       if (documentWritten) return true
       for (let current: Node | null = node; current; current = current.parentNode) if (marked.has(current)) return true
@@ -169,6 +190,21 @@ const isNode = (node: unknown): node is Node => Boolean(node && typeof node === 
 function editableText(node: Text): boolean {
   const parent = node.parentElement
   return Boolean(parent && node.data.trim() && !parent.closest('script,style,noscript,template,textarea,title,option,[contenteditable]'))
+}
+
+// In a running preview the page gets the gesture first. A label inside a
+// control still belongs to that control, even when its text is editable.
+function previewTextGesture(event: MouseEvent): boolean {
+  if (!event.isTrusted || event.defaultPrevented || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return false
+  for (const item of event.composedPath()) {
+    if (!isNode(item) || item.nodeType !== 1) continue
+    const element = item as HTMLElement
+    if (element === element.ownerDocument.body || element === element.ownerDocument.documentElement) break
+    if (element.tabIndex >= 0 || element.onclick || element.ondblclick || element.onpointerdown || element.onmousedown
+      || element.matches('a[href],button,label,summary,input,select,textarea,audio,video,[contenteditable],[draggable="true"],[role="button"],[role="link"],[role="textbox"]')) return false
+  }
+  const element = event.target as Element
+  return element?.nodeType === 1 && element.ownerDocument.defaultView?.getComputedStyle(element).cursor !== 'pointer'
 }
 
 /** Runs inside the sandboxed HTML document. It reports observations only and never writes project files. */
@@ -561,8 +597,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     return value
   }
   let selectingText: { node: Text; handle: string; anchor: number } | undefined
+  let previewClick: MouseEvent | undefined
   const onClick = (event: MouseEvent) => {
-    if (!visible || !loadId || !editMode || event.button !== 0) return
+    if (!visible || !loadId || event.button !== 0) return
+    if (!editMode) { previewClick = event.detail === 2 ? event : undefined; return }
     authoring.refresh()
     const targetReport = targetReportAt(event)
     if (targetReport) {
@@ -579,6 +617,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       send({ event: 'targets', targets: [targetReport], intent: 'edit' })
       event.preventDefault(); event.stopImmediatePropagation()
     }
+  }
+  const onPreviewDoubleClick = (event: MouseEvent) => {
+    if (!visible || !loadId || editMode || event.button !== 0 || !previewTextGesture(event)
+      || tracking.receivedGesture(event) || previewClick && previewClick.target === event.target && tracking.receivedGesture(previewClick)) return
+    const target = targetReportAt(event)
+    if (target?.kind === 'text') send({ event: 'targets', targets: [target], intent: 'edit' })
   }
   inputOptions.editing = () => inputWindow.__cwHtmlPreviewInputOwner === inputOptions && !disposed && visible && Boolean(loadId) && editMode
   inputOptions.select = (_point, event) => onClick(event as MouseEvent)
@@ -807,13 +851,14 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       frameBridge.confirm(message.handles, scanId)
       drawMarkers()
     }
-    if (message.type === 'html-preview.selection' && editMode) {
+    if (message.type === 'html-preview.selection' && (editMode || editingHandle || message.editing)) {
       frameBridge.select(message.handle, message.editable, message.editing === true)
       selected = typeof message.handle === 'string' && nodes.has(message.handle) ? message.handle : null
       editingHandle = message.editing === true ? message.handle : null
       if (selected && !message.editable) confirmed.delete(selected)
       else if (selected) confirmed.add(selected)
       const selectedNode = selected && message.editable && message.editing === true ? nodes.get(selected) : undefined
+      if (!editMode && isText(selectedNode)) selectedNode.ownerDocument.getSelection()?.removeAllRanges()
       tracking.withoutTracking(() => authoring.suppressText(isText(selectedNode) ? selectedNode : undefined))
       drawMarkers()
     }
@@ -912,6 +957,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   win.addEventListener('click', onClick, true)
   win.addEventListener('dblclick', onDoubleClick, true)
+  win.addEventListener('dblclick', onPreviewDoubleClick)
   win.addEventListener('mousemove', onPointerMove, true)
   doc.documentElement.addEventListener('mouseleave', onPointerLeave)
   win.addEventListener('message', onMessage)
@@ -933,6 +979,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     cursorSheets.clear()
     win.removeEventListener('click', onClick, true)
     win.removeEventListener('dblclick', onDoubleClick, true)
+    win.removeEventListener('dblclick', onPreviewDoubleClick)
     win.removeEventListener('mousemove', onPointerMove, true)
     doc.documentElement.removeEventListener('mouseleave', onPointerLeave)
     win.removeEventListener('scroll', onViewportChange, true)

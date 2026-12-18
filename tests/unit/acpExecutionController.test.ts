@@ -1,5 +1,11 @@
-import { afterEach, describe, it, vi } from 'vitest';
+// @vitest-environment node
+import { afterEach, describe, it, onTestFinished, vi } from 'vitest';
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService';
+import { htmlDraftDocumentId } from '../../src/shared/workbench/executionTimelineReadModel';
 import { AcpExecutionController, type AcpExecutionControllerOptions } from '../../src/main/workbench/external/acp/AcpExecutionController';
 import { receiveAcpImage } from '../../src/main/workbench/external/acp/AcpImageResult';
 import { pathToFileURL } from 'node:url';
@@ -61,6 +67,123 @@ function fixture() {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('ordinary HTML files from a native turn', () => {
+  const page = '<!doctype html><html><body><h1>窗外的雨</h1><button onclick="this.textContent=1">开始</button></body></html>';
+  async function files() {
+    const f = fixture(), root = await mkdtemp(path.join(os.tmpdir(), 'acp-page-'));
+    onTestFinished(async () => { await f.controller.dispose(); await rm(root, { recursive: true, force: true }); });
+    const cwd = path.join(root, 'workspace'), documents = new DocumentHostService(path.join(root, 'journals'));
+    await mkdir(cwd);
+    f.options.cwd = cwd; f.options.htmlDocuments = documents; f.input.permission = 'workspace';
+    const emit = (update: Record<string, unknown>) => f.controller['onEvent']({ type: 'update', update });
+    const end = async (reply = '', stopReason = 'end_turn') => {
+      if (reply) emit({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } });
+      f.native.resolve({ stopReason }); await f.controller['settlingTurn'];
+      return f.events.filter(event => event.type === 'edit');
+    };
+    return { ...f, cwd, documents, emit, end };
+  }
+
+  it('uses the real edit path once and preserves a human edit made before a duplicate pasted reply', async () => {
+    const f = await files(), entry = path.join(f.cwd, '新页面.html');
+    await writeFile(path.join(f.cwd, 'existing.html'), page);
+    await f.controller.send(f.input);
+    f.emit({ sessionUpdate: 'tool_call', toolCallId: 'save', kind: 'edit', locations: [{ path: entry }] });
+    await writeFile(entry, page);
+    f.emit({ sessionUpdate: 'tool_call_update', toolCallId: 'save', status: 'completed' });
+    const opened = await f.documents.open(entry);
+    const modified = page.replace('窗外的雨', '第一滴雨');
+    await f.documents.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: opened.revision,
+      operationId: crypto.randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: modified } } });
+    const receipts = await f.end('做好了。\n```html\n' + page + '\n```');
+    await f.controller.send(f.input);
+    assert.equal(receipts.length, 1);
+    assert.equal(htmlDraftDocumentId(receipts[0]), opened.documentId);
+    assert.match(receipts[0].data.text!, /保留当前未保存/);
+    assert.doesNotMatch(receipts[0].data.text!, /文件不同/);
+    assert.equal(f.prompt.mock.calls.length, 1);
+    assert.equal(f.documents.registry.size, 1);
+    const current = await f.documents.internalAPI.read(opened.documentId);
+    assert.equal(current.model.kind === 'text' && current.model.source, modified);
+    assert.equal(current.undoDepth, 1);
+    assert.equal(await readFile(entry, 'utf8'), page);
+  });
+
+  it('finds a new nested entry without tool paths and keeps a different late answer in chat', async () => {
+    const f = await files(), folder = path.join(f.cwd, '现场'), entry = path.join(folder, 'index.html');
+    await f.controller.send(f.input);
+    f.emit({ sessionUpdate: 'tool_call', toolCallId: 'shell', kind: 'execute', status: 'completed' });
+    await mkdir(folder); await writeFile(entry, page);
+    const older = page.replace('窗外的雨', '草图');
+    const [receipt] = await f.end(older);
+    assert.match(receipt.data.text!, /文件不同/);
+    assert.equal(f.read().messages.at(-1)?.text, older);
+    const current = await f.documents.internalAPI.read(htmlDraftDocumentId(receipt)!);
+    assert.equal(current.binding.kind === 'file' && current.binding.path, await realpath(entry));
+    assert.equal(current.model.kind === 'text' && current.model.source, page);
+    assert.equal(current.undoDepth, 0);
+  });
+
+  it('discovers a shell-created entry beside an older page or in an existing empty site folder', async () => {
+    for (const nested of [false, true]) {
+      const f = await files(), folder = nested ? path.join(f.cwd, 'site') : f.cwd;
+      const entry = path.join(folder, 'index.html');
+      if (nested) await mkdir(folder); else await writeFile(path.join(f.cwd, 'old.html'), page);
+      await f.controller.send(f.input);
+      f.emit({ sessionUpdate: 'tool_call', toolCallId: 'shell', kind: 'execute' });
+      await writeFile(entry, page);
+      f.emit({ sessionUpdate: 'tool_call_update', toolCallId: 'shell', status: 'completed' });
+      const [receipt] = await f.end();
+      const current = await f.documents.internalAPI.read(htmlDraftDocumentId(receipt)!);
+      assert.equal(current.binding.kind === 'file' && current.binding.path, await realpath(entry));
+      assert.equal(f.documents.registry.size, 1);
+    }
+  });
+
+  it('does not attribute concurrent saves to a plain answer, read-only task or unrelated shell command', async () => {
+    for (const mode of ['answer', 'read-only', 'shell']) {
+      const f = await files(), entry = path.join(f.cwd, 'index.html');
+      f.draft('2+2'); f.input.text = '2+2'; f.input.expectedRevision = f.read().revision;
+      if (mode === 'read-only') f.input.permission = 'read-only';
+      await f.controller.send(f.input);
+      if (mode !== 'answer') f.emit({ sessionUpdate: 'tool_call', toolCallId: 'shell', kind: 'execute', status: 'completed' });
+      if (mode === 'shell') {
+        const draft = await f.documents.createHtmlDraft(page, { assets: {}, components: {} }, undefined, () => true);
+        await f.documents.saveToPath(draft.documentId, entry);
+      } else await writeFile(entry, page);
+      assert.deepEqual(await f.end('4'), []);
+    }
+  });
+
+  it('without tool events only associates a new file with the matching HTML answer', async () => {
+    for (const same of [true, false]) {
+      const f = await files();
+      await f.controller.send(f.input);
+      await writeFile(path.join(f.cwd, 'index.html'), page);
+      const answer = same ? page : page.replace('窗外的雨', '草图');
+      const receipts = await f.end(answer);
+      assert.equal(receipts.some(htmlDraftDocumentId), same);
+      assert.equal(f.documents.registry.size, same ? 1 : 0);
+      assert.equal(f.read().messages.at(-1)?.text, answer);
+    }
+  });
+
+  it('leaves ambiguous, cancelled and pre-existing pages in place without selecting a document', async () => {
+    for (const mode of ['ambiguous', 'cancelled', 'existing']) {
+      const f = await files(), entry = path.join(f.cwd, 'index.html');
+      if (mode === 'existing') await writeFile(entry, page);
+      await f.controller.send(f.input);
+      f.emit({ sessionUpdate: 'tool_call', toolCallId: 'shell', kind: 'execute', status: 'completed' });
+      if (mode !== 'existing') await writeFile(entry, page);
+      if (mode === 'ambiguous') await writeFile(path.join(f.cwd, 'other.html'), page);
+      const receipts = await f.end('', mode === 'cancelled' ? 'cancelled' : 'end_turn');
+      if (mode === 'ambiguous') assert.match(receipts[0].data.text!, /other\.html/);
+      assert.equal(receipts.some(htmlDraftDocumentId), false);
+      assert.equal(f.documents.registry.size, 0);
+    }
+  });
+});
 
 describe('ACP submission acceptance', () => {
   it('retains only explicitly delivered Agent pictures and settles receipt before the turn ends', async () => {

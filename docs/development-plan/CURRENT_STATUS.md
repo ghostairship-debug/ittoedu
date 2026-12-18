@@ -1,8 +1,10 @@
 # 开发状态
 
-## AI-native 第一原则与新一轮设计 · 2026-12-18
+## AI-native 模块递归开发 · 2026-12-18
 
-用户已明确 [AI-native 第一原则](../../DEVELOPMENT.md)。[新方案](ai-native/README.md)围绕普通作者直接创作、软件自动承接和原生深改重排工作。已将 [Phlowork 评估](ai-native/11-phlowork.md#evidence)中值得吸收的机制分入原有工作包和联合验收。当前交付为设计，未启动新一轮产品实施或付费对照。接续读[执行入口](NEXT_EXECUTION.md)。
+用户已启动[整合方案](ai-native/README.md)全部 28 包和六处联合验收。按[第一原则](../../DEVELOPMENT.md)和[长程目标](AI_NATIVE_RECURSIVE_GOAL.md)执行，[Phlowork 取舍](ai-native/11-phlowork.md#return)随原包核验。检查点 G22–G27 各保留原包与联合操作判据。G02、G16 仍有旧缺口，G07 的受测接续实现变化随 A4 核验。未获发布、部署、真实数据迁移或替换日常安装版授权。
+
+[第一轮](../../output/ai-native-r01/INTEGRATION.md)在本地开发版通过普通交稿后立即改标题、撤销、继续互动。两次实发未接稿保留为失败，修后原答回放及《欢乐投篮》另题实发通过。已写文件路径用本地 ACP 回放实际写入，两路均验保存冷开。[独立比较](../../output/ai-native-r01/comparison.md)仅证实本例可免查源码，未证整体更快。首次另存切换资源根会重启网页，留给 F3/A4。第一处联合验收未完成，接续见[执行入口](NEXT_EXECUTION.md)。
 
 开发组织按最新决定采用[轮次串行、轮内并行](AI_NATIVE_RECURSIVE_GOAL.md#rounds)。长期主智能体负责全局裁决与签收。跨轮默认新建干净上下文的轮次执行负责人，负责详细架构、核心实现、集成与实测。轮内按现场价值复用，独立验收另用干净上下文。此调整保留全部产品目标和验收范围。
 

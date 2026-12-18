@@ -1,5 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { htmlReplyCandidates, mayContainHtmlReply } from '../../src/shared/html/htmlReplyCandidates'
+import { htmlReplyCandidates, mayContainHtmlReply, primaryHtmlReply } from '../../src/shared/html/htmlReplyCandidates'
+
+it('auto-opens the main page but leaves examples and alternatives in the answer', () => {
+  const button = '<button onclick="this.remove()">点我</button>'
+  const full = '<!doctype html><html><body><h1>标题</h1>' + button + '</body></html>'
+  const implicit = '<h1>标题</h1>' + button
+  const fence = (source: string) => ['```html', source, '```'].join('\n')
+  expect(primaryHtmlReply('请保存为 `index.html`。\n' + fence(full))).toBe(full)
+  const explained = '文件里的 `<button>` 可以直接点击。\n' + fence(full) + '\n流程如下。\n```text\n开始 → 结束\n```'
+  expect(primaryHtmlReply(explained)).toBe(full)
+  expect(primaryHtmlReply('已经做好。例如点击按钮即可切换。参考 https://example.com\n' + fence(full))).toBe(full)
+  expect(primaryHtmlReply(fence(implicit) + '\n```css\nbutton {}\n```')).toBe(implicit)
+  expect(primaryHtmlReply(implicit)).toBe(implicit)
+  expect(primaryHtmlReply(fence(full) + '\n另一个版本\n' + fence(implicit))).toBeUndefined()
+  expect(primaryHtmlReply(fence(full).slice(0, -3))).toBeUndefined()
+  for (const example of ['<!doctype html><h1>标题</h1>', '<!doctype html><style>h1{color:red}</style><h1>示例</h1>', full]) {
+    const reply = '这就是最短示例。\n' + fence(example) + '\n它会显示一级标题。'
+    expect(primaryHtmlReply(reply)).toBeUndefined()
+    expect(htmlReplyCandidates(reply)).toHaveLength(1)
+  }
+})
 
 describe('ordinary chat webpage suggestions', () => {
   it('keeps the complete source including line endings, inert script text and comments', () => {

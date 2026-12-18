@@ -95,3 +95,26 @@ export function htmlReplyCandidates(text: string): Candidate[] {
   if (!fence) collect(text.slice(body), body === 0, out)
   return out
 }
+
+/** Auto-open only a single page. A standalone section, teaching snippet or
+ * set of alternatives can still be opened explicitly from the transcript. */
+export function primaryHtmlReply(text: string, instruction = ''): string | undefined {
+  if (!mayContainHtmlReply(text)) return
+  // A request for explanation only can veto display even if the response
+  // consists solely of a runnable example. It never grants write access.
+  if (/(?:^|[\s，。！；])(?:请)?(?:只|仅)(?:需|要|想)?(?:解释|讲解|讨论|举例)|\b(?:only|just) explain\b/i.test(instruction)) return
+  const pages = htmlReplyCandidates(text)
+  if (pages.length !== 1) return
+  const { source } = pages[0]
+  // The candidate parser already separates alternatives from commentary,
+  // including fenced usage notes, diagrams and unrelated code blocks.
+  const introduction = text.slice(0, text.indexOf(source)).trimEnd().replace(/(?:^|\n) {0,3}(?:`{3,}|~{3,})[^\n]*$/, '').trimEnd()
+  // A label on this sample, not an arbitrary mention in the instructions.
+  if (/(?:示例(?:代码)?|例如|举例|\b(?:example|sample code))(?:如下)?[：:。.！!]?$/i.test(introduction)) return
+  const tags = scanHtmlSource(source).tokens.filter(token => token.kind === 'start-tag')
+  const page = tags.some(tag => ['html', 'body'].includes(tag.name!)) || /^\s*<!doctype\s+html\b/i.test(source)
+  const program = tags.some(tag => tag.name === 'script' || tag.attributes?.some(attribute => /^on\w+/.test(attribute.name)))
+  const styled = tags.some(tag => tag.name === 'style' || tag.name === 'link' && tag.attributes?.some(a => a.decodedValue === 'stylesheet'))
+  const content = tags.some(tag => !['head', 'title', 'meta', 'link', 'style', 'script'].includes(tag.name!))
+  if (content && (page || program || styled)) return source
+}

@@ -6,8 +6,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
+import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import type { CredentialEncryptionPort } from '../../src/main/workbench/providers/providerCredentials'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 
@@ -71,26 +73,26 @@ it('M30 T1 fixture: a no-document product run reads data, delivers four real fil
     for await (const chunk of request) raw += chunk
     const payload = JSON.parse(raw) as {
       messages: Array<{ role: string; tool_call_id?: string; content?: string }>
-      tools: Array<{ function: { name: string; description: string } }>
+      tools: Array<{ function: { name: string } }>
     }
     requestCount++
     const receipts = payload.messages.filter(message => message.role === 'tool' && message.tool_call_id && message.content)
       .map(message => ({ tool_call_id: message.tool_call_id!, content: message.content! }))
     serviceReceipts.push(receipts)
-    const wire = (...prefixes: string[]) => {
-      const match = payload.tools.find(tool => prefixes.some(prefix => tool.function.description.startsWith(prefix)))
-      if (!match) throw new Error(`Model did not receive any of: ${prefixes.join(' | ')}`)
-      return match.function.name
+    const wire = (name: string) => {
+      const value = modelToolWireName(name)
+      expect(payload.tools.map(tool => tool.function.name)).toContain(value)
+      return value
     }
     const call = (index: number, id: string, name: string, input: unknown) => ({ index, id, type: 'function',
       function: { name, arguments: JSON.stringify(input) } })
     if (requestCount === 1) {
       expect(payload.messages.some(message => message.role === 'system' && message.content?.includes('本次固定文档与权限'))).toBe(true)
-      sse(response, 't1-read-input', { tool_calls: [call(0, 't1-read-input', wire('读取磁盘/工作区路径上的普通 UTF-8 文件'), { path: 'sales.csv' })] }, 'tool_calls')
+      sse(response, 't1-read-input', { tool_calls: [call(0, 't1-read-input', wire('file.read'), { path: 'sales.csv' })] }, 'tool_calls')
     } else if (requestCount === 2) {
       expect(JSON.parse(receipts.find(item => item.tool_call_id === 't1-read-input')!.content))
         .toMatchObject({ kind: 'read', data: { text: 'month,amount\nJan,20\nFeb,22\n', truncated: false } })
-      const write = wire('直接写入完整普通 UTF-8 内容', '新建或完整替换普通 UTF-8 文件')
+      const write = wire('file.write')
       sse(response, 't1-write-files', { tool_calls: [
         call(0, 't1-write-python', write, { mode: 'create', path: 'chart.py', content: source }),
         call(1, 't1-write-json', write, { mode: 'create', path: 'summary.json', content: '{"total":42,"count":2}\n' }),
@@ -101,13 +103,13 @@ it('M30 T1 fixture: a no-document product run reads data, delivers four real fil
       expect(receipts.filter(item => item.tool_call_id.startsWith('t1-write-'))).toHaveLength(4)
       for (const receipt of receipts.filter(item => item.tool_call_id.startsWith('t1-write-')))
         expect(JSON.parse(receipt.content)).toMatchObject({ kind: 'read', data: { saved: true } })
-      sse(response, 't1-read-html', { tool_calls: [call(0, 't1-read-html', wire('读取磁盘/工作区路径上的普通 UTF-8 文件'), { path: 'report.html' })] }, 'tool_calls')
+      sse(response, 't1-read-html', { tool_calls: [call(0, 't1-read-html', wire('file.read'), { path: 'report.html' })] }, 'tool_calls')
     } else if (requestCount === 4) {
       const htmlRead = JSON.parse(receipts.find(item => item.tool_call_id === 't1-read-html')!.content) as {
         kind: string; data: { text: string; version: string }
       }
       expect(htmlRead).toMatchObject({ kind: 'read', data: { text: originalHtml } })
-      sse(response, 't1-patch-html', { tool_calls: [call(0, 't1-patch-html', wire('按唯一 oldText'), {
+      sse(response, 't1-patch-html', { tool_calls: [call(0, 't1-patch-html', wire('file.patch'), {
         path: 'report.html', expectedVersion: htmlRead.data.version,
         oldText: '<h1>销售报告</h1>', newText: '<h1>两个月销售报告</h1>',
       })] }, 'tool_calls')
@@ -135,6 +137,7 @@ it('M30 T1 fixture: a no-document product run reads data, delivers four real fil
   } })
   const directory = path.join(root, 'desktop')
   const service = new ExecutionDesktopService({ directory, documents, settings,
+    delegation: new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies') }),
     authorizeWorkspaceRoot: async value => ({ resolvedPath: await fs.realpath(value) }), fetch })
   const space = await service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
   const conversation = await service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as { conversationId: string; revision: number }
@@ -144,7 +147,7 @@ it('M30 T1 fixture: a no-document product run reads data, delivers four real fil
     documents: [], permission: 'workspace' }) as { run: ExecutionRunRecord }
   expect(submitted.run.input.documents).toEqual([])
   const run = await settled(service, submitted.run.runId)
-  expect(run.status).toBe('completed')
+  expect(run.status, run.failure?.message).toBe('completed')
   expect(requestCount).toBe(5)
   expect(await fs.readFile(path.join(workspace, 'sales.csv'), 'utf8')).toBe('month,amount\nJan,20\nFeb,22\n')
   expect(await fs.readFile(path.join(workspace, 'chart.py'), 'utf8')).toBe(source)

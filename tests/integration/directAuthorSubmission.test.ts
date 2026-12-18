@@ -130,6 +130,36 @@ it('rewrites one standalone program field through Main, retaining its unsaved pl
   expect(model.project.instances[instanceId]!.authoring!.records!.mark!.overrides.geometry).toEqual(geometry)
 })
 
+it('does not duplicate an ordinary answer or overwrite edits on a repeated acknowledgement or open', async () => {
+  const page = '<h1>草稿</h1><button onclick="this.remove()">继续</button>'
+  const { documents, service, input, send, requests, commits } = await fixture(response(page))
+  delete input.directOutput
+  const run = await service.engine.wait((await send()).run!.runId)
+  expect(run.status, run.failure?.message).toBe('completed')
+  const [draft] = documents.registry.list()
+  expect(draft).toMatchObject({ undoDepth: 1, model: { source: page } })
+  const edited = page.replace('草稿', '手改')
+  await documents.internalAPI.dispatch({ actor: 'human', operationId: randomUUID(), documentId: draft.documentId,
+    epoch: draft.epoch, baseRevision: draft.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: edited } } })
+  expect((await send()).run?.runId).toBe(run.runId)
+  expect(await service.operate({ type: 'open-reply-html', workspaceId: input.workspaceId, conversationId: input.conversationId,
+    runId: run.runId, source: page })).toMatchObject({ documentId: draft.documentId })
+  expect(documents.registry.list()).toMatchObject([{ documentId: draft.documentId, undoDepth: 2, model: { source: edited } }])
+  expect(requests).toHaveLength(1)
+  expect(await commits()).toHaveLength(1)
+})
+
+it.each(['read-only', 'truncated', 'explanation only'] as const)('keeps the original ordinary response inert when %s', async kind => {
+  const { documents, service, input, send, requests } = await fixture(response('<html><h1>标题</h1></html>', kind === 'truncated' ? 'length' : 'stop'))
+  delete input.directOutput
+  if (kind === 'read-only') input.permission = 'read-only'
+  if (kind === 'explanation only') input.text = '请只解释这个标签怎样显示标题。'
+  const run = await service.engine.wait((await send()).run!.runId)
+  expect(run.status).toBe(kind === 'truncated' ? 'failed' : 'completed')
+  expect(documents.registry.list()).toEqual([])
+  expect(requests).toHaveLength(1)
+})
+
 it('opens just the chosen chat page as a human draft with its own photo, without sending again', async () => {
   const chosen = source.replace('assets/', '')
   const reply = '二选一。\n\n' + chosen + '\n\n或者用下面这一版。\n<html><body><button>返回</button></body></html>'

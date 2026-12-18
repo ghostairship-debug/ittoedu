@@ -25,7 +25,10 @@
   .html-preview-pane__bars > .fit-row + .fit-row { border-left: 0; border-top: 1px solid var(--border); }
 }
 .html-preview-pane__pages { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
-.html-preview-pane__edit-hint { font-size: 13px; color: var(--text-secondary); background: var(--surface-muted); padding: 5px 12px; }
+.html-preview-pane__toolbar > .html-preview-pane__edit { width: calc(4em + 16px); }
+.html-preview-pane__toolbar > .html-preview-pane__edit-hint {
+  flex: 1 1 0; width: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
 .html-preview-extra-style { display: grid; gap: 8px; padding: 8px; min-width: 220px; }
 .html-preview-extra-style label { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: center; }
 .html-preview-extra-style input { min-width: 0; width: 140px; }

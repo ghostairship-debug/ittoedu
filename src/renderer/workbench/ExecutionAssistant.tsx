@@ -81,6 +81,7 @@ export interface ExecutionAssistantProps {
   settingsAPI?: ExecutionSettingsAPI
   externalAPI?: ExternalMcpAPI
   onLocateDocument?(documentId: string): void
+  captureNavigationIdentity?(): string
 }
 
 const billingLabels = { metered: '按量付费', 'token-plan': 'Token Plan', subscription: '订阅', prepaid: '预付费', unknown: '计费未知' }
@@ -168,7 +169,7 @@ function defaultExecutionAPI(): ExecutionDesktopAPI | undefined {
   return (window.desktopAPI as typeof window.desktopAPI & { execution?: ExecutionDesktopAPI }).execution
 }
 
-export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, ExecutionAssistantProps>(function ExecutionAssistant({ root, captureDocuments, captureMaterials, prepareSend, api: suppliedAPI, settingsAPI: suppliedSettingsAPI, externalAPI: suppliedExternalAPI, onLocateDocument }, ref) {
+export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, ExecutionAssistantProps>(function ExecutionAssistant({ root, captureDocuments, captureMaterials, prepareSend, api: suppliedAPI, settingsAPI: suppliedSettingsAPI, externalAPI: suppliedExternalAPI, onLocateDocument, captureNavigationIdentity }, ref) {
   const sessionDock = useWorkbenchSessionDock()
   const selectionVersion = useSyncExternalStore(workbenchSelection.subscribe, workbenchSelection.readVersion)
   const fileFocusVersion = useSyncExternalStore(officeFocus.subscribe, officeFocus.readVersion)
@@ -312,6 +313,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const generation = useRef(0), capturePromise = useRef<Promise<ExecutionDocumentReference[]> | null>(null)
   const fileOpenTicket = useRef(0)
   const locateDocumentRef = useRef(onLocateDocument); locateDocumentRef.current = onLocateDocument
+  const currentSurface = useRef(surface); currentSurface.current = surface
+  const draftDestination = useRef<{ taskId: string; navigation?: string } | null>(null)
   const observedDocumentOpens = useRef(new Set<string>())
   const documentsByConversation = useRef(new Map<string, ExecutionDocumentReference[]>())
   const frozenByConversation = useRef(new Map<string, boolean>())
@@ -814,9 +817,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const runReads = new Map<string, boolean>()
     let openedDocumentSequence = 0
     const focusCreatedDocument = async (event: ExecutionEvent) => {
-      if (event.source !== 'builtin' || !locateDocumentRef.current) return
+      if (!locateDocumentRef.current) return
       const draftId = htmlDraftDocumentId(event)
-      if (!draftId && (event.type !== 'tool' || !['completed', 'written'].includes(event.data.status ?? '') || event.data.toolName !== 'file.create')) return
+      if (!draftId && (event.source !== 'builtin' || event.type !== 'tool' || !['completed', 'written'].includes(event.data.status ?? '') || event.data.toolName !== 'file.create')) return
       const key = JSON.stringify([event.runId, event.itemId])
       if (observedDocumentOpens.current.has(key)) return
       observedDocumentOpens.current.add(key)
@@ -828,6 +831,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           documentId = createdCourseDocumentId(output)
         }
         if (!documentId || disposed || activeRef.current?.conversationId !== conversationId || event.sequence <= openedDocumentSequence) return
+        // A completed page remains available in its message if the user
+        // has moved on to another task or begun working in another tab.
+        const destination = draftDestination.current
+        if (draftId && (currentSurface.current && currentSurface.current.mode !== 'home'
+          || destination && (destination.taskId !== event.taskId || destination.navigation !== captureNavigationIdentity?.()))) return
         openedDocumentSequence = event.sequence
         await locateDocumentRef.current?.(documentId)
       } catch {
@@ -858,7 +866,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const unsubscribe = api.subscribe(event => {
       if (event.conversationId !== conversationId) return
       if (event.data.delegationChild || event.data.delegationPublishedFiles) { catchUp(false); return }
-      // Only new results received by the selected built-in conversation navigate.
+      // Only new results received by the selected conversation navigate.
       // Loading a timeline or catching up history must never reopen an old document.
       void focusCreatedDocument(event)
       if (windowed && event.type === 'run.end') observeEndedRun(event.runId)
@@ -1328,6 +1336,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         submissionId: crypto.randomUUID(), text: draftRef.current }
       if (parseExecutionCommand(pending.text).orchestration) throw new Error('/workflow 需要果铃内置入口；请切回果铃内置后发送，当前草稿已保留。')
       rememberPendingAcp(pending)
+      draftDestination.current = { taskId: pending.submissionId, navigation: captureNavigationIdentity?.() }
       const result = await api.sendAcp({ ...pending, expectedRevision: persisted.revision,
         documents: documentsForPermission(references, permission), permission, fileContext: refreshFileContextVersions(fileCapture, officeFocus.capture()) })
       applyAcpAcknowledgement(pending, result)
@@ -1479,6 +1488,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         timedSubmissions.current.set(request.submissionId, { workspaceId: request.workspaceId, conversationId: request.conversationId })
       }
       const sent = request
+      if (!retry && mode !== 'adjust') draftDestination.current = { taskId: sent.submissionId, navigation: captureNavigationIdentity?.() }
       sendInvoked = true
       const result = await api.send(sent).catch(async failure => {
         // Refused before acceptance: Main wrote this conversation after this view last read it (a reply, the next queued run).

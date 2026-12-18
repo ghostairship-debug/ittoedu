@@ -62,6 +62,10 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const inputOwner = useRef({ documentId: committed.documentId, epoch: committed.epoch, drafts: textDrafts })
   inputOwner.current = { documentId: committed.documentId, epoch: committed.epoch, drafts: textDrafts }
   const retained = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
+  const [inlineDraftId, setInlineDraftId] = useState<number>()
+  // The input already shows this draft. A second copy above the preview would
+  // move the page under the caret and resize the running program as we type.
+  const otherDrafts = retained.filter(draft => draft.issue || draft.id !== inlineDraftId)
   const recovery = useMemo(() => new HtmlTextDraftRecovery(textDrafts, { documentId: committed.documentId, epoch: committed.epoch },
     documents ?? window.desktopAPI?.documents, setRecoveryIssue), [textDrafts, documents])
   useEffect(() => recovery.mount(), [recovery])
@@ -241,9 +245,9 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     {viewIssue && <p role="alert">{viewIssue}</p>}
     {service?.issue && <p className="html-preview-pane__notice" role="alert">{service.issue}</p>}
     {recoveryIssue && <p role="alert">{recoveryIssue}<button type="button" onClick={() => { void recovery.persist().catch(() => {}) }}>重试保全原稿</button></p>}
-    {retained.length > 0 && <details open={retained.some(draft => Boolean(draft.issue))} style={{ flex: '0 0 auto', maxHeight: '35%', overflow: 'auto' }}>
-      <summary>{retained.length} 处文字稿尚未应用；当前内容可继续编辑{retained.some(draft => Boolean(draft.issue)) ? '，原稿单独保留' : '，保存时可合并的输入一并应用'}</summary>
-      {retained.map(draft => <label key={draft.id} style={{ display: 'block', padding: 8 }}>
+    {otherDrafts.length > 0 && <details open={otherDrafts.some(draft => Boolean(draft.issue))} style={{ flex: '0 0 auto', maxHeight: '35%', overflow: 'auto' }}>
+      <summary>{otherDrafts.length} 处文字稿尚未应用；当前内容可继续编辑{otherDrafts.some(draft => Boolean(draft.issue)) ? '，原稿单独保留' : '，保存时可合并的输入一并应用'}</summary>
+      {otherDrafts.map(draft => <label key={draft.id} style={{ display: 'block', padding: 8 }}>
         原文：{draft.original}
         <textarea aria-label={`保留的 HTML 文字草稿：${draft.original}`} value={draft.value}
           onChange={event => textDrafts.changeRetained(draft.id, event.target.value)} style={{ display: 'block', width: '100%' }} />
@@ -253,7 +257,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     </details>}
     <div className="html-document-editor__preview" hidden={mode !== 'preview'}>
       {lease ? <HtmlPreviewPane onOpenDocument={onOpenDocument} lease={lease} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
-        target={target} onTargetChange={selectTarget}
+        target={target} onTargetChange={selectTarget} onInlineDraftChange={setInlineDraftId}
         onRevealSource={address => { selectTarget({ revision, source: address }); setViewIssue(null); setMode('source') }}
         onUndo={onUndo} onRedo={onRedo} onSave={onSave} toolbarLeading={viewControls}
         pendingSourceDraft={source !== committedSource} onReloadRequest={() => reloadPreview.current?.()}
