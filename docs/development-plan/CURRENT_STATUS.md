@@ -1,5 +1,11 @@
 # 开发状态
 
+## 2026-12-19 · 整体框架的适用范围
+
+[整体交接实物](../../output/ai-native-root/README.md)支持横向展开[六个一级模块](NEXT_EXECUTION.md)。[开放日](../../output/ai-native-root/glx/edited.glx)沿 R08、R09 回放稿保留图文、人改未存标题，经助手工具回放把东门容量 20 改到 19。显式导入互动页，接收方只拿独立 GLX 继续改标题，另进程冷开。[最终读者网页](../../output/ai-native-root/glx/reader-aWcuvu/open-day.html)离线显示最后标题，17 人已报，三人转候补。初测预览按钮被助手遮挡，另次收起后提交通过。未据此认定任意模型自主选路、跨会话无损或真人体验。
+
+多文件工程原先只采集入口。4d4f7ee82 保留工程作者源，单独构建采用稿。[实测](../../output/ai-native-root/desktop/vote-VGb9ou/record.json)在桌面改标题，再从外部改源码，一次投票从 3 变 1，单份 GLX 冷开仍为 1 且保留手改。[另一支](../../output/ai-native-root/projectbridge/facts.json)验证取出十文件和断开后内改为 2。常规 Vite 入口与目录，原生确认框由脚本代选，脱离原目录重建用已有 npm 缓存。旧春游原件联动保留原范围。框架可行性不替代 28 包实测、六处联合验收或独立外部比较。
+
 ## AI-native 模块递归开发 · 2026-12-18
 
 用户已启动[整合方案](ai-native/README.md)全部 28 包和六处联合验收。按[第一原则](../../DEVELOPMENT.md)和[长程目标](AI_NATIVE_RECURSIVE_GOAL.md)执行，[Phlowork 取舍](ai-native/11-phlowork.md#return)随原包核验。检查点 G22–G27 各保留原包与联合操作判据。G02、G16 仍有旧缺口，G07 的受测接续实现变化随 A4 核验。未获发布、部署、真实数据迁移或替换日常安装版授权。
