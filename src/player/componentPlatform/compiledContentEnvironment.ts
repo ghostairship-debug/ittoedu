@@ -98,7 +98,7 @@ function localRootSelectors(css: string): string {
 }
 
 /** A local root adapter over real DOM nodes, not a new browser or a privileged workbench realm. */
-export function createCompiledContentEnvironment(context: ComponentRuntimeContext, content?: { html: string; css: string; cssResourceBindings?: Readonly<Record<string, string>> }): CompiledContentEnvironment {
+export function createCompiledContentEnvironment(context: ComponentRuntimeContext, content?: { html: string; css: string; cssResourceBindings?: Readonly<Record<string, string>>; fullDocument?: boolean }): CompiledContentEnvironment {
   const ownerDocument = context.root?.ownerDocument ?? document, browser = ownerDocument.defaultView!
   const host = ownerDocument.createElement('div')
   host.style.cssText = 'width:100%;height:100%;position:relative;isolation:isolate'
@@ -130,7 +130,9 @@ export function createCompiledContentEnvironment(context: ComponentRuntimeContex
     const natural = mode === 'flow-content'
     host.style.height = natural ? 'auto' : '100%'
     // Defaults come before authored styles; the existing layout port supplies the viewport/natural-height semantics.
-    baseStyle.textContent = `html{width:100%;height:${natural ? 'auto' : '100%'};box-sizing:border-box}body{margin:0;height:${natural ? 'auto' : '100%'};min-height:${natural ? '0' : '100%'};box-sizing:border-box}`
+    // The nested html in a shadow tree isn't a document root. Keep body margins
+    // inside it just as the browser does for a top-level document.
+    baseStyle.textContent = `html{${content?.fullDocument ? 'display:flow-root;' : ''}width:100%;height:${natural ? 'auto' : '100%'};box-sizing:border-box}body{margin:0;height:${natural ? 'auto' : '100%'};min-height:${natural ? '0' : '100%'};box-sizing:border-box}`
   }
   projectLayout(context.layout?.read().mode)
   const releaseLayout = context.layout?.subscribe(layout => { if (active()) { projectLayout(layout.mode); stageLayout?.refresh() } })
@@ -428,6 +430,23 @@ export function createCompiledContentEnvironment(context: ComponentRuntimeContex
     if (active()) context.scope.events.emit('component.diagnostic', { message: `组件 ${context.instance.id} 的 child[${documentPath}]：${String(error)}` })
   } })
   shadow.append(html)
+  if (content?.fullDocument) {
+    // Shadow DOM doesn't propagate the body's background to the document canvas.
+    // Mirror opaque colors behind the content without double-painting alpha or
+    // replacing an explicit root background. Leave author styles untouched.
+    const paintCanvas = () => {
+      const root = browser.getComputedStyle(html)
+      const color = browser.getComputedStyle(body).backgroundColor
+      host.style.backgroundColor = root.backgroundImage === 'none' && root.backgroundColor === 'rgba(0, 0, 0, 0)'
+        && color.startsWith('rgb(') ? color : ''
+    }
+    const observer = new browser.MutationObserver(paintCanvas)
+    observer.observe(html, { attributes: true })
+    observer.observe(body, { attributes: true })
+    observer.observe(head, { childList: true, characterData: true, subtree: true })
+    observers.add(observer)
+    paintCanvas()
+  }
   const dispose = (): void => {
     if (disposed) return
     disposed = true
