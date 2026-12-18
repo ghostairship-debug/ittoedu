@@ -18,9 +18,11 @@ import type { ExecutionSendInput, ExecutionSendResult, ExecutionWorkspace } from
 import type { ModelChatMessage } from '../../src/shared/workbench/modelProvider'
 import { HTML_DRAFT_COMMIT_ITEM_ID } from '../../src/shared/workbench/executionEvents'
 import { htmlDraftDocumentId } from '../../src/shared/workbench/executionTimelineReadModel'
+import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
+import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-function respond(reply: string | { name: 'file.read' | 'file.write' | 'file.list' | 'context.read'; input: object }) {
+function respond(reply: string | { name: 'file.read' | 'file.write' | 'file.list' | 'context.read' | 'file.patch' | 'tools.load' | 'skills.list' | 'skills.read'; input: object }) {
   const content = typeof reply === 'string' ? { content: reply } : { tool_calls: [{ index: 0, id: 'read', type: 'function',
     function: { name: modelToolWireName(reply.name), arguments: JSON.stringify(reply.input) } }] }
   const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', ...content },
@@ -117,6 +119,47 @@ it('answers a question about the selected HTML sentence without editing the noti
   expect(messages).not.toMatch(/教职工专用入口|html-author-field|authorKey|documentId/)
   expect(executionFinalReply(run)).toBe(answer)
   expect(session.read()).toMatchObject({ model: { source }, undoDepth: 0 })
+})
+
+it('keeps the full current page and its history available without a workflow during local changes', async () => {
+  const page = '<!doctype html><html><body><button>溪边线 9 席</button></body></html>'
+  const { send, requests, workspace, documents } = await fixture(['可以。', { name: 'file.read', input: { path: 'index.html' } },
+    { name: 'file.patch', input: { path: 'index.html', oldText: '9 席', newText: '4 席' } }, '已改。'])
+  await send('记住溪边线保留报名按钮。')
+  const path = join(workspace.rootPath, 'index.html')
+  await writeFile(path, page)
+  const { documentId, epoch, revision } = await documents.open(path)
+  await send('将名额改成四席。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  expect(requests).toHaveLength(4)
+  for (const request of requests.slice(1)) {
+    const names = request.tools!.map(tool => tool.function.name)
+    expect(names).toEqual(expect.arrayContaining(['file.read', 'file.patch', 'tools.load', 'context.read'].map(modelToolWireName)))
+    expect(names).not.toContain('workflow')
+    expect(JSON.stringify(request.messages)).toContain('溪边线保留报名按钮')
+  }
+  expect(JSON.stringify(requests[2].messages)).toContain('溪边线 9 席')
+  expect(documents.registry.get(documentId).read().model).toMatchObject({ source: page.replace('9 席', '4 席') })
+})
+
+it('discovers and runs a professional catalog lookup without adding file write authority', async () => {
+  const { send, requests, workspace, documents } = await fixture([{ name: 'tools.load', input: {} },
+    { name: 'tools.load', input: { names: ['skills.list', 'skills.read'] } }, { name: 'skills.list', input: {} },
+    { name: 'skills.read', input: { skill: 'data-and-report', limit: 400 } }, '已查。'])
+  documents.tools.configureHostServices({ skills: new BundledSkillService(bundledSkills) })
+  const path = join(workspace.rootPath, 'notice.html')
+  await writeFile(path, '<!doctype html><html><body>通知</body></html>')
+  const { documentId, epoch, revision } = await documents.open(path)
+  const run = await send('查一下本地有哪些数据分析方法，读开头即可。', { permission: 'read-only',
+    documents: [{ documentId, epoch, revision, writable: [] }] })
+  const names = requests.map(request => request.tools!.map(tool => tool.function.name))
+  expect(names[0]).not.toContain(modelToolWireName('skills.list'))
+  expect(JSON.stringify(requests[1].messages.at(-1))).toMatch(/skills/)
+  expect(names[2]).toContain(modelToolWireName('skills.list'))
+  expect(names[3]).toContain(modelToolWireName('skills.read'))
+  expect(names.flat()).not.toContain(modelToolWireName('file.patch'))
+  expect(run.tools.at(-1)?.result?.kind).toBe('read')
+  expect(JSON.stringify(requests[3].messages.at(-1))).toContain('data-and-report')
+  expect(JSON.stringify(requests[4].messages.at(-1))).toContain('SKILL.md')
 })
 
 it('can still read a requested workspace file when the same HTML sentence is selected', async () => {

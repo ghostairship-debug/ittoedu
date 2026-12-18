@@ -214,6 +214,7 @@ interface ActiveRun {
   ordinaryReply?: boolean
   workspaceInput?: boolean
   openingCatalog?: boolean
+  htmlCatalog?: boolean
   programCatalog?: boolean
   programEdit?: ProgramEditSelection
   programRoutes?: ProgramRouteBase
@@ -411,6 +412,15 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
           && !['image.generate', 'image.edit'].includes(t.name)).map(t => t.name).join('、') }
     return tool
   })
+}
+
+// A saved HTML page can be edited through its path or its current document.
+// Native HTML interactions remain available without a discovery round.
+const htmlActions = new Set(['read', 'text.replace', 'file.read', 'file.patch', 'file.write', 'file.list', 'file.open',
+  'file.save', 'context.read', LOAD_TOOLS])
+function htmlEditingTools(tools: ModelToolDefinition[], active?: ActiveRun) {
+  return tools.filter(({ name }) => htmlActions.has(name) || isHtmlActionTool(name)
+    || active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? ''))
 }
 
 // Keep editing an existing web work small across reads, edits and delivery.
@@ -1983,6 +1993,8 @@ export class ExecutionEngine {
         && active.record.tools.some(t => t.call.name === 'workflow' && existingDeliveryStart.safeParse(t.call.input).success))
       && [...active.documentNames].every(([id, name]) => id === active.record.input.documents[0]?.documentId || /\.html?$/i.test(name))
     const next = discovering ? workspaceOpeningTools(catalog, openingImageHint(this.options.gateway.runImageRoles?.(active.record.runId)), active)
+      : active.htmlCatalog && !active.record.workflow && !active.record.steering?.length && active.documentNames.size === 1
+        ? htmlEditingTools(catalog, active)
       : editingProgram ? programEditingTools(catalog, active.record.input.documents[0]?.selection ?? [],
         active.tools.some(tool => tool.name === 'compute.run'), active)
       : editingField ? fieldEditingTools(catalog) : catalog
@@ -2028,7 +2040,10 @@ export class ExecutionEngine {
       // File tools and workflow have no Gateway family. Keep them discoverable
       // by canonical name without changing this run's advertised definitions.
       const profile = active.programCatalog ? 'glx' : executionContextToolProfile(active.record.input)
-      const tools = isFocusedToolProfile(profile) || !!workspaceRoot
+      const tools = active.htmlCatalog
+        ? (await this.runTools(runId, active.permission, workspaceRoot, profile, active.loadedHostFamilies, active.loadedHostNames))
+          .filter(tool => !familyOfTool(tool.name) && !active.tools.some(shown => shown.name === tool.name)).map(({ name }) => ({ name }))
+        : isFocusedToolProfile(profile) || !!workspaceRoot
         ? [workflowTool, ...this.workspaceFileTools(active.permission, active.record.input.workspaceRoot)]
           .filter(tool => !initialHostToolVisible(tool.name, profile)).map(({ name }) => ({ name })) : []
       return { loaded: [], available, ...scripts, ...(tools.length ? { tools } : {}) }
@@ -2597,6 +2612,10 @@ export class ExecutionEngine {
       // The ordinary composer grants the document and includes its current page
       // alongside the selected fields. Preserve those grants and handle identities.
       const single = frozen.documents.length === 1 ? frozen.documents[0] : undefined
+      const plainDocument = desktop && !frozen.capabilityProfile && !frozen.contentOutput && !frozen.directOutput
+        && !frozen.workflow && !frozen.orchestration && !frozen.studioProposal && !frozen.skills?.length
+        && !frozen.webAuthorization && !frozen.materials && !frozen.fileContext?.officeCard && !frozen.fileContext?.references.length
+        && !frozen.inputContext?.attachments.length && !frozen.context?.length && history.every(item => item.provenance.kind === 'history')
       const ordinaryProgram = !!(this.options.initialCompiler && single?.writable.some(target => target.kind === 'document')
         && !continuation && !frozen.contentOutput && !frozen.directOutput && !frozen.workflow && !frozen.orchestration
         && !frozen.studioProposal && !frozen.skills?.length && !frozen.webAuthorization && !options?.delegatedBy
@@ -2867,6 +2886,12 @@ export class ExecutionEngine {
         && (!history.length || standalone && !question) && !frozen.context?.length)
       let tools = ordinaryReply || frozen.studioProposal || direct ? [] : await this.runTools(runId, permission, frozen.workspaceRoot, toolProfile, undefined, loadedHostNames, frozen.fileContext?.officeCard)
       const reference = references.length === 1 ? references[0] : undefined
+      const htmlCatalog = !!(plainDocument && this.options.initialCompiler && reference?.kind === 'text'
+        && !reference.selection.length && /\.html?$/i.test(reference.name) && documentPaths[reference.documentId])
+      if (htmlCatalog) {
+        tools = htmlEditingTools(tools)
+        automatic[0] = { role: 'system', content: '按用户要求处理当前网页。先读当前稿，保留未保存的人改，历史正文仅供参考。只讨论时不修改。按工具回执区分已修改和已保存。其他能力用 tools.load 空调用查目录，按 names 或 families 展开。' }
+      }
       const programCatalog = !!(ordinaryProgram && reference && 'webEntry' in reference && reference.webEntry)
       if (programCatalog) {
         tools = programEditingTools(tools, single?.selection ?? [], !!(reference && 'projectScripts' in reference && reference.projectScripts), undefined, programEdit, programRoutes)
@@ -2899,7 +2924,7 @@ export class ExecutionEngine {
           ...(frozen.nativeConcurrencyLimit === undefined ? { capacity: '本次未提供冻结容量，实际作业回执为准' } : {}) }) })
       // Keep shared host instructions before document/handle facts. The first two
       // message slots retain their provenance contract; no parent context is copied.
-      if (options?.frozenReview || frozen.studioProposal || direct || openingCatalog || fieldCatalog || programCatalog) stableSystem.length = 0
+      if (options?.frozenReview || frozen.studioProposal || direct || openingCatalog || fieldCatalog || programCatalog || htmlCatalog) stableSystem.length = 0
       if (!ordinaryReply) automatic[0] = { ...automatic[0]!, content: [automatic[0]!.content, ...stableSystem.map(message => message.content)].join('\n\n') }
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       let compiled: Awaited<ReturnType<PayloadCompiler['compile']>> | undefined
@@ -2983,7 +3008,7 @@ export class ExecutionEngine {
       if (this.closing) throw new Error('应用正在关闭；已保留准备记录，未发送模型请求')
       const active: ActiveRun = { record, affinityConversationId, contextScale: 1, forceCompaction: false, contextMessages: [], contextImageSources: new Map(),
         glxGuidanceDisclosed: focusedEdit || programCatalog || stableSystem.some(message => message.content === GLX_EXPERIENCE_GUIDANCE),
-        ordinaryReply, workspaceInput: !!entries || indexedHistory, openingCatalog, fieldCatalog, programCatalog, programEdit, programSelector, programRoutes, currentDocumentFacts: initialProgramFacts,
+        ordinaryReply, workspaceInput: !!entries || indexedHistory, openingCatalog, htmlCatalog, fieldCatalog, programCatalog, programEdit, programSelector, programRoutes, currentDocumentFacts: initialProgramFacts,
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, assemblyReadRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, loadedHostNames,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
