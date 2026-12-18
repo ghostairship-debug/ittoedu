@@ -71,7 +71,8 @@ export function EmbeddedSources({ sources, locate, actions, filtered = sources, 
         {source.views.some(view => selection.has(view.instanceId)) && <span>画布已选</span>}
         <small>{sourceUsage(source)}
           {' · '}{source.origin ? modeLabel[source.origin.mode] : '独立内嵌'}
-          {names.get(source.name)! > 1 && source.views.length === 1 && ' · ' + source.views[0].location + ' · ' + source.views[0].detail}
+          {source.views.length === 1 && (source.format === 'html' || names.get(source.name)! > 1) &&
+            ' · ' + source.views[0].location + ' · ' + source.views[0].detail}
           {status?.(source) && <b className="workspace-links__notice">{status(source)}</b>}</small>
       </summary>
       {actions?.(source)}
