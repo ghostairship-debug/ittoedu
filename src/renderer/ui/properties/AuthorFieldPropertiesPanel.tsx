@@ -13,13 +13,15 @@ export interface AuthorFieldPropertiesContext {
   readonly trialFigure?: TrialFigureContext
   readonly lessonPath?: LessonPathContext
   readonly readout?: { allStates: boolean; change(allStates: boolean): void }
-  readonly textChoice?: { source: string; local: string; applied: boolean; choose(local: boolean): void }
+  readonly textChoice?: { source: string; local?: string; presentation?: { caption: string; label: string }
+    applied: boolean; choose(local: boolean): void }
   readonly commands: { edit(): void; selectOwner(): void }
 }
 
 /** This is the selected field's inspector; parent layout requires an explicit selection. */
 export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPropertiesContext }) {
   const Icon = context.fieldKind === 'text' ? Type : ImageIcon
+  const choice = context.textChoice
   return <div className="properties-scroll" data-testid="properties-tab">
     {context.lessonPath && <LessonPathProperties key={context.draftBindingKey} context={context.lessonPath} />}
     {context.trialFigure && <PropertyDraftBoundary bindingKey={context.draftBindingKey} onStale={context.trialFigure.onStale}>
@@ -27,15 +29,21 @@ export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPr
     </PropertyDraftBoundary>}
     <section className="property-section" data-testid="author-field-properties-context">
       <h3 className="property-title"><Icon size={14} />{context.label}</h3>
-      {context.textChoice && <>
-        <p className="property-hint">源码文字 · {context.textChoice.source}</p>
-        {context.textChoice.source === context.textChoice.local
-          ? <p className="property-hint">手改与源码文字相同。采用源码只移除文字覆盖，保留手调的位置和样式。</p>
-          : <p className="property-hint">画布手改 · {context.textChoice.local}</p>}
-        {!context.textChoice.applied && <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)}
-          onClick={() => context.textChoice!.choose(true)}>在此处恢复手改</button>}
-        <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)}
-          onClick={() => context.textChoice!.choose(false)}>采用源码文字并移除手改</button>
+      {choice && <>
+        <p className="property-hint">源码文字 · {choice.source}</p>
+        {choice.presentation ? <>
+          <p className="property-hint">此前文字 · {choice.presentation.caption}</p>
+          <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)}
+            onClick={() => choice.choose(false)}>在此处恢复{choice.presentation.label}</button>
+        </> : <>
+          {choice.source === choice.local
+            ? <p className="property-hint">手改与源码文字相同。采用源码只移除文字覆盖，保留手调的位置和样式。</p>
+            : <p className="property-hint">画布手改 · {choice.local}</p>}
+          {!choice.applied && <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)}
+            onClick={() => choice.choose(true)}>在此处恢复手改</button>}
+          <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)}
+            onClick={() => choice.choose(false)}>采用源码文字并移除手改</button>
+        </>}
       </>}
       {context.readout && <>
         <label className="form-field">位置范围

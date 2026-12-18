@@ -109,6 +109,19 @@ it('lets the author release an equal local caption onto a new binding without dr
   choice!.choose(false)
   expect(result.instances[instance.id].authoring?.records).toEqual({ next: { kind: 'text', binding, overrides: presentation } })
   expect(instance.authoring.records).toEqual({ old: prior })
+  const accepted = result.instances[instance.id]
+  const sunday = { ...field, authorKey: 'sunday', binding: { ...binding, baseline: '周日' }, initialValue: '周日' }
+  const restore = webTextChoice(accepted, sunday, prepare => {
+    result = applyComponentOperation(result, captureComponentOperation(result, prepare(accepted)))
+  })
+  expect(restore?.presentation).toEqual({ caption: '周六', label: '位置和样式' })
+  expect(restore?.source).toBe('周日')
+  expect(restore?.local).toBeUndefined()
+  expect(webTextChoice(accepted, { ...sunday, scope: { 'dom:0:data-id': 'other' } }, () => {})).toBeUndefined()
+  restore!.choose(false)
+  const resumed = result.instances[instance.id]
+  expect(resumed.authoring?.records).toEqual({ sunday: { kind: 'text', binding: sunday.binding, overrides: presentation } })
+  expect(webTextChoice(resumed, sunday, () => {})).toBeUndefined()
   instance.authoring.records = { old: prior, peer: prior }
   expect(webTextChoice(instance, field, () => {})).toBeUndefined()
 })

@@ -14,7 +14,8 @@ export function webTextChoice(instance: ComponentInstance | undefined | null, fi
   const applied = Boolean(records[authorKey])
   const matches = applied ? [authorKey] : Object.keys(records).filter(key => {
     const prior = records[key]!
-    return prior.kind === 'text' && prior.overrides.text !== undefined && !prior.binding.textSlot && !prior.binding.context?.length
+    const { text, style, geometry } = prior.overrides
+    return prior.kind === 'text' && (text !== undefined || style || geometry) && !prior.binding.textSlot && !prior.binding.context?.length
       && equalComponentValue(prior.scope ?? {}, field.scope ?? {})
       && equalComponentValue(prior.binding.path, binding.path)
       && (prior.binding.textIndex ?? 0) === (binding.textIndex ?? 0)
@@ -25,8 +26,14 @@ export function webTextChoice(instance: ComponentInstance | undefined | null, fi
   const local = previous.overrides.text
   // After a source rewrite the same visible words can belong to a new
   // binding. The author can still adopt it and keep the old presentation.
-  if (local === undefined || applied && local === binding.baseline) return
-  return { source: binding.baseline, local, applied, choose: keep => apply(current => {
+  if (applied && (local === undefined || local === binding.baseline)) return
+  // A later rename can orphan only the position or style. Show the old
+  // caption for comparison without turning it back into a text override.
+  const { style, geometry } = previous.overrides
+  const presentation = local === undefined ? {
+    caption: previous.binding.baseline, label: geometry && style ? '位置和样式' : geometry ? '位置' : '样式',
+  } : undefined
+  return { source: binding.baseline, local, presentation, applied, choose: keep => apply(current => {
     const live = current?.authoring?.records
     if (!current || !live || !equalComponentValue(live[key], previous) || (!applied && live[authorKey])
       || !equalComponentValue(current.data, instance.data)) throw new Error('网页已经更新，请重新选择文字。')
