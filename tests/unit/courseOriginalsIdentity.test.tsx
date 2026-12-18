@@ -13,6 +13,8 @@ import { captureProgramOriginal } from '../../src/main/workbench/htmlImport/prog
 import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
 import { currentEmbeddedSources } from '../../src/main/workbench/workspaceEmbeddedReferences'
 import { CourseOriginalsDialog } from '../../src/renderer/documents/CourseOriginalsDialog'
+import { WorkspaceMediaSourceProvider } from '../../src/renderer/lessonWorkspace/workspaceMediaSourceContext'
+import type { WorkspaceFilesAPI, WorkspaceFilesRequest } from '../../src/shared/workbench/workspaceFiles'
 import { useEditorStore } from '../../src/renderer/store/editorStore'
 import type { DocumentModel } from '../../src/shared/workbench/document'
 import { createV10StoreHost } from '../helpers/courseV10StoreHost'
@@ -51,12 +53,55 @@ async function setup() {
   const host = await createV10StoreHost(model.project, model.resources, false)
   await useEditorStore.getState().connectCourseDocuments(host.api)
   const inspect = async () => ({ projectId: project.id, revision: host.first.read().revision, internal: currentEmbeddedSources(host.model()) })
-  function open() {
-    const dialog = render(<CourseOriginalsDialog documentId={host.first.documentId} epoch={host.first.read().epoch}
-      inspect={inspect} place={true} close={() => dialog.unmount()} />)
+  function open(files?: WorkspaceFilesAPI) {
+    const dialog = render(<WorkspaceMediaSourceProvider directory={files ? 'workspace' : null} files={files}>
+      <CourseOriginalsDialog documentId={host.first.documentId} epoch={host.first.read().epoch}
+        inspect={inspect} place={true} close={() => dialog.unmount()} />
+    </WorkspaceMediaSourceProvider>)
   }
   return { host, open, exported }
 }
+
+it('imports a selected snapshot into both displays without linking or changing an independent copy', async () => {
+  const { host, open } = await setup()
+  open()
+  const summary = await screen.findByText('网页程序（1）')
+  fireEvent.click(summary)
+  fireEvent.click(within(summary.closest('details')!).getByText('共享展示到当前页'))
+  await waitFor(() => expect(host.model().project.instances.a.authoring?.programView).toBeDefined())
+  const path = '移动后/index.html'
+  const files = (async (input: WorkspaceFilesRequest) => {
+    if (input.type === 'root') return { workspaceId: 'workspace' }
+    if (input.type !== 'workspace-links') throw new Error(input.type)
+    const { request } = input
+    if (request.action === 'sources') return ['同名/index.html', path]
+    if (request.action !== 'program' || request.path !== path || !request.instance) throw new Error(request.action)
+    const source = { [path]: '<p>新版</p><script src="lib/add.js"></script>', '移动后/lib/add.js': 'let n=11;' }
+    const read = await readVersionProgramFiles({ paths: Object.keys(source),
+      async read(name) { return new TextEncoder().encode(source[name as keyof typeof source]) } }, path)
+    const prepared = await prepareWorkspaceProgram({ ...read, instance: request.instance, assetVersions: request.assetVersions ?? {} })
+    return { ...prepared, version: read.version, paths: read.paths, original: captureProgramOriginal(path, read.entryBytes, read.siblingFiles) }
+  }) as WorkspaceFilesAPI
+  open(files)
+  const row = (await screen.findByText(/2 个视图共享/)).closest('details')!
+  fireEvent.click(row.querySelector('summary')!)
+  fireEvent.click(within(row).getByText('从工作空间更新共享源码'))
+  const select = await screen.findByLabelText('共享源码入口')
+  const apply = screen.getByText('更新 2 处共享展示')
+  expect(apply).toBeDisabled()
+  fireEvent.change(select, { target: { value: path } })
+  fireEvent.click(apply)
+  await screen.findByText(/已从「移动后\/index.html」更新共享源码/)
+  const views = currentEmbeddedSources(host.model()).find(item => item.views.length === 2)!.views
+  for (const { instanceId } of views) {
+    const instance = host.model().project.instances[instanceId]
+    expect(instance.data).toMatchObject({ html: '<p>新版</p><script>let n=11;</script>' })
+    expect(instance.authoring?.programLink).toBeUndefined()
+  }
+  expect(host.model().project.instances.b.data).toMatchObject({ html: '<p>b</p>' })
+  await act(async () => { await useEditorStore.getState().courseBridge.undo() })
+  for (const { instanceId } of views) expect(host.model().project.instances[instanceId].data).toMatchObject({ html: '<p>a</p>' })
+})
 
 it('locates the second same-name program, marks the canvas selection and edits and extracts only that original', async () => {
   const { open, exported } = await setup()

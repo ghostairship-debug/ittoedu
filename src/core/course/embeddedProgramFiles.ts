@@ -302,15 +302,28 @@ function reapplyViewFields(base: string, local: string, incoming: string) {
   return replaceFields(incoming, apply)
 }
 
+type ProgramFilesTarget = { project: CourseProjectV10; resources: DocumentResources }
+
+export function planProgramMemberEdit(target: ProgramFilesTarget, instanceId: string,
+  changes: Record<string, string>, run: EmbeddedProgramRunner) {
+  return planProgramRevision(target, instanceId, changes, run)
+}
+
+/** Replace the common folder from one captured entry and its dependencies. No live link. */
+export function planSharedProgramImport(target: ProgramFilesTarget, instanceId: string, read: EmbeddedProgramRunner) {
+  return planProgramRevision(target, instanceId, null, read)
+}
+
 /** One program revision supplies both the editable folder and the running page. */
-export async function planProgramMemberEdit(target: { project: CourseProjectV10; resources: DocumentResources },
-  instanceId: string, changes: Record<string, string>, run: EmbeddedProgramRunner):
+async function planProgramRevision(target: ProgramFilesTarget,
+  instanceId: string, changes: Record<string, string> | null, run: EmbeddedProgramRunner):
   Promise<{ edits: ComponentEdit[]; readPaths: string[][]; notices: string[]
     diagnostics?: Awaited<ReturnType<EmbeddedProgramRunner>>['diagnostics'] }> {
   const { project, resources } = target
   const view = project.instances[instanceId]
   if (!view || !isLinkableProgram(project, view)) throw new Error('当前网页程序已移除。')
   const shared = view.authoring?.programView?.assetId
+  if (!changes && !shared) throw new Error('此网页已不再共享，请刷新原件列表。')
   const instance = resolveProgramOriginal(project, view)
   if (instance.authoring?.programLink) throw new Error('网页已关联工作空间。请修改来源文件，或先解除关联再改工程内的原稿。')
   const original = instance.authoring?.programOriginal
@@ -325,7 +338,7 @@ export async function planProgramMemberEdit(target: { project: CourseProjectV10;
   }
   const updates: Record<string, string> = Object.create(null)
   const canvas = shared ? undefined : programCanvasEntry(instance, resources.assets, 'materialize')
-  for (const [path, text] of Object.entries(changes)) {
+  for (const [path, text] of Object.entries(changes ?? {})) {
     const assetId = files.get(path)
     if (!assetId) throw new Error(`网页原稿中没有「${path}」，只能编辑已有文件。`)
     const bytes = priorFiles[assetId], before = canvas?.changed.get(path) ?? programMemberText(path, bytes)
@@ -334,7 +347,7 @@ export async function planProgramMemberEdit(target: { project: CourseProjectV10;
     if (text === before || text === programMemberWithBom(bytes, before)) continue
     updates[path] = programMemberWithBom(bytes, text)
   }
-  if (!Object.keys(updates).length) return { edits: [], readPaths: [], notices: [] }
+  if (changes && !Object.keys(updates).length) return { edits: [], readPaths: [], notices: [] }
   for (const [path, text] of canvas?.changed ?? []) updates[path] ??= programMemberWithBom(priorFiles[files.get(path)!], text)
   const assetVersions = boundAssets(instance, resources.assets)
   const baseline = shared ? new TextDecoder().decode(resources.assets[shared]) : undefined

@@ -5,7 +5,7 @@ import { usedOriginalIds } from '../../core/course/embeddedSourceLink'
 import { capturedCourseViewIsCurrent } from './CourseV10DocumentBridge'
 import { planProgramView } from '../../core/course/programView'
 import { isLinkableProgram } from '../../core/course/embeddedProgram'
-import { planProgramMemberEdit } from '../../core/course/embeddedProgramFiles'
+import { planProgramMemberEdit, planSharedProgramImport } from '../../core/course/embeddedProgramFiles'
 import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import { selectSelectedNodeIds, useEditorStore } from '../store/editorStore'
@@ -45,6 +45,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
   const [bundle, setBundle] = useState<OfficeBundleStart>()
   const [workbook, setWorkbook] = useState<OriginalWorkbookTarget>()
   const [programFiles, setProgramFiles] = useState<{ target: OfficeBundleStart['target']; instanceId: string }>()
+  const [incoming, setIncoming] = useState<{ id: string; workspaceId: string; paths: string[]; path: string }>()
   const { directory, files } = useWorkspaceMediaSource()
   const links = useCourseTableSources()?.workbooks
   const project = useEditorStore(state => state.courseView.project)
@@ -76,11 +77,11 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     return current
   }
 
-  async function act(source: WorkspaceEmbeddedSource, action: 'share' | 'place' | 'extract' | 'reveal' | 'expand' | 'edit' | 'canvas' | 'workbook') {
+  async function act(source: WorkspaceEmbeddedSource, action: 'share' | 'place' | 'extract' | 'reveal' | 'expand' | 'edit' | 'canvas' | 'workbook' | 'choose' | 'import') {
     if (pending || !inventory) return
     setIssue(''); setNotice('')
     setPending(action === 'place' || action === 'share' ? '正在放置原件…' : action === 'extract' || action === 'canvas' ? '正在取出原件…'
-      : action === 'expand' ? '正在展开网页源码…' : '正在查找来源…')
+      : action === 'expand' ? '正在展开网页源码…' : action === 'import' ? '正在导入共享源码…' : '正在查找来源…')
     try {
       const { kernel, target, placement } = capture()
       if (action === 'share') {
@@ -97,6 +98,25 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
           sheet: area?.sheet ?? '', cell: area?.ranges[0]?.split(':')[0].replaceAll('$', '') || 'A1' })
       } else if (action === 'edit') {
         setProgramFiles({ target, instanceId: source.id })
+      } else if (action === 'choose' || action === 'import') {
+        if (!directory || !files) throw new Error('请先打开源码所在的工作空间。')
+        const { workspaceId } = await files({ type: 'root', directory })
+        if (action === 'choose') {
+          const paths = await files({ type: 'workspace-links', workspaceId, request: { action: 'sources', format: 'html' } })
+          if (!paths.length) throw new Error('工作空间中没有可用的 HTML 入口。')
+          setIncoming({ id: source.id, workspaceId, paths, path: '' })
+          return
+        }
+        if (!incoming?.path || incoming.id !== source.id || incoming.workspaceId !== workspaceId)
+          throw new Error('请重新选择工作空间中的网页入口。')
+        const { path } = incoming
+        const plan = await planSharedProgramImport(target, source.id, ({ instance, priorFiles, assetVersions }) =>
+          files({ type: 'workspace-links', workspaceId, request: { action: 'program', path, instance, priorFiles, assetVersions } }))
+        await commitEmbeddedEdits(kernel, { ...target, activeStateId: null }, plan.edits, plan.readPaths)
+        setIncoming(undefined)
+        setNotice(['已从「' + path + '」更新共享源码，可在画布一次撤销。', ...plan.notices].join(' '))
+        try { setInventory(await inspect(documentId, epoch)) }
+        catch { setIssue('网页已更新。请刷新原件列表查看最新内容。') }
       } else if (action === 'expand') {
         const panel = panels.get(source.id), folder = target.project.instances[source.id]?.authoring?.programOriginal
         if (!directory || !files || !panel?.workspaceId || !folder || panel.link)
@@ -241,6 +261,16 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
           onClick={() => void act(source, 'share')}>共享展示到当前页</button>}
         {folder && !source.origin && window.desktopAPI?.embeddedProgram && <button type="button" disabled={disabled}
           onClick={() => void act(source, 'edit')}>{shared ? '编辑共享源码' : '编辑内嵌源码'}</button>}
+        {shared && directory && files && (incoming?.id === source.id ? <fieldset disabled={disabled}>
+          <legend>用已保存的入口和所需文件替换共享源码，不自动跟随。独立副本不变。</legend>
+          <select aria-label="共享源码入口" className="form-input" value={incoming.path}
+            onChange={event => setIncoming({ ...incoming, path: event.target.value })}>
+            <option value="">选择工作空间中的网页入口</option>
+            {incoming.paths.map(path => <option key={path} value={path}>{path}</option>)}
+          </select>
+          <button type="button" disabled={!incoming.path} onClick={() => void act(source, 'import')}>更新 {source.views.length} 处共享展示</button>
+          <button type="button" onClick={() => setIncoming(undefined)}>取消导入</button>
+        </fieldset> : <button type="button" disabled={disabled} onClick={() => void act(source, 'choose')}>从工作空间更新共享源码</button>)}
         {folder && <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出采用时源码</button>}
         {shared ? source.views.map((view, index) => <button key={view.instanceId} type="button" disabled={disabled}
           onClick={() => void act({ ...source, id: view.instanceId }, 'canvas')}>取出展示 {index + 1} 含画布修改的源码（{view.location}{selected.includes(view.instanceId) ? ' · 画布已选' : ''}）</button>)
