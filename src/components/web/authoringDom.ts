@@ -100,6 +100,8 @@ export function textBlockAddress(binding: ComponentAuthorBinding, scope: Compone
 export function createDomAuthoring(root: HTMLElement, options: {
   records(): Record<string, ComponentAuthorRecord>
   inlineGraphics?: boolean
+  /** The host projects viewport geometry together with DOM client rects. */
+  viewportGeometry?: boolean
   /** Parser document identity, shared by observation and record rebinding. */
   scope?: ComponentAuthorScope
   resolveResource?(reference: string): string | undefined
@@ -580,11 +582,15 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
   // accessible summary have been replaced. Keep the entire surrounding scene
   // and item scope. A sibling index or the new caption cannot break a tie.
   const buttonFrame = (record: ComponentAuthorRecord) => {
-    if (!record.overrides.geometry?.textBlock || record.binding.context?.length) return
+    const geometry = record.overrides.geometry
+    if (!(geometry?.textBlock || geometry?.control) || record.binding.context?.length) return
     const address = blockAddress(record.binding, record.scope)
     const step = address?.path.at(-1)
     if (!address || step?.tag !== 'button') return
     const live = liveButtons.get(record.binding)?.deref()
+    // A counter can replace its text node on every click. Its still-mounted
+    // button owns the placement, never the next caption or a different button.
+    if (geometry.control) return live && within(live) && sameScope(live, address.scope) ? live : undefined
     const attributes = { ...step.attributes }
     // Selection can change the class list on a still-mounted control. Never
     // drop that constraint when transferring the placement to a new element.
@@ -880,7 +886,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       state.attributes.clear()
     }
     const geometry = record.overrides.geometry
-    const button = geometry?.textBlock && element.closest('button')
+    const button = (geometry?.textBlock || geometry?.control) && element.closest('button')
     if (button && within(button)) liveButtons.set(record.binding, new WeakRef(button))
     const control = geometry?.control ? controlOf(element) : geometry?.textBlock ? button || textBlockOf(element) : geometry && svgLabelOf(element)
     applyPresentation(record, state, control)
@@ -1175,7 +1181,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       return { width, height, matrix, boxInsets: { width: computed.boxSizing === 'border-box' ? 0 : horizontal, height: computed.boxSizing === 'border-box' ? 0 : vertical } }
     }
     try {
-      const documentRoot = root === doc.body || root === doc.documentElement
+      const documentRoot = options.viewportGeometry || root === doc.body || root === doc.documentElement
       const rootBox = documentRoot ? undefined : box(root)
       const toInstance: Matrix | undefined = documentRoot ? [1, 0, 0, 1, 0, 0] : rootBox && invert(rootBox.matrix)
       if (!toInstance) return undefined

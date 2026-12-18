@@ -656,12 +656,18 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
         } : undefined
         navigationReady.connect(teacherController)
         progressReady.connect(progress)
+        // Web fragments paint in the iframe viewport. Collapsed margins can
+        // move #component-root without moving that viewport or pointer events.
+        // Only an expanded source viewport offsets its fixed root.
+        const authorOrigin = () => ({
+          x: -(sourceViewport?.left ?? 0) - measuredPaintOrigin.left,
+          y: -(sourceViewport?.top ?? 0) - measuredPaintOrigin.top,
+        })
         hitAuthor = (x, y) => {
           const top = contentAuthoring?.paintedElementAt(x, y)
           if (!root || !top || !root.contains(top)) return undefined
           const observed = contentAuthoring?.hit(x, y)
-          const rootOrigin = documentRoot ? { x: 0, y: 0 } : root.getBoundingClientRect()
-          const origin = { x: rootOrigin.x - measuredPaintOrigin.left, y: rootOrigin.y - measuredPaintOrigin.top }
+          const origin = authorOrigin()
           const px = x - origin.x, py = y - origin.y
           for (const [spotId, spot] of [...explicitAuthorSpots.entries()].reverse()) {
             const [a, b, c, d, e, f] = spot.localBounds.transform, determinant = a * d - b * c
@@ -939,6 +945,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
           cleanups.add(() => { ownedAuthoring?.dispose(); ownedAuthoring = undefined })
           contentAuthoring = fragmentBox.authoring(documentRoot ? document.documentElement : root, {
             inlineGraphics: true,
+            viewportGeometry: true,
             records: () => Object.fromEntries(Object.entries(instance.authoring?.records ?? {}).filter(([, record]) => !record.scope?.['document:path'])),
             originalText: node => (sourcePageText ?? (window as Window & { __cwPageTextOverrides?: DomTextOverrideController }).__cwPageTextOverrides)?.originalText(node),
             claimText: (node, text) => (sourcePageText ?? (window as Window & { __cwPageTextOverrides?: DomTextOverrideController }).__cwPageTextOverrides)?.setLocalText(node, text),
@@ -1053,8 +1060,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
               return initialNodes.get(node)
             }
             staticTexts.clear()
-            const rootOrigin = documentRoot ? { x: 0, y: 0 } : root.getBoundingClientRect()
-            const origin = { x: rootOrigin.x - measuredPaintOrigin.left, y: rootOrigin.y - measuredPaintOrigin.top }
+            const origin = authorOrigin()
             const walk = (live: Element, original: Element, bound: Element) => {
               if (live.localName !== original.localName && live !== root || original.localName !== bound.localName) return
               if (live !== root && ['id', 'data-cw-author-key'].some(name => bound.hasAttribute(name) && live.getAttribute(name) !== bound.getAttribute(name))) return
@@ -1090,9 +1096,9 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
             if (source) walk(root, source.body, projected.body)
             for (const observed of contentAuthoring?.scan() ?? []) {
               const { node, authorKey, record, initialValue, geometry: observedGeometry, bindingStatus, textStyle } = observed
-              const geometry = observedGeometry && measuredTransportScope ? { ...observedGeometry, parentToInstance: [
+              const geometry = observedGeometry && (origin.x || origin.y) ? { ...observedGeometry, parentToInstance: [
                 observedGeometry.parentToInstance[0], observedGeometry.parentToInstance[1], observedGeometry.parentToInstance[2], observedGeometry.parentToInstance[3],
-                observedGeometry.parentToInstance[4] + measuredPaintOrigin.left, observedGeometry.parentToInstance[5] + measuredPaintOrigin.top,
+                observedGeometry.parentToInstance[4] - origin.x, observedGeometry.parentToInstance[5] - origin.y,
               ] as typeof observedGeometry.parentToInstance } : observedGeometry
               // Once an object has a formal override that is its effective
               // owner, even if it also happens to have a static source span.
