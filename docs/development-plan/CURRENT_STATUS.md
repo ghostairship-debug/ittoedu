@@ -1,5 +1,9 @@
 # 开发状态
 
+## 2026-12-19 · 设计回接与网页位移恢复
+
+[开放日外改](../../output/ai-native-l5/return-art/README.md)仅交设计原件，外改引导语、采用后撤销重做、再改东门容量到 19。GLX 只身冷开，现场与家庭均余 2 和 5。[I21](../../output/ai-native-l5/gate/README.md) 的另一份实拖稿改表后出现东门 110.9% 越界，现能从工作簿或网页原件按方向取消位移，两种交付在 82% 热区恢复。未自动判定冲突。[G11 当前两页稿](../../output/ai-native-l5/word-projection/README.md)在本机 Word 16.0 开发版复查未存版式预览、保存、另存与 PDF，旧版 LibreOffice 与安装场景未重签。G09、G14 历史原生条件保留。
+
 ## 2026-12-19 · 分层开场与 Office 续验
 
 [开放日开场](../../output/ai-native-l5/poster-hall/README.md)用已有 SVG 补做 5 个透明图片层及 6 个文字层。真实桌面改长副标题，发现末字裁切，依据提示调字号后重开及离线演示完整，讲解、地图与固定返回保留。未证任意源自动拆层。[Office 现版](../../output/ai-native-l5/ime/README.md)从旧 Word、PPT 已存稿继续，Chromium 组合输入后保存、撤销重做和冷开通过，PPT 另实测改题、拖移、页面复制调序删除。未改写[原生输入历史](../../output/ai-native-l5/ime-review/README.md)，G09/G14 当前版系统候选未证。开发未实发模型。
