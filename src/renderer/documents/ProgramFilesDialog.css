@@ -56,6 +56,9 @@
 .program-files nav small { font-size: 11px; color: var(--text-secondary); }
 .program-files nav i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .program-files__work { display: flex; flex-direction: column; min-height: 0; }
+.program-files__captions { display: flex; flex-wrap: wrap; align-items: center; padding: 8px 12px; gap: 6px; border-bottom: 1px solid var(--border); }
+.program-files__captions select { flex: 1 1 150px; min-width: 0; max-width: 100%; }
+.program-files__captions small { flex-basis: 100%; color: var(--text-secondary); line-height: 1.5; }
 .program-files__tools { padding: 5px 12px; gap: 3px; border-bottom: 1px solid var(--border); }
 .program-files__tools strong { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .program-files__editor:not([hidden]) { display: flex; flex: 1; min-height: 0; user-select: text; }

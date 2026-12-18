@@ -5,6 +5,8 @@ import { FileCode2, FileLock2, FilePlus2, Redo2, Undo2, X } from 'lucide-react'
 import { newProgramMemberIssue, programCanvasEntry, programMemberText } from '../../core/course/embeddedProgramFiles'
 import { documentSourceReplacement, type SourceEdit } from '../../shared/document/sourceMerge'
 import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle } from '../documentFiles/PlainTextDocumentEditor'
+import { replaceJsxText } from '../documentFiles/html/HtmlJsxTextEditor'
+import { programJsxCandidates } from './programJsxText'
 import type { CapturedCourseTarget } from './CourseV10DocumentBridge'
 import './ProgramFilesDialog.css'
 
@@ -31,6 +33,7 @@ function openFiles(target: CapturedCourseTarget, instanceId: string) {
   })
 }
 type Member = ReturnType<typeof openFiles>[number]
+type Transfer = { key: string; text: string; candidates: ReturnType<typeof programJsxCandidates>; index: number }
 
 // Keep only reversible changes while the modal owns the draft. The GLX history receives one application.
 function editFile(file: Member, action: Action, selection: Range): Member {
@@ -48,7 +51,7 @@ function editFile(file: Member, action: Action, selection: Range): Member {
 export function ProgramFilesDialog({ target, instanceId, apply, close }: {
   target: CapturedCourseTarget
   instanceId: string
-  apply(changes: Record<string, string>, newFiles: Record<string, string>): Promise<void>
+  apply(changes: Record<string, string>, newFiles: Record<string, string>, removeText?: readonly string[]): Promise<void>
   close(): void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -57,6 +60,14 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
   const [files, setFiles] = useState(() => openFiles(target, instanceId))
   const [path, setPath] = useState(() => files.find(file => file.entry)!.path)
   const [filename, setFilename] = useState<string>()
+  const [transfer, setTransfer] = useState<Transfer>()
+  const instance = target.project.instances[instanceId]
+  const captions = instance.authoring?.programView || !files.some(file => /\.[jt]sx$/i.test(file.path)) ? []
+    : Object.entries(instance.authoring?.records ?? {}).flatMap(([key, record]) => {
+      const tag = record.binding.path.at(-1)?.tag, text = record.overrides.text
+      return tag && record.kind === 'text' && text !== undefined && !record.binding.textSlot && !record.binding.context?.length
+        ? [{ key, tag, text, baseline: record.binding.baseline }] : []
+    })
   const [issue, setIssue] = useState('')
   const [pending, setPending] = useState(false)
   const [composing, setComposing] = useState(false)
@@ -84,6 +95,7 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
 
   function edit(file: Member, action: Action) {
     if (pending) return
+    setTransfer(undefined)
     const selection = file.selection.current ?? { from: 0, to: 0 }
     if (typeof action === 'string') {
       if (!file[action] || file.editor.current?.flush().ready === false) return
@@ -93,8 +105,27 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
     setFiles(all => all.map(item => item.path === file.path ? editFile(item, action, selection) : item))
   }
   function select(file: Member) {
+    setTransfer(undefined)
     if (!file.visited) setFiles(all => all.map(item => item.path === file.path ? { ...item, visited: true } : item))
     setPath(file.path)
+  }
+  function locate(item: Transfer) {
+    if (item.index < 0) {
+      setIssue('')
+      setTransfer(item)
+      return
+    }
+    const hit = item.candidates[item.index]
+    if (!hit) {
+      setTransfer(undefined)
+      return setIssue('未在同名标签中找到这段 JSX 原文。请核对动态计算或其他文件，画布手改仍保留。')
+    }
+    setIssue('')
+    const file = files.find(file => file.path === hit.path)!
+    const range = { from: hit.from, to: hit.to }
+    if (file === current) file.editor.current?.revealRange({ ...range, revision: file.revision })
+    else { reveal.current = range; select(file) }
+    setTransfer(item)
   }
   function createFile() {
     const name = filename?.trim().replaceAll('\\', '/') ?? ''
@@ -105,6 +136,7 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
       revision: 0, undo: undefined, redo: undefined, editor: createRef(), selection: createRef(),
     }
     setFiles(all => [...all, member])
+    setTransfer(undefined)
     setFilename(undefined)
     setIssue('')
     setPath(name)
@@ -114,7 +146,7 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
     if (dirty) setIssue('源码还有未应用的修改。要放弃这些修改，请点「取消」。')
     else close()
   }
-  async function submit(): Promise<boolean> {
+  async function submit(move?: Transfer): Promise<boolean> {
     if (applying.current) return false
     const updates: Record<string, string> = Object.create(null)
     const newFiles: Record<string, string> = Object.create(null)
@@ -129,12 +161,22 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
       if (file.added) newFiles[file.path] = draft.source
       else if (draft.source !== file.initial) updates[file.path] = draft.source
     }
+    if (move) {
+      const hit = move.candidates[move.index]!
+      if (current.path !== hit.path || current.editor.current?.flush().source !== hit.source) {
+        setIssue('源码有变化，请重新定位手改文字。')
+        return false
+      }
+      const next = replaceJsxText(hit, move.text)
+      if (current.added) newFiles[current.path] = next
+      else updates[current.path] = next
+    }
     if (!Object.keys(updates).length && !Object.keys(newFiles).length) return true
     applying.current = true
     setPending(true)
     setIssue('')
     try {
-      await apply(updates, newFiles)
+      await apply(updates, newFiles, move && [move.key])
       close()
       return true
     } catch (reason) {
@@ -176,6 +218,30 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
         })}
       </nav>
       <section className="program-files__work">
+        {captions.length > 0 && <div className="program-files__captions">
+          <select className="form-input" aria-label="定位画布手改文字" value={transfer?.key ?? ''} disabled={composing}
+            onChange={event => {
+              const caption = captions.find(item => item.key === event.target.value)
+              if (!caption) return setTransfer(undefined)
+              const candidates = programJsxCandidates(files, caption.tag, caption.baseline)
+              locate({ ...caption, index: candidates.length > 1 ? -1 : 0, candidates })
+            }}>
+            <option value="">定位画布手改文字（{captions.length}）</option>
+            {captions.map(item => <option value={item.key} key={item.key}>{item.baseline} → {item.text}</option>)}
+          </select>
+          {transfer && <>
+            <select className="form-input" aria-label="原文候选位置" value={transfer.index}
+              onChange={event => locate({ ...transfer, index: Number(event.target.value) })}>
+              {transfer.index < 0 && <option value={-1}>有 {transfer.candidates.length} 处同文，请选择</option>}
+              {transfer.candidates.map((hit, i) => <option key={i} value={i}>
+                {i + 1}/{transfer.candidates.length} · {hit.path} 第 {hit.line} 行
+                {transfer.candidates.length > 1 && ' · ' + hit.source.slice(Math.max(0, hit.from - 36), hit.to + 24).trim()}
+              </option>)}
+            </select>
+            <button type="button" className="secondary-button" disabled={composing || transfer.index < 0} onClick={() => void submit(transfer)}>写入此处并应用</button>
+            <small>请核对选中的原文。写入会影响复用此处的所有实例，同时应用其他修改，移除这条画布文字覆盖，保留样式和位置。</small>
+          </>}
+        </div>}
         <div className="program-files__tools" role="toolbar" aria-label="当前文件编辑">
           <strong title={current.path}>{current.path}</strong>
           {current.added && <button type="button" onClick={() => {

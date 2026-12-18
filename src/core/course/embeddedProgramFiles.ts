@@ -1,7 +1,7 @@
 import type { WebData } from '../../components/web/data'
 import { tokenizer } from 'acorn'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
-import type { ComponentInstance, CourseProjectV10 } from '../../shared/contracts/component-platform/project'
+import type { ComponentInstance, CourseProjectV10, JsonValue } from '../../shared/contracts/component-platform/project'
 import { localModulePath } from '../../components/web/moduleGraph'
 import { cssUrlReferences } from '../../shared/composition/projectReferences'
 import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
@@ -316,9 +316,29 @@ function reapplyViewFields(base: string, local: string, incoming: string) {
 
 type ProgramFilesTarget = { project: CourseProjectV10; resources: DocumentResources }
 
-export function planProgramMemberEdit(target: ProgramFilesTarget, instanceId: string,
-  changes: Record<string, string>, run: EmbeddedProgramRunner, newFiles?: Record<string, string>) {
-  return planProgramRevision(target, instanceId, changes, run, newFiles)
+export async function planProgramMemberEdit(target: ProgramFilesTarget, instanceId: string,
+  changes: Record<string, string>, run: EmbeddedProgramRunner, newFiles?: Record<string, string>,
+  adoptedTextKeys?: readonly string[]) {
+  const plan = await planProgramRevision(target, instanceId, changes, run, newFiles)
+  if (!adoptedTextKeys?.length || !plan.edits.length) return plan
+  // Use the records after reconciliation. Only this view's explicitly authored
+  // text has moved into source; its styling still follows the new baseline.
+  const previous = target.project.instances[instanceId]!.authoring?.records
+  const update = plan.edits.find((edit): edit is Extract<ComponentEdit, { type: 'authoring.set' }> =>
+    edit.type === 'authoring.set' && edit.instanceId === instanceId && edit.path.length === 1 && edit.path[0] === 'records')
+  const reconciled = update ? update.value as unknown as typeof previous : previous
+  const records = { ...reconciled }
+  for (const key of adoptedTextKeys) {
+    const record = records[key]
+    if (record?.kind !== 'text' || record.overrides.text === undefined) continue
+    const { text, ...overrides } = record.overrides
+    if (Object.keys(overrides).length) records[key] = { ...record, binding: { ...record.binding, baseline: text }, overrides }
+    else delete records[key]
+  }
+  const value = records as unknown as JsonValue
+  if (update) update.value = value
+  else plan.edits.push({ type: 'authoring.set', instanceId, path: ['records'], value })
+  return plan
 }
 
 /** Replace the common folder from one captured entry and its dependencies. No live link. */

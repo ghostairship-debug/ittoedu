@@ -173,11 +173,11 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     finally { setPending('') }
   }
 
-  async function editProgramFiles(changes: Record<string, string>, newFiles: Record<string, string>) {
+  async function editProgramFiles(changes: Record<string, string>, newFiles: Record<string, string>, removeText?: readonly string[]) {
     if (!programFiles || !window.desktopAPI?.embeddedProgram) throw new Error('当前环境无法编辑网页原件。')
     const { target, instanceId } = programFiles
     const { courseKernel } = useEditorStore.getState()
-    const result = await planProgramMemberEdit(target, instanceId, changes, window.desktopAPI.embeddedProgram, newFiles)
+    const result = await planProgramMemberEdit(target, instanceId, changes, window.desktopAPI.embeddedProgram, newFiles, removeText)
     if (!result.edits.length) return
     await commitEmbeddedEdits(courseKernel, { ...target, activeStateId: null }, result.edits, result.readPaths)
     setNotice(['已更新工程内的网页和源码。可在画布一次撤销。', ...result.notices].join(' '))

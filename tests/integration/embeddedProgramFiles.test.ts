@@ -60,6 +60,26 @@ async function sample(markup = html, extra: Record<string, string> = {}) {
     paths: read.paths, original: captureProgramOriginal(entry, read.entryBytes, read.siblingFiles) } }))
 }
 
+it('retires only explicitly adopted text while retaining its presentation in the same source edit', async () => {
+  const model = await sample()
+  const binding = (tag: string, baseline: string) => ({ kind: 'dom' as const, path: [{ tag, index: 0 }], baseline })
+  const presentation = { style: { color: 'red' }, geometry: { translateX: 21, translateY: 3 } }
+  const records = card(model).authoring!.records = {
+    heading: { kind: 'text', binding: binding('h2', '旧题'), overrides: { text: '新题', ...presentation } },
+    action: { kind: 'text', binding: binding('button', '展开'), overrides: { text: '指引' } },
+    other: { kind: 'text', binding: binding('p', '原文'), overrides: { text: '手改' } },
+  }
+  const source = { [code]: 'const labels = ["新题", "指引"]' }
+  const ordinary = apply(model, await planProgramMemberEdit(model, 'card', source, prepareEmbeddedProgramFiles))
+  expect(card(ordinary).authoring!.records).toEqual(records)
+  const result = apply(model, await planProgramMemberEdit(model, 'card', source, prepareEmbeddedProgramFiles,
+    undefined, ['heading', 'action']))
+  expect(card(result).authoring!.records).toEqual({
+    heading: { kind: 'text', binding: binding('h2', '新题'), overrides: presentation }, other: records.other,
+  })
+  expect(new TextDecoder().decode(raw(result, code))).toBe(source[code])
+})
+
 it('keeps an authored JSON sibling, but supplies current readings for an unclaimed workbook fetch', async () => {
   const markup = '<script>fetch("./workbook.json").then(r=>r.json())</script>'
   const model = await sample(markup, { '活动/workbook.json': '{"note":"原文件"}' })
