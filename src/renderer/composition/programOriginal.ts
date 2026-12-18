@@ -83,7 +83,7 @@ function unpackClassicScripts(html: string, files: Record<string, Uint8Array>) {
 /** Export a derived directory. Keep the retained source and the GLX history
  * intact. Use ordinary HTML where there is an exact field, and the existing
  * portable HTML consumer where a change depends on layout or program state. */
-export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
+async function programFilesWithCanvas(target: ProgramTarget, id: string) {
   const item = target.project.instances[id]
   const instance = item && resolveProgramOriginal(target.project, item)
   if (!instance || !instance.authoring?.programOriginal && !isLinkableProgram(target.project, instance))
@@ -219,7 +219,21 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
   }
   for (const [path, text] of canvas?.changed ?? []) if (path !== entry) files[path] = encoder.encode(programMemberWithBom(files[path], text))
   files[entry] = original ? encoder.encode(programMemberWithBom(files[entry], html)) : encodePortableHtml(unpackClassicScripts(html, files))
+  return { name, entry, files, notices }
+}
+
+export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
+  const { name, files, notices } = await programFilesWithCanvas(target, id)
   return { suggestedName: name + '（含画布修改）.zip', bytes: await archive(files), notices }
+}
+
+/** Keep the page's own viewport and media queries without the slide player. */
+export async function standaloneProgramHtml(target: ProgramTarget, id: string) {
+  const { entry, files, notices } = await programFilesWithCanvas(target, id)
+  if (Object.keys(files).length !== 1)
+    throw new Error('此网页还需要其他文件。请使用「取出含画布修改的源码」保留完整目录。')
+  const html = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(files[entry])
+  return { html, notices }
 }
 
 export async function expandProgramOriginal(target: ProgramTarget, id: string, files: WorkspaceFilesAPI,

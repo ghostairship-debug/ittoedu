@@ -16,7 +16,7 @@ import { embeddedEditorBlockReason, OfficeSession } from '../ui/workspaces/Embed
 import type { OriginalWorkbookTarget } from '../ui/workspaces/EmbeddedWorkbookEditor'
 import { checkLinkTarget } from '../composition/workspaceLinkTarget'
 import { extractExistingOriginal, placeExistingOriginal } from '../composition/placeExistingOriginal'
-import { expandProgramOriginal, packProgramOriginal, packProgramWithCanvas } from '../composition/programOriginal'
+import { expandProgramOriginal, packProgramOriginal, packProgramWithCanvas, standaloneProgramHtml } from '../composition/programOriginal'
 import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import { ProgramFilesDialog } from './ProgramFilesDialog'
 import { ProgramCopyMerge } from './ProgramCopyMerge'
@@ -78,10 +78,10 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     return current
   }
 
-  async function act(source: WorkspaceEmbeddedSource, action: 'share' | 'place' | 'extract' | 'reveal' | 'expand' | 'edit' | 'canvas' | 'workbook' | 'choose' | 'import') {
+  async function act(source: WorkspaceEmbeddedSource, action: 'share' | 'place' | 'extract' | 'reveal' | 'expand' | 'edit' | 'canvas' | 'page' | 'workbook' | 'choose' | 'import') {
     if (pending || !inventory) return
     setIssue(''); setNotice('')
-    setPending(action === 'place' || action === 'share' ? '正在放置原件…' : action === 'extract' || action === 'canvas' ? '正在取出原件…'
+    setPending(action === 'place' || action === 'share' ? '正在放置原件…' : action === 'extract' || action === 'canvas' || action === 'page' ? '正在取出原件…'
       : action === 'expand' ? '正在展开网页源码…' : action === 'import' ? '正在导入共享源码…' : '正在查找来源…')
     try {
       const { kernel, target, placement } = capture()
@@ -134,6 +134,10 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         } catch (reason) {
           throw new Error('源码已展开至「' + path + '」，工程保留原稿。' + (reason instanceof Error ? reason.message : String(reason)))
         }
+      } else if (action === 'page') {
+        const { html, notices } = await standaloneProgramHtml(target, source.id)
+        if (await window.desktopAPI.exportHtml({ suggestedName: '独立网页.html', html }))
+          setNotice(['已另存此网页，按网页自身布局显示，不含课件播放器。', ...notices].join(' '))
       } else if (action === 'canvas') {
         const { notices, ...data } = await packProgramWithCanvas(target, source.id)
         if (await window.desktopAPI.exportBinary({ extension: 'zip', ...data }))
@@ -306,6 +310,9 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
           onClick={() => void act({ ...source, id: view.instanceId }, 'canvas')}>取出展示 {index + 1} 含画布修改的源码（{view.location}{selected.includes(view.instanceId) ? ' · 画布已选' : ''}）</button>)
           : <button type="button" disabled={disabled} onClick={() => void act(source, 'canvas')}
           title="取出独立副本，包含网页内部改字、拖动等修改。工作簿联动请交付 GLX 或读者网页。">取出含画布修改的源码</button>}
+        {!shared && (!folder || folder.files.length === 1) && <button type="button" disabled={disabled}
+          title="仅保存这个网页，按网页自己的布局显示。包含画布修改及开放的表格读数快照，不包含其他页面、课件镜头或工作簿原件。"
+          onClick={() => void act(source, 'page')}>另存此网页（HTML）</button>}
         {!shared && !source.origin && (!folder || window.desktopAPI?.embeddedProgram) &&
           <ProgramCopyMerge key={source.id} entry={folder ? folder.entry : 'index.html'} disabled={disabled}
             current={() => copyTarget(source.id).html} apply={(before, next) => mergeCopy(source.id, before, next)} />}
@@ -330,7 +337,11 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     </div>
   }
   return createPortal(<dialog ref={dialog} className="workspace-links course-originals" aria-label="工程原件与关联"
-    onKeyDown={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); if (!pending && !workbook) close() }}>
+    onKeyDown={event => event.stopPropagation()} onCancel={event => {
+      if (event.target !== event.currentTarget) return
+      event.preventDefault()
+      if (!pending && !workbook) close()
+    }}>
     <header>
       <Files size={18} aria-hidden="true" /><h2>工程原件与关联</h2>
       {!!linkedDocuments.length && <button type="button" disabled={!!pending || stale} onClick={openBundle}>

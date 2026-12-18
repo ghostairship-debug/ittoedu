@@ -114,15 +114,35 @@ const snapshotAttribute = 'data-guoling-workbook-snapshot'
 
 /** A returned standalone source may already include our snapshot. A new
  * binding supersedes it, including cells no longer open to readers. */
-function withoutSnapshot(html: string) {
-  if (!html.includes(snapshotAttribute)) return html
+function snapshotSpan(html: string) {
+  if (!html.includes(snapshotAttribute)) return
   const { tokens } = scanHtmlSource(html)
   const previous = tokens.findIndex(token => token.kind === 'start-tag' && token.name === 'script' &&
     token.attributes?.some(attr => attr.name === snapshotAttribute))
-  if (previous < 0) return html
+  if (previous < 0) return
   const end = tokens[previous + (tokens[previous + 1]?.kind === 'raw-text' ? 2 : 1)]
   return end?.kind === 'end-tag' && end.name === 'script'
-    ? html.slice(0, tokens[previous]!.span.start) + html.slice(end.span.end) : html
+    ? { start: tokens[previous]!.span.start, end: end.span.end } : undefined
+}
+
+function withoutSnapshot(html: string) {
+  const span = snapshotSpan(html)
+  return span ? html.slice(0, span.start) + html.slice(span.end) : html
+}
+
+/** A generated script can share a line with the first authored tag.
+ * Never splice its fragments into that tag when the local copy has no script. */
+export function workbookMergeCopies(base: string, local: string, incoming: string) {
+  const a = snapshotSpan(base)
+  if (a && !snapshotSpan(local)) {
+    const b = snapshotSpan(incoming)
+    return {
+      original: base.slice(0, a.start) + base.slice(a.end),
+      revised: b ? incoming.slice(0, b.start) + incoming.slice(b.end) : incoming,
+      changedSnapshot: !!b && base.slice(a.start, a.end) !== incoming.slice(b.start, b.end),
+    }
+  }
+  return { original: base, revised: incoming, changedSnapshot: false }
 }
 
 function injectReadings(source: string, values: Readings, portable = false) {

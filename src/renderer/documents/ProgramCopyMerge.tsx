@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { mergedDocumentSource, planDocumentSourceMerge, type DocumentSourceMerge } from '../../shared/document/sourceMerge'
 import { decodeHtmlSource } from '../../shared/html/sourceEncoding'
+import { workbookMergeCopies } from '../../shared/workbench/workbookRuntime'
 import { SourceCodeDiff } from '../lessonWorkspace/view/WorkspaceSourceDiff'
 
 async function readCopy(file: File) {
@@ -20,7 +21,7 @@ export function ProgramCopyMerge({ entry, current, apply, disabled }: {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
-  const [preview, setPreview] = useState<{ before: string; plan: DocumentSourceMerge }>()
+  const [preview, setPreview] = useState<{ before: string; plan: DocumentSourceMerge; changedSnapshot: boolean }>()
   if (!open) return <button type="button" disabled={disabled} onClick={() => setOpen(true)}>合回独立网页改动</button>
   const next = preview && mergedDocumentSource(preview.plan)
   const unresolved = preview?.plan.conflicts.some(item => item.resolution === null)
@@ -44,7 +45,8 @@ export function ProgramCopyMerge({ entry, current, apply, disabled }: {
           if (!file) throw new Error('请选择取出时和改后的两份网页。')
           return readCopy(file)
         }))
-        setPreview({ before, plan: planDocumentSourceMerge(base, before, incoming) })
+        const { original, revised, changedSnapshot } = workbookMergeCopies(base, before, incoming)
+        setPreview({ before, changedSnapshot, plan: planDocumentSourceMerge(original, before, revised) })
       })
     }}>
       {(['base', 'incoming'] as const).map(name => <label key={name}>
@@ -54,6 +56,7 @@ export function ProgramCopyMerge({ entry, current, apply, disabled }: {
       <button type="submit">对比改动</button>
     </form>
     {preview && next !== undefined && <>
+      {preview.changedSnapshot && <p role="alert">外部改过工作簿快照脚本。合回会保留工程读数，跳过这段脚本。如需调整数据，请编辑工程内的工作簿。</p>}
       {preview.plan.conflicts.map(item => <fieldset key={item.id}>
         <legend>同处改动 · 请选用一版</legend>
         <pre>{item.contextBefore}<mark>{item.base || '插入处'}</mark>{item.contextAfter}</pre>
@@ -69,7 +72,7 @@ export function ProgramCopyMerge({ entry, current, apply, disabled }: {
           await apply(preview.before, next)
           setPreview(undefined)
           setOpen(false)
-        })}>应用到工程并重载网页</button>
+        })}>{preview.changedSnapshot ? '跳过快照脚本，合回其余改动' : '应用到工程并重载网页'}</button>
       </>)}
     </>}
     {issue && <p role="alert">{issue}</p>}
