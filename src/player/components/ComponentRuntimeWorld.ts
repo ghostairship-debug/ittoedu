@@ -780,8 +780,7 @@ export class ComponentRuntimeWorld {
     } else {
       const root = this.roots.get(instanceId)
       if (root) {
-        if (!this.parking) { this.parking = root.ownerDocument.createElement('div'); this.parking.hidden = true; root.ownerDocument.body.append(this.parking) }
-        if (root.parentElement !== this.parking) { this.placeRoot(this.parking, root); moved = true }
+        moved = this.parkRoot(root)
       }
       this.projectionRoots.delete(instanceId)
     }
@@ -795,8 +794,25 @@ export class ComponentRuntimeWorld {
     this.observeVisibility(instanceId)
     this.refreshActivity(instanceId)
   }
+  private parkRoot(root: HTMLElement): boolean {
+    if (!this.parking) {
+      this.parking = root.ownerDocument.createElement('div')
+      this.parking.inert = true
+      this.parking.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;overflow:clip;contain:strict'
+      root.ownerDocument.body.append(this.parking)
+    }
+    if (root.parentElement === this.parking) return false
+    // display:none collapses a live iframe's scroll. Keep each viewport at
+    // its own layout size, including the temporary direct move of the frame.
+    const width = root.offsetWidth, height = root.offsetHeight
+    this.parking.style.width = root.style.width = width + 'px'
+    this.parking.style.height = root.style.height = height + 'px'
+    this.placeRoot(this.parking, root)
+    return true
+  }
   private placeRoot(parent: HTMLElement, root: HTMLElement): void {
     if (root.parentElement === parent) return
+    if (root.parentElement === this.parking) root.style.width = root.style.height = '100%'
     const connected = parent as HTMLElement & { moveBefore?(element: Element, before: Node | null): void }
     // Chromium's state-preserving DOM move also retains a source iframe's browsing context.
     const frames = [...root.querySelectorAll('iframe')].map(frame => ({ frame, parent: frame.parentElement!, next: frame.nextSibling }))
@@ -824,8 +840,7 @@ export class ComponentRuntimeWorld {
     for (const [id, root] of this.roots) {
       if (instanceIds && !instanceIds.has(id)) continue
       if (!root.querySelector('iframe')) continue
-      if (!this.parking) { this.parking = root.ownerDocument.createElement('div'); this.parking.hidden = true; root.ownerDocument.body.append(this.parking) }
-      if (root.parentElement !== this.parking) this.placeRoot(this.parking, root)
+      this.parkRoot(root)
     }
   }
   /** A deferred React unmount reports refs after its disposable wrapper can be
@@ -836,8 +851,7 @@ export class ComponentRuntimeWorld {
       if (id === retainedByNewAttachment) continue
       const projection = this.projectionRoots.get(id)
       if (!projection || !retiring.contains(projection) || !retiring.contains(root)) continue
-      if (!this.parking) { this.parking = root.ownerDocument.createElement('div'); this.parking.hidden = true; root.ownerDocument.body.append(this.parking) }
-      if (root.parentElement !== this.parking) this.placeRoot(this.parking, root)
+      this.parkRoot(root)
     }
   }
   afterProjectionMutation(): void {
