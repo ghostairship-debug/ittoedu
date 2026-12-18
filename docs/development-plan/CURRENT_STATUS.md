@@ -2,11 +2,11 @@
 
 ## 2026-12-19 · 第三级同稿复核
 
-[第三级回执](../../output/ai-native-l3/README.md)按六个父模块分列。下表沿[原合同](ai-native/09-execution.md)核对 28 包的实际交接。每行仍有未证项，不能将分稿结果合计成联合验收。I09 已用[原 ZIP 正序重出](../../output/playwright/independent-1219/time/sync)逐镜验证，6 秒 12 镜齐全。另核倒序音轨与 I10 真实按钮和选框错位。
+[第三级回执](../../output/ai-native-l3/README.md)按六个父模块分列。下表沿[原合同](ai-native/09-execution.md)核对 28 包的实际交接。每行仍有未证项，不能将分稿结果合计成联合验收。I09 用[原 ZIP 正序重出](../../output/playwright/independent-1219/time/sync)逐镜验证后又发现倒序丢音。[最终正倒序](../../output/ai-native-l3/time/i09/README.md)均保留 12 镜和对应低音，音频尾包使容器长 6.020 秒。[独验混排](../../output/playwright/independent-1219/time/mixed)确认静音区段与画面对应。复杂音质和后备录制未证等效。
 
 | 联合结果 | 已看到的行为 | 仍会改变判断的缺口 |
 | --- | --- | --- |
-| G22 接稿与接手 | A1、A3 的多候选逐行显示，切稿保住前台。F1、F2、M1 的嵌套程序改父再撤销仍保留作答和取景。V1 有外部直接改源对照。 | I10 需在真实尺寸核对选框、移动和运行位置。I07 显式读状态可不带图，未证明模型会自行少走一轮。 |
+| G22 接稿与接手 | A1、A3 的多候选逐行显示，切稿保住前台。F1、F2、M1 的嵌套程序改父再撤销仍保留作答和取景。V1 有外部直接改源对照。 | [I10](../../output/ai-native-l3/alignment/README.md) 选框与移动已对齐。[独验同稿冷开及断网导出](../../output/playwright/independent-1219/follow/position/drag-uRUTTI)新点 7 到 14，邻项 7、1。I07 显式读状态可不带图，未证明模型会自行少走一轮。 |
 | G23 同稿续改 | M2、A4 的同处冲突能保留手改并撤销。F3、F4、O1 的旧稿条件跳转、镜头与共同源分别可用。 | 同一稿跨模型、改源重排和跨容器后冷开交付仍需合验。 |
 | G24 专业联动 | A2、P1 的只读资料发现接受空数组。O2、M3 以容量图分开轴上限和阈值。O3 在 Word 调序时拒绝无标识错写。O4 有变速分镜。E1 能从独立目录取出并重建。 | 手绘色条和参考线直接命中、原生输入、分镜成片和多种专业对象的共同交付仍有差额。 |
 | G25 工程交付 | E2、E3 的投票稿冷开后采用手改及新按钮，春游交付未夹带私表标记。M4、V2 有相同读者效果和共享原件接手记录。 | 共享原件已知路径 10 对 16 个动作，初次摸索用了 28 个。新版提示确有接手者使用，仍会误入其他面板。保留发现成本、导出体积及源维护成本。 |
@@ -17,7 +17,7 @@
 
 新一组模拟接手者分别用 31 步分改 HTML 和 34 步找到共享源码。双方冷开均点得 5、5、1。继续把步长改到 7 时，[逐处改](../../output/playwright/independent-1219/follow/scope/control.json)的原件仍为 2，同处冲突后保留手改。[共用原件](../../output/playwright/independent-1219/follow/scope/fresh.json)只改一次，两处变 7，独立副本仍为 1，标题保留。两人均先去「互动与动画」查点击行为。这证明本例连续维护的优势，不能证明首次接手更快。
 
-旧证据中 [G17](../../output/ai-native-l3/identity/acceptance.md)、[G20](../../output/ai-native-l3/identity/coedit.md)已按原范围接续。[G18](../../output/ai-native-l3/canvas/g18.md)另核当前画布。全局审计先停在 G09 的 PPT 编辑器受测源码变化，G11、G14 的旧包和系统输入边界见 [Office 复核](../../output/ai-native-l2/office/README.md)。
+[24 页副本](../../output/ai-native-l3/production/README.md)的末页标题跨进程重开保留，来源页未变。复制页未被原作十站导航识别。在另一副本用开发面板的正式命令给末页接入终点，试运行第 23、24 页均为 4000 米，首页为水面。属于作者改源，没有自动推断自定义程序。旧证据中 [G17](../../output/ai-native-l3/identity/acceptance.md)、[G20](../../output/ai-native-l3/identity/coedit.md)与[G18 及 I10](../../output/ai-native-l3/canvas/acceptance.md)已按原范围接续。全局审计先停在 G09 的 PPT 编辑器受测源码变化，G11、G14 的旧包和系统输入边界见 [Office 复核](../../output/ai-native-l2/office/README.md)。
 
 ## 2026-12-19 · 二级返回与三级入口
 
