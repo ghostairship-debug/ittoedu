@@ -1,4 +1,4 @@
-import { maxSources, minSeconds, storyboardTypes, storyTimeline, type StoryProject, type StoryShot } from './storyboard'
+import { maxSources, minSeconds, sourceAt, storyboardTypes, storyTimeline, type StoryProject, type StoryShot } from './storyboard'
 import { canvasTextLines } from './canvasText'
 
 type Source = HTMLImageElement | HTMLVideoElement
@@ -154,7 +154,7 @@ function animate(media: Source, seconds: number, present: () => void, progress: 
     }
     const tick = () => {
       try {
-        const elapsed = (movie?.currentTime ?? performance.now() / 1000) - origin
+        const elapsed = movie ? (movie.currentTime - origin) / movie.playbackRate : performance.now() / 1000 - origin
         if (movie?.error || performance.now() - lastTick > 15000) throw new Error('视频播放中断，请检查素材并保持窗口可见。')
         // Canvas capture only emits changed frames. Refresh stills as well, or
         // the final still (including a one-image project) has no duration.
@@ -204,12 +204,13 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
       if (end <= from) continue
       const offset = Math.max(start, from)
       signal.throwIfAborted()
-      const decoded = await decode(project.media.get(shot.asset)!, signal, shot.start + offset - start)
+      const decoded = await decode(project.media.get(shot.asset)!, signal, sourceAt(shot, offset - start))
       const video = decoded.element instanceof HTMLVideoElement ? decoded.element : undefined
       let connected: MediaElementAudioSourceNode | undefined
       try {
         const draw = renderer(canvas, decoded.element, shot)
         if (video) {
+          video.playbackRate = shot.rate ?? 1
           video.muted = shot.muted
           if (!shot.muted && audio && audioTrack) {
             connected = audio.createMediaElementSource(video)

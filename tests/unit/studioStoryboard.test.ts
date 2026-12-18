@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { zipSync } from 'fflate'
-import { archiveStory, emptyStory, moveShot, openStoryArchive, storyPrompt, storyTime, storyTimeline, validateStory, type StoryShot } from '../../src/renderer/workbench/studio/storyboard'
+import { archiveStory, emptyStory, moveShot, openStoryArchive, sourceAt, storyPrompt, storyTime, storyTimeline, validateStory, type StoryShot } from '../../src/renderer/workbench/studio/storyboard'
 import { applyTimeline, resolveClip, resolveTimeline, timelineSummary } from '../../src/renderer/workbench/studio/storyboardAi'
 
 function project() {
@@ -76,4 +76,27 @@ it('rejects invalid durations, malformed links and foreign ZIP entries before re
   expect(() => validateStory(value.story, new Map())).toThrow()
   expect(() => openStoryArchive(zipSync({ '../story.json': new Uint8Array() }))).toThrow()
   expect(validateStory({ ...value.story, shots: [] }, value.media).media.size).toBe(0)
+})
+
+it('keeps source cuts and captions when retiming and converts AI playback seconds back to source seconds', async () => {
+  const value = project()
+  const [first, second] = value.story.shots
+  const changes = resolveTimeline(value.story.shots, [
+    { id: first.id, patch: { rate: 2 } }, { id: second.id, patch: { rate: .5 } },
+  ], { order: [2, 1] })
+  value.story.shots = applyTimeline(value.story.shots, changes)
+  const { story, media } = openStoryArchive(await archiveStory(value))
+  expect(media.size).toBe(1)
+  expect(story.shots).toEqual([{ ...second, rate: .5 }, { ...first, rate: 2 }])
+  const [slow, fast] = story.shots
+  expect(storyTimeline(story.shots).at(-1)?.end).toBeCloseTo(11.15)
+  expect(sourceAt(fast, .5)).toBeCloseTo(2.1)
+  expect(storyPrompt(story)).toContain('00:03.20–00:08.25 ×0.5')
+  expect(resolveClip(fast, [], { seconds: 2 })[0].patch.end).toBe(5.1)
+  expect(() => resolveClip(fast, [], { seconds: 4 })).toThrow('超过')
+  const resized = applyTimeline(story.shots, resolveTimeline(story.shots, [], { totalSeconds: 12, weights: [1, 1] }))
+  expect(resized[1].end).toBe(fast.duration)
+  expect(resized[0].start).toBe(slow.start)
+  expect(storyTimeline(resized).at(-1)?.end).toBeCloseTo(12, 8)
+  expect(() => applyTimeline([fast], [{ id: fast.id, patch: { rate: 0 } }])).toThrow('倍速')
 })

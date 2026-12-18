@@ -1,9 +1,19 @@
 import { z } from 'zod'
-import { minSeconds, shotSchema, storyTime, storyTimeline, type StoryShot } from './storyboard'
+import { maxRate, minRate, minSeconds, shotSchema, shotSeconds, sourceAt, storyTime, storyTimeline, type StoryShot } from './storyboard'
 import type { StudioChange } from './StudioObjectAi'
 
 const ms = (seconds: number) => Math.round(seconds * 1000)
-const length = (shot: StoryShot) => ms(shot.end - shot.start)
+const length = (shot: StoryShot) => ms(shotSeconds(shot))
+const outPoint = (shot: StoryShot, millis: number) => Number(sourceAt(shot, millis / 1000).toFixed(9))
+function retime(shot: StoryShot, patch: StudioChange['patch']) {
+  const next = { ...shot, start: Number(patch.start ?? shot.start) }
+  if (patch.rate !== undefined) {
+    const rate = Number(patch.rate)
+    if (shot.duration === null || !(rate >= minRate && rate <= maxRate)) throw new Error('视频倍速超出可用范围。')
+    next.rate = rate
+  }
+  return next
+}
 const min = ms(minSeconds)
 const duration = z.number().min(minSeconds)
 const clipIntent = z.object({ seconds: duration }).strict()
@@ -13,7 +23,7 @@ export function resolveClip(shot: StoryShot, changes: StudioChange[], intent: un
   const result = clipIntent.safeParse(intent)
   if (!result.success) throw new Error('请指定有效的镜头时长（秒）。')
   const patch = changes[0]?.patch ?? {}
-  const end = (ms(Number(patch.start ?? shot.start)) + ms(result.data.seconds)) / 1000
+  const end = outPoint(retime(shot, patch), ms(result.data.seconds))
   if (end > (shot.duration ?? 3600)) throw new Error('指定时长超过了该镜头从入点起的可用范围。')
   if (patch.end !== undefined && patch.end !== end) throw new Error('指定时长与出点不一致。')
   return [{ id: shot.id, patch: { ...patch, end } }]
@@ -26,15 +36,16 @@ const timelineIntent = z.object({
 }).strict()
 
 export const timelineHint = '只有镜头名称和文字数据，无画面。caption 最多 300 字，fit 用 contain 或 cover，视频可改 muted、原片入点 start。'
+  + `rate 为播放倍速（${minRate} 至 ${maxRate}），单改倍速保留原片区间。seconds 是变速后时长，原片出点为 start + seconds × rate。`
   + '用 intent.order 提供全部原编号的新顺序，勿修改 position。intent.totalSeconds 设总秒数或 "keep" 保持原总时长。'
   + '软件按当前镜头时长比例分配，也可用 intent.weights 指定按原编号排列的相对节奏权重（默认保留总时长）。'
-  + '仅需固定某镜头时长时用 patch.seconds。每镜至少 0.1 秒，视频不能超过 sourceSeconds，静帧最多 3600 秒。'
+  + '仅需固定某镜头时长时用 patch.seconds。每镜至少 0.1 秒，原片出点不能超过 sourceSeconds，静帧最多 3600 秒。'
 
 export function timelineItem(shot: StoryShot, index: number) {
   const { id, start, duration: sourceSeconds, caption, fit, muted } = shot
   const values = { position: index + 1, seconds: length(shot) / 1000, caption, fit }
   return { id, label: `镜头 ${index + 1} · ${shot.name}`, sourceSeconds,
-    values: sourceSeconds === null ? values : { ...values, start, muted } }
+    values: sourceSeconds === null ? values : { ...values, start, rate: shot.rate ?? 1, muted } }
 }
 
 type Interval = { weight: number; max: number; time: number }
@@ -76,20 +87,22 @@ export function resolveTimeline(shots: StoryShot[], changes: StudioChange[], int
     const patch = { ...patches.get(shot.id) }
     if ('position' in patch && patch.position !== i + 1) throw new Error('请通过 order 指定完整镜头顺序。')
     if (order) patch.position = order.indexOf(i + 1) + 1
-    const start = Number(patch.start ?? shot.start)
-    const max = ms((shot.duration ?? 3600) - start)
-    const time = patch.seconds === undefined ? length(shot) : ms(Number(patch.seconds))
+    const next = retime(shot, patch)
+    const { start } = next
+    const max = Math.floor(((shot.duration ?? 3600) - start) * 1000 / (next.rate ?? 1) + 1e-7)
+    const original = length({ ...next, start: shot.start })
+    const time = patch.seconds === undefined ? original : ms(Number(patch.seconds))
     if (start < 0 || max < min || time < min || patch.seconds !== undefined && time > max)
       throw new Error(`镜头 ${i + 1} 的入点或指定时长超出可用范围。`)
-    return { id: shot.id, patch, time, max, weight: weights?.[i] ?? length(shot) }
+    return { id: shot.id, patch, time, original, max, weight: weights?.[i] ?? length(shot) }
   })
   if (totalSeconds !== undefined || weights) {
     const target = typeof totalSeconds === 'number' ? ms(totalSeconds) : shots.reduce((sum, shot) => sum + length(shot), 0)
     const fixed = intervals.reduce((sum, x) => sum + (x.patch.seconds !== undefined ? x.time : 0), 0)
     distribute(intervals.filter(x => x.patch.seconds === undefined), target - fixed)
   }
-  const result = intervals.map(({ id, patch, time }, i) => {
-    if (time !== length(shots[i]) || patch.seconds !== undefined) patch.seconds = time / 1000
+  const result = intervals.map(({ id, patch, time, original }) => {
+    if (time !== original || patch.seconds !== undefined) patch.seconds = time / 1000
     return { id, patch }
   })
   applyTimeline(shots, result)
@@ -105,10 +118,11 @@ export function applyTimeline(shots: StoryShot[], changes: StudioChange[]) {
     const patch = patches.get(shot.id) ?? {}
     const index = Number(patch.position ?? i + 1) - 1
     if (next[index] || !Number.isInteger(index) || index < 0 || index >= shots.length) throw new Error('镜头顺序无效。')
-    const start = Number(patch.start ?? shot.start)
-    const end = patch.seconds === undefined && start === shot.start ? shot.end
-      : (ms(start) + (patch.seconds === undefined ? length(shot) : ms(Number(patch.seconds)))) / 1000
-    const result = shotSchema.safeParse({ ...shot, start, end, caption: patch.caption ?? shot.caption,
+    const updated = retime(shot, patch)
+    const end = patch.seconds === undefined
+      ? updated.start === shot.start ? shot.end : Number((updated.start + (shot.end - shot.start)).toFixed(9))
+      : outPoint(updated, ms(Number(patch.seconds)))
+    const result = shotSchema.safeParse({ ...updated, end, caption: patch.caption ?? shot.caption,
       fit: patch.fit ?? shot.fit, muted: patch.muted ?? shot.muted })
     if (!result.success || end > (shot.duration ?? 3600)) throw new Error(`镜头 ${i + 1} 的时间区间、字幕或适配方式无效。`)
     next[index] = result.data

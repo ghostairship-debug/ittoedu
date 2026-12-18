@@ -6,16 +6,21 @@ export const frameSizes = { '16:9': [1280, 720], '9:16': [720, 1280], '1:1': [96
 export const maxSources = 128 * 1024 * 1024
 export const maxShots = 150
 export const minSeconds = 0.1
-export const hasShotLength = (start: number, end: number) => end - start >= minSeconds - 0.00001
+export const minRate = 0.5, maxRate = 2
+// Source in/out points stay on the original media clock even after retiming.
+export const hasShotLength = (start: number, end: number, rate = 1) => (end - start) / rate >= minSeconds - 0.00001
 
 export const shotSchema = z.object({
   id: z.uuid(), asset: z.uuid(), name: z.string().min(1).max(512), mime: z.enum(storyboardTypes),
   duration: z.number().positive().nullable(), start: z.number().nonnegative(), end: z.number().positive(),
+  rate: z.number().min(minRate).max(maxRate).optional(),
   caption: z.string().max(300), fit: z.enum(['contain', 'cover']), muted: z.boolean(),
-}).strict().refine(shot => hasShotLength(shot.start, shot.end) && (shot.mime.startsWith('video/')
+}).strict().refine(shot => hasShotLength(shot.start, shot.end, shot.rate) && (shot.mime.startsWith('video/')
   ? shot.duration !== null && shot.end <= shot.duration + 0.001
-  : shot.duration === null && shot.start === 0 && shot.end <= 3600))
+  : shot.rate === undefined && shot.duration === null && shot.start === 0 && shot.end <= 3600))
 export type StoryShot = z.infer<typeof shotSchema>
+export const shotSeconds = (shot: StoryShot) => (shot.end - shot.start) / (shot.rate ?? 1)
+export const sourceAt = (shot: StoryShot, elapsed: number) => shot.start + elapsed * (shot.rate ?? 1)
 const storySchema = z.object({
   version: z.literal(1), title: z.string().max(125), ratio: z.enum(['16:9', '9:16', '1:1']),
   shots: z.array(shotSchema).max(maxShots),
@@ -53,7 +58,7 @@ export function storyTimeline(shots: StoryShot[]) {
   let time = 0
   return shots.map(shot => {
     const start = time
-    time += shot.end - shot.start
+    time += shotSeconds(shot)
     return { shot, start, end: time }
   })
 }
@@ -65,7 +70,7 @@ export const storyTime = (seconds: number) => {
 export function storyPrompt(story: Story) {
   const rows = storyTimeline(story.shots)
   const lines = rows.map(({ shot, start, end }, index) => {
-    const source = shot.duration === null ? '静帧' : '原片 ' + storyTime(shot.start) + '–' + storyTime(shot.end) + (shot.muted ? ' 静音' : ' 保留原声')
+    const source = shot.duration === null ? '静帧' : '原片 ' + storyTime(shot.start) + '–' + storyTime(shot.end) + (shot.rate && shot.rate !== 1 ? ' ×' + shot.rate : '') + (shot.muted ? ' 静音' : ' 保留原声')
     return (index + 1) + '. ' + storyTime(start) + '–' + storyTime(end) + '  ' + JSON.stringify(shot.name) +
       '（' + source + '，' + (shot.fit === 'cover' ? '裁切铺满' : '完整显示') + '）' +
       (shot.caption ? ' 字幕 ' + JSON.stringify(shot.caption) : '')

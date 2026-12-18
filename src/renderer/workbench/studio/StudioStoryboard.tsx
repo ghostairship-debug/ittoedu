@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, Clapperboard, Copy, Download, FileArchive, Film,
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
 import { StudioToolbar } from './StudioToolbar'
 import { StudioZoom, useStudioViewport } from './StudioViewport'
-import { archiveStory, emptyStory, frameSizes, hasShotLength, maxShots, maxSources, minSeconds, moveShot, openStoryArchive, storyboardTypes, storyPrompt, storyTime, storyTimeline, validateStory, type Story, type StoryProject, type StoryShot } from './storyboard'
+import { archiveStory, emptyStory, frameSizes, hasShotLength, maxRate, minRate, shotSeconds, sourceAt, maxShots, maxSources, minSeconds, moveShot, openStoryArchive, storyboardTypes, storyPrompt, storyTime, storyTimeline, validateStory, type Story, type StoryProject, type StoryShot } from './storyboard'
 import { loadDesign } from './designStorage'
 import { designPng } from './designRender'
 import { readStoryDraft, saveStoryDraft, type StoryDraft } from './storyboardStorage'
@@ -29,7 +29,7 @@ function Seconds({ label, min, max, value, onChange }: {
   return <label>{label}<input type="number" step="0.1" value={draft} min={min} max={max}
     onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
     onBlur={() => {
-      const next = draft.trim() && Number.isFinite(Number(draft)) ? round(Math.min(max, Math.max(min, Number(draft)))) : value
+      const next = draft.trim() && Number.isFinite(Number(draft)) ? Math.min(max, Math.max(min, round(Number(draft)))) : value
       setDraft(String(next))
       if (next !== value) onChange(next)
     }}/></label>
@@ -41,15 +41,16 @@ function ShotPanel({ workspaceId, busy, shot, index, count, splitAt, crowded, on
   onMove(to: number): void; onDuplicate(): void; onRemove(): void; onSplit(): void
 }) {
   const isVideo = shot.duration !== null
+  const rate = shot.rate ?? 1
   const values = { caption: shot.caption, fit: shot.fit, end: shot.end }
   return <aside className="story-inspector">
     <div className="studio-row story-inspector-title">
-      <strong>镜头 {index + 1}</strong><span>{storyTime(shot.end - shot.start)}</span>
+      <strong>镜头 {index + 1}</strong><span>{storyTime(shotSeconds(shot))}</span>
       <StudioObjectAi tool="storyboard" scope={'storyboard:' + workspaceId} label="当前镜头" disabled={busy}
         items={[{ id: shot.id, label: (isVideo ? '视频镜头 ' : '静帧镜头 ') + (index + 1),
-          values: isVideo ? { ...values, start: shot.start, muted: shot.muted } : values }]}
+          values: isVideo ? { ...values, start: shot.start, rate, muted: shot.muted } : values }]}
         hint={'caption 为字幕，最多 300 字。fit 用 contain 完整显示或 cover 裁切铺满。指定片长可用 intent.seconds，软件根据入点计算出点。' +
-          (isVideo ? `start 和 end 为原片入点和出点（秒），范围 0 至 ${shot.duration}，至少保留 ${minSeconds} 秒。muted 表示静音。`
+          (isVideo ? `start 和 end 为原片入点和出点（秒），范围 0 至 ${shot.duration}，rate 为播放倍速（${minRate} 至 ${maxRate}），intent.seconds 为变速后的播放秒数，至少 ${minSeconds} 秒。muted 表示静音。`
             : `end 为静帧停留时长（秒），范围 ${minSeconds} 至 3600。`)}
         resolve={(changes, intent) => resolveClip(shot, changes, intent)}
         apply={([{ patch }]) => {
@@ -59,10 +60,11 @@ function ShotPanel({ workspaceId, busy, shot, index, count, splitAt, crowded, on
     </div>
     <p title={shot.name}>{shot.name}</p>
     <div className="story-fields">
-      {isVideo && <Seconds label="入点（秒）" min={0} max={shot.end - minSeconds} value={shot.start} onChange={start => onPatch({ start })}/>}
-      <Seconds label={isVideo ? '出点（秒）' : '停留时长（秒）'} min={shot.start + minSeconds} max={shot.duration ?? 3600}
+      {isVideo && <Seconds label="入点（秒）" min={0} max={shot.end - minSeconds * rate} value={shot.start} onChange={start => onPatch({ start })}/>}
+      <Seconds label={isVideo ? '出点（秒）' : '停留时长（秒）'} min={shot.start + minSeconds * rate} max={shot.duration ?? 3600}
         value={shot.end} onChange={end => onPatch({ end })}/>
     </div>
+    {isVideo && <Seconds label="播放倍速" min={minRate} max={Math.min(maxRate, (shot.end - shot.start) / minSeconds)} value={rate} onChange={rate => onPatch({ rate })}/>}
     {isVideo && <div className="studio-row">
       <label><input type="checkbox" checked={shot.muted} onChange={e => onPatch({ muted: e.target.checked })}/> 静音</label>
       <button type="button" disabled={shot.start === 0 && shot.end === shot.duration}
@@ -78,7 +80,7 @@ function ShotPanel({ workspaceId, busy, shot, index, count, splitAt, crowded, on
       <button type="button" onClick={() => onMove(index + 1)} disabled={index >= count - 1}>后移<ArrowRight size={15}/></button>
       <button type="button" onClick={onDuplicate} disabled={count >= maxShots}><Copy size={15}/>复制</button>
       <button type="button" onClick={onSplit} title="将播放头移至镜头中间进行分割"
-        disabled={count >= maxShots || !hasShotLength(shot.start, splitAt) || !hasShotLength(splitAt, shot.end)}><Scissors size={15}/>分割</button>
+        disabled={count >= maxShots || !hasShotLength(shot.start, splitAt, rate) || !hasShotLength(splitAt, shot.end, rate)}><Scissors size={15}/>分割</button>
       <button type="button" onClick={onRemove}><Trash2 size={15}/>删除镜头</button>
     </div>
   </aside>
@@ -146,7 +148,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
     return () => { controller.abort(); operation.current?.abort() }
   }, [workspaceId])
 
-  const previewAt = current ? Math.max(shot.start, Math.min(shot.end - .001, shot.start + cursor - current.start)) : 0
+  const previewAt = current ? Math.max(shot.start, Math.min(shot.end - .001, sourceAt(shot, cursor - current.start))) : 0
   const previewSource = shot && media.get(shot.asset)
   const from = shot?.duration ? previewAt : 0
   const renderPreview = useRef<Awaited<ReturnType<typeof preparePreview>> | null>(null)
@@ -285,7 +287,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
       onPatch={(patch, typing) => {
         const next = [...story.shots]
         next[position] = { ...shot, ...patch }
-        if (next[position].start !== shot.start || next[position].end !== shot.end) return setShots(next, position)
+        if (next[position].start !== shot.start || next[position].end !== shot.end || next[position].rate !== shot.rate) return setShots(next, position)
         return commit({ story: { ...story, shots: next }, media }, cursor, typing ? 'caption-' + shot.id : undefined)
       }}
       onMove={to => move(position, to)}
