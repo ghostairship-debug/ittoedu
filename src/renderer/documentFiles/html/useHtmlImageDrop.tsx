@@ -1,0 +1,199 @@
+import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type RefObject } from 'react'
+import { placeHtmlImage, type HtmlImagePlacement } from '../../../shared/html/htmlImagePlacement'
+import type { HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
+import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import type { HtmlElementProbe, PlacedImagePatch } from '../../../shared/workbench/htmlPreview'
+import { WORKSPACE_IMAGE_DRAG_TYPE } from '../../lessonWorkspace/workspaceMediaDrag'
+import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSourceContext'
+import { commitHtmlSource } from './commitHtmlSource'
+import { readDroppedImage } from './htmlDroppedImage'
+import { htmlNodePath } from './htmlEditingTarget'
+import type { HtmlPreviewController, HtmlImageDragOrigin, HtmlPreviewGesture, HtmlSelectedTarget } from './htmlPreviewController'
+import { resolveHtmlProbe } from './htmlRegionTargets'
+import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
+
+type Point = { x: number; y: number }
+type Move = { node: HtmlSourceNode; rect: HtmlElementProbe['rect']; grab: Point; start: Point }
+type Guide = { point: Point; move?: Move; paragraph?: { rect: HtmlElementProbe['rect']; side: 'left' | 'right' } }
+export type ImageChange = { beforeSource: string; afterSource: string; image: { forward: PlacedImagePatch; reverse: PlacedImagePatch } }
+
+function movingImage(node: HtmlSourceNode | undefined, rect: Move['rect'], start: Point): Move | undefined {
+  if (!node?.address || node.name !== 'img' || !node.attributes.src?.startsWith('data:image/')
+    || node.attributes['data-cw-author-key'] || node.attributes.srcset) return
+  const style = document.createElement('span').style
+  style.cssText = node.attributes.style ?? ''
+  if (style.position !== 'absolute' && !['left', 'right'].includes(style.cssFloat)) return
+  return { node, rect, start, grab: { x: start.x - rect.x, y: start.y - rect.y } }
+}
+
+function imageChange(analysis: HtmlSourceAnalysis, move: Move | undefined, placement: HtmlImagePlacement,
+  result: ReturnType<typeof placeHtmlImage>): ImageChange {
+  const next = new HtmlSourceAnalysis(result.source)
+  const node = next.nodes.find(n => n.name === 'img' && n.address?.from === result.from)
+  if (!node) throw new Error('无法将图片放在此处，请换一个落点。')
+  const state = (source: HtmlSourceAnalysis, n: HtmlSourceNode) => ({
+    attributes: n.attributes, path: htmlNodePath(source.structure.roots, n.key)!,
+  })
+  const before = move && state(analysis, move.node), after = state(next, node)
+  const forward: PlacedImagePatch = { before, after }, reverse: PlacedImagePatch = { before: after, after: before }
+  if ('paragraph' in placement) {
+    const p = placement.paragraph, updated = next.nodes.find(n => n.children.includes(node))
+    if (updated?.name !== 'p') throw new Error('无法在这段文字旁排版，请换一个落点。')
+    forward.paragraph = { path: after.path.slice(0, -1), style: updated.attributes.style ?? null }
+    reverse.paragraph = { path: forward.paragraph.path, style: p.attributes.style ?? null }
+  }
+  return { beforeSource: analysis.source, afterSource: result.source, image: { forward, reverse } }
+}
+
+/** Both the file tree and the page's own image use the same viewport hit,
+ * displayed guide and document transaction. Never accept markup from a frame. */
+export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, view, scroll, record, issue }: {
+  enabled: boolean; frame: RefObject<HTMLIFrameElement | null>; broker: RefObject<HtmlPreviewController | null>
+  analysis: HtmlSourceAnalysis; committed: DocumentSnapshot
+  view: { left: number; top: number; width: number; height: number; scale: number }
+  scroll: { current: { scroll: number } }
+  record(change: ImageChange): () => void
+  issue(message: string | null): void
+}) {
+  const media = useWorkspaceMediaSource()
+  const [drag, setDrag] = useState<'tree' | (Move & { pointerId: number })>()
+  const hostPoint = useRef<Point | undefined>(undefined)
+  const pointer = useRef<Move | undefined>(undefined)
+  const serial = useRef(0)
+  const [guide, setGuide] = useState<Guide>()
+  const reset = () => {
+    serial.current++; setDrag(undefined); setGuide(undefined)
+    pointer.current = undefined; hostPoint.current = undefined
+  }
+  useEffect(() => {
+    reset()
+    if (!enabled) return
+    const start = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes(WORKSPACE_IMAGE_DRAG_TYPE)) setDrag('tree')
+    }
+    document.addEventListener('dragstart', start)
+    document.addEventListener('dragend', reset, true)
+    return () => {
+      document.removeEventListener('dragstart', start)
+      document.removeEventListener('dragend', reset, true)
+    }
+  }, [enabled, analysis])
+
+  useEffect(() => {
+    if (!drag || drag === 'tree') return
+    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') reset() }
+    window.addEventListener('keydown', cancel, true)
+    window.addEventListener('blur', reset)
+    return () => { window.removeEventListener('keydown', cancel, true); window.removeEventListener('blur', reset) }
+  }, [drag])
+  const locate = async (point: Point) => {
+    const hits = await broker.current?.inspect([point], true)
+    const probe = hits?.find(item => item.path.at(-1)?.name === 'p')
+    if (!probe) return
+    const paragraph = resolveHtmlProbe(analysis, probe)
+    if (!paragraph) throw new Error('此段由网页程序生成，无法随文插入。请拖到其他段落或空白位置。')
+    const side = point.x < probe.rect.x + probe.rect.width / 2 ? 'left' as const : 'right' as const
+    return { paragraph, rect: probe.rect, side }
+  }
+  const preview = (point: Point, move?: Move) => {
+    const id = ++serial.current
+    setGuide({ point, move })
+    void locate(point).then(paragraph => {
+      if (serial.current === id) setGuide({ point, move, paragraph })
+    }).catch(() => { if (serial.current === id) setGuide(undefined) })
+  }
+  const apply = async (point: Point, move?: Move, transfer?: DataTransfer) => {
+    const current = broker.current
+    reset()
+    if (!current || point.x < 0 || point.y < 0 || point.x >= view.width || point.y >= view.height) return
+    try {
+      const y = point.y + scroll.current.scroll
+      const [wrap, file] = await Promise.all([locate(point), transfer && !move ? readDroppedImage(transfer, media) : undefined])
+      const image = move?.node ?? file
+      if (!image) return
+      if (broker.current !== current) return
+      const scale = file ? Math.min(1, view.width / file.width) : 1
+      const placement = wrap ?? {
+        x: Math.max(0, Math.round(point.x - (move?.grab.x ?? file!.width * scale / 2))),
+        y: Math.max(0, Math.round(y - (move?.grab.y ?? file!.height * scale / 2))),
+        width: move?.rect.width,
+      }
+      const result = placeHtmlImage(analysis, image, placement)
+      if (result.source === analysis.source) return
+      const forget = record(imageChange(analysis, move, placement, result))
+      try { await commitHtmlSource(committed, result.source) } catch (error) { forget(); throw error }
+      issue(null)
+    } catch (error) { issue(error instanceof Error ? error.message : String(error)) }
+  }
+  const gesture = (event: HtmlPreviewGesture, target: HtmlSelectedTarget) => {
+    if (!enabled || target.report.kind !== 'image') return false
+    if (event.phase === 'start' && target.resolved.status === 'editable') {
+      const span = target.resolved.locator.elementSpan
+      const node = span && analysis.nodes.find(n => n.name === 'img' && n.address?.from === span.start)
+      pointer.current = movingImage(node, target.report.rect, event)
+    }
+    const move = pointer.current
+    if (!move) return false
+    if (event.phase === 'cancel') reset()
+    else if (Math.hypot(event.x - move.start.x, event.y - move.start.y) >= 3) {
+      if (event.phase === 'end') void apply(event, move)
+      else preview(event, move)
+    } else if (event.phase === 'end') reset()
+    return true
+  }
+  const finish = (point?: Point) => {
+    if (!drag || drag === 'tree') return
+    if (!point || Math.hypot(point.x - drag.start.x, point.y - drag.start.y) < 3) reset()
+    else void apply(point, drag)
+  }
+  const fromPreview = useRef<(origin: HtmlImageDragOrigin, cancelled?: boolean) => void>(() => {})
+  fromPreview.current = (origin, cancelled) => {
+    if (!enabled) return
+    // Chromium can send the final release back to the pressed frame. In
+    // that case only use the actual drag position seen by the host overlay.
+    if (!origin) { finish(cancelled ? undefined : hostPoint.current); return }
+    const move = movingImage(resolveHtmlProbe(analysis, origin.image), origin.image.rect, origin)
+    hostPoint.current = undefined
+    if (move) setDrag({ ...move, pointerId: origin.pointerId })
+  }
+  const local = (event: { currentTarget: Element; clientX: number; clientY: number }) => {
+    const box = event.currentTarget.getBoundingClientRect()
+    return { x: (event.clientX - box.left) / view.scale, y: (event.clientY - box.top) / view.scale }
+  }
+  const receive = (event: ReactDragEvent) => {
+    const iframe = frame.current
+    if (drag !== 'tree' || !iframe || !event.dataTransfer.types.includes(WORKSPACE_IMAGE_DRAG_TYPE)) return
+    event.preventDefault()
+    event.stopPropagation()
+    const point = local(event)
+    if (event.type === 'drop') void apply(point, undefined, event.dataTransfer)
+    else {
+      event.dataTransfer.dropEffect = 'copy'
+      preview(point)
+    }
+  }
+  const p = guide?.paragraph, move = guide?.move
+  const x = p ? p.rect.x + (p.side === 'right' ? p.rect.width : 0) : (guide?.point.x ?? 0) - (move?.grab.x ?? 0)
+  const y = p ? p.rect.y : (guide?.point.y ?? 0) - (move?.grab.y ?? 0)
+  return { gesture, fromPreview, overlay: enabled && <>
+    {drag && <div className="html-image-drop" style={{ left: view.left, top: view.top, width: view.width * view.scale, height: view.height * view.scale }}
+      onPointerMove={event => {
+        if (drag === 'tree' || drag.pointerId !== event.pointerId || !event.isTrusted) return
+        // The compositor can replay an idle mouse position when capture
+        // changes frames. Keep the last pressed point until up or cancel.
+        if (!(event.buttons & 1)) return
+        event.currentTarget.setPointerCapture(event.pointerId)
+        hostPoint.current = local(event)
+        preview(hostPoint.current, drag)
+      }}
+      onPointerUp={event => {
+        if (drag !== 'tree' && drag.pointerId === event.pointerId && event.isTrusted) finish(local(event))
+      }}
+      onPointerCancel={reset}
+      onDragOver={receive} onDrop={receive} onDragLeave={() => { serial.current++; setGuide(undefined) }} />}
+    {guide && <div className="html-image-drop-guide" style={{ left: view.left + x * view.scale, top: view.top + y * view.scale,
+      width: p ? 3 : move ? move.rect.width * view.scale : 10, height: p ? p.rect.height * view.scale : move ? move.rect.height * view.scale : 10 }}>
+      <span>{p ? p.side === 'left' ? '随文靠左' : '随文靠右' : '自由放置'}</span>
+    </div>}
+  </> }
+}

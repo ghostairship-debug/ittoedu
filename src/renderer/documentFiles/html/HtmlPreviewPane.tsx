@@ -25,11 +25,13 @@ import { HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSel
 import { Hand, Smartphone } from 'lucide-react'
 import { FitRow } from '../../ui/FitRow'
 import { useDocumentCanvas } from '../DocumentCanvas'
+import { useHtmlImageDrop, type ImageChange } from './useHtmlImageDrop'
 
 const HtmlStructureEditor = lazy(() => import('./HtmlStructureEditor').then(module => ({ default: module.HtmlStructureEditor })))
 
 type Patch = Extract<HtmlPreviewEditOutcome, { status: 'applied' }>['patch']
 type ChangeRecord = { revision: number; beforeSource: string; afterSource?: string; beforeValue: string; patch: Patch }
+  | (ImageChange & { revision?: never })
 const targetStamp = (target: HtmlEditingTarget, loadId: string) => `${loadId}:${target.revision}:${target.source?.kind ?? ''}:${target.source?.from ?? ''}:${target.source?.to ?? ''}:${target.authorKey ?? ''}`
 
 /** Patch a selected text node only when the canonical change is exactly that source span. */
@@ -191,6 +193,18 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   const [phone, setPhone] = useState(false)
   const canvasBusy = contentEditing || inspecting || !!transform.current
   const canvas = useDocumentCanvas(phone ? { width: 390, height: 844 } : undefined, hand, canvasBusy)
+  const imageDrop = useHtmlImageDrop({
+    frame, broker: controller, analysis, committed, view: canvas, scroll: view,
+    enabled: canInspect && !contentEditing && !inspecting && !hand,
+    record(change) {
+      // The file tree / last toolbar button must not own Ctrl+Z after a drop.
+      container.current?.focus({ preventScroll: true })
+      history.current.push(change)
+      if (history.current.length > 100) history.current.shift()
+      return () => { history.current = history.current.filter(entry => entry !== change) }
+    },
+    issue: setIssue,
+  })
   const transformPointIntent = useRef<{ x: number; y: number; shift: boolean; alt: boolean } | null>(null)
   const cancelTransform = () => {
     if (transformFrame.current) cancelAnimationFrame(transformFrame.current)
@@ -269,6 +283,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   handleGestureRef.current = (gesture, target) => {
     const iframe = frame.current
     if (!iframe) return
+    if (imageDrop.gesture(gesture, target)) return
     const box = iframe.getBoundingClientRect(), sx = box.width / iframe.offsetWidth, sy = box.height / iframe.offsetHeight
     const point = { x: box.left + (gesture.x + iframe.clientLeft) * sx, y: box.top + (gesture.y + iframe.clientTop) * sy,
       shift: gesture.shift, alt: gesture.alt }
@@ -431,6 +446,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         return finishInlineRef.current(textDrafts.find(previous, latestSource.current)?.value ?? previous.report.rawText, false)
       },
       onGesture(gesture, target) { handleGestureRef.current(gesture, target) },
+      onImageDrag(origin, cancelled) { imageDrop.fromPreview.current(origin, cancelled) },
     })
     controller.current = instance
     return () => { instance.dispose(); if (controller.current === instance) controller.current = null }
@@ -461,7 +477,9 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     else {
       const reverse = [...history.current].reverse().find(item => item.afterSource === previous && item.beforeSource === source)
       const forward = [...history.current].reverse().find(item => item.beforeSource === previous && item.afterSource === source)
-      if (reverse) { instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords }); setResponsiveNotice(null) }
+      if (reverse && 'image' in reverse) instance.placeImage(reverse.image.reverse)
+      else if (forward && 'image' in forward) instance.placeImage(forward.image.forward)
+      else if (reverse) { instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords }); setResponsiveNotice(null) }
       else if (forward) instance.patch({ ...forward.patch, expected: forward.beforeValue, authoringRecords: analysis.authoring.authoringRecords })
       else {
         const exact = selectedTextChange(previous, source, selectedTarget.current, committed.revision, analysis)
@@ -553,7 +571,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     return () => onInlineDraftChange?.(undefined)
   }, [visibleDraftId, onInlineDraftChange])
   const editHint = hand ? '拖动画布，按 Esc 返回' : inspecting ? '拖动元素或图组，单击查看属性，按 Esc 退出'
-    : editMode ? '单击选中，拖动对象，双击编辑，按 Esc 完成编辑' : '双击文字可直接修改'
+    : editMode ? '单击选中，拖动对象，双击编辑，按 Esc 完成编辑' : '双击改字，拖图到段落旁绕排'
   const inlineBox = inlineTarget && { left: canvas.left + inlineTarget.report.rect.x * canvas.scale,
     top: canvas.top + inlineTarget.report.rect.y * canvas.scale, transform: `scale(${canvas.scale})`, transformOrigin: 'top left' }
   const canTransform = Boolean(selected?.report.geometry && selectedBox && selected.resolved.status === 'editable' && selected.report.authoring?.authorKey)
@@ -641,14 +659,15 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     }} onPointerCancel={cancelTransform} onKeyDown={event => {
       if (event.key === 'Escape' && hand) { event.preventDefault(); event.stopPropagation(); setHand(false); return }
       if (event.key === 'Escape' && transform.current) cancelTransform()
-      if (!active || !editMode || hand || event.defaultPrevented || inlineComposing || event.nativeEvent.isComposing || event.keyCode === 229 || isEditorTextInputEvent(event.nativeEvent)) return
+      if (!active || hand || event.defaultPrevented || inlineComposing || event.nativeEvent.isComposing || event.keyCode === 229 || isEditorTextInputEvent(event.nativeEvent)) return
+      const shortcut = editorShortcut(event)
+      if (!editMode && (event.target !== container.current || shortcut !== 'undo' && shortcut !== 'redo')) return
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation(); controller.current?.clearSelection(); return
       }
       if ((event.key === 'Delete' || event.key === 'Backspace') && selectedTarget.current?.report.kind === 'text' && selectedTarget.current.resolved.status === 'editable') {
         event.preventDefault(); event.stopPropagation(); applySelectedText(''); return
       }
-      const shortcut = editorShortcut(event)
       if (shortcut === 'undo' || shortcut === 'redo') {
         event.preventDefault(); event.stopPropagation()
         if (shortcut === 'undo') onUndo(); else onRedo()
@@ -720,6 +739,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
           style={{ pointerEvents: hand || modePending || modeIssue ? 'none' : undefined, left: canvas.left, top: canvas.top,
             width: canvas.width, height: canvas.height, transform: `scale(${canvas.scale})` }}
           onLoad={() => controller.current?.frameLoaded()} onError={() => { setModePending(false); setModeIssue('预览未能加载。可重新连接或切换源码，文档和输入均保留。') }} />
+        {imageDrop.overlay}
         {(inspecting || picked && !selected && editMode) && canInspect && <HtmlElementInspector key={lease.loadId + ':' + committed.revision + ':' + pickSerial}
           initial={picked} frame={frame} view={canvas} analysis={analysis} committed={committed} lease={lease}
           close={() => { setInspecting(false); setPicked(undefined) }}

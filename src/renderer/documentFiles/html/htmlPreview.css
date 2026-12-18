@@ -51,6 +51,15 @@
 }
 
 .html-preview-pane__workspace { display: flex; flex: 1 1 0; min-height: 0; min-width: 0; }
+.html-image-drop, .html-image-drop-guide { position: absolute; z-index: 25; }
+.html-image-drop-guide {
+  pointer-events: none; box-sizing: border-box; background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border: 2px solid var(--accent); box-shadow: 0 0 0 1px white;
+}
+.html-image-drop-guide > span {
+  position: absolute; bottom: calc(100% + 5px); left: -4px; white-space: nowrap;
+  font-size: 12px; border-radius: 4px; padding: 3px 7px; color: white; background: var(--accent);
+}
 .html-preview-pane__body > iframe {
   position: absolute;
   display: block;

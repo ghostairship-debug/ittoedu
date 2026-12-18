@@ -18,6 +18,8 @@
 
 第七轮[潮间带手记](../../output/ai-native-r07/coast-1naAmj/cold/潮间带手记.glx)在程序页双击正文、拖图随文、改表和返回正文，换站与滚动保留。单文件冷开再改洞口数，原公式算出 19。[独审](../../output/ai-native-r07/independent/focus-history-open.json)复验撤销后 Delete 只清当前格，修复误删整表。首键不再漏收。[模拟接手](../../output/ai-native-r07/takeover/README.md)的后台定时操作曾点中旧帧，[前台复核](../../output/ai-native-r07/coast-lJEbNJ/report.json)按可见按钮能退出，点旁侧程序可换选。[动态旧稿](../../output/ai-native-r07/legacy/review.md)增长到 12 行双侧同排，无字相交，窄窗组件仍窄且首屏不见后文。普通网页稿的拖图绕排继续核对。
 
+第八轮[普通接稿与已写文件](../../output/ai-native-r08/HANDOFF.md)同用开放日网页。人改标题、文件树拖图钉入报名说明、再改说明、缩窄回宽、移出和撤销，免重载续报。[独审核对同段两图](../../output/ai-native-r08/independent/REVIEW.md)，[独立模拟接手](../../output/ai-native-r08/takeover/evidence/retest.md)复验首击东门。[星光亲子夜单文件](../../output/ai-native-r08/takeover/delivery/星光亲子夜.html)已单独冷开。放图支持可定位的静态 `p` 段落左右单侧，移出后保留段落 `flow-root`。中央双侧在前述原生稿已验，不能推及任意网页。结构树单击仅见行高亮，编辑模式下实点会出控制点。普通答为回放，本轮未增加实发。第一处联合操作已有同稿证据，A1 选区替文、A3 调用链及其余原章承诺待核。
+
 开发组织按最新决定采用[轮次串行、轮内并行](AI_NATIVE_RECURSIVE_GOAL.md#rounds)。长期主智能体负责全局裁决与签收。跨轮默认新建干净上下文的轮次执行负责人，负责详细架构、核心实现、集成与实测。轮内按现场价值复用，独立验收另用干净上下文。此调整保留全部产品目标和验收范围。
 
 旧五层按下列范围签收。普通助手仍有专用交稿和工具扩张，旧式共页仍有容器切换和整页绕排反例，程序与原生同操作尚有差距。布巷两组均在工作台内，不能证明比独立裸 API 或外部通用 Agent 更快更好。详见[原目标与缺口](ai-native/10-decisions.md#goals)。

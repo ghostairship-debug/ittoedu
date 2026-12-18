@@ -35049,6 +35049,754 @@
         "output/ai-native-r07/coast-aKnRWo/现场.png"
       ],
       "gitFiles": []
+    },
+    "AI-NATIVE-R08": {
+      "id": "AI-NATIVE-R08",
+      "status": "verified",
+      "modifiedFiles": [
+        "src/player/htmlPreview/htmlPreviewAgent.ts",
+        "src/renderer/documentFiles/html/HtmlPreviewPane.tsx",
+        "src/renderer/documentFiles/html/htmlPreview.css",
+        "src/renderer/documentFiles/html/htmlPreviewController.ts",
+        "src/shared/workbench/htmlPreview.ts",
+        "src/player/htmlPreview/patchPlacedImage.ts",
+        "src/renderer/documentFiles/html/htmlDroppedImage.ts",
+        "src/renderer/documentFiles/html/useHtmlImageDrop.tsx",
+        "src/shared/html/htmlImagePlacement.ts",
+        "tests/unit/htmlImagePlacement.test.ts",
+        "docs/development-plan/CURRENT_STATUS.md",
+        "docs/development-plan/NEXT_EXECUTION.md",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json"
+      ],
+      "changes": [
+        "原答回放与已写文件均在一份可编辑 HTML 中完成改标题、拖图片入介绍、双击改字、390px 和回宽、首拖移出、撤销、实点、保存冷开及导出。单文件无需手动搬图或给模型写规则。",
+        "原生跨帧拖动后东门连点无响应，转为宿主接收指针。修复结构面板展开后选框套在邻字和同段多图撤销回跳。模拟接手停顿慢拖、撤销后一次打开报名，独立成品三人可报四人候补。已写文件额外面板拖动按住中截图失捕，保存点单文件续验通过。",
+        "仅签可定位静态 p 单图左/右绕排和自由定位；移出后段落保留 flow-root。编辑模式图框正常，树行单击仅见高亮。普通稿中央双侧和复杂程序未验，不签收 F1/F2 全包。",
+        "负责人 00:07 到独立复验 00:29 约22分钟。至汇总输入增 39264523，缓存 38731853，输出 80261，费用未知。未发新增产品计费请求。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "G22 A1/A3 在同一开放日网页原位授权 AI 替文，核对自然回复、实发负担、撤销和冷开，回第一处联合验收。",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/ai-native-r04/original/index.html",
+        "output/ai-native-r02/scene/pin.svg",
+        "output/ai-native-r01/INTEGRATION.md",
+        "output/ai-native-r08/before-DrkGdH/result.json",
+        "output/ai-native-r08/before-DrkGdH/after-drop.png",
+        "output/ai-native-r08/answer-3kx0qf/result.json",
+        "output/ai-native-r08/independent/REVIEW.md",
+        "output/ai-native-r08/answer-diag-dxyoMx/result.json",
+        "output/ai-native-r08/takeover/evidence/07-east.png",
+        "output/ai-native-r08/takeover/evidence/09-east-arrow.png",
+        "output/ai-native-r08/HANDOFF.md",
+        "output/ai-native-r08/answer-capture-show-on8Isy/result.json",
+        "output/ai-native-r08/answer-capture-show-on8Isy/requests.json",
+        "output/ai-native-r08/answer-capture-show-on8Isy/workspace/index.html",
+        "output/ai-native-r08/answer-capture-show-on8Isy/reader.html",
+        "output/ai-native-r08/answer-pointer-show-diag-1734Sq/layers.png",
+        "output/ai-native-r08/file-capture-show-VTR0eJ/result.json",
+        "output/ai-native-r08/cold-file-show-n6pMyS/result.json",
+        "output/ai-native-r08/takeover/evidence/first-pass.md",
+        "output/ai-native-r08/takeover/delivery/星光亲子夜.html",
+        "output/ai-native-r08/takeover/evidence/retest.md",
+        "output/ai-native-r08/takeover/evidence/slow-drag.md",
+        "output/ai-native-r01/dev-usage-through-r08.json"
+      ],
+      "updatedAt": "2026-12-18T16:29:59.041Z",
+      "commitMessage": "让普通网页接稿后直接拖图随文、移回画布和撤销并继续原交互"
+    },
+    "R08-before": {
+      "id": "R08-before",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "历史开发版实操观测问题，拖入后 0 图，历史深度 2 未增长。仅认领原问题定位。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797610238868-3b9a1ca9",
+          "taskId": "R08-before",
+          "label": "R08 网页拖图与随文绕排 before",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:10:59.714Z",
+          "log": "output/execution-checkpoints/1797610238868-3b9a1ca9/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:23:35.661Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797610238868-3b9a1ca9/command.log",
+        "output/ai-native-r08/before-DrkGdH/result.json"
+      ],
+      "gitFiles": []
+    },
+    "R08-placement": {
+      "id": "R08-placement",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "实际标签/正文源定位、相同图片反复换段与原脚本保留。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797610333318-1fb250b0",
+          "taskId": "R08-placement",
+          "label": "HTML 插图绕排与移出源码",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:12:15.546Z",
+          "log": "output/execution-checkpoints/1797610333318-1fb250b0/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:23:37.379Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797610333318-1fb250b0/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R08-build": {
+      "id": "R08-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "首版真实拖图构建。仅构建，不认领拖离与后续实点。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797610474343-369fcece",
+          "taskId": "R08-build",
+          "label": "R08 网页拖图与随文绕排 build",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:14:54.515Z",
+          "log": "output/execution-checkpoints/1797610474343-369fcece/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:23:38.251Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797610474343-369fcece/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R08-types": {
+      "id": "R08-types",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "初版类型检查通过。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797610481171-9eb20251",
+          "taskId": "R08-types",
+          "label": "R08 网页拖图与随文绕排 types",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:14:55.330Z",
+          "log": "output/execution-checkpoints/1797610481171-9eb20251/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:27:50.213Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797610481171-9eb20251/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R08-review-dom": {
+      "id": "R08-review-dom",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "单图和多图插入重拖的原稿与 DOM 对照。多图撤销首次失败，按同一段再验两图恢复原序。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797610505171-a5c15a7e",
+          "taskId": "R08-review-dom",
+          "label": "R08 介绍插图、重拖和撤销的源码与预览复核",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:15:07.127Z",
+          "log": "output/execution-checkpoints/1797610505171-a5c15a7e/command.log"
+        },
+        {
+          "jobId": "1797610567335-0752a35b",
+          "taskId": "R08-review-dom",
+          "label": "R08 介绍插图、重拖和撤销的源码与预览复核",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:16:09.208Z",
+          "log": "output/execution-checkpoints/1797610567335-0752a35b/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:23:36.529Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797610505171-a5c15a7e/command.log",
+        "output/execution-checkpoints/1797610567335-0752a35b/command.log",
+        "output/ai-native-r08/independent/REVIEW.md"
+      ],
+      "gitFiles": []
+    },
+    "R08-answer": {
+      "id": "R08-answer",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797610523757-a04a3606",
+          "taskId": "R08-answer",
+          "label": "R08 网页拖图与随文绕排 answer",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:16:06.912Z",
+          "log": "output/execution-checkpoints/1797610523757-a04a3606/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797610523757-a04a3606/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T16:16:07.050Z"
+    },
+    "R08-focus-build": {
+      "id": "R08-focus-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "回交焦点的开发构建。实点报名问题另记。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797610598289-db2506ad",
+          "taskId": "R08-focus-build",
+          "label": "R08 网页拖图与随文绕排 focus-build",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:16:49.249Z",
+          "log": "output/execution-checkpoints/1797610598289-db2506ad/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:23:39.119Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797610598289-db2506ad/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R08-answer-focus": {
+      "id": "R08-answer-focus",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797610613394-967cd065",
+          "taskId": "R08-answer-focus",
+          "label": "R08 网页拖图与随文绕排 answer-focus",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:17:50.332Z",
+          "log": "output/execution-checkpoints/1797610613394-967cd065/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797610613394-967cd065/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T16:17:50.532Z"
+    },
+    "R08-file": {
+      "id": "R08-file",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797610614357-c6b6afef",
+          "taskId": "R08-file",
+          "label": "R08 网页拖图与随文绕排 file",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:17:55.720Z",
+          "log": "output/execution-checkpoints/1797610614357-c6b6afef/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797610614357-c6b6afef/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T16:17:55.929Z"
+    },
+    "R08-answer-diag": {
+      "id": "R08-answer-diag",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797610704592-57b480b0",
+          "taskId": "R08-answer-diag",
+          "label": "R08 网页拖图与随文绕排 answer-diag",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:19:16.625Z",
+          "log": "output/execution-checkpoints/1797610704592-57b480b0/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797610704592-57b480b0/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T16:19:16.820Z"
+    },
+    "R08-file-diag": {
+      "id": "R08-file-diag",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797610705886-370770e4",
+          "taskId": "R08-file-diag",
+          "label": "R08 网页拖图与随文绕排 file-diag",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:18:48.651Z",
+          "log": "output/execution-checkpoints/1797610705886-370770e4/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797610705886-370770e4/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T16:18:48.857Z"
+    },
+    "R08-file-ack-diag": {
+      "id": "R08-file-ack-diag",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797610786428-a317bb08",
+          "taskId": "R08-file-ack-diag",
+          "label": "R08 网页拖图与随文绕排 file-ack-diag",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:20:12.226Z",
+          "log": "output/execution-checkpoints/1797610786428-a317bb08/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797610786428-a317bb08/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T16:20:12.429Z"
+    },
+    "R08-file-show-diag": {
+      "id": "R08-file-show-diag",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797610835873-d2d1154f",
+          "taskId": "R08-file-show-diag",
+          "label": "R08 网页拖图与随文绕排 file-show-diag",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:20:46.129Z",
+          "log": "output/execution-checkpoints/1797610835873-d2d1154f/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797610835873-d2d1154f/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T16:20:46.338Z"
+    },
+    "R08-pointer-build": {
+      "id": "R08-pointer-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "图片移动转指针的开发构建。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797610884983-46802e8b",
+          "taskId": "R08-pointer-build",
+          "label": "R08 网页拖图与随文绕排 pointer-build",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:21:50.928Z",
+          "log": "output/execution-checkpoints/1797610884983-46802e8b/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:23:39.950Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797610884983-46802e8b/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R08-answer-pointer-show-diag": {
+      "id": "R08-answer-pointer-show-diag",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797610913856-a7d42984",
+          "taskId": "R08-answer-pointer-show-diag",
+          "label": "R08 网页拖图与随文绕排 answer-pointer-show-diag",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:22:31.511Z",
+          "log": "output/execution-checkpoints/1797610913856-a7d42984/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797610913856-a7d42984/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T16:22:31.711Z"
+    },
+    "R08-browser-answer": {
+      "id": "R08-browser-answer",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "从原答存件补读独立网页、导出件，三人可报，四人候补。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797610969841-e01e460a",
+          "taskId": "R08-browser-answer",
+          "label": "R08 网页拖图与随文绕排 browser-answer",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:22:56.838Z",
+          "log": "output/execution-checkpoints/1797610969841-e01e460a/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:27:52.742Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797610969841-e01e460a/command.log",
+        "output/ai-native-r08/browser-answer-yZu1tP/result.json"
+      ],
+      "gitFiles": []
+    },
+    "R08-file-pointer-show": {
+      "id": "R08-file-pointer-show",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797610971127-fab19583",
+          "taskId": "R08-file-pointer-show",
+          "label": "R08 网页拖图与随文绕排 file-pointer-show",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:23:03.810Z",
+          "log": "output/execution-checkpoints/1797610971127-fab19583/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797610971127-fab19583/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T16:23:04.009Z"
+    },
+    "R08-file-mode-show-diag": {
+      "id": "R08-file-mode-show-diag",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "旧编辑界面图层拖动、撤回、单件冷开和离线试算。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797611022340-c83836d1",
+          "taskId": "R08-file-mode-show-diag",
+          "label": "R08 网页拖图与随文绕排 file-mode-show-diag",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:23:57.102Z",
+          "log": "output/execution-checkpoints/1797611022340-c83836d1/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:27:54.061Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797611022340-c83836d1/command.log",
+        "output/ai-native-r08/file-mode-show-diag-uctfxw/result.json"
+      ],
+      "gitFiles": []
+    },
+    "R08-panel-build": {
+      "id": "R08-panel-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "结构面板打开后同步图框的开发构建。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797611083753-7e5ab51c",
+          "taskId": "R08-panel-build",
+          "label": "R08 网页拖图与随文绕排 panel-build",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:25:00.846Z",
+          "log": "output/execution-checkpoints/1797611083753-7e5ab51c/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:27:55.350Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797611083753-7e5ab51c/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R08-file-panel-show": {
+      "id": "R08-file-panel-show",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797611101819-f6969fea",
+          "taskId": "R08-file-panel-show",
+          "label": "R08 网页拖图与随文绕排 file-panel-show",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:25:12.762Z",
+          "log": "output/execution-checkpoints/1797611101819-f6969fea/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797611101819-f6969fea/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T16:25:12.905Z"
+    },
+    "R08-answer-probe-show": {
+      "id": "R08-answer-probe-show",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797611137905-615f35da",
+          "taskId": "R08-answer-probe-show",
+          "label": "R08 网页拖图与随文绕排 answer-probe-show",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:25:49.088Z",
+          "log": "output/execution-checkpoints/1797611137905-615f35da/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797611137905-615f35da/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T16:25:49.232Z"
+    },
+    "R08-capture-build": {
+      "id": "R08-capture-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "图钉拖动、上层指针捕获与放手的开发构建。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797611163666-feee1dc5",
+          "taskId": "R08-capture-build",
+          "label": "R08 网页拖图与随文绕排 capture-build",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:26:11.342Z",
+          "log": "output/execution-checkpoints/1797611163666-feee1dc5/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:27:56.712Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797611163666-feee1dc5/command.log"
+      ],
+      "gitFiles": []
+    },
+    "R08-file-capture-show": {
+      "id": "R08-file-capture-show",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797611174324-f9e1970a",
+          "taskId": "R08-file-capture-show",
+          "label": "R08 网页拖图与随文绕排 file-capture-show",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:26:31.613Z",
+          "log": "output/execution-checkpoints/1797611174324-f9e1970a/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797611174324-f9e1970a/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-18T16:26:31.755Z"
+    },
+    "R08-answer-capture-show": {
+      "id": "R08-answer-capture-show",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "回放普通原答，双击改字、随文插图、手机宽度、回宽、首拖、撤销、继续报名、冷开、结构树与独立导出。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797611201749-0fe8be9d",
+          "taskId": "R08-answer-capture-show",
+          "label": "R08 网页拖图与随文绕排 answer-capture-show",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:26:58.204Z",
+          "log": "output/execution-checkpoints/1797611201749-0fe8be9d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:27:57.979Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797611201749-0fe8be9d/command.log",
+        "output/ai-native-r08/answer-capture-show-on8Isy/result.json"
+      ],
+      "gitFiles": []
+    },
+    "R08-cold-file-show": {
+      "id": "R08-cold-file-show",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "从实际文件入口保存点继续，面板展开、抓图、冷开原稿和导出稿的离线 3 人与 4 人结果。中途截图失捕的首次失败独立保留。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797611222756-966d3113",
+          "taskId": "R08-cold-file-show",
+          "label": "R08 网页拖图与随文绕排 cold-file-show",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:27:15.619Z",
+          "log": "output/execution-checkpoints/1797611222756-966d3113/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:27:59.275Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797611222756-966d3113/command.log",
+        "output/ai-native-r08/file-capture-show-VTR0eJ/result.json",
+        "output/ai-native-r08/cold-file-show-n6pMyS/result.json"
+      ],
+      "gitFiles": []
+    },
+    "R08-types-final": {
+      "id": "R08-types-final",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "最终指针交接与图框同步的类型复核通过。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797611223627-866fee51",
+          "taskId": "R08-types-final",
+          "label": "R08 网页拖图与随文绕排 types-final",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T16:27:21.420Z",
+          "log": "output/execution-checkpoints/1797611223627-866fee51/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交 AI-NATIVE-R08 集成判断。此项只登记本次观测范围，不代替本轮验收。",
+      "updatedAt": "2026-12-18T16:27:51.453Z",
+      "goalRefs": [
+        "G22"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797611223627-866fee51/command.log"
+      ],
+      "gitFiles": []
     }
   },
   "runs": {
@@ -57100,85 +57848,517 @@
       "exitCode": 0,
       "signal": null,
       "finishedAt": "2026-12-18T16:04:23.205Z"
+    },
+    "1797610238868-3b9a1ca9": {
+      "jobId": "1797610238868-3b9a1ca9",
+      "taskId": "R08-before",
+      "label": "R08 网页拖图与随文绕排 before",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:10:38.915Z",
+      "specFile": "output/execution-checkpoints/1797610238868-3b9a1ca9/spec.json",
+      "log": "output/execution-checkpoints/1797610238868-3b9a1ca9/command.log",
+      "statusFile": "output/execution-checkpoints/1797610238868-3b9a1ca9/result.json",
+      "supervisorPid": 90984,
+      "childPid": 42820,
+      "startedAt": "2026-12-18T16:10:39.109Z",
+      "lastHeartbeatAt": "2026-12-18T16:10:59.854Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:10:59.714Z"
+    },
+    "1797610333318-1fb250b0": {
+      "jobId": "1797610333318-1fb250b0",
+      "taskId": "R08-placement",
+      "label": "HTML 插图绕排与移出源码",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:12:13.357Z",
+      "specFile": "output/execution-checkpoints/1797610333318-1fb250b0/spec.json",
+      "log": "output/execution-checkpoints/1797610333318-1fb250b0/command.log",
+      "statusFile": "output/execution-checkpoints/1797610333318-1fb250b0/result.json",
+      "supervisorPid": 49012,
+      "childPid": 20172,
+      "startedAt": "2026-12-18T16:12:13.536Z",
+      "lastHeartbeatAt": "2026-12-18T16:12:15.681Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:12:15.546Z"
+    },
+    "1797610474343-369fcece": {
+      "jobId": "1797610474343-369fcece",
+      "taskId": "R08-build",
+      "label": "R08 网页拖图与随文绕排 build",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:14:34.382Z",
+      "specFile": "output/execution-checkpoints/1797610474343-369fcece/spec.json",
+      "log": "output/execution-checkpoints/1797610474343-369fcece/command.log",
+      "statusFile": "output/execution-checkpoints/1797610474343-369fcece/result.json",
+      "supervisorPid": 9232,
+      "childPid": 38996,
+      "startedAt": "2026-12-18T16:14:34.572Z",
+      "lastHeartbeatAt": "2026-12-18T16:14:54.685Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:14:54.515Z"
+    },
+    "1797610481171-9eb20251": {
+      "jobId": "1797610481171-9eb20251",
+      "taskId": "R08-types",
+      "label": "R08 网页拖图与随文绕排 types",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:14:41.215Z",
+      "specFile": "output/execution-checkpoints/1797610481171-9eb20251/spec.json",
+      "log": "output/execution-checkpoints/1797610481171-9eb20251/command.log",
+      "statusFile": "output/execution-checkpoints/1797610481171-9eb20251/result.json",
+      "supervisorPid": 73196,
+      "childPid": 6188,
+      "startedAt": "2026-12-18T16:14:41.480Z",
+      "lastHeartbeatAt": "2026-12-18T16:14:55.480Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:14:55.330Z"
+    },
+    "1797610505171-a5c15a7e": {
+      "jobId": "1797610505171-a5c15a7e",
+      "taskId": "R08-review-dom",
+      "label": "R08 介绍插图、重拖和撤销的源码与预览复核",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:15:05.208Z",
+      "specFile": "output/execution-checkpoints/1797610505171-a5c15a7e/spec.json",
+      "log": "output/execution-checkpoints/1797610505171-a5c15a7e/command.log",
+      "statusFile": "output/execution-checkpoints/1797610505171-a5c15a7e/result.json",
+      "supervisorPid": 11484,
+      "childPid": 65644,
+      "startedAt": "2026-12-18T16:15:05.395Z",
+      "lastHeartbeatAt": "2026-12-18T16:15:07.270Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:15:07.127Z"
+    },
+    "1797610523757-a04a3606": {
+      "jobId": "1797610523757-a04a3606",
+      "taskId": "R08-answer",
+      "label": "R08 网页拖图与随文绕排 answer",
+      "status": "failed",
+      "requestedAt": "2026-12-18T16:15:23.805Z",
+      "specFile": "output/execution-checkpoints/1797610523757-a04a3606/spec.json",
+      "log": "output/execution-checkpoints/1797610523757-a04a3606/command.log",
+      "statusFile": "output/execution-checkpoints/1797610523757-a04a3606/result.json",
+      "supervisorPid": 48652,
+      "childPid": 89196,
+      "startedAt": "2026-12-18T16:15:23.991Z",
+      "lastHeartbeatAt": "2026-12-18T16:16:07.050Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:16:06.912Z"
+    },
+    "1797610567335-0752a35b": {
+      "jobId": "1797610567335-0752a35b",
+      "taskId": "R08-review-dom",
+      "label": "R08 介绍插图、重拖和撤销的源码与预览复核",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:16:07.373Z",
+      "specFile": "output/execution-checkpoints/1797610567335-0752a35b/spec.json",
+      "log": "output/execution-checkpoints/1797610567335-0752a35b/command.log",
+      "statusFile": "output/execution-checkpoints/1797610567335-0752a35b/result.json",
+      "supervisorPid": 5200,
+      "childPid": 87892,
+      "startedAt": "2026-12-18T16:16:07.564Z",
+      "lastHeartbeatAt": "2026-12-18T16:16:09.339Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:16:09.208Z"
+    },
+    "1797610598289-db2506ad": {
+      "jobId": "1797610598289-db2506ad",
+      "taskId": "R08-focus-build",
+      "label": "R08 网页拖图与随文绕排 focus-build",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:16:38.332Z",
+      "specFile": "output/execution-checkpoints/1797610598289-db2506ad/spec.json",
+      "log": "output/execution-checkpoints/1797610598289-db2506ad/command.log",
+      "statusFile": "output/execution-checkpoints/1797610598289-db2506ad/result.json",
+      "supervisorPid": 53700,
+      "childPid": 41372,
+      "startedAt": "2026-12-18T16:16:38.523Z",
+      "lastHeartbeatAt": "2026-12-18T16:16:49.398Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:16:49.249Z"
+    },
+    "1797610613394-967cd065": {
+      "jobId": "1797610613394-967cd065",
+      "taskId": "R08-answer-focus",
+      "label": "R08 网页拖图与随文绕排 answer-focus",
+      "status": "failed",
+      "requestedAt": "2026-12-18T16:16:53.442Z",
+      "specFile": "output/execution-checkpoints/1797610613394-967cd065/spec.json",
+      "log": "output/execution-checkpoints/1797610613394-967cd065/command.log",
+      "statusFile": "output/execution-checkpoints/1797610613394-967cd065/result.json",
+      "supervisorPid": 91180,
+      "childPid": 84204,
+      "startedAt": "2026-12-18T16:16:53.624Z",
+      "lastHeartbeatAt": "2026-12-18T16:17:50.532Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:17:50.332Z"
+    },
+    "1797610614357-c6b6afef": {
+      "jobId": "1797610614357-c6b6afef",
+      "taskId": "R08-file",
+      "label": "R08 网页拖图与随文绕排 file",
+      "status": "failed",
+      "requestedAt": "2026-12-18T16:16:54.398Z",
+      "specFile": "output/execution-checkpoints/1797610614357-c6b6afef/spec.json",
+      "log": "output/execution-checkpoints/1797610614357-c6b6afef/command.log",
+      "statusFile": "output/execution-checkpoints/1797610614357-c6b6afef/result.json",
+      "supervisorPid": 37176,
+      "childPid": 60640,
+      "startedAt": "2026-12-18T16:16:54.590Z",
+      "lastHeartbeatAt": "2026-12-18T16:17:55.929Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:17:55.720Z"
+    },
+    "1797610704592-57b480b0": {
+      "jobId": "1797610704592-57b480b0",
+      "taskId": "R08-answer-diag",
+      "label": "R08 网页拖图与随文绕排 answer-diag",
+      "status": "failed",
+      "requestedAt": "2026-12-18T16:18:24.652Z",
+      "specFile": "output/execution-checkpoints/1797610704592-57b480b0/spec.json",
+      "log": "output/execution-checkpoints/1797610704592-57b480b0/command.log",
+      "statusFile": "output/execution-checkpoints/1797610704592-57b480b0/result.json",
+      "supervisorPid": 2592,
+      "childPid": 14024,
+      "startedAt": "2026-12-18T16:18:24.921Z",
+      "lastHeartbeatAt": "2026-12-18T16:19:16.820Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:19:16.625Z"
+    },
+    "1797610705886-370770e4": {
+      "jobId": "1797610705886-370770e4",
+      "taskId": "R08-file-diag",
+      "label": "R08 网页拖图与随文绕排 file-diag",
+      "status": "failed",
+      "requestedAt": "2026-12-18T16:18:25.949Z",
+      "specFile": "output/execution-checkpoints/1797610705886-370770e4/spec.json",
+      "log": "output/execution-checkpoints/1797610705886-370770e4/command.log",
+      "statusFile": "output/execution-checkpoints/1797610705886-370770e4/result.json",
+      "supervisorPid": 55468,
+      "childPid": 27780,
+      "startedAt": "2026-12-18T16:18:26.200Z",
+      "lastHeartbeatAt": "2026-12-18T16:18:48.857Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:18:48.651Z"
+    },
+    "1797610786428-a317bb08": {
+      "jobId": "1797610786428-a317bb08",
+      "taskId": "R08-file-ack-diag",
+      "label": "R08 网页拖图与随文绕排 file-ack-diag",
+      "status": "failed",
+      "requestedAt": "2026-12-18T16:19:46.485Z",
+      "specFile": "output/execution-checkpoints/1797610786428-a317bb08/spec.json",
+      "log": "output/execution-checkpoints/1797610786428-a317bb08/command.log",
+      "statusFile": "output/execution-checkpoints/1797610786428-a317bb08/result.json",
+      "supervisorPid": 84516,
+      "childPid": 54036,
+      "startedAt": "2026-12-18T16:19:46.729Z",
+      "lastHeartbeatAt": "2026-12-18T16:20:12.429Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:20:12.226Z"
+    },
+    "1797610835873-d2d1154f": {
+      "jobId": "1797610835873-d2d1154f",
+      "taskId": "R08-file-show-diag",
+      "label": "R08 网页拖图与随文绕排 file-show-diag",
+      "status": "failed",
+      "requestedAt": "2026-12-18T16:20:35.931Z",
+      "specFile": "output/execution-checkpoints/1797610835873-d2d1154f/spec.json",
+      "log": "output/execution-checkpoints/1797610835873-d2d1154f/command.log",
+      "statusFile": "output/execution-checkpoints/1797610835873-d2d1154f/result.json",
+      "supervisorPid": 12744,
+      "childPid": 25304,
+      "startedAt": "2026-12-18T16:20:36.193Z",
+      "lastHeartbeatAt": "2026-12-18T16:20:46.338Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:20:46.129Z"
+    },
+    "1797610884983-46802e8b": {
+      "jobId": "1797610884983-46802e8b",
+      "taskId": "R08-pointer-build",
+      "label": "R08 网页拖图与随文绕排 pointer-build",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:21:25.042Z",
+      "specFile": "output/execution-checkpoints/1797610884983-46802e8b/spec.json",
+      "log": "output/execution-checkpoints/1797610884983-46802e8b/command.log",
+      "statusFile": "output/execution-checkpoints/1797610884983-46802e8b/result.json",
+      "supervisorPid": 37136,
+      "childPid": 32128,
+      "startedAt": "2026-12-18T16:21:25.315Z",
+      "lastHeartbeatAt": "2026-12-18T16:21:51.136Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:21:50.928Z"
+    },
+    "1797610913856-a7d42984": {
+      "jobId": "1797610913856-a7d42984",
+      "taskId": "R08-answer-pointer-show-diag",
+      "label": "R08 网页拖图与随文绕排 answer-pointer-show-diag",
+      "status": "failed",
+      "requestedAt": "2026-12-18T16:21:53.919Z",
+      "specFile": "output/execution-checkpoints/1797610913856-a7d42984/spec.json",
+      "log": "output/execution-checkpoints/1797610913856-a7d42984/command.log",
+      "statusFile": "output/execution-checkpoints/1797610913856-a7d42984/result.json",
+      "supervisorPid": 60884,
+      "childPid": 35232,
+      "startedAt": "2026-12-18T16:21:54.174Z",
+      "lastHeartbeatAt": "2026-12-18T16:22:31.711Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:22:31.511Z"
+    },
+    "1797610969841-e01e460a": {
+      "jobId": "1797610969841-e01e460a",
+      "taskId": "R08-browser-answer",
+      "label": "R08 网页拖图与随文绕排 browser-answer",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:22:49.897Z",
+      "specFile": "output/execution-checkpoints/1797610969841-e01e460a/spec.json",
+      "log": "output/execution-checkpoints/1797610969841-e01e460a/command.log",
+      "statusFile": "output/execution-checkpoints/1797610969841-e01e460a/result.json",
+      "supervisorPid": 28136,
+      "childPid": 47984,
+      "startedAt": "2026-12-18T16:22:50.161Z",
+      "lastHeartbeatAt": "2026-12-18T16:22:57.051Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:22:56.838Z"
+    },
+    "1797610971127-fab19583": {
+      "jobId": "1797610971127-fab19583",
+      "taskId": "R08-file-pointer-show",
+      "label": "R08 网页拖图与随文绕排 file-pointer-show",
+      "status": "failed",
+      "requestedAt": "2026-12-18T16:22:51.185Z",
+      "specFile": "output/execution-checkpoints/1797610971127-fab19583/spec.json",
+      "log": "output/execution-checkpoints/1797610971127-fab19583/command.log",
+      "statusFile": "output/execution-checkpoints/1797610971127-fab19583/result.json",
+      "supervisorPid": 35812,
+      "childPid": 62992,
+      "startedAt": "2026-12-18T16:22:51.460Z",
+      "lastHeartbeatAt": "2026-12-18T16:23:04.009Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:23:03.810Z"
+    },
+    "1797611022340-c83836d1": {
+      "jobId": "1797611022340-c83836d1",
+      "taskId": "R08-file-mode-show-diag",
+      "label": "R08 网页拖图与随文绕排 file-mode-show-diag",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:23:42.389Z",
+      "specFile": "output/execution-checkpoints/1797611022340-c83836d1/spec.json",
+      "log": "output/execution-checkpoints/1797611022340-c83836d1/command.log",
+      "statusFile": "output/execution-checkpoints/1797611022340-c83836d1/result.json",
+      "supervisorPid": 55816,
+      "childPid": 38856,
+      "startedAt": "2026-12-18T16:23:42.584Z",
+      "lastHeartbeatAt": "2026-12-18T16:23:57.245Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:23:57.102Z"
+    },
+    "1797611083753-7e5ab51c": {
+      "jobId": "1797611083753-7e5ab51c",
+      "taskId": "R08-panel-build",
+      "label": "R08 网页拖图与随文绕排 panel-build",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:24:43.795Z",
+      "specFile": "output/execution-checkpoints/1797611083753-7e5ab51c/spec.json",
+      "log": "output/execution-checkpoints/1797611083753-7e5ab51c/command.log",
+      "statusFile": "output/execution-checkpoints/1797611083753-7e5ab51c/result.json",
+      "supervisorPid": 42408,
+      "childPid": 7744,
+      "startedAt": "2026-12-18T16:24:43.998Z",
+      "lastHeartbeatAt": "2026-12-18T16:25:00.993Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:25:00.846Z"
+    },
+    "1797611101819-f6969fea": {
+      "jobId": "1797611101819-f6969fea",
+      "taskId": "R08-file-panel-show",
+      "label": "R08 网页拖图与随文绕排 file-panel-show",
+      "status": "failed",
+      "requestedAt": "2026-12-18T16:25:01.859Z",
+      "specFile": "output/execution-checkpoints/1797611101819-f6969fea/spec.json",
+      "log": "output/execution-checkpoints/1797611101819-f6969fea/command.log",
+      "statusFile": "output/execution-checkpoints/1797611101819-f6969fea/result.json",
+      "supervisorPid": 62240,
+      "childPid": 87804,
+      "startedAt": "2026-12-18T16:25:02.044Z",
+      "lastHeartbeatAt": "2026-12-18T16:25:12.905Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:25:12.762Z"
+    },
+    "1797611137905-615f35da": {
+      "jobId": "1797611137905-615f35da",
+      "taskId": "R08-answer-probe-show",
+      "label": "R08 网页拖图与随文绕排 answer-probe-show",
+      "status": "failed",
+      "requestedAt": "2026-12-18T16:25:37.946Z",
+      "specFile": "output/execution-checkpoints/1797611137905-615f35da/spec.json",
+      "log": "output/execution-checkpoints/1797611137905-615f35da/command.log",
+      "statusFile": "output/execution-checkpoints/1797611137905-615f35da/result.json",
+      "supervisorPid": 70024,
+      "childPid": 23784,
+      "startedAt": "2026-12-18T16:25:38.133Z",
+      "lastHeartbeatAt": "2026-12-18T16:25:49.232Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:25:49.088Z"
+    },
+    "1797611163666-feee1dc5": {
+      "jobId": "1797611163666-feee1dc5",
+      "taskId": "R08-capture-build",
+      "label": "R08 网页拖图与随文绕排 capture-build",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:26:03.707Z",
+      "specFile": "output/execution-checkpoints/1797611163666-feee1dc5/spec.json",
+      "log": "output/execution-checkpoints/1797611163666-feee1dc5/command.log",
+      "statusFile": "output/execution-checkpoints/1797611163666-feee1dc5/result.json",
+      "supervisorPid": 36696,
+      "childPid": 39100,
+      "startedAt": "2026-12-18T16:26:03.899Z",
+      "lastHeartbeatAt": "2026-12-18T16:26:11.483Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:26:11.342Z"
+    },
+    "1797611174324-f9e1970a": {
+      "jobId": "1797611174324-f9e1970a",
+      "taskId": "R08-file-capture-show",
+      "label": "R08 网页拖图与随文绕排 file-capture-show",
+      "status": "failed",
+      "requestedAt": "2026-12-18T16:26:14.367Z",
+      "specFile": "output/execution-checkpoints/1797611174324-f9e1970a/spec.json",
+      "log": "output/execution-checkpoints/1797611174324-f9e1970a/command.log",
+      "statusFile": "output/execution-checkpoints/1797611174324-f9e1970a/result.json",
+      "supervisorPid": 92564,
+      "childPid": 26016,
+      "startedAt": "2026-12-18T16:26:14.553Z",
+      "lastHeartbeatAt": "2026-12-18T16:26:31.755Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:26:31.613Z"
+    },
+    "1797611201749-0fe8be9d": {
+      "jobId": "1797611201749-0fe8be9d",
+      "taskId": "R08-answer-capture-show",
+      "label": "R08 网页拖图与随文绕排 answer-capture-show",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:26:41.791Z",
+      "specFile": "output/execution-checkpoints/1797611201749-0fe8be9d/spec.json",
+      "log": "output/execution-checkpoints/1797611201749-0fe8be9d/command.log",
+      "statusFile": "output/execution-checkpoints/1797611201749-0fe8be9d/result.json",
+      "supervisorPid": 15772,
+      "childPid": 77348,
+      "startedAt": "2026-12-18T16:26:41.984Z",
+      "lastHeartbeatAt": "2026-12-18T16:26:58.351Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:26:58.204Z"
+    },
+    "1797611222756-966d3113": {
+      "jobId": "1797611222756-966d3113",
+      "taskId": "R08-cold-file-show",
+      "label": "R08 网页拖图与随文绕排 cold-file-show",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:27:02.796Z",
+      "specFile": "output/execution-checkpoints/1797611222756-966d3113/spec.json",
+      "log": "output/execution-checkpoints/1797611222756-966d3113/command.log",
+      "statusFile": "output/execution-checkpoints/1797611222756-966d3113/result.json",
+      "supervisorPid": 84980,
+      "childPid": 3188,
+      "startedAt": "2026-12-18T16:27:02.991Z",
+      "lastHeartbeatAt": "2026-12-18T16:27:15.858Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:27:15.619Z"
+    },
+    "1797611223627-866fee51": {
+      "jobId": "1797611223627-866fee51",
+      "taskId": "R08-types-final",
+      "label": "R08 网页拖图与随文绕排 types-final",
+      "status": "passed",
+      "requestedAt": "2026-12-18T16:27:03.664Z",
+      "specFile": "output/execution-checkpoints/1797611223627-866fee51/spec.json",
+      "log": "output/execution-checkpoints/1797611223627-866fee51/command.log",
+      "statusFile": "output/execution-checkpoints/1797611223627-866fee51/result.json",
+      "supervisorPid": 13252,
+      "childPid": 74744,
+      "startedAt": "2026-12-18T16:27:03.861Z",
+      "lastHeartbeatAt": "2026-12-18T16:27:21.629Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T16:27:21.420Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "AI-NATIVE-R07",
+    "taskId": "AI-NATIVE-R08",
     "status": "verified",
-    "at": "2026-12-18T16:06:37.477Z",
+    "at": "2026-12-18T16:29:59.044Z",
     "evidence": [
-      "output/ai-native-r06/coast-el4Nup/cold/潮间带手记.glx",
-      "output/ai-native-r03/present-u0ov5L/cold/社区夜间开放日.glx",
-      "output/ai-native-r07/baseline-Ldf6ch/report.json",
-      "output/ai-native-r07/coast-s6ZRx3/report.json",
-      "output/ai-native-r07/independent/focus-history.json",
-      "output/ai-native-r07/independent/focus-history-fixed.json",
-      "output/ai-native-r07/independent/FIXED.md",
-      "output/ai-native-r07/takeover/04-drag.png",
-      "output/ai-native-r07/takeover/retry/03-drop.png",
-      "output/ai-native-r07/coast-1naAmj/report.json",
-      "output/ai-native-r07/coast-1naAmj/cold/潮间带手记.glx",
-      "output/ai-native-r07/layout-s4E8uj/result.json",
-      "output/ai-native-r07/independent/focus-history-open.json",
-      "output/ai-native-r07/takeover/README.md",
-      "output/ai-native-r07/legacy/review.md",
-      "output/ai-native-r07/takeover/40718948/input-times.json",
-      "output/ai-native-r07/takeover/40718948/03-immediate.png",
-      "output/ai-native-r07/takeover/40718948/06-after-first-key.png",
-      "output/ai-native-r07/coast-z4dNOC/report.json",
-      "output/ai-native-r07/coast-aKnRWo/点击前.png",
-      "output/ai-native-r07/coast-aKnRWo/首次完成.png",
-      "output/ai-native-r07/coast-aKnRWo/现场.png",
-      "output/ai-native-r07/files.json",
-      "output/ai-native-r07/receipts.json",
-      "output/ai-native-r07/coast-C5Wy8h/report.json",
-      "output/ai-native-r07/coast-V25rxX/report.json",
-      "output/ai-native-r07/coast-lJEbNJ/report.json",
-      "output/ai-native-r07/takeover/874d4fbb/03-exit.png",
-      "output/ai-native-r07/takeover/874d4fbb/05-neighbor.png",
-      "output/ai-native-r01/dev-usage-through-r07.json"
+      "output/ai-native-r04/original/index.html",
+      "output/ai-native-r02/scene/pin.svg",
+      "output/ai-native-r01/INTEGRATION.md",
+      "output/ai-native-r08/before-DrkGdH/result.json",
+      "output/ai-native-r08/before-DrkGdH/after-drop.png",
+      "output/ai-native-r08/answer-3kx0qf/result.json",
+      "output/ai-native-r08/independent/REVIEW.md",
+      "output/ai-native-r08/answer-diag-dxyoMx/result.json",
+      "output/ai-native-r08/takeover/evidence/07-east.png",
+      "output/ai-native-r08/takeover/evidence/09-east-arrow.png",
+      "output/ai-native-r08/HANDOFF.md",
+      "output/ai-native-r08/answer-capture-show-on8Isy/result.json",
+      "output/ai-native-r08/answer-capture-show-on8Isy/requests.json",
+      "output/ai-native-r08/answer-capture-show-on8Isy/workspace/index.html",
+      "output/ai-native-r08/answer-capture-show-on8Isy/reader.html",
+      "output/ai-native-r08/answer-pointer-show-diag-1734Sq/layers.png",
+      "output/ai-native-r08/file-capture-show-VTR0eJ/result.json",
+      "output/ai-native-r08/cold-file-show-n6pMyS/result.json",
+      "output/ai-native-r08/takeover/evidence/first-pass.md",
+      "output/ai-native-r08/takeover/delivery/星光亲子夜.html",
+      "output/ai-native-r08/takeover/evidence/retest.md",
+      "output/ai-native-r08/takeover/evidence/slow-drag.md",
+      "output/ai-native-r01/dev-usage-through-r08.json"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-18T16:06:37.323Z",
-    "head": "00eb5d7e380d5e9ced2b63b0d34dac56f362602c",
+    "checkedAt": "2026-12-18T16:29:58.895Z",
+    "head": "7b8e73c63a9d5172eeba7fff709377e8058c9054",
     "status": [
       " M docs/development-plan/CURRENT_STATUS.md",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
       " M docs/development-plan/NEXT_EXECUTION.md",
-      " M src/components/web/programCamera.ts",
-      " M src/core/course/courseFlowObjectDrop.ts",
-      " M src/player/componentPlatform/ModelPlayer.ts",
-      " M src/player/components/runtime/SandboxComponentRuntime.ts",
-      " M src/renderer/componentPlatform/surfaces/slide/targets.ts",
-      " M src/renderer/components/CourseV10RuntimeView.tsx",
-      " M src/renderer/document/SharedDocumentEditor.tsx",
-      " M src/renderer/documentFiles/office/XlsxFileEditor.tsx",
-      " M src/renderer/documents/containerEditingContext.ts",
-      " M src/renderer/lessonWorkspace/workspaceMediaDrag.ts",
-      " M src/renderer/lessonWorkspace/workspaceMediaDrop.ts",
-      " M src/renderer/media/commitCourseMediaAuthoring.ts",
-      " M src/renderer/ui/FlowWorkspace.tsx",
-      " M src/renderer/ui/Workspace.tsx",
-      " M src/renderer/ui/flow/slideFlowDrop.tsx",
-      " M src/renderer/ui/workspaceSlideAuthoring.ts",
-      " M src/renderer/ui/workspaces/EmbeddedOfficeEditor.tsx",
-      " M src/renderer/ui/workspaces/EmbeddedOfficeEditorFrame.tsx",
-      " M src/renderer/ui/workspaces/EmbeddedWorkbookEditor.tsx",
-      " M src/renderer/ui/workspaces/SlideLocationWorkspace.tsx",
-      " M src/renderer/ui/workspaces/canvasView.css",
-      " M src/shared/flowMediaLayout.ts",
-      " M tests/integration/programCamera.test.ts",
-      " M tests/unit/courseFlowObjectDrop.test.ts",
-      " M tests/unit/embeddedWorkbookInput.test.tsx",
-      " M tests/unit/g20WorkspaceMediaDrag.test.tsx",
-      " M tests/unit/xlsxGridGestures20261104.test.tsx",
-      "?? src/renderer/media/flowImageDrop.ts",
-      "?? src/renderer/ui/flow/useInlineFlowEditor.tsx",
-      "?? tests/unit/flowImageDrop.test.ts"
+      " M src/player/htmlPreview/htmlPreviewAgent.ts",
+      " M src/renderer/documentFiles/html/HtmlPreviewPane.tsx",
+      " M src/renderer/documentFiles/html/htmlPreview.css",
+      " M src/renderer/documentFiles/html/htmlPreviewController.ts",
+      " M src/shared/workbench/htmlPreview.ts",
+      "?? src/player/htmlPreview/patchPlacedImage.ts",
+      "?? src/renderer/documentFiles/html/htmlDroppedImage.ts",
+      "?? src/renderer/documentFiles/html/useHtmlImageDrop.tsx",
+      "?? src/shared/html/htmlImagePlacement.ts",
+      "?? tests/unit/htmlImagePlacement.test.ts"
     ]
   },
-  "lastSavedAt": "2026-12-18T16:06:37.477Z",
+  "lastSavedAt": "2026-12-18T16:29:59.044Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -70824,7 +72004,7 @@
         "taskIds": [
           "AI-NATIVE-J01"
         ],
-        "action": "G22 普通交来的开放日网页原稿中直接改字、拖图随文、移出和重开，返回第一处联合验收。"
+        "action": "G22 A1/A3 在同一开放日网页原位授权 AI 替文，核对自然回复、实发负担、撤销和冷开，回第一处联合验收。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
       "contractHash": "39b4d5717bda48e220ac9d6d73746019e92cda86720a1ee7c7e756331440d651"

@@ -245,6 +245,9 @@ export type HtmlPreviewResponse<T extends HtmlPreviewRequest> =
  * untrusted page output that only ever produces editor-side UI state.
  */
 export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
+  z.object({ event: z.literal('image-drag'), protocol: z.literal(1), leaseId: id, loadId: id,
+    seq: revision, origin: z.object({ x: coordinate, y: coordinate, pointerId: revision, image: htmlElementProbeSchema }).strict().nullable(),
+    cancelled: z.boolean().optional() }).strict(),
   z.object({ event: z.literal('diagnostics'), protocol: z.literal(1), leaseId: id, loadId: id,
     seq: z.number().int().nonnegative(), messages: z.array(z.string().min(1).max(180)).max(3) }).strict(),
   z.object({ event: z.literal('element-probes'), protocol: z.literal(1), leaseId: id, loadId: id,
@@ -376,3 +379,13 @@ export function isHtmlPreviewRequest(value: unknown): value is HtmlPreviewReques
 }
 
 export { span as htmlPreviewSpanSchema, rect as htmlPreviewRectSchema }
+export type PlacedImageState = {
+  path: Array<{ name: string; index: number }>
+  attributes: Record<string, string>
+}
+
+export type PlacedImagePatch = {
+  before?: PlacedImageState
+  after?: PlacedImageState
+  paragraph?: { path: PlacedImageState['path']; style: string | null }
+}

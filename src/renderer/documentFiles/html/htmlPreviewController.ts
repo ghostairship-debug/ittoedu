@@ -7,10 +7,12 @@ import { htmlPreviewTargetReportSchema } from '../../../shared/workbench/htmlPre
 import type { z } from 'zod'
 import { readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
+import type { PlacedImagePatch } from '../../../shared/workbench/htmlPreview'
 
 export type HtmlTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
 export type HtmlSelectedTarget = { report: HtmlTargetReport; resolved: HtmlPreviewResolvedTarget; intent?: 'select' | 'edit' }
 export type HtmlPreviewGesture = Extract<import('../../../shared/workbench/htmlPreview').HtmlPreviewPageMessage, { event: 'gesture' }>
+export type HtmlImageDragOrigin = Extract<import('../../../shared/workbench/htmlPreview').HtmlPreviewPageMessage, { event: 'image-drag' }>['origin']
 type HtmlSourceChange = Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }>['change']
 type HtmlEditIntent = Exclude<HtmlSourceChange, { kind: 'image' }>
   | (Omit<Extract<HtmlSourceChange, { kind: 'image' }>, 'bytes'> & { bytes: Uint8Array })
@@ -30,6 +32,7 @@ export interface HtmlPreviewControllerEvents {
   onContentEditing?(editing: boolean): void
   beforeTargetChange?(target: HtmlSelectedTarget | null): Promise<boolean>
   onGesture?(gesture: HtmlPreviewGesture, target: HtmlSelectedTarget): void
+  onImageDrag?(origin: HtmlImageDragOrigin, cancelled?: boolean): void
 }
 
 /** Renderer broker. The opaque page only reports observations; all writes go through Main. */
@@ -94,6 +97,7 @@ export class HtmlPreviewController {
     if (message.event !== 'ready') this.lastSeq = message.seq
     if (message.event === 'ready') { this.lastSeq = -1; this.reloading = false; this.events.onReady(message.sectionCount, message.sectionsAmbiguous) }
     if (message.event === 'element-probes') this.inspections.get(message.requestId)?.(message.probes)
+    if (this.visible && message.event === 'image-drag') this.events.onImageDrag?.(message.origin, message.cancelled)
     if (message.event === 'inspection-lost') this.events.onInspectionLost?.()
     if (message.event === 'diagnostics') this.events.onDiagnostics?.(message.messages)
     if (message.event === 'page') this.events.onPage(message.pageIndex, message.perPageScroll)
@@ -130,6 +134,9 @@ export class HtmlPreviewController {
     if (this.visible && this.editMode && message.event === 'edit-targets') this.queueConfirmation(message.scanId, message.targets)
   }
 
+  placeImage(patch: PlacedImagePatch) {
+    this.iframe.contentWindow?.postMessage({ type: 'html-preview.place-image', loadId: this.lease.loadId, patch }, '*')
+  }
   inspect(points: HtmlPointProbeRequest['points'], includeAncestors: boolean): Promise<HtmlElementProbe[]> {
     if (!this.active || !this.visible || this.reloading || !points.length || !this.iframe.contentWindow) return Promise.resolve([])
     const revision = this.revision, requestId = crypto.randomUUID()

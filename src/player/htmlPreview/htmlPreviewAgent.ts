@@ -4,8 +4,9 @@ import { mountPlaceholders } from './htmlPreviewPlaceholders'
 import { watchHtmlPreviewDiagnostics } from './htmlPreviewDiagnostics'
 import { vueCallSite } from './vueCallSite'
 import { HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema } from '../../shared/workbench/htmlPreview'
+import { findHtmlElement, patchPlacedImage } from './patchPlacedImage'
 import type { z } from 'zod'
-import type { HtmlPointProbeRequest } from '../../shared/workbench/htmlPreview'
+import type { HtmlPointProbeRequest, PlacedImagePatch } from '../../shared/workbench/htmlPreview'
 import { createElementDragPreview, inlineMarkupWrites, probeHtmlElements } from './probeHtmlElements'
 import { authoringMutationRoots, createDomAuthoring } from '../../components/web/authoringDom'
 import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDom'
@@ -57,7 +58,8 @@ type AuthoringPreview = { type: 'html-preview.authoring-preview'; loadId: string
 type CardTargets = { type: 'html-preview.card-targets'; loadId: string; authorKeys: string[] }
 type SelectAuthor = { type: 'html-preview.select-author'; loadId: string; authorKey: string }
 type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPath: HtmlPreviewTargetReport['domPath']; kind: 'text' | 'image' | null; expectedText?: string }
-type Command = Init | HtmlPointProbeRequest | Patch | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource
+type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: PlacedImagePatch }
+type Command = Init | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
@@ -451,6 +453,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       for (const [handle, mark] of markerByHandle) if (!shown.has(handle)) { mark.remove(); markerByHandle.delete(handle) }
     })
   }
+  const observeSelection = () => {
+    const node = selected ? nodes.get(selected) : undefined
+    const value = isText(node) || isImage(node) ? report(node, true) : undefined
+    if (value) send({ event: 'targets', targets: [value], intent: 'observe' })
+  }
+  let viewportChanged = false
   const discoverTargets = () => {
     discoveryFrame = 0
     if (!editMode || !visible || disposed) return
@@ -470,6 +478,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       for (const node of discoveredNodes) if (!node.isConnected) forgetDiscovered(node)
       dirtyRoots.clear(); discoveryFull = false; discoveryDirty = false
     }
+    // The workbench selection frame also follows responsive reflow (e.g.
+    // opening the structure panel). A confirmed hit is skipped by discovery.
+    if (viewportChanged) { viewportChanged = false; observeSelection() }
     scanId = `edit-scan-${++scanSerial}`
     frameBridge.confirm([], scanId)
     frameBridge.refresh()
@@ -558,7 +569,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (roots.length) { pruneDisconnected(); scheduleDiscovery(true, roots); diagnostics.layoutChanged() }
   })
   observer.observe(doc.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true })
-  const onViewportChange = () => { retireInspection(); scheduleDiscovery(false) }
+  const onViewportChange = () => { viewportChanged = true; retireInspection(); scheduleDiscovery(false) }
   win.addEventListener('scroll', onViewportChange, true)
   win.addEventListener('resize', onViewportChange)
   const pausedMedia = new Set<HTMLMediaElement>(), pausedAnimations = new Set<Animation>()
@@ -768,6 +779,29 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   syncDocuments()
   doc.addEventListener('load', childLoaded, true)
   const elementDrag = createElementDragPreview()
+  // Do not start an OS drag from a sandboxed frame. Chromium can leave
+  // input captured in that frame after the drop moves the original node.
+  let imagePress: number | undefined
+  const dragImage = (event: PointerEvent) => {
+    const target = event.target
+    if (!event.isTrusted || !visible || editMode || !isImage(target) || event.button !== 0 || !event.isPrimary
+      || !target.getAttribute('src')?.startsWith('data:image/') || target.style.position !== 'absolute' && !target.style.cssFloat
+      || target.closest('a,button,[role="button"],[draggable],[contenteditable]') || event.defaultPrevented) return
+    const { clientX: x, clientY: y } = event
+    const image = inspect([{ x, y }], false)[0]
+    if (!image || image.dynamic || image.path.at(-1)?.name !== 'img') return
+    event.preventDefault()
+    imagePress = event.pointerId
+    send({ event: 'image-drag', origin: { x, y, image, pointerId: event.pointerId } })
+  }
+  const endImageDrag = (event: PointerEvent) => {
+    if (imagePress !== event.pointerId || !event.isTrusted) return
+    imagePress = undefined
+    send({ event: 'image-drag', origin: null, cancelled: event.type === 'pointercancel' })
+  }
+  win.addEventListener('pointerdown', dragImage)
+  win.addEventListener('pointerup', endImageDrag)
+  win.addEventListener('pointercancel', endImageDrag)
   const onMessage = (event: MessageEvent<Command>) => {
     if (event.source !== win.parent || !event.data || typeof event.data !== 'object') return
     const message = event.data
@@ -786,16 +820,23 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       send({ event: 'element-probes', requestId: message.requestId, probes })
       return
     }
+    if (message.type === 'html-preview.place-image') {
+      tracking.withoutTracking(() => {
+        if (!patchPlacedImage(doc, message.patch)) {
+          win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId, ok: false }, '*')
+          return
+        }
+        authoring.refresh()
+        placeholders.refresh()
+        scheduleDiscovery()
+      })
+      return
+    }
     if (message.type === 'html-preview.select-source' && visible) {
       const path = htmlPreviewTargetReportSchema.shape.domPath.safeParse(message.domPath)
       if (!path.success || !path.data.length) return
-      let owner: Document | Element = doc
-      for (const step of path.data) {
-        const element: Element | null = owner.children.item(step.index)
-        if (!element || element.localName !== step.name) return
-        owner = element
-      }
-      const element = owner as Element
+      const element = findHtmlElement(doc, path.data)
+      if (!element) return
       element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
       if (!editMode) return
       let node: Text | HTMLImageElement | undefined
@@ -867,9 +908,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       }
     }
     if (message.type === 'html-preview.refresh-targets') {
-      const node = selected ? nodes.get(selected) : undefined
-      const value = isText(node) || isImage(node) ? report(node, true) : undefined
-      if (value) send({ event: 'targets', targets: [value], intent: 'observe' })
+      observeSelection()
       scheduleDiscovery()
     }
     if (message.type === 'html-preview.confirm-targets' && editMode && message.scanId === scanId && Array.isArray(message.handles)) {
@@ -994,6 +1033,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (inputWindow.__cwHtmlPreviewInputOwner === inputOptions) Reflect.deleteProperty(inputWindow, '__cwHtmlPreviewInputOwner')
     stopFrameTargets()
     elementDrag.clear()
+    win.removeEventListener('pointerdown', dragImage)
+    win.removeEventListener('pointerup', endImageDrag)
+    win.removeEventListener('pointercancel', endImageDrag)
     if (frameWindow.__cwHtmlFrameAuthoring === frameBridge) {
       if (ownsFrameBridge) frameBridge.dispose(); else frameBridge.setEditMode(false)
     }
