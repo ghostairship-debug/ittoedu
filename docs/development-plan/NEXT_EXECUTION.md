@@ -2,6 +2,10 @@
 
 ## 2026-12-19 · 同层展开二级模块
 
+执行[独验分工](AI_NATIVE_RECURSIVE_GOAL.md)。开发侧只做本地确定性自测及已有回答回放。独验 I01 [山谷夜行](../../output/playwright/independent-1219/record.txt)中未命名网页首次保存后同窗预览从 6/8 退回 6/9，沿 F3、A4 核对绑定切换与运行状态。第二个同名按钮、未存稿回读和补丁续改已通，无需重复实发。
+
+接续先看[二级现场](../../output/ai-native-l2/README.md)。旧 R10 已停止，普通助手发现和按钮双向选择已在本层续验。当前需回到同一原件的两个使用者。网页从[双标题反例](../../output/ai-native-l2/identity/shared.md)验证共享源改一次、两处各留手改，普通粘贴仍独立。Word 从[回接反例](../../output/ai-native-l2/office/README.md)验证正文与落款共存，同处冲突仍可取回。两项均在原路核实后回到本层，按下表各分支的剩余职责共同展开下一层。
+
 [整体交接](../../output/ai-native-root/README.md)与[六个一级模块的代表性证据和反例](../../output/ai-native-l1/README.md)支持继续展开。按[长程 Goal](AI_NATIVE_RECURSIVE_GOAL.md#rounds)和[第九章](ai-native/09-execution.md#rounds)核对 AI-NATIVE-L2。每行是同层责任，已验分支复用，证据互相矛盾时返回父层。先修到能判定框架，后续技术打磨不在此处提前展开。R10 的在途成果按实际现场核对，勿重复启动或覆盖。
 
 | 父模块 | 二级框架与直接消费者 |
