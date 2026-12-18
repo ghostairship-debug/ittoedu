@@ -15,6 +15,7 @@
 | 程序能跑，原生再编辑会不会变差 | 自由编程和原生深改同时保留。自动定位、反写、换稿再定位都属软件责任 | [M4](04-mapping.md#m4)以原生同操作为参照，在未标注的自由作品里实改并交付 |
 | 曾经快到零工具，为什么又膨胀 | 曾成功缩短特定任务的开场和查询，未控制整件增量。恢复陌生作者可直接完成的默认目标 | [A1–A3](02-authoring.md)检查每次实际发送，计入所有隐藏转移和能力损失 |
 | 怎样防止下轮又把局部进度当产品目标 | 让 AI-native 成为长期治理原则，开发任务先写父动作，再沿同稿返回 | [实施入口](09-execution.md#start)和[整件裁决](08-acceptance.md#v4)共同决定优先级 |
+| 多条开发主线同时展开会不会影响完整性 | [同一时间只推进一项用户操作](09-execution.md#rounds)，多智能体围绕该操作并行，主智能体亲自实现核心并验合并结果 | 比较首次完整可用耗时、合并返工与验后重开，保留遗漏和未证项。产品创作中的并行收益另验 |
 
 ### 负担从哪里回来
 
@@ -61,7 +62,7 @@
 ### 从 GLX 总体设计到五层执行
 
 - [教学路径与融合](../GLX_FUSION.md)、[深度融合研究](../GLX_DEEP_FUSION_RESEARCH.md)、[总体设计](../GLX_CREATION_SYSTEM_DESIGN.md)确立 HTML-first、GLX 作者工程、工作空间与开放生态。保留自定推进与跨页状态。不给所有稿套固定导航、依次分页或模板。旧研究提示仅供查问题。
-- [六阶段](../GLX_NEXT_CREATION_ARCHITECTURE.md#L135)原来分别处理人机续改、完整委托、现代前端、专业编辑、长期复用、持续交付。依次落到 A4/M2/F、A1/P1/O、E1/E2、M3/O、P2–P4、E3/E4/V。可独立部分并行，从第一份自然首稿开始集成。
+- [六阶段](../GLX_NEXT_CREATION_ARCHITECTURE.md#L135)原来分别处理人机续改、完整委托、现代前端、专业编辑、长期复用、持续交付。依次落到 A4/M2/F、A1/P1/O、E1/E2、M3/O、P2–P4、E3/E4/V。从第一份自然首稿开始集成，只在当前开发轮次内并行。
 - [一期 A–F](../GLX_CREATION_PHASE_1.md)分别对应 A1/A4、A2/O2、F/M、A4/M2、E3、V。[一期实收](../GLX_PHASE_1_RESULTS.md)与因果复盘保留首次结果、后接材料和人工接线的差别。
 - [二期](../GLX_PHASE_2_PROPOSAL.md#L210)的 A 对应 O2，B 对应 A2/P1，W1–W3 对应 O1/O3/E1/E3 的联动、开放工程和本地版本，C 对应 O3/O4/M3，D 对应 F3/E3，E 对应 V。[春游](../GLX_PHASE_2_RESULTS.md)与[工作空间](../WORKSPACE_RESULTS.md)可作为旧稿来源。保留默认内嵌、授权范围内自主获取依赖、读者轻改默认仅本次有效。
 - [并行接续](../GLX_AGENT_AUTHORING_HANDOFF.md)、[普通创作](../GLX_AUTHORING_RESULTS.md)、[精确改编](../GLX_PRECISE_EDITING_RESULTS.md)、[月湾](../GLX_MUSEUM_RESULTS.md)、[程序接手](../GLX_PROGRAM_TAKEOVER_RESULTS.md)、[自由页面](../GLX_FREE_PAGE_RESULTS.md)验证了若干实际动作。沿用真实稿和失败点，普通入口未采用、指定参数才能通或内外环境不独立的项目仍待验。
