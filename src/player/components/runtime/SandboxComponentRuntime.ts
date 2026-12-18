@@ -50,8 +50,8 @@ export interface ComponentBootstrapTransport {
 }
 type SandboxResourceTable = Record<string, string | Blob>
 export interface SandboxRuntimeSnapshots { state(): Record<string, JsonValue>; targets(profile: RuntimeTargetProfile): RuntimeTargetSnapshot[]; /** Trusted port transport; never decoded or mutated in the host. */ targetTransport?(profile: RuntimeTargetProfile): RuntimeTargetSnapshotTransport; /** World-backed carriers send a small invalidation, then read their own profile. */ targetChanges?: boolean; instance?(value: ComponentInstance): ComponentInstance<JsonValue | WebRuntimeData> | Promise<ComponentInstance<JsonValue | WebRuntimeData>>; webInstance?(value: ComponentInstance): ComponentInstance<JsonValue | WebRuntimeData> | Promise<ComponentInstance<JsonValue | WebRuntimeData>>; teacherController?: TeacherControllerPort; htmlAuthoring?: boolean; authorHtml?(instance: ComponentInstance): string | undefined; nativeDocument?: boolean | import('../../../shared/html/documentKind').HtmlDocumentKind; builtinKey?: string; connectOrigins?(): readonly string[]; themeCss?(): string; resources?(): Record<string, string>; /** Immutable binary transport for a compiled playback document's initial parser. */ resourceBlobs?(): SandboxResourceTable; resourceBindings?: Readonly<Record<string, string>>; bootstrap?: ComponentBootstrapTransport; hostAdapter?: SandboxRuntimeHostAdapter;
-  /** Only the compiled reader can accept displayed PNG pixels from a Web program. */
-  readerPng?: boolean
+  /** Only the local compiled reader accepts user-triggered PNG and JSON downloads. */
+  readerFiles?: boolean
   /** Complete authorized table for direct realms. Static child documents keep their parser-time string transport. */
   resourceTransport?(): SandboxResourceTable
   resourceThemeCss?(): string
@@ -594,7 +594,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
           const clicked = () => send({ type: 'interaction.clicked' })
           const clickRoot = sourceViewport ? document : root
           clickRoot.addEventListener('click', clicked, true); cleanups.add(() => clickRoot.removeEventListener('click', clicked, true))
-          if (message.readerPng) {
+          if (message.readerFiles) {
             // A save button commonly clicks a temporary <a download> synchronously.
             // Retain the actual dispatch, not a time window in which timers could act.
             let gesture: Event | undefined
@@ -602,7 +602,14 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
             const save = (event: MouseEvent) => {
               if (!gesture?.eventPhase || event.defaultPrevented || !navigator.userActivation.isActive) return
               const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[download]')
-              if (!link || !link.href.startsWith('data:image/png;base64,') || !/\.png$/i.test(link.download)) return
+              if (!link) return
+              if (/\.json$/i.test(link.download) && /^data:application\/json[;,]/i.test(link.href)) {
+                event.preventDefault()
+                gesture = undefined
+                send({ type: 'reader.json', src: link.href, name: link.download })
+                return
+              }
+              if (!link.href.startsWith('data:image/png;base64,') || !/\.png$/i.test(link.download)) return
               const shown = Array.from(document.images).some(image => image.currentSrc === link.href && image.naturalWidth
                 && image.getClientRects().length && image.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false)
               if (!shown) return
@@ -1434,7 +1441,29 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
   parent.postMessage({ type: 'component.ready', nonce }, '*')
 }
 
-/** Only transfer rendered pixels. The host never navigates to an author URL or saves author-supplied bytes. */
+function downloadReaderFile(blob: Blob, name: string) {
+  const link = document.createElement('a')
+  link.download = name.replace(/[\\/:*?"<>|\p{Cc}\p{Cf}]/gu, '_')
+  link.href = URL.createObjectURL(blob)
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 0)
+}
+
+/** Only local JSON text. Never navigate to an author URL or round-trip large
+ * numeric identifiers through JavaScript numbers. */
+function saveReaderJson(src: string, name: string) {
+  const header = /^data:application\/json(?:;charset=utf-8)?(;base64)?,/i.exec(src)
+  if (!header || !/\.json$/i.test(name)) return
+  let text: string
+  try {
+    const content = decodeURIComponent(src.slice(header[0].length))
+    text = header[1] ? new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(content), c => c.charCodeAt(0))) : content
+    JSON.parse(text)
+  } catch { return }
+  downloadReaderFile(new Blob([text], { type: 'application/json' }), name)
+}
+
+/** Only transfer rendered pixels for an image. */
 async function saveReaderPng(src: string, name: string, current: () => boolean) {
   const image = new Image()
   image.src = src
@@ -1448,11 +1477,7 @@ async function saveReaderPng(src: string, name: string, current: () => boolean) 
   context.drawImage(image, 0, 0)
   canvas.toBlob(blob => {
     if (!blob || !current()) return
-    const link = document.createElement('a')
-    link.download = name.replace(/[\\/:*?"<>|\p{Cc}\p{Cf}]/gu, '_')
-    link.href = URL.createObjectURL(blob)
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(link.href), 0)
+    downloadReaderFile(blob, name)
   }, 'image/png')
 }
 
@@ -1466,7 +1491,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   const nonce = nanoid(), iframe = document.createElement('iframe')
   iframe.name = leaseId
   iframe.setAttribute('sandbox', 'allow-scripts')
-  let readerPng = false
+  let readerFiles = false
   iframe.setAttribute('title', '组件内容')
   // A realm fills its owned box. Inline replaced elements reserve a text
   // baseline below a 100%-height frame, creating a second host scrollbar.
@@ -1736,13 +1761,14 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
       return
     }
     if (!scope?.isActive() || message?.generation !== scope.generation) return
-    if (message.type === 'reader.png') {
+    if (message.type === 'reader.png' || message.type === 'reader.json') {
       const currentScope = scope
       const current = () => !disposed && currentScope.isActive() && scope === currentScope
         && !!activity?.active && activity.visible && activity.playing
-      if (readerPng && current() && navigator.userActivation.isActive
-        && typeof message.src === 'string' && message.src.startsWith('data:image/png;base64,')
-        && typeof message.name === 'string' && /\.png$/i.test(message.name))
+      if (!readerFiles || !current() || !navigator.userActivation.isActive
+        || typeof message.src !== 'string' || typeof message.name !== 'string') return
+      if (message.type === 'reader.json') saveReaderJson(message.src, message.name)
+      else if (message.src.startsWith('data:image/png;base64,') && /\.png$/i.test(message.name))
         void saveReaderPng(message.src, message.name, current).catch(() => undefined)
       return
     }
@@ -2349,10 +2375,10 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
         }
         if (signal.aborted || !scope.isActive()) throw new Error('组件挂载已取消')
         const lessonPages = runtimeBuiltinKey === 'guoling.html-program' ? data?.lessonPages : undefined
-        readerPng = snapshots.readerPng === true && location.protocol === 'file:' && web && !!authorHtml
+        readerFiles = snapshots.readerFiles === true && location.protocol === 'file:' && web && !!authorHtml
         const mount = request('mount', { instance: projected, generation: scope.generation, runScopeId: scope.runScopeId, lessonPages,
           activity,
-          visual: Boolean(context.root), readerPng, state: snapshots.state(), ...targetMessageFor(projected), teacher: teacherSnapshot(), htmlAuthoring: snapshots.htmlAuthoring,
+          visual: Boolean(context.root), readerFiles, state: snapshots.state(), ...targetMessageFor(projected), teacher: teacherSnapshot(), htmlAuthoring: snapshots.htmlAuthoring,
           media: Boolean(mediaPort), interaction: interactionSnapshot(),
           inline: Boolean(inlinePort && context.root),
           measure: Boolean(scope.measure), progress: Boolean(scope.progress),

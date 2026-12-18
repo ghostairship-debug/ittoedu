@@ -1,5 +1,9 @@
 # 开发状态
 
+## 2026-12-19 · E3 离线试算收件
+
+[家庭试算](../../output/ai-native-l5/family-results/README.md)从独验四成员限额稿续改，冷开整课断网点击另存 JSON，另开收件页按场次选择、去重和重读。试算默认临时，未写原表。收件页随样稿，未证跨物理设备。独验已通过上轮四成员合回及重建。开发无新增付费。
+
 ## 2026-12-19 · E3 跨文件交回
 
 [一次合回多个源码成员](../../output/ai-native-l5/multi-return/README.md)已在同稿验证。定义和调用单独采用均无法构建，含说明三件一起通过。独验 follow/react/multi-PnwGGj 第四件新增 household-limits.json，由作者勾选，一笔合回、撤销重做，保留工程手改标题。整课与取出源码独立构建均西 2 限户、东 2 可报。I32 原反例独验 follow/react/hand-uPujK2 与 syntax-2fVOqf 已补。未自动删除缺失项、替换二进制或替代工作簿读数确认。开发未实发。
