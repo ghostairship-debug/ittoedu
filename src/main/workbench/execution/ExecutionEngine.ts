@@ -47,7 +47,7 @@ import type { ModelToolCall, ToolResult, ToolTarget } from '../../../shared/work
 import { isCourseInstanceRange, readEditableTargetContent, readTarget } from '../../../core/tools/ToolTargets'
 import { executionContentOutputSchema } from '../../../shared/workbench/executionDesktop'
 import type { AttachmentService } from '../attachments/AttachmentService'
-import { projectExecutionContext, contextMessageId, contextSourceIndex, projectImagesForTextModel, initialHistorySources, ContextProjectionMetadata, projectCurrentToolResult, executionContextCapabilityProfile, executionContextToolProfile } from './ExecutionContextProjection'
+import { projectExecutionContext, contextMessageId, contextSourceIndex, projectImagesForTextModel, initialHistorySources, ContextProjectionMetadata, projectCurrentToolResult, executionContextCapabilityProfile, executionContextToolProfile, toolResultSource } from './ExecutionContextProjection'
 import { contextReadSchema, contextReadTool, readContextMessage } from './ContextReadTool'
 import { isFrozenHistorySource } from './ConversationHistoryIndex'
 import { DisplayEventBuffer } from './DisplayEventBuffer'
@@ -275,11 +275,6 @@ function argumentDraftSource(sourceId: string) {
   try { return { runId: match[1]!, requestId: decodeURIComponent(match[2]!), index: Number(match[3]) } } catch { return null }
 }
 const toolResultSourceId = (runId: string, callId: string) => `run:${runId}:tool:${encodeURIComponent(callId)}`
-function toolResultSource(sourceId: string) {
-  const match = /^run:([^:]+):tool:(.+)$/.exec(sourceId)
-  if (!match) return null
-  try { return { runId: match[1]!, callId: decodeURIComponent(match[2]!) } } catch { return null }
-}
 function capturedObservationPixels(record: ExecutionRunRecord, tool: ExecutionToolRecord, resourceId: string): string | undefined {
   for (const [index, message] of record.messages.entries()) {
     if (message.role !== 'user' || !Array.isArray(message.content)) continue

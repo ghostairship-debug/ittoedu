@@ -215,7 +215,7 @@ export function projectFinalDeliveryContext(runId: string, messages: readonly Mo
 // Only these named envelopes need business receipt interpretation. Stored native
 // history retains the previous opaque spelling; recognize it here without
 // renaming calls or making old/approximate aliases executable.
-const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.save', 'document.export', 'task.delivery', 'task.note', 'programmatic.execute',
+const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.read', 'file.save', 'document.export', 'task.delivery', 'task.note', 'programmatic.execute',
   'view.observe', 'view.navigate', 'view.click', 'view.input', 'view.check',
   'job.status', 'job.wait', 'job.cancel', 'delegate.agent', 'delegate.resume', 'delegate.readonly', 'delegate.start', 'local.run',
   ...htmlActionToolCatalog.map(tool => tool.name)].flatMap(name => [
@@ -324,6 +324,24 @@ export function projectImagesForTextModel(messages: readonly ModelChatMessage[])
 export function contextSourceIndex(sourceId: string): { runId: string; index: number } | null {
   const matched = /^run:([^:]+):(\d+)$/.exec(sourceId), index = matched ? Number(matched[2]) : -1
   return matched && Number.isSafeInteger(index) && index >= 0 ? { runId: matched[1], index } : null
+}
+export function toolResultSource(sourceId: string) {
+  const match = /^run:([^:]+):tool:(.+)$/.exec(sourceId)
+  if (!match) return null
+  try { return { runId: match[1]!, callId: decodeURIComponent(match[2]!) } } catch { return null }
+}
+
+// A limit explicitly requests that page, including its version and cursor.
+// Use the same frozen read as context.read, never reopen the path.
+function requestedFilePage(runId: string, content: string, journal: readonly ProgrammaticJournalEntry[]) {
+  let source
+  try { source = toolResultSource(JSON.parse(content)?.modelDelivery?.source?.sourceId) }
+  catch { return }
+  if (source?.runId !== runId) return
+  const tool = journal.findLast(entry => entry.callId === source.callId)
+  if (tool?.call.name !== 'file.read' || tool.result?.kind !== 'read'
+    || typeof (tool.call.input as { limit?: number }).limit !== 'number') return
+  return JSON.stringify({ kind: 'read', data: tool.result.data })
 }
 
 // A program edit may span several reads and an unrelated workbook change.
@@ -558,5 +576,16 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   toolBytesRemoved += Math.max(0, projected.length === bounded.length ? projected.reduce((sum, message, index) =>
     message === bounded[index] ? sum : sum + modelJsonBytes(message) - modelJsonBytes(bounded[index]), 0)
     : modelJsonBytes(projected) - modelJsonBytes(bounded))
+  // Offer a requested page only to the turn consuming it. The engine measures
+  // the actual provider request and can revert to the normal excerpt under pressure.
+  if (retainToolTurns > 0 && textLimit === undefined) for (let index = protectedStart; index < bounded.length; index++) {
+    const message = projected[index]!
+    if (messageTools.get(index) !== 'file.read' || typeof message.content !== 'string') continue
+    const content = requestedFilePage(runId, message.content, journal)
+    if (content) {
+      sourceExcerpts.set(index, bounded[index]!)
+      bounded[index] = { ...message, content }
+    }
+  }
   return { messages: bounded, imagesArchived, encodedImageBytesRemoved, toolBytesRemoved, sourceExcerpts }
 }

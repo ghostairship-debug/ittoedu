@@ -142,6 +142,25 @@ it('keeps the full current page and its history available without a workflow dur
   expect(documents.registry.get(documentId).read().model).toMatchObject({ source: page.replace('9 席', '4 席') })
 })
 
+it('delivers the requested author page once while keeping default file reads and history compact', async () => {
+  const page = '<!doctype html><html><body>' + '道具'.repeat(12500) + '<script>const limits=[6,4]</script></body></html>'
+  const { send, requests, workspace, documents } = await fixture([
+    { name: 'file.read', input: { path: 'show.html', view: 'author', limit: 64000 } },
+    { name: 'file.read', input: { path: 'notes.txt' } }, '已读。'])
+  const path = join(workspace.rootPath, 'show.html')
+  await writeFile(path, page)
+  await writeFile(join(workspace.rootPath, 'notes.txt'), '甲'.repeat(9000))
+  const { documentId, epoch, revision } = await documents.open(path)
+  await send('对照当前网页和 notes.txt 查看装箱限制。', { documents: [{ documentId, epoch, revision, writable: [] }] })
+  const output = (index: number) => requests[index].messages.filter(message => message.role === 'tool')
+    .map(message => JSON.parse(String(message.content)))
+  expect(output(1)).toMatchObject([{ kind: 'read', data: { text: page, view: 'author', truncated: false } }])
+  const [prior, current] = output(2)
+  expect(prior.modelDelivery).toMatchObject({ complete: false, source: { sourceId: expect.stringContaining(':tool:') } })
+  expect(current.modelDelivery).toMatchObject({ complete: false })
+  expect(current.data.nextCursor).toBeTruthy()
+})
+
 it('keeps same-name attachment reads directly available while comparing with the current HTML page', async () => {
   const replies: Parameters<typeof respond>[0][] = [{ name: 'file.read', input: { path: 'night.html' } }]
   const { send, requests, workspace, documents, service } = await fixture(replies)
