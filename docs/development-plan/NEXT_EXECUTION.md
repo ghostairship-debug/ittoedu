@@ -4,7 +4,7 @@
 
 新窗口持续推进用[AI-native 长程 Goal](AI_NATIVE_RECURSIVE_GOAL.md)和[启动语](AI_NATIVE_RECURSIVE_GOAL.md#launch)。
 
-接续 G22 的[已验操作](CURRENT_STATUS.md)。沿 [F2](ai-native/03-free-page.md#f2) 从等宽旧稿的整页挡字返回[开放日原存件](../../output/ai-native-r02/reopen-UMoXO0/cold/社区夜间开放日.glx)副本，在正文中拖图、改字、缩窄和回宽，验证整页、撤销、重开与交付。保留标记、原表公式和首轮网页交互。旧空间层和整程序接手、真实选层、源码定位、普通回答同稿联合验收仍开放。后续按检查点的实际进度进入。
+接续 G22 的[已验操作](CURRENT_STATUS.md)。沿 [M1](ai-native/04-mapping.md#m1) 在没有专门标注的开放日自由程序中，从真实画面点到指定入口和临界线，确认能区分同源实例、找到本次数据和样式。用可持续接手的原稿接回自由页面和普通交稿。保留[第三轮开放日稿](../../output/ai-native-r03/present-u0ov5L/cold/社区夜间开放日.glx)和首轮网页交互。旧空间层、独立程序、原生能力与一般创作同稿联合验收仍开放。后续按检查点的实际进度进入。
 
 先用[总纲](ai-native/README.md)判断本次用户目标，再读[开发轮次与首轮示范](ai-native/09-execution.md#start)和对应工作包。第一原则已确立，实施范围看最新用户授权。下列早期阶段、旧分工与交接词保留作历史依据，不能直接作为新批次启动指令。
 

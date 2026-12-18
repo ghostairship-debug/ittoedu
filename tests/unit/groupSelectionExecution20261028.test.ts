@@ -59,6 +59,16 @@ it('moves a member on its first press and moves the group from its edge in separ
   expect(h.first.read().undoDepth).toBe(1)
   await h.bridge.undo()
   expect(h.model().project.instances.outer).toEqual(p.instances.outer)
+  // An explicit group selection survives a drag from within a member.
+  // A click in the same situation still selects the member for editing.
+  h.bridge.selectInstances(id,['outer'],undefined,null)
+  c.pointerDown({x:80,y:70},identity)
+  expect(Object.keys(c.pointerMove({x:101,y:91,altKey:true},identity).preview)).toEqual(['outer'])
+  await c.pointerUp({x:101,y:91,altKey:true},identity)
+  expect(h.model().project.instances.outer.frame!.transform.slice(4)).toEqual([61,51])
+  expect(h.model().project.instances.text).toEqual(p.instances.text)
+  await h.bridge.undo()
+  h.bridge.selectInstances(id,['outer'],undefined,null)
   c.pointerDown({x:315,y:65},identity);await c.pointerUp({x:315,y:65},identity)
   expect(h.bridge.read()).toMatchObject({selectedInstanceIds:['sibling'],activeGroupId:'outer'})
   h.bridge.selectInstances(id,['text'],undefined,'outer');h.bridge.leaveGroup(id)

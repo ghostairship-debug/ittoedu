@@ -10,7 +10,7 @@ export const FLOW_MEDIA_ACCEPT: Record<FlowMediaKind, string> = { image: 'image/
 const NOUN: Record<FlowMediaKind, string> = { image: '图片', audio: '音频', video: '视频' }
 
 type FlowBlock = { readonly instance: ComponentInstance; readonly mediaKind?: FlowMediaKind; readonly structureDisabledReason?: string | null }
-type FlowCommands = Pick<FlowPropertiesCommands, 'moveSelectedBlock' | 'deleteSelectedBlocks'>
+type FlowCommands = Pick<FlowPropertiesCommands, 'moveSelectedBlock' | 'deleteSelectedBlocks'> & { moveToSlide?(): void }
 
 /**
  * Every operation of a selected Flow document object (image, media, table, chart or component block), defined once
@@ -19,6 +19,7 @@ type FlowCommands = Pick<FlowPropertiesCommands, 'moveSelectedBlock' | 'deleteSe
 export function flowBlockCommands(block: FlowBlock, commands: FlowCommands, replaceMedia: (kind: FlowMediaKind) => void, mediaTools?: FlowMediaToolPort): MenuCommand[] {
   const media = block.mediaKind ?? null
   return [
+    ...(commands.moveToSlide ? [{ id: 'flow-block.to-slide', label: '移回画布', group: 'primary', run: commands.moveToSlide, disabledReason: block.structureDisabledReason }] : []),
     ...(media ? [{ id: 'flow-block.replace', label: `替换${NOUN[media]}…`, group: 'primary', run: () => replaceMedia(media) }] : []),
     ...(media && mediaTools ? flowMediaToolCommands(block.instance, media, mediaTools).map(command => command.group === 'layout' || command.id === 'flow-media.float'
       ? { ...command, disabledReason: block.structureDisabledReason ?? command.disabledReason } : command) : []),
@@ -28,13 +29,15 @@ export function flowBlockCommands(block: FlowBlock, commands: FlowCommands, repl
   ]
 }
 
-const ON_BAR = new Set(['flow-block.replace', 'flow-block.up', 'flow-block.down', 'flow-media.crop', 'flow-media.layout.content-width', 'flow-media.layout.wide', 'flow-media.layout.full-width', 'flow-media.wrap.left', 'flow-media.wrap.right'])
+const ON_BAR = new Set(['flow-block.to-slide', 'flow-block.replace', 'flow-block.up', 'flow-block.down', 'flow-media.crop', 'flow-media.layout.content-width', 'flow-media.layout.wide', 'flow-media.layout.full-width', 'flow-media.wrap.left', 'flow-media.wrap.right'])
 
 /** The quick bar buttons of a selected Flow document object. */
 export function FlowBlockQuickActions({ block, commands, replaceMedia, mediaTools, openProperties }: { block: FlowBlock; commands: FlowCommands; replaceMedia(kind: FlowMediaKind): void; mediaTools?: FlowMediaToolPort; openProperties?(): void }) {
   const items = flowBlockCommands(block, commands, replaceMedia, mediaTools)
   const replace = items.find(item => item.id === 'flow-block.replace')
+  const toSlide = items.find(item => item.id === 'flow-block.to-slide')
   return <>
+    {toSlide && <QuickBarButton label={toSlide.label} text={toSlide.label} disabled={Boolean(toSlide.disabledReason)} onClick={toSlide.run} />}
     {replace && block.mediaKind && <QuickBarButton label={`替换${NOUN[block.mediaKind]}`} text="替换" icon={<ImageIcon size={14} />} onClick={replace.run} />}
     {items.find(item => item.id === 'flow-media.crop') && <QuickBarButton label="裁剪图片" text="裁剪" onClick={items.find(item => item.id === 'flow-media.crop')!.run} />}
     {mediaTools && (block.mediaKind === 'image' || block.mediaKind === 'video') && <QuickBarMenu label="排版" items={items.filter(item => item.group === 'layout')} />}

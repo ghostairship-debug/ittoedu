@@ -34,7 +34,7 @@ export function freeSurfaceTargets(project: CourseProjectV10, surfaceId: string)
       if (instance.frame) result.push({ instanceId: id, frame: instance.frame, parentToSurface: matrix, parent,
         ancestors, preserveAspectRatio: key === 'guoling.image' && imageData?.preserveAspectRatio !== false,
         ...(key === 'guoling.group' && !instance.container ? { ordinaryGroup: true } : {}),
-        ...(key === 'guoling.text' ? { resizeMode: 'box' as const } : {}),
+        ...(key === 'guoling.text' || instance.container?.kind === 'flow' ? { resizeMode: 'box' as const } : {}),
         ...(shape?.success && (shape.data.shapeType === 'line' || shape.data.shapeType === 'elbow-arrow') ? {
           stroke: { points: resolveNativeLinePoints(shape.data.lineGeometry, instance.frame.width, instance.frame.height, shape.data.shapeType), width: shape.data.style.borderWidth } } : {}) })
       if (!instance.container) visit(instance.childIds ?? [], { kind: 'instance', instanceId: id },

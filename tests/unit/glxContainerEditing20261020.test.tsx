@@ -145,6 +145,43 @@ function mixedProject(): CourseProjectV10 {
   }
 }
 
+it('hands off a live Flow widget through the in-place portal and back without disconnecting its slot', async () => {
+  const project = mixedProject()
+  project.instances = { reading: { ...project.instances.reading, childIds: ['a'] }, a: project.instances.a }
+  const h = await createV10StoreHost(project), before = useEditorStore.getState()
+  const world = new ComponentPlatformRuntime('flow-handoff', { mode: 'edit', projectionManaged: true })
+  observationProbe.runtime = { resources: h.model().resources, world, selectedInstanceIds: [], selectInstances() {},
+    onElement: world.bind, onTargetElement: world.bindTarget, navigation: { changed() {} } } as unknown as CourseV10RuntimePorts
+  useEditorStore.setState({ courseBridge: h.bridge, courseKernel: h.kernel, courseView: h.bridge.read() })
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const root = document.createElement('div'); document.body.append(root)
+  const preview = () => createComponentModelProjection({ root, runtime: world, containerId: 'reading', signal: new AbortController().signal })
+  // jsdom lacks moveBefore. Exercise the World's actual connected-endpoint checks and DOM identity here.
+  const shim = !('moveBefore' in Element.prototype)
+  if (shim) Object.defineProperty(Element.prototype, 'moveBefore', { configurable: true, value: Node.prototype.insertBefore })
+  let projection = preview()
+  try {
+    projection.sync(h.model())
+    const iframe = document.createElement('iframe'), input = document.createElement('input')
+    world.contentElement('a')!.firstElementChild!.append(iframe, input)
+    input.value = 'manual edit'
+    await projection.dispose()
+    const ui = render(<FlowWorkspace documentId={h.first.documentId} project={project} surfaceId="reading" inline={{ x: 0, y: 0 }}
+      onSelectImageAsset={async () => null} readOnly />)
+    await waitFor(() => expect(ui.container.querySelector('[data-inline-flow] iframe')).toBe(iframe))
+    ui.unmount()
+    projection = preview()
+    projection.sync(h.model())
+    expect(root.querySelector('iframe')).toBe(iframe)
+    expect(root.querySelector('input')).toBe(input)
+    expect(input.value).toBe('manual edit')
+  } finally {
+    cleanup(); await projection.dispose(); await world.dispose(); root.remove()
+    if (shim) Reflect.deleteProperty(Element.prototype, 'moveBefore')
+    vi.unstubAllGlobals(); useEditorStore.setState(before, true); h.bridge.dispose(); observationProbe.runtime = null
+  }
+})
+
 it('keeps the work root while entering and returning from local editing, with real Undo and save/reopen', async () => {
   const h = await createV10StoreHost(mixedProject())
   try {

@@ -930,7 +930,7 @@ export function presentationComponentEdits(project: CourseProjectV10, surfaceId:
   return options.deferTextRelationships ? result : prepareComponentTextRelationships(project, result)
 }
 
-function isFlowBody(project: CourseProjectV10, id: string): boolean {
+export function isFlowBody(project: CourseProjectV10, id: string): boolean {
   let instance = project.instances[id]
   if (!instance || instance.flowPlacement || project.definitions[instance.definitionId]?.role === 'behavior') return false
   let owner = owningContainer(project, id)

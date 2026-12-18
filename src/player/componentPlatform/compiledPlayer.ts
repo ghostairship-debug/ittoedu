@@ -23,7 +23,7 @@ import {flowParagraphAnchoredFrame,type FlowParagraphBlockRect} from '../../shar
 import {createFlowReadingNavigation,observeFlowReading} from '../../shared/flowReading'
 import {resolveFlowChapterEntry} from '../../shared/flowChapterEntry'
 import {flowPaperMaxWidth,flowPaperPadding,flowScrollPadding} from '../../shared/flowBodyPresentation'
-import {observeFlowBilateralLayout,applyFlowBilateralDomGaps} from '../../shared/flowBilateralLayout'
+import {observeFlowRuntimeLayout} from '../../shared/flowBilateralLayout'
 import {mountComponentFlowToc} from './flowToc'
 import {flowRuntimeTocShellLayout} from '../surfaces/flow/flowRuntimeToc'
 import {attachComponentPlatformNavigationKeys} from '../behaviors/navigation/shortcuts'
@@ -39,7 +39,7 @@ import {createPlaybackNavigationContent,mountPlaybackNavigationChrome} from './p
 import {createWebResourceUrlLease,webRuntimeResourceAddress} from '../../components/web/resourceUrlLease'
 import {componentFragmentStateKey,createComponentFragmentProjection} from './fragments'
 
-interface SurfaceView {root:HTMLElement;host:HTMLElement;content:HTMLElement;view:PlaybackViewSession;camera?:ComponentSpatialCameraPort;off:()=>void;cancelReading?:()=>void;toc?:ReturnType<typeof mountComponentFlowToc>}
+interface SurfaceView {root:HTMLElement;host:HTMLElement;content:HTMLElement;view:PlaybackViewSession;camera?:ComponentSpatialCameraPort;off:()=>void;cancelReading?:()=>void;toc?:ReturnType<typeof mountComponentFlowToc>;flow?:{scroll:HTMLElement;paper:HTMLElement;body:HTMLElement}}
 interface NativeProjectionEntry {
   data: ComponentInstance['data']
   authoring: ComponentInstance['authoring']
@@ -256,7 +256,9 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
  })
   function viewport(id:string){const surface=componentSurface(project,id),view=views.get(id);return{width:surface?.designSize?.width??view?.root.clientWidth??root.clientWidth,height:surface?.designSize?.height??view?.root.clientHeight??root.clientHeight}}
  function placeNode(id:string,node:HTMLElement,instance:ComponentInstance){
-  const content=roots.get(id)!,stage=node.querySelector<HTMLElement>(':scope > [data-compiled-stage]')!,children=stage.querySelector<HTMLElement>(':scope > [data-compiled-children]')!,flow=node.dataset.compiledPlacement==='flow',surface=componentSurface(project,surfaceId??'')
+  const content=roots.get(id)!,stage=node.querySelector<HTMLElement>(':scope > [data-compiled-stage]')!,children=stage.querySelector<HTMLElement>(':scope > [data-compiled-children]')!,flow=node.dataset.compiledPlacement==='flow'
+  const owner=flow?node.closest<HTMLElement>('[data-compiled-flow-body]')?.dataset.compiledFlowBody:surfaceId
+  const surface=componentSurface(project,owner??'')
   // The flow outer is the available reading lane. Content may retain the
   // authored width of a fixed local composition and cannot size its own fit.
   const inlineSize=(flow?node.clientWidth:0)||instance.frame?.width||surface?.flow?.layout.readingWidth||860
@@ -272,7 +274,7 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
   for(const id of [...project.global.underlay,...project.global.overlay]){const node=targets.get(id),instance=project.instances[id];if(!node||!instance?.frame)continue;if(isViewportComponent(project,id)){const frame=display.instances[id]?.frame;if(frame)Object.assign(node.style,{position:'absolute',left:'0',top:'0',width:`${frame.width}px`,height:`${frame.height}px`,transformOrigin:'0 0',transform:`matrix(${frame.transform.join(',')})`})}else{const stage=view.host,scale=view.view.fitScale(surfaceId!);const origin=`translate(${parseFloat(stage.style.left)||0}px,${parseFloat(stage.style.top)||0}px) scale(${scale})`;node.style.transform=`${origin} ${view.content.style.transform} matrix(${instance.frame.transform.join(',')})`}}
  }
   function paintFlowAnchors(view:SurfaceView,containerId:string){
-   const surface=componentSurface(project,containerId),paper=view.content.querySelector<HTMLElement>('[data-compiled-flow-paper]');if(surface?.kind!=='flow'||!paper)return
+   const surface=componentSurface(project,containerId),paper=view.flow?.paper;if(surface?.kind!=='flow'||!paper)return
   const rect=paper.getBoundingClientRect(),zoom=view.view.fitScale(surface.id)*view.view.state.zoom,blocks:FlowParagraphBlockRect[]=[]
    const visit=(ids:readonly string[],depth:number)=>{for(const id of ids){const instance=project.instances[id],node=targets.get(id);if(!instance||!node||instance.flowPlacement)continue;const box=node.getBoundingClientRect();if(box.width&&box.height)blocks.push({blockId:id,depth,x:(box.x-rect.x)/zoom,y:(box.y-rect.y)/zoom,width:box.width/zoom,height:box.height/zoom});if(!instance.container)visit(instance.childIds??[],depth+1)}};visit(surface.childIds,0)
   for(const id of surface.childIds){const instance=project.instances[id],anchor=instance?.flowPlacement?.paragraphAnchor,node=targets.get(id);if(!anchor||!node||!instance.frame)continue;const ancestors:string[]=[];let owner=playbackIndex.parents[anchor.blockId];while(typeof owner==='string'){ancestors.push(owner);owner=playbackIndex.parents[owner]}const frame=instance.frame,placed=flowParagraphAnchoredFrame(anchor,{x:frame.transform[4],y:frame.transform[5],width:frame.width,height:frame.height},paper.clientWidth,blocks,ancestors);if(placed)node.style.transform=`matrix(${frame.transform.slice(0,4).join(',')},${placed.x},${placed.y})`}
@@ -288,7 +290,7 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
   }
   const relayout=()=>{if(stopped)return
    for(const id of activeContainers()){const view=views.get(id);if(!view)continue
-    const scroll=view.toc&&view.content.querySelector<HTMLElement>('[data-flow-paper-scroll]')
+    const scroll=view.toc&&view.flow?.scroll
     if(scroll)scroll.style.marginLeft=`${flowRuntimeTocShellLayout(view.toc!.open).articleInsetPx}px`
     view.view.resize()
    }
@@ -296,25 +298,28 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
    for(const id of activeContainers()){const view=views.get(id);if(!view)continue
     const instance=project.instances[id],flow=targets.get(id)?.dataset.compiledPlacement==='flow',natural=instance&&resolveComponentContainerSizing(instance,flow?'flow':'free')?.naturalHeight
     Object.assign(view.root.style,{position:natural?'relative':'absolute',inset:natural?'auto':'0px'})
-    const paper=view.content.querySelector<HTMLElement>('[data-compiled-flow-paper]'),scroll=paper?.parentElement
+    const paper=view.flow?.paper,scroll=view.flow?.scroll
     if(paper&&scroll){Object.assign(scroll.style,{position:natural?'relative':'absolute',inset:natural?'auto':'0px',overflow:natural?'visible':'auto'});paper.style.minHeight=natural?'0px':'100%';if(natural){const css=browser.getComputedStyle(scroll),height=Math.ceil(paper.scrollHeight+(parseFloat(css.paddingTop)||0)+(parseFloat(css.paddingBottom)||0));view.root.style.height=`${height}px`}else view.root.style.height='100%'}
     if(paper)view.view.resize();if(view.camera){const size=viewport(id);const worldNode=view.content.querySelector<HTMLElement>('[data-component-spatial-world]');if(worldNode)worldNode.style.transform=`matrix(${componentSpatialCameraMatrix(view.camera.read(),{x:0,y:0,...size}).join(',')})`;const graph=view.content.querySelector<SVGSVGElement>('[data-compiled-spatial-graph]');if(graph)paintComponentSpatialGraph(dom,project,id,graph,view.camera.read(),size)}paintFlowAnchors(view,id)}paintGlobals()}
   for(const surface of componentContainers(original)){const section=shell.querySelector<HTMLElement>(`[data-compiled-surface="${CSS.escape(surface.id)}"]`);if(!section)continue;const content=section.querySelector<HTMLElement>(':scope > [data-compiled-surface-content]')!,view=new PlaybackViewSession({chrome:!hostNavigationExplicitlyHidden(artifact.course.playback)}),viewportElement=(section.dataset.pageBackdrop='transparent',view.mount(section)),host=dom.createElement('div');viewportElement.append(host);host.append(content);section.dataset.pageBackdrop='transparent';if(surface.designSize){host.dataset.canvasWidth=String(surface.designSize.width);host.dataset.canvasHeight=String(surface.designSize.height)}view.register({id:surface.id,kind:surface.kind,root:host,content,onObservationChange:paintGlobals});view.activate(surface.id)
   const releases:Array<()=>void>=[],entry:SurfaceView={root:section,host,content,view,off:()=>releases.forEach(off=>off())};views.set(surface.id,entry)
-  const flowScroll=content.querySelector<HTMLElement>('[data-flow-paper-scroll]'),flowBody=content.querySelector<HTMLElement>('[data-compiled-flow-body]')
-  const reading=createFlowReadingNavigation(()=>flowScroll&&flowBody?{scroll:flowScroll,body:flowBody}:null,(id,kind)=>targets.get(kind==='chapter'?resolveFlowChapterEntry(project,surface.id,id):id))
+  // A slide can contain several reading areas. Only the owning surface may
+  // observe and reflow its body, including when a second Flow is nested inside.
+  const flowBody=surface.kind==='flow'?content.querySelector<HTMLElement>(`[data-compiled-flow-body="${CSS.escape(surface.id)}"]`):null
+  const paper=flowBody?.parentElement,scroll=paper?.parentElement
+  if(flowBody&&paper&&scroll)entry.flow={scroll,paper,body:flowBody}
+  const reading=createFlowReadingNavigation(()=>entry.flow,(id,kind)=>targets.get(kind==='chapter'?resolveFlowChapterEntry(project,surface.id,id):id))
   entry.cancelReading=reading.cancel
   const observation={readZoom:()=>view.state.zoom,setZoom:(zoom:number)=>view.zoomTo(zoom),reset:()=>{view.reset();reading.goToInstance(null)}}
-  const flowObservation=flowScroll&&flowBody?{...observation,...reading}:observation
+  const flowObservation=entry.flow?{...observation,...reading}:observation
   releases.push(navigation.registerObservation(surface.id,flowObservation),view.subscribe(navigation.changed))
   releases.push(reading.dispose)
-  if(flowScroll&&flowBody)releases.push(observeFlowReading(flowScroll,flowBody,navigation.changed))
-  if(flowBody){const bilateral=observeFlowBilateralLayout(flowBody,{
-    textRoots:()=>((playbackIndex.members[playbackIndex.roots[surface.id]??'']??[]).flatMap(id=>{const instance=project.instances[id],node=targets.get(id);return instance&&node&&flowBody.contains(node)
-      &&componentDefinitionBuiltinKey(project.definitions[instance.definitionId])==='guoling.text'&&!instance.implementationOverride
-      ?[node.querySelector<HTMLElement>('[data-compiled-runtime-root]')??node]:[]})),
-    apply:gaps=>applyFlowBilateralDomGaps(flowBody,gaps),error:message=>report(message,{severity:'error',code:'flow-bilateral-layout'}),
-  });releases.push(()=>bilateral.destroy())}
+  if(entry.flow){
+   const {scroll,body}=entry.flow
+   releases.push(observeFlowReading(scroll,body,navigation.changed))
+   const bilateral=observeFlowRuntimeLayout(body,()=>project,message=>report(message,{severity:'error',code:'flow-bilateral-layout'}))
+   releases.push(()=>bilateral.destroy())
+  }
   if(surface.kind==='spatial'){const camera=createComponentSpatialCameraPort(surface.spatial?.home??{x:0,y:0,zoom:1}),session={frameId:null as string|null,stepIndex:null as number|null};entry.camera=camera;releases.push(camera.subscribe(relayout),bindSpatialInput(content,camera),navigation.registerCamera(surface.id,camera,{frameId:()=>session.frameId,selectFrame:value=>{session.frameId=value},stepIndex:()=>session.stepIndex,selectStep:index=>{session.stepIndex=index},viewport:()=>viewport(surface.id)}))}
    if(surface.kind==='flow'&&surface.flow?.layout.toc!=='hidden'&&!hostNavigationExplicitlyHidden(artifact.course.playback))entry.toc=mountComponentFlowToc(section,surface.id,teacher.forContainer?.(surface.id)??teacher,{onOpenChange:relayout})
  }
@@ -431,13 +436,11 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
    const previous=paintedContainers.get(id)
    paintedContainers.set(id,instance)
    applyComponentBackgroundPaint(view.root,resolveComponentSurfaceBackground(project,container),id=>assetUrls[id])
-   if(container.kind==='flow'){
-    const paper=view.content.querySelector<HTMLElement>('[data-compiled-flow-paper]')
-    if(paper){
-     paper.style.width='100%';paper.style.padding=flowPaperPadding(container.flow?.layout);paper.style.containerType='inline-size'
-     if(paper.parentElement)paper.parentElement.style.padding=flowScrollPadding(container.flow?.layout)
-     paper.style.maxWidth=flowPaperMaxWidth(container.flow?.layout??{readingWidth:860,wideContentWidth:1100})
-    }
+   if(view.flow){
+    const {paper,scroll}=view.flow
+    paper.style.width='100%';paper.style.padding=flowPaperPadding(container.flow?.layout);paper.style.containerType='inline-size'
+    scroll.style.padding=flowScrollPadding(container.flow?.layout)
+    paper.style.maxWidth=flowPaperMaxWidth(container.flow?.layout??{readingWidth:860,wideContentWidth:1100})
    }
    if(previous?.childIds===instance.childIds)continue
    for(const childId of container.childIds){
@@ -502,7 +505,7 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
  await navigation.initializeSpatialPlayback(controller.signal)
   pointerChrome=mountPlaybackNavigationChrome(hostRoot,navigation,{content:root,playback:artifact.course.playback,report,onAuthoredCommand:command=>world.dispatchPresenterCommand(command),authoredCommands:()=>world.readPresenterCommands(),canAuthoredCommand:command=>world.canDispatchPresenterCommand(command)})
   navigationTasks=navigation.createKeyTasks();keys=!hasPresentation||options.keyboardNavigation===false?undefined:attachComponentPlatformNavigationKeys({root,navigation:navigationTasks,keyboardNavigation:artifact.course.playback?.keyboardNavigation??true,presenter:artifact.course.playback?.presenter??{enabled:true,strategy:'scene-navigation',additionalBindings:[]},onAuthoredCommand:command=>world.dispatchPresenterCommand(command),onError:error=>report(String(error))})
-  observer=typeof browser.ResizeObserver==='function'?new browser.ResizeObserver(relayout):undefined;observer?.observe(root);for(const view of views.values()){observer?.observe(view.root);const body=view.content.querySelector('[data-compiled-flow-body]');if(body)observer?.observe(body)}root.addEventListener('load',relayout,true);root.addEventListener('toggle',relayout,true);removeLayoutListeners=()=>{root.removeEventListener('load',relayout,true);root.removeEventListener('toggle',relayout,true)};void dom.fonts?.ready.then(relayout)
+  observer=typeof browser.ResizeObserver==='function'?new browser.ResizeObserver(relayout):undefined;observer?.observe(root);for(const view of views.values()){observer?.observe(view.root);if(view.flow)observer?.observe(view.flow.body)}root.addEventListener('load',relayout,true);root.addEventListener('toggle',relayout,true);removeLayoutListeners=()=>{root.removeEventListener('load',relayout,true);root.removeEventListener('toggle',relayout,true)};void dom.fonts?.ready.then(relayout)
  offPlacement=teacher.subscribePlacement?.(paintGlobals);offNavigation=teacher.subscribe(paintGlobals)
  for(const diagnostic of artifact.diagnostics)report(`${diagnostic.instanceId??''} ${diagnostic.message}`,{severity:diagnostic.blocking===false?'warning':'error',code:diagnostic.code,instanceId:diagnostic.instanceId})
  return {runtime:world,navigation,ready,next:()=>navigation.execute({type:'step.next'}),previous:()=>navigation.execute({type:'step.previous'}),go:(id:string,targetStateId?:string)=>navigation.execute({type:'scene.go',sceneId:id,targetStateId}),camera:(id:string)=>views.get(id)?.camera,observation:(id:string)=>views.get(id)?.view,update:()=>update(true),

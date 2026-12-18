@@ -47,6 +47,9 @@ import { authorFieldIdentity, interactionSelectionIdentity, selectionMatchesSpot
 import { inlineFlowRegion, resolveGroupSelectionIntent } from '../../documents/containerEditingContext'
 import type { ComponentAuthorPointerEventDetail } from '../../../shared/contracts/component-platform/runtime'
 import { flowContentClientMatrix } from '../flow/flowParagraphLayout'
+import { SlideFlowDropGuide, slideFlowPress } from '../flow/slideFlowDrop'
+import { prepareFlowObjectFreeDrop } from '../../../core/course/courseFlowObjectDrop'
+import { QuickBarButton } from '../../editing/quickbar/SelectionQuickBar'
 import { FlowWorkspace } from '../FlowWorkspace'
 import { flushFlowWorkspace } from '../../document/flowWorkspaceRegistry'
 
@@ -138,9 +141,9 @@ export interface SlideLocationWorkspaceProps {
 }
 
 /** One stable professional slot per instance; geometry is exclusively the authored affine frame. */
-function SlideInstance({ id, project, surfaceId, preview, ports, renderRoots, clipCanvas, authorGuides = false }: {
+function SlideInstance({ id, project, surfaceId, preview, ports, renderRoots, clipCanvas, authorGuides = false, flowPreview }: {
   id: string; project: CourseProjectV10; surfaceId: string; preview: Record<string, ComponentFrame>; ports: SlideWorkspacePorts;
-  renderRoots: Map<string, HTMLElement>; clipCanvas?: { width: number; height: number }; authorGuides?: boolean
+  renderRoots: Map<string, HTMLElement>; clipCanvas?: { width: number; height: number }; authorGuides?: boolean; flowPreview?: boolean
 }) {
   const instance = project.instances[id]
   const bound = useRef<HTMLElement | null>(null)
@@ -166,6 +169,7 @@ function SlideInstance({ id, project, surfaceId, preview, ports, renderRoots, cl
   const authoredStyle = componentPaintStyle(instance, project.definitions[instance.definitionId]) as CSSProperties
   return <div ref={bindTarget} data-component-instance={id} data-layer-item-id={id} data-embedded-workbook-view={instance.authoring?.workbook?.assetId} data-embedded-office-view={instance.authoring?.officeView?.assetId} data-embedded-design-view={instance.authoring?.designView?.assetId} data-controller-authoring-id={isViewportComponent(project, id) ? id : undefined} hidden={!isComponentVisibleAtSurface(instance, surfaceId)}
     style={{ ...authoredStyle, ...componentFrameStyle(shownFrame),
+      ...(flowPreview ? { zIndex: 1, opacity: .8 } : {}),
       ...(pageClip ? { clipPath: pageClip } : {}), ...(teacher ? { pointerEvents: teacherEnabled === false ? 'none' : authoredStyle.pointerEvents ?? 'auto', display: teacherEnabled === false ? 'none' : undefined } : {}) }}>
     <div ref={bind} data-component-render={id} style={{ width: '100%', height: '100%' }} />
     {authorGuides && <ImageSafeAreaGuides instance={{ ...instance, frame: shownFrame }} project={project} />}
@@ -203,7 +207,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     const outer = renderRoots.current.get(id)?.parentElement
     if (outer?.dataset.componentInstance === id && stage.contains(outer)) return outer
     return Array.from(stage.querySelectorAll<HTMLElement>('[data-component-container-preview],[data-component-instance],[data-component-object]'))
-      .find(host => host.dataset.componentContainerPreview === id || host.dataset.componentInstance === id || host.dataset.componentObject === id)
+      .find(host => host.dataset.componentContainerPreview === id || host.dataset.componentInstance === id || host.dataset.componentObject === id) ?? null
   }, [])
   const [viewport, setViewport] = useState({ x: 0, y: 0, width: 960, height: 640 })
   const [view, setView] = useState({ zoom: 1, x: 0, y: 0 })
@@ -339,7 +343,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   }
   const authoring = useRef<ReturnType<typeof createSlideWorkspaceAuthoringController> | null>(null)
   if (!authoring.current) authoring.current = createSlideWorkspaceAuthoringController({
-    read: state, capture: () => {
+    read: state, host: outlineHost, capture: () => {
       const original = latest.current.ports.read().project!, geometry = controllerGeometry.current
       gestureDisplay.current = { original, display: projectTeacherControllerInstances(original, geometry.viewport, geometry.port), geometry,
         offset: geometry.port?.placement?.() ?? { x: 0, y: 0 } }
@@ -914,6 +918,15 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   const selected = selectedFreeTargets(targets, snapshot.selectedInstanceIds)
   const editableSelected = selected.filter(target => !componentIsLocked(project, target.instanceId))
   const activeBody = body && body.id === selectedBody?.id ? body : null
+  const bodyObject = preview.bodyObject && selectedBody?.childIds?.includes(preview.bodyObject) ? preview.bodyObject : undefined
+  const moveToSlide = async (id: string) => {
+    try {
+      const target = ports.capture()
+      const edits = prepareFlowObjectFreeDrop(target.editingProject, id, { kind: 'instance', instanceId: surface.id })
+      await ports.commit(edits, target, crypto.randomUUID())
+      ports.select([id])
+    } catch (error) { ports.report(error instanceof Error ? error.message : String(error)) }
+  }
   const selectedContent = selected.filter(target => target.instanceId !== activeBody?.id && !isViewportComponent(project, target.instanceId))
   const hudTargets = targets.filter(target => isViewportComponent(project, target.instanceId)
     && isComponentVisibleAtSurface(project.instances[target.instanceId], surface.id))
@@ -976,6 +989,22 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     onPointerDownCapture={event => {
       plainSpotPointer.current = null
       nativeInlinePress.current = null
+      // The in-place text view owns typing and its width handle. A press on
+      // the wrapped object itself continues the same page drag as the preview.
+      const graphic = activeBody && event.target instanceof Element && !event.target.closest('button,[data-component-professional-editor]')
+        ? event.target.closest<HTMLElement>('[data-inline-flow] [data-flow-block-id][data-component-placement="flow"]') : null
+      if (activeBody && snapshot.documentId && graphic && event.button === 0 && !event.shiftKey && !hand && !space.current
+        && project.instances[graphic.dataset.flowBlockId!]?.frame && !snapshot.drawTool) {
+        stop(event)
+        const ready = flushFlowWorkspace(snapshot.documentId)
+        if (!ready.ok) { ports.report(ready.reason ?? '请先完成当前正文输入'); return }
+        captureInputIntent(); cancelPreviewMove()
+        pointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId)
+        setPreview(authoring.current!.pointerDown({ x: event.clientX, y: event.clientY }, mapping(), undefined,
+          { kind: 'object', instanceId: activeBody.id, activeGroupId: snapshot.activeGroupId ?? null }))
+        gestureContext.current = pointerContext(latest.current.ports.read())
+        return
+      }
       if (outsideStage(event.target)) return
       if (activeBody && snapshot.documentId) {
         const ready = flushFlowWorkspace(snapshot.documentId)
@@ -1304,6 +1333,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       const point = { x: event.clientX, y: event.clientY }, root = event.currentTarget
       const pending = captureInputIntent(), visible = await resolveVisibleAt(point)
       if (!sameInputContext(pending)) return
+      const wrapped = visible && slideFlowPress(project, surface.id, visible.instanceId, outlineHost(visible.instanceId), point)
+      if (wrapped) setPreview({ ...emptyPreview(), bodyObject: wrapped.sourceId })
       const hudHit = hudTargets.find(target => target.instanceId === visible?.instanceId)
       if (hudHit) {
         ports.select([hudHit.instanceId]); window.setTimeout(() => requestObjectContextMenu(root, { ...point, itemIds: [hudHit.instanceId] }), 0); return
@@ -1423,6 +1454,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       }
     }}>
     <NativeSelectionContext authorSpot={selectedInternal?.spot} authorBounds={selectedFieldBounds} documentId={snapshot.documentId} revision={project.revision} locationId={surface.id} itemIds={snapshot.selectedInstanceIds}
+      extraMenuItems={bodyObject ? [{ id: 'flow-block.to-slide', label: '移回画布', group: 'primary', run: () => void moveToSlide(bodyObject) }] : []}
       stateId={snapshot.activeStateId} sceneItemIds={surface.childIds} enabled={snapshot.canvasMode === 'edit'} textEditing={Boolean(snapshot.contentEdit || office.editor || activeBody)}
       bounds={id => {
         if (snapshot.selectedInstanceIds.length === 1 && selectedInternal?.spot.instanceId === id) {
@@ -1437,13 +1469,18 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         if (isViewportComponent(project, id)) return { left: (viewportBounds?.left ?? 0) + bounds.left * viewportScale,
           top: (viewportBounds?.top ?? 0) + bounds.top * viewportScale, width: bounds.width * viewportScale, height: bounds.height * viewportScale }
         return { left: rect.left + bounds.left * scale, top: rect.top + bounds.top * scale, width: bounds.width * scale, height: bounds.height * scale }
-      }} />
+      }}>
+      {bodyObject && <QuickBarButton label="移回画布" text="移回画布" onClick={() => void moveToSlide(bodyObject)} />}
+    </NativeSelectionContext>
     {office.editor}
+    {preview.flow && <SlideFlowDropGuide preview={preview.flow} mapping={mapping()} />}
     <CourseNavigationControls canvasMode={snapshot.canvasMode} onCanvasModeChange={ports.setCanvasMode}
       navigation={ports.teacherController} beforeNavigate={ports.commitTextEdit} resetPlayback={ports.resetPlayback} report={ports.report} />
     {viewBar.render(<div className="canvas-view-bar">
       <div className={'canvas-label' + (snapshot.editingScope === 'global' ? ' canvas-label--global' : '')}>
         <span title={caption}>{caption}</span>
+        {activeBody && bodyObject && <button type="button" className="canvas-label__hidden" title="也可直接把对象拖出正文区，自由放置"
+          onClick={() => void moveToSlide(bodyObject)}>移回画布</button>}
         {snapshot.canvasMode === 'edit' && selectedBody && <button type="button" className="canvas-label__hidden" data-testid="container-edit-enter"
           title="单独展开正文区，调整阅读宽度和布局" onClick={() => ports.enterContainer?.(selectedBody.id)}>展开正文</button>}
         {snapshot.canvasMode === 'edit' && hidden.length > 0 && <button type="button" className="canvas-label__hidden" onClick={event => {
@@ -1468,7 +1505,9 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           {(project.rootIds.includes(surface.id) || snapshot.editingScope === 'global' ? project.global.underlay : []).map(id => <SlideInstance key={id} id={id} project={stageDisplayProject!} surfaceId={surface.id} preview={stagePreview} ports={ports} renderRoots={renderRoots.current} clipCanvas={canvas} authorGuides={snapshot.canvasMode === 'edit'} />)}
           {(project.rootIds.includes(surface.id) ? componentSurfaces(project) : [surface]).filter(value => value.kind === 'slide' && (value.id === surface.id || visitedSurfaces.has(value.id))).map(value => <div key={value.id} hidden={globalEditing || value.id !== surface.id} style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate' }}>
             <ComponentBackgroundPaint background={resolveComponentSurfaceBackground(project, value)} resolveAsset={id => snapshot.assetUrls[id]} />
-            {value.childIds.map(id => id !== activeBody?.id && <SlideInstance key={id} id={id} project={project} surfaceId={value.id} preview={stagePreview} ports={ports} renderRoots={renderRoots.current} authorGuides={snapshot.canvasMode === 'edit'} />)}
+            {value.childIds.map(id => id !== activeBody?.id && <SlideInstance key={id} id={id} project={project} surfaceId={value.id} preview={stagePreview}
+              flowPreview={preview.flow?.kind === 'line' && preview.flow.drop.sourceId === id}
+              ports={ports} renderRoots={renderRoots.current} authorGuides={snapshot.canvasMode === 'edit'} />)}
           </div>)}
           {(project.rootIds.includes(surface.id) || snapshot.editingScope === 'global' ? project.global.overlay : []).map(id => <SlideInstance key={id} id={id} project={stageDisplayProject!} surfaceId={surface.id} preview={stagePreview} ports={ports} renderRoots={renderRoots.current} clipCanvas={canvas} authorGuides={snapshot.canvasMode === 'edit'} />)}
         </div>

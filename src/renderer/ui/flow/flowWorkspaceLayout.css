@@ -27,5 +27,5 @@
 
 /* Allocation handles belong to the document shell, never to a Source program. */
 [data-flow-body-resize]{visibility:hidden}
-.ProseMirror-selectednode>[data-flow-body-resize],[data-flow-body-resize]:focus{visibility:visible}
+.ProseMirror-selectednode>[data-flow-body-resize],[data-inline-flow] [data-flow-block-id]:hover>[data-flow-body-resize],[data-flow-body-resize]:focus{visibility:visible}
 [data-flow-layout-preview]{user-select:none;pointer-events:none}

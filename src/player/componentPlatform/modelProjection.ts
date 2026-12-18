@@ -1,5 +1,6 @@
 import { hostNavigationExplicitlyHidden } from '../../shared/contracts/playback-v1'
 import { createFlowReadingNavigation, observeFlowReading } from '../../shared/flowReading'
+import { observeFlowRuntimeLayout } from '../../shared/flowBilateralLayout'
 import { resolveFlowChapterEntry } from '../../shared/flowChapterEntry'
 import {allDocumentTextSlots,inlineComponentIds,documentInlineChildIds} from '../../shared/document/textInteraction'
 import {paintComponentSpatialGraph} from './paintSpatialGraph'
@@ -41,6 +42,7 @@ interface SurfaceView {
   playback?: PlaybackViewSession
   observation?: ComponentPlayerObservation
   disposeReading?: () => void
+  bilateral?: ReturnType<typeof observeFlowRuntimeLayout>
   content?: HTMLElement
   runtimeSlot?: HTMLElement
   designSize?: ComponentSurface['designSize']
@@ -55,6 +57,7 @@ interface SurfaceView {
 export function createComponentModelProjection(context: {
   root: HTMLElement; runtime: ComponentPlatformRuntime; signal: AbortSignal
   initialSurfaceId?: string
+  report?(message: string): void
   /** A local editor view shares its existing World and excludes work-level planes. */
   containerId?: string
   /** A local Flow preview participates in its parent's reading flow. */
@@ -174,13 +177,15 @@ export function createComponentModelProjection(context: {
         stage.append(content, children); outer.append(stage)
         node = { outer, stage, content, children }; nodes.set(id, node)
         if (flow) observer?.observe(outer)
-        if (!instance.container) bindPlacement(id, content, outer, 'nodes')
-        runtime.bindTarget(id, outer)
+        if (instance.container) runtime.bindTarget(id, outer)
       }
       if (presentation.section && node.stage.tagName === 'DETAILS' && node.sectionDefaultCollapsed !== presentation.section.collapsedByDefault) {
         node.sectionDefaultCollapsed = presentation.section.collapsedByDefault
         ;(node.stage as HTMLDetailsElement).open = presentation.section.open
       }
+      // A running iframe can only move into a connected slot when returning from in-place editing.
+      if (node.outer !== cursor) parent.insertBefore(node.outer, cursor)
+      cursor = node.outer.nextElementSibling
       if (instance.container) bindPlacement(id, null, null, 'nodes')
       else if (node.outer.style.display === 'none' || placementOwners.get(id)?.owner !== 'nodes') bindPlacement(id, node.content, node.outer, 'nodes')
       node.outer.style.display = ''
@@ -202,9 +207,6 @@ export function createComponentModelProjection(context: {
           if (!node.caption) { node.caption = document.createElement('figcaption'); node.outer.append(node.caption) }
           node.caption.innerHTML = renderDocumentText(instance.flowLayout.caption as FlowTextContent)
       } else { node.caption?.remove(); node.caption = undefined }
-      // Do not reinsert unchanged live roots on resize or same-page updates.
-      if (node.outer !== cursor) parent.insertBefore(node.outer, cursor)
-      cursor = node.outer.nextElementSibling
       const container = componentSurface(project, id)
       if (container) {
         // The owning outer projection places this border box. The container
@@ -371,6 +373,7 @@ export function createComponentModelProjection(context: {
         scroll.append(paper); view.content!.append(scroll)
         view.flow = { scroll, scrollPaddingBottom: parseFloat(scroll.style.paddingBottom), paper, body, paperUnderlay, paperOverlay, viewportUnderlay: layer(view.content!, 'viewport-underlay', '0'), viewportOverlay: layer(view.content!, 'viewport-overlay', '2') }
         observer?.observe(body)
+        view.bilateral = observeFlowRuntimeLayout(body, () => currentProject!, context.report)
       }
       if (surface.kind === 'spatial') {
         view.camera = createComponentSpatialCameraPort(surface.spatial?.home ?? { x: 0, y: 0, zoom: 1 })
@@ -445,6 +448,8 @@ export function createComponentModelProjection(context: {
   let currentUsed = new Set<string>()
   function retireContainer(id: string, view: SurfaceView) {
     view.disposeReading?.()
+    view.bilateral?.destroy()
+    if (view.flow) observer?.unobserve(view.flow.body)
     bindPlacement(id, null, null, `container:${id}`)
     view.spatial?.dispose(); view.releaseCamera?.(); view.releaseInput?.(); view.releaseGraph?.(); view.camera?.dispose(); view.toc?.destroy(); view.playback?.destroy()
     observer?.unobserve(view.root); view.root.remove(); surfaces.delete(id); releaseTarget(id, view.root)
@@ -514,9 +519,12 @@ export function createComponentModelProjection(context: {
     dispose() {
       if (disposed) return
       disposed = true; observer?.disconnect(); releaseControllerPlacement?.(); releasePlacementOnly?.()
-      for (const view of surfaces.values()) { view.disposeReading?.(); view.spatial?.dispose(); view.releaseCamera?.(); view.releaseInput?.(); view.releaseGraph?.(); view.camera?.dispose(); view.toc?.destroy(); view.playback?.destroy() }
-      for (const [id, node] of nodes) { bindPlacement(id, null, null, 'nodes'); releaseTarget(id, node.outer) }
-      for (const [id, view] of surfaces) { bindPlacement(id, null, null, `container:${id}`); releaseTarget(id, view.root) }
+      // Playback and spatial teardown remove slot ancestors. Return every placement
+      // while its iframe can still move to the World's connected parking area.
+      for (const [id, placement] of placementOwners) bindPlacement(id, null, null, placement.owner)
+      for (const view of surfaces.values()) { view.disposeReading?.(); view.bilateral?.destroy(); view.spatial?.dispose(); view.releaseCamera?.(); view.releaseInput?.(); view.releaseGraph?.(); view.camera?.dispose(); view.toc?.destroy(); view.playback?.destroy() }
+      for (const [id, node] of nodes) releaseTarget(id, node.outer)
+      for (const [id, view] of surfaces) releaseTarget(id, view.root)
       if (projectId) releaseTarget(projectId, shell)
        root.removeEventListener('toggle', contentRelayout, true); root.removeEventListener('load', contentRelayout, true)
        nodes.clear(); surfaces.clear(); programs.clear(); placementOwners.clear(); shell.remove()

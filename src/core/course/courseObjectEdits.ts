@@ -57,6 +57,14 @@ export function courseObjectOrder(project: CourseProjectV10, id: string, move: '
   return ids
 }
 
+/** Moving between layout scopes must not silently strand a local override. */
+export function requireMovableAcrossScopes(project: CourseProjectV10, instanceId: string, surface = componentContainerForInstance(project, instanceId)) {
+  if (!surface?.presentation) return
+  const moved = courseObjectDescendants(project, [instanceId], false)
+  if (surface.presentation.states.some(state => moved.some(id => state.overrides[id] || state.order?.includes(id))))
+    throw new Error('对象仍由原区域的演示状态控制，请先处理该状态中的修改或顺序。')
+}
+
 export function courseObjectMoveEdits(project: CourseProjectV10, instanceId: string, container: ComponentContainer, index: number,
   observed?: { from: AffineMatrix; to: AffineMatrix }): ComponentEdit[] {
   const item = project.instances[instanceId]
@@ -73,14 +81,8 @@ export function courseObjectMoveEdits(project: CourseProjectV10, instanceId: str
     observed?.to ?? parentMatrix(project)) as ComponentFrame : undefined
   const edits: ComponentEdit[] = [{ type: 'instance.move', instanceId, container, index, ...(frame ? { frame } : {}) }]
   const surface = componentContainerForInstance(project, instanceId)
-  if (observed) {
-    // Moving between layout scopes must not silently strand a local override.
-    if (surface?.presentation) {
-      const moved = courseObjectDescendants(project, [instanceId], false)
-      if (surface.presentation.states.some(state => moved.some(id => state.overrides[id] || state.order?.includes(id))))
-        throw new Error('对象仍由原区域的演示状态控制，请先处理该状态中的修改或顺序。')
-    }
-  } else if (surface?.presentation) {
+  if (observed) requireMovableAcrossScopes(project, instanceId, surface)
+  else if (surface?.presentation) {
     const presentation = structuredClone(surface.presentation)
     for (const state of presentation.states) {
       const view = resolveComponentPresentation(project, surface.id, state.id), current = view.instances[instanceId].frame

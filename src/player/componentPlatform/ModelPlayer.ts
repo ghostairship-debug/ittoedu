@@ -45,6 +45,7 @@ export interface ComponentPlayerMountOptions extends ComponentPlayerRuntimeOptio
     runtime: ComponentPlatformRuntime
     signal: AbortSignal
     initialSurfaceId?: string
+    report?(message: string): void
     teacherController?: TeacherControllerDisplayPort
     onCamera?(surfaceId: string, camera: ComponentSpatialCameraPort): () => void
   }): ComponentPlayerProjection
@@ -227,7 +228,7 @@ export function mountV10Model(options: ComponentPlayerMountOptions) {
   const player = createV10ModelPlayer({ ...options,
     createProjection: (runtime, signal) => (options.createProjection ?? createComponentModelProjection)({
       root: options.root, runtime, signal, initialSurfaceId: options.initialSurfaceId,
-      onCamera: options.onCamera, teacherController: options.teacherController,
+      onCamera: options.onCamera, teacherController: options.teacherController, report: options.report,
     }),
   })
   void player.update(options.model)

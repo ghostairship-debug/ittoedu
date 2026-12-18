@@ -8,7 +8,7 @@ let browser: Browser, script: string
 beforeAll(async () => {
   script = (await build({ entryPoints: [path.resolve('src/shared/flowBilateralLayout.ts')], bundle: true,
     format: 'iife', globalName: 'bilateral', write: false, platform: 'browser' })).outputFiles[0].text
-  browser = await chromium.launch({ headless: true })
+  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
 })
 afterAll(async () => { await browser?.close() })
 const styles = `<style>body{margin:0} .text-root{width:760px;position:relative;font:24px/1.4 Arial;min-height:1800px}
@@ -51,6 +51,35 @@ async function metrics(page: Page) {
         && (window as any).strong === root.querySelector('strong') && (window as any).em === root.querySelector('em') }
   })
 }
+
+it('solves an embedded preview at its paper width before the initial 1px page fit is released', async () => {
+  const page = await browser.newPage()
+  try {
+    const text = '到东门后请找蓝色牌。沿着河岸往前走。'.repeat(24)
+    await page.setContent(styles + `<article data-flow-paper-scroll style="transform-origin:0 0;transform:scale(.00078125)">
+      <main id="root" class="text-root">
+        <figure id="object" data-component-object="map" class="central-object" style="height:150px;--flow-bilateral:1"></figure>
+        <div data-component-object="text" data-component-placement="flow"><p data-text-component-content>${text.replace('。','<strong>。</strong>')}</p></div>
+      </main></article>`)
+    await page.addScriptTag({ content: script })
+    await page.evaluate(() => {
+      const project = { instances: { text: { definitionId: 't' } }, definitions: { t: { implementation: { kind: 'builtin', key: 'guoling.text' } } } }
+      ;(window as any).bilateral.observeFlowRuntimeLayout(document.querySelector('#root'), () => project)
+    })
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached', timeout: 3000 })
+    await page.evaluate(() => { document.querySelector('article')!.style.transform = 'none' })
+    const result = await metrics(page)
+    const rightStarts = await page.evaluate(() => [...document.querySelectorAll('p [data-flow-bilateral-gap]')].map(gap => {
+      const range = document.createRange()
+      range.selectNodeContents(gap.closest('p')!); range.setStartAfter(gap)
+      return range.toString()[0]
+    }))
+    expect(rightStarts[0]).toBe('牌')
+    expect(rightStarts).not.toContain('。')
+    expect(result.text).toEqual([text]); expect(result.overlap).toBe(0)
+    expect(result.left).toBeGreaterThan(0); expect(result.right).toBeGreaterThan(0)
+  } finally { await page.close() }
+})
 
 it('retains logical words across marks and old view-only Text splits through repeated narrow/wide layout', async () => {
   const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } })

@@ -1,16 +1,26 @@
+import { componentDefinitionBuiltinKey, type CourseProjectV10 } from './contracts/component-platform/project'
+
 /** View-only central exclusions shared by the editor and compiled Player.
  * Empty gaps never enter author content. Runtime is measured once, not mounted
  * in the hidden typography probe. Native text order and node identity survive. */
 export interface FlowBilateralGap { node: Text; offset: number; width: number }
 const gapSelector = '[data-flow-bilateral-gap]'
-const atomicSelector = '[data-flow-body-block="course-instance"],[data-compiled-node]'
+// A gap is a visual line break. Keep closing punctuation with the preceding
+// grapheme, and opening punctuation with the following one, even across marks.
+const noLineStart = /[，。、；：？！）》」』】〕〉”’…]/
+const noLineEnd = /[（《「『【〔〈“‘]/
+const wordPart = /[A-Za-z0-9_'’-]/
+const atomicSelector = '[data-flow-body-block="course-instance"],[data-compiled-node],[data-component-object]'
+// A nested reading region owns its own exclusions and gaps.
+const inPaper = (root: HTMLElement, node: Element) =>
+  node.closest('[data-flow-paper-scroll]') === root.closest('[data-flow-paper-scroll]')
 const finiteBox = (r: DOMRect) => r.width > 0 && r.height > 0
 const intersects = (a: DOMRect, b: { left: number; right: number; top: number; bottom: number }) =>
   a.right > b.left + .25 && a.left < b.right - .25 && a.bottom > b.top + .25 && a.top < b.bottom - .25
 
 function flowBilateralCandidates(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>('[style*="--flow-bilateral"]')]
-    .filter(node => node.style.getPropertyValue('--flow-bilateral') === '1')
+    .filter(node => node.style.getPropertyValue('--flow-bilateral') === '1' && inPaper(root, node))
 }
 export function flowBilateralObjects(root: HTMLElement): HTMLElement[] {
   return flowBilateralCandidates(root).filter(node => finiteBox(node.getBoundingClientRect()))
@@ -65,8 +75,17 @@ export function planFlowBilateralGaps(root: HTMLElement, textRoots: readonly HTM
   copy.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'))
   copy.dataset.flowBilateralMeasure = ''
   copy.setAttribute('aria-hidden', 'true'); copy.inert = true; copy.contentEditable = 'false'
+  // The first paint can fit an entire page into a 1px viewport. Solve in
+  // paper pixels even then, independent of parent zoom and page rotation.
+  const transform = new browser.DOMMatrix()
+  for (let parent: HTMLElement | null = root.parentElement; parent; parent = parent.parentElement) {
+    const value = browser.getComputedStyle(parent).transform
+    if (value && value !== 'none') transform.preMultiplySelf(new browser.DOMMatrix(value))
+  }
+  transform.e = transform.f = 0
   Object.assign(copy.style, { position: 'absolute', left: '0px', top: '0px', visibility: 'hidden', pointerEvents: 'none',
-    width: root.offsetWidth + 'px', height: 'auto', minHeight: '0px', margin: '0px', boxSizing: 'border-box', transform: 'none' })
+    width: root.offsetWidth + 'px', height: 'auto', minHeight: '0px', margin: '0px', boxSizing: 'border-box',
+    transformOrigin: '0 0', transform: transform.inverse().toString() })
   root.parentElement.append(copy)
   const plan: FlowBilateralGap[] = [], gapPlans = new WeakMap<HTMLElement, FlowBilateralGap>()
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -104,7 +123,7 @@ export function planFlowBilateralGaps(root: HTMLElement, textRoots: readonly HTM
       let node = hit.node, offset = hit.offset, rect = hit.rect
       // Marks and previous view-only splits are not word boundaries. Measure
       // one logical word across its actual text nodes before choosing a gap.
-      if (/[A-Za-z0-9]/.test(node.data[offset] ?? '')) {
+      if (wordPart.test(node.data[offset]) || noLineStart.test(node.data[offset]) || !offset || noLineEnd.test(node.data[offset - 1])) {
         const segments: Array<{ node: Text; start: number; end: number }> = []
         const walker = document.createTreeWalker(hit.block, 4)
         let text = '', at = 0
@@ -113,8 +132,13 @@ export function planFlowBilateralGaps(root: HTMLElement, textRoots: readonly HTM
           if (part === node) at = text.length + offset
           segments.push({ node: part, start: text.length, end: text.length + part.length }); text += part.data
         }
-        const start = text.slice(0, at).match(/[A-Za-z0-9_'’-]+$/)?.index ?? at
-        const end = at + (text.slice(at).match(/^[A-Za-z0-9_'’-]+/)?.[0].length ?? 0)
+        const graphemes = segmenter.segment(text)
+        let start = at, end = at + (graphemes.containing(at)?.segment.length ?? 1)
+        while (start && (noLineStart.test(text[start]) || noLineEnd.test(text[start - 1])))
+          start = graphemes.containing(start - 1)?.index ?? start - 1
+        if (wordPart.test(text[start])) while (start && wordPart.test(text[start - 1])) start--
+        if (wordPart.test(text[at])) while (end < text.length && wordPart.test(text[end])) end++
+        while (end < text.length && noLineStart.test(text[end])) end++
         const first = segments.find(part => part.start <= start && part.end > start)
         const last = segments.find(part => part.start < end && part.end >= end)
         if (first && last) {
@@ -159,7 +183,13 @@ export function observeFlowBilateralLayout(root: HTMLElement, options: {
   const browser = root.ownerDocument.defaultView!
   let frame = 0, stopped = false, signature = '', failedSignature = '', observed = new Set<Element>()
   const resize = typeof browser.ResizeObserver === 'function' ? new browser.ResizeObserver(() => invalidate()) : undefined
-  const mutation = new browser.MutationObserver(() => invalidate())
+  const mutation = new browser.MutationObserver(records => {
+    // A runtime can replace a paragraph with identical text, losing the
+    // previous DOM gaps. Exclude removal of our own widgets from this case.
+    if (records.some(record => [...record.removedNodes].some(node =>
+      node instanceof browser.HTMLElement && node.querySelector(gapSelector)))) signature = ''
+    invalidate()
+  })
   function invalidate() {
     if (stopped || frame) return
     frame = browser.requestAnimationFrame(() => {
@@ -169,7 +199,7 @@ export function observeFlowBilateralLayout(root: HTMLElement, options: {
       if (options.paused?.()) return
       // Zero-height Runtime wrappers must already be observed: their first height
       // need not resize a longer body or mutate the parent document's DOM.
-      const objects = flowBilateralCandidates(root), texts = options.textRoots()
+      const objects = flowBilateralCandidates(root), texts = objects.length ? options.textRoots() : []
       const nextObserved = new Set<Element>([root, ...objects])
       for (const node of observed) if (!nextObserved.has(node)) resize?.unobserve(node)
       for (const node of nextObserved) if (!observed.has(node)) resize?.observe(node)
@@ -191,6 +221,23 @@ export function observeFlowBilateralLayout(root: HTMLElement, options: {
   return { invalidate, destroy() { stopped = true; browser.cancelAnimationFrame(frame); mutation.disconnect(); resize?.disconnect(); root.ownerDocument.fonts?.removeEventListener('loadingdone', fonts) } }
 }
 
+/** Read-only DOM projections share the same observer. The editable PM view
+ * keeps its own decoration adapter so gaps cannot enter the document. */
+export function observeFlowRuntimeLayout(root: HTMLElement, readProject: () => CourseProjectV10, error?: (message: string) => void) {
+  return observeFlowBilateralLayout(root, {
+    textRoots: () => {
+      const project = readProject()
+      return [...root.querySelectorAll<HTMLElement>('[data-text-component-content]')].filter(text => {
+        const outer = text.closest<HTMLElement>('[data-component-object]')
+        const item = outer && project.instances[outer.dataset.componentObject!]
+        return outer?.dataset.componentPlacement === 'flow' && item && !item.implementationOverride
+          && componentDefinitionBuiltinKey(project.definitions[item.definitionId]) === 'guoling.text' && inPaper(root, text)
+      })
+    },
+    apply: gaps => applyFlowBilateralDomGaps(root, gaps), error,
+  })
+}
+
 export function applyFlowBilateralDomGaps(root: HTMLElement, gaps: readonly FlowBilateralGap[]): void {
   if (gaps.some(gap => !root.contains(gap.node) || gap.offset < 0 || gap.offset > gap.node.length))
     throw new Error('中央双侧正文来源已改变，请重新排版')
@@ -203,7 +250,7 @@ export function applyFlowBilateralDomGaps(root: HTMLElement, gaps: readonly Flow
     if (!group) { group = { node: gap.node, offset: gap.offset, gaps: [] }; offsets.set(gap.offset, group); groups.push(group) }
     group.gaps.push(gap)
   }
-  root.querySelectorAll(gapSelector).forEach(node => node.remove())
+  root.querySelectorAll(gapSelector).forEach(node => { if (inPaper(root, node)) node.remove() })
   // Descending anchors keep source nodes/offsets valid. Gaps sharing one anchor
   // remain in the measured order, including the no-split offset-zero case.
   groups.sort((a, b) => a.node === b.node ? b.offset - a.offset

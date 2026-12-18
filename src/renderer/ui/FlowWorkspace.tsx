@@ -1,5 +1,5 @@
 import {mountFlowBodyResize} from './flow/flowBodyResize'
-import {flowObjectCanWrap,prepareFlowObjectDrop,type FlowObjectDrop} from '../../core/course/courseFlowObjectDrop'
+import {flowObjectCanWrap,prepareFlowObjectDrop,prepareFlowObjectFreeDrop,type FlowObjectDrop} from '../../core/course/courseFlowObjectDrop'
 import { hostNavigationExplicitlyHidden } from '../../shared/contracts/playback-v1'
 import { requestImageEdit } from '../editing/commands/objectContextMenu'
 import { componentAuthorPaintStack, visibleComponentAuthorHit, type VisibleComponentAuthorHit } from '../components/componentAuthorHit'
@@ -312,11 +312,16 @@ export function FlowWorkspace({ documentId, project, surfaceId, inline, toolbarC
   }
   useLayoutEffect(()=>{
     const mount=observationMount.current;if(!mount)return
-    if (inPlace) { setObservationHost(mount); return }
+    if (inPlace) {
+      setObservationHost(mount)
+      // React removes the portal before the document editor's passive cleanup
+      // releases its NodeViews. Park only this retiring body's live roots first.
+      return () => runtime.world.beforeProjectionRemoval(mount)
+    }
     const session=new PlaybackViewSession();viewSession.current=session
     setObservationHost(session.mount(mount))
     return()=>{viewSession.current=null;session.destroy()}
-  },[documentId,surfaceId,inPlace])
+  },[documentId,surfaceId,inPlace,runtime.world])
   const focusedBody = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
     if (!inline || !layoutBody || !editor.current || readOnly || focusedBody.current === layoutBody) return
@@ -767,7 +772,19 @@ export function FlowWorkspace({ documentId, project, surfaceId, inline, toolbarC
       const picker = onSelectMediaAsset && kind ? onSelectMediaAsset(kind) : kind === 'image' ? onSelectImageAsset() : Promise.reject(new Error('媒体选择入口尚未接入'))
       void picker.then(item => { if (item) safe(replaceCourseMediaAtTarget(kernel,target,item)) }).catch(failure => setError(String(failure)))
     }
+    const slide = componentContainerForInstance(target.editingProject, surfaceId)
     const commands = {
+      moveToSlide: slide?.kind === 'slide' && instance.frame && flowObjectCanWrap(target.editingProject, id)
+        ? () => safe((async () => {
+          const ready = await drain()
+          if (!ready.ok) throw new Error(ready.reason)
+          const captured = captureBodyTarget()
+          if (captured.surfaceId !== surfaceId) throw new Error('正文范围已改变')
+          const edits = prepareFlowObjectFreeDrop(captured.editingProject, id, { kind: 'instance', instanceId: slide.id })
+          assertFlowStructureEditsAllowed(captured.editingProject, edits)
+          await bridge.editCaptured(bridge.capture(edits, captured), crypto.randomUUID())
+          bridge.selectInstances(documentId, [id], slide.id, null)
+        })()) : undefined,
       moveSelectedBlock(direction: 'up'|'down') {
         const edits = flowReadingOrderEdits(target.editingProject, id, direction)
         if (edits.length) safe(commit(edits))

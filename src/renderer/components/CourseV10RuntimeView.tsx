@@ -400,7 +400,7 @@ function ContainerPreview({ containerId, model, world, navigation, report, place
     const element = root.current
     if (!element) return
     const controller = new AbortController()
-    const projection = createComponentModelProjection({ root: element, runtime: world, containerId, get naturalHeight() { return sizing.current }, signal: controller.signal,
+    const projection = createComponentModelProjection({ root: element, runtime: world, containerId, report, get naturalHeight() { return sizing.current }, signal: controller.signal,
       onCamera: (id, camera) => navigation.registerCamera(id, camera) })
     mounted.current = projection
     return () => {
