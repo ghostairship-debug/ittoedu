@@ -62,8 +62,15 @@ export async function mentionedWorkspaceEntries(input: ExecutionStart, materials
   const text = input.instruction.trim().toLowerCase().replaceAll('\\', '/')
   if (/^(?:请)?(?:只(?:讨论|解释|举例)|如何|怎样|\bhow (?:to|do i)\b)/.test(text)) return
   const locations = [...text.matchAll(/(?:工作区|工作空间|当前目录|当前文件夹|本目录|本地文件|\b(?:workspace|current (?:folder|directory))\b)([^，。！？；\n]*)/gu)]
-  const directoryAction = locations.some(match =>
-    /(?:列出|查看|查找|浏览|搜索|读取|查一下|\b(?:list|read|search|show)(?: the)?)\s*$/.test(text.slice(0, match.index)))
+  const directoryAction = locations.some(match => {
+    const prefix = text.slice(0, match.index)
+    if (inQuotation(prefix)) return false
+    // A directory can be the subject of a question as well as the target
+    // of a command. Its contents still come only from an authorized list.
+    return /(?:列出|查看|查找|浏览|搜索|读取|查一下|\b(?:list|read|search|show)(?: the)?)\s*$/.test(prefix)
+      || /\b(?:what|which) files are in (?:the )?$/.test(prefix)
+      || /^\s*(?:里|中|下)?(?:有哪些文件|有什么文件|的?(?:全部|所有)?文件(?:列出来?|有哪些|有什么))/.test(match[1])
+  })
   // A local destination may imply a source referred to by its stem. Only
   // look for that stem before the destination, not inside the target name.
   const destination = /(?:存[到为]|写[到入]|新建文件|\b(?:write|save) (?:to|as) )\s*[“"'‘]?(?!https?:\/\/)[^<>\s，。；！？]+\.\w+/.exec(text)
