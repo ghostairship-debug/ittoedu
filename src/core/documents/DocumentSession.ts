@@ -193,6 +193,11 @@ export class DocumentSession {
     return model && isSourceDocumentModel(model) ? model.source : undefined
   }
 
+  readUndoHead(): Pick<DocumentSnapshot, 'undoHead'> {
+    const head = this.state.past.at(-1)
+    return head ? { undoHead: { operationId: head.operationId, actor: head.actor } } : {}
+  }
+
   read(): DocumentSnapshot {
     return structuredClone({
       documentId: this.state.documentId, epoch: this.state.epoch, revision: this.state.revision, sequence: this.state.sequence,
@@ -202,7 +207,7 @@ export class DocumentSession {
       saveError: this.saveError, recovered: this.recovered,
       ...(this.state.recoveryDiagnostics ? { recoveryDiagnostics: this.state.recoveryDiagnostics } : {}),
       recoverable: true, undoDepth: this.state.past.length, redoDepth: this.state.future.length,
-      ...(this.state.past.at(-1) ? { undoHead: { operationId: this.state.past.at(-1)!.operationId, actor: this.state.past.at(-1)!.actor } } : {}),
+      ...this.readUndoHead(),
     })
   }
 
@@ -232,7 +237,7 @@ export class DocumentSession {
       humanEditingBlocked: this.humanEditingGuard?.() === true,
       ...(this.state.recoveryDiagnostics ? { recoveryDiagnostics: [...this.state.recoveryDiagnostics] } : {}),
       recoverable: true, undoDepth: this.state.past.length, redoDepth: this.state.future.length,
-      ...(this.state.past.at(-1) ? { undoHead: { operationId: this.state.past.at(-1)!.operationId, actor: this.state.past.at(-1)!.actor } } : {}) }
+      ...this.readUndoHead() }
   }
 
   private notifyVersion(): void {

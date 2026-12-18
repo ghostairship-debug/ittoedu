@@ -81,6 +81,10 @@ export async function mentionedWorkspaceEntries(input: ExecutionStart, materials
   const names = entries.filter(entry => {
     const name = entry.name.toLowerCase()
     if (inline.has(name) || inline.has(undefined)) return namesEntry(rooted, './' + name, entry.isDirectory())
+      || locations.some(match => {
+        const target = match[1].replace(/^\s*(?:[里中下]?的?|[：:])\s*[“‘"']?/u, '')
+        return target.startsWith(name) && namesEntry(target, name)
+      })
     if (entry.isDirectory() && namesEntry(local, name, true)) return true
     const { name: stem, ext } = path.parse(name)
     if (entry.isFile() && ext && namesEntry(local, name)) return true
@@ -96,11 +100,11 @@ export async function mentionedWorkspaceEntries(input: ExecutionStart, materials
 export function isOrdinaryReply(input: ExecutionStart, run?: Pick<ExecutionRunRecord,
   'continuedFrom' | 'delegatedBy' | 'frozenReview' | 'initialPayload' | 'steering' | 'tools'>): boolean {
   if (run && (run.continuedFrom || run.delegatedBy || run.frozenReview || run.steering?.length || run.tools.length
-    || run.initialPayload?.tools.length !== 0 || run.initialPayload.automaticContext.length)) return false
+    || run.initialPayload?.tools.length !== 0 || run.initialPayload.automaticContext.some(item => item.provenance.kind !== 'history'))) return false
   // Main freezes the conversation/vision role and the submitted input together.
   // Engine callers that supply their own task and environment retain that environment.
   const context = input.inputContext
-  return !!(input.selectionSource && context && !context.context.length && !input.context?.length
+  return !!(input.selectionSource && context && context.context.every(item => item.provenance.kind === 'history') && !input.context?.length
     && !input.directOutput && !input.studioProposal && !input.orchestration && !input.workflow
     && (!input.capabilityProfile || run && input.capabilityProfile === 'general') && !input.skills?.length
     && !input.documents.length && !input.contentOutput && !input.fileContext?.references.length && !input.fileContext?.officeCard

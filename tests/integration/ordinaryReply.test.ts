@@ -16,9 +16,11 @@ import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChat
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionSendInput, ExecutionSendResult, ExecutionWorkspace } from '../../src/shared/workbench/executionDesktop'
 import type { ModelChatMessage } from '../../src/shared/workbench/modelProvider'
+import { HTML_DRAFT_COMMIT_ITEM_ID } from '../../src/shared/workbench/executionEvents'
+import { htmlDraftDocumentId } from '../../src/shared/workbench/executionTimelineReadModel'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-function respond(reply: string | { name: 'file.read' | 'file.write' | 'file.list'; input: object }) {
+function respond(reply: string | { name: 'file.read' | 'file.write' | 'file.list' | 'context.read'; input: object }) {
   const content = typeof reply === 'string' ? { content: reply } : { tool_calls: [{ index: 0, id: 'read', type: 'function',
     function: { name: modelToolWireName(reply.name), arguments: JSON.stringify(reply.input) } }] }
   const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', ...content },
@@ -26,7 +28,8 @@ function respond(reply: string | { name: 'file.read' | 'file.write' | 'file.list
   return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
 }
 
-async function fixture(replies: Parameters<typeof respond>[0][], tools: 'supported' | 'unsupported' = 'supported') {
+async function fixture(replies: Parameters<typeof respond>[0][], tools: 'supported' | 'unsupported' = 'supported',
+  beforeReply?: (turn: number) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'ordinary-reply-'))
   const documents = new DocumentHostService(join(root, 'documents'))
   const settings = new ExecutionSettingsStore({ directory: join(root, 'settings'), encryption: {
@@ -44,6 +47,7 @@ async function fixture(replies: Parameters<typeof respond>[0][], tools: 'support
     authorizeWorkspaceRoot: async resolvedPath => ({ resolvedPath }),
     fetch: async (_, init) => {
       requests.push(JSON.parse(String(init?.body)))
+      await beforeReply?.(requests.length)
       return respond(replies[requests.length - 1] ?? '意外的额外请求')
     } })
   onTestFinished(async () => {
@@ -190,12 +194,12 @@ it.each(['查一下工作区里的排期，告诉我哪天开场。', '请读 ./
   expect(isOrdinaryReply(run.input, run)).toBe(false)
 })
 
-it('distinguishes an explicit workspace path from an inline namesake', async () => {
+it.each(['对比 ./人数.txt 和附件 人数.txt。', '对比附件与工作区的人数.txt，说明人数区别。'])('distinguishes a workspace namesake (%s)', async text => {
   const { service, send, requests, workspace } = await fixture([
     { name: 'file.read', input: { path: '人数.txt' } }, '附件比磁盘多两人。'])
   await writeFile(join(workspace.rootPath, '人数.txt'), '原人数为21')
   const file = await service.attachments.receiveBytes({ name: '人数.txt', bytes: Buffer.from('报名人数为23'), source: { kind: 'paste' } })
-  await send('对比 ./人数.txt 和附件 人数.txt。', { permission: 'read-only',
+  await send(text, { permission: 'read-only',
     attachments: [{ attachmentId: file.id, representationId: 'original-text', delivery: 'inline', role: 'reference' }] })
   expect(requests[0].tools?.map(tool => tool.function.name)).not.toContain(modelToolWireName('file.write'))
   const delivered = JSON.stringify(requests[1].messages)
@@ -239,8 +243,57 @@ it('does not make a second draft when the file writer repeats the page', async (
     { name: 'file.write', input: { path: 'index.html', content: page, mode: 'create' } }, page])
   await send('把通知写到 index.html。')
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(page)
-  expect(documents.registry.list().length).toBeLessThanOrEqual(1)
-  expect(documents.registry.list().every(doc => doc.binding.kind === 'file')).toBe(true)
+  expect(documents.registry.list()).toMatchObject([{ binding: { kind: 'file', path: join(workspace.rootPath, 'index.html') } }])
+})
+
+it('locates the already edited file when the writer returns its original source', async () => {
+  const page = '<!doctype html><html><body><h1>周六开场</h1></body></html>'
+  const source = page.replace('周六', '周日')
+  let edited = ''
+  const { send, documents, workspace, service } = await fixture([
+    { name: 'file.write', input: { path: 'index.html', content: page, mode: 'create' } }, page], 'supported', async turn => {
+    if (turn !== 2) return
+    const opened = await documents.open(join(workspace.rootPath, 'index.html'))
+    edited = opened.documentId
+    await documents.internalAPI.dispatch({ documentId: edited, epoch: opened.epoch, baseRevision: opened.revision,
+      operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
+  })
+  const run = await send('把通知写到 index.html。')
+  const receipt = await service.events.findEvent(run.input.conversationId, `${run.runId}:${HTML_DRAFT_COMMIT_ITEM_ID}`)
+  expect(receipt && htmlDraftDocumentId(receipt)).toBe(edited)
+  expect(documents.registry.list()).toMatchObject([{ documentId: edited, dirty: true, model: { source } }])
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(page)
+})
+
+it('keeps both alternatives in conversation and receives only the chosen page', async () => {
+  const page = '<!doctype html><html><body><h1>日场</h1></body></html>'
+  const choices = [page, page.replace('日场', '晚场')].map(source => '~~~html\n' + source + '\n~~~').join('\n')
+  const { send, documents, requests } = await fixture([choices, page])
+  await send('请给我日场和晚场两套不同的报名网页供我二选一。')
+  expect(documents.registry.list()).toHaveLength(0)
+  await send('选日场版，请交付完整网页。')
+  expect(requests[1].tools).toBeUndefined()
+  expect(requests[1].messages[1]).toEqual({ role: 'assistant', content: choices })
+  expect(documents.registry.list()).toMatchObject([{ model: { source: page } }])
+})
+
+it('can recover the original attachment and read a newly supplied file before receiving a page', async () => {
+  const page = '<!doctype html><html><body><h1>日场免费，晚场收费</h1></body></html>'
+  const replies: Parameters<typeof respond>[0][] = ['请提供排期。']
+  const { service, send, documents, requests, workspace } = await fixture(replies)
+  const file = await service.attachments.receiveBytes({ name: '票价.txt', bytes: Buffer.from('日场免费'), source: { kind: 'paste' } })
+  const first = await send('结合附件和 ./排期.txt 做报名网页。', {
+    attachments: [{ attachmentId: file.id, representationId: 'original-text', delivery: 'inline', role: 'reference' }],
+  })
+  await writeFile(join(workspace.rootPath, '排期.txt'), '晚场收费')
+  replies.push({ name: 'context.read', input: { sourceId: `run:${first.runId}:${first.initialUserMessageIndex}` } },
+    { name: 'file.read', input: { path: '排期.txt' } }, page)
+  await send('已经放到 ./排期.txt 了，请继续。')
+  expect(requests[1].tools?.map(tool => tool.function.name)).toContain(modelToolWireName('context.read'))
+  const delivered = JSON.stringify(requests[3].messages)
+  expect(delivered).toContain('日场免费')
+  expect(delivered).toContain('晚场收费')
+  expect(documents.registry.list()).toMatchObject([{ model: { source: page } }])
 })
 
 it('offers a new file destination and writes only on an actual model tool call', async () => {

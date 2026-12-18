@@ -1,5 +1,6 @@
 import { freezeStudioPlan, studioRequiresWrite } from '../../../shared/workbench/studioPlan'
 import { AcpExecutionController } from '../external/acp/AcpExecutionController'
+import { AcpHtmlEntry } from '../external/acp/AcpHtmlEntry'
 import { receiveAcpImage } from '../external/acp/AcpImageResult'
 import type { AcpSnapshotEvent } from '../../../shared/workbench/acpDesktop'
 import type { AcpSessionSegment } from '../../../shared/workbench/acp'
@@ -204,6 +205,11 @@ export class ExecutionDesktopService {
     })
     this.engine = new ExecutionEngine({ registry: options.documents.registry, gateway: options.documents.tools, runs: this.runs, events: this.events,
       createHtmlDraft: (source, resources, runId, isCurrent) => options.documents.createHtmlDraft(source, resources, runId, isCurrent),
+      receiveWrittenHtml: async (root, paths, runId, reply, active) => {
+        const entry = await AcpHtmlEntry.begin(root, false)
+        entry.observe(runId, { kind: 'edit', status: 'completed', locations: paths.map(path => ({ path })) })
+        return entry.receive(options.documents, runId, reply, active)
+      },
       subscribeSaves: listener => options.documents.subscribeSaves(listener),
       subscribeDocumentEvents: listener => options.documents.subscribeEvents(listener),
       subscribeFileRelocations: listener => options.documents.fileCoordinator.subscribeRelocations(listener),
@@ -466,7 +472,7 @@ export class ExecutionDesktopService {
         openDocumentation: async url => { await (await import('electron')).shell.openExternal(url) },
         artifactFacts: () => this.options.documents.registry.listIdentities().flatMap(snapshot => snapshot.binding.kind === 'file' && isInsideRoot(cwd, snapshot.binding.path)
           ? [{ path: snapshot.binding.path, documentId: snapshot.documentId, revision: `${snapshot.epoch}:${snapshot.revision}`,
-            dirty: snapshot.dirty }] : []),
+            dirty: snapshot.dirty, ...this.options.documents.registry.get(snapshot.documentId).readUndoHead() }] : []),
         createBinding: async binding => (await import('../external/externalDesktopService.js')).createAcpDomainBinding({ ...input, ...binding }),
       })
       return controller

@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -54,14 +55,16 @@ it('restores a dirty dynamically opened document before continuing after a proce
   const hostDirectory = path.join(root, 'documents'), executionDirectory = path.join(root, 'execution')
   const makeService = () => {
     const documents = new DocumentHostService(hostDirectory)
-    return { documents, service: new ExecutionDesktopService({ directory: executionDirectory, documents, settings,
+    const delegation = new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies'),
+      runner: { run: async () => { throw new Error('No external runner is permitted in this fixture') } } })
+    return { documents, service: new ExecutionDesktopService({ directory: executionDirectory, documents, settings, delegation,
       fetch: localFetch, authorizeWorkspaceRoot: async directory => ({ resolvedPath: directory }) }) }
   }
   const first = makeService()
   const opened = await first.service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
   const conversation = await first.service.operate({ type: 'create-conversation', workspaceId: opened.workspace.workspaceId }) as ConversationRecord
   const send = { type: 'send', workspaceId: conversation.workspaceId, conversationId: conversation.conversationId,
-    submissionId: randomUUID(), expectedRevision: conversation.revision, text: '打开文件并修改', documents: [], attachments: [], permission: 'workspace' as const }
+    submissionId: randomUUID(), expectedRevision: conversation.revision, text: '打开工作区 lesson.md 并修改', documents: [], attachments: [], permission: 'workspace' as const }
   const sent = await first.service.operate(send) as ExecutionSendResult
   const partial = await first.service.engine.wait(sent.run!.runId)
   expect(partial.status).toBe('partial')
