@@ -344,8 +344,8 @@ const taskModeInput = z.object({ advancementMode: executionAdvancementModeSchema
 const taskModeTool: ModelToolDefinition = { name: TASK_MODE,
   description: '仅当用户本次原话或新回答已经明确要求改变推进方式时，记录该要求。sourceRef 使用 task:instruction、steering:<提交编号> 或 tool:<已回答 ask_user 调用编号>。通常直接按任务判断并推进，无需询问模式或先调用本工具；用户正文的明确要求始终有效。',
   inputSchema: z.toJSONSchema(taskModeInput) as ModelJsonObject }
-export const loadToolsSchema = z.object({ families: z.array(z.enum(toolFamilies)).min(1).max(toolFamilies.length).optional(),
-  names: z.array(z.string().min(1)).min(1).optional() }).strict()
+export const loadToolsSchema = z.object({ families: z.array(z.enum(toolFamilies)).max(toolFamilies.length).optional(),
+  names: z.array(z.string().min(1)).optional() }).strict()
 export const loadToolsDefinition: ModelToolDefinition = { name: LOAD_TOOLS,
   description: '空参数读取可用工具族目录；按 names 展开具体工具，或按 families 展开完整相关工具族，已有定义直接使用。披露不限制合法调用，不增加文档或文件授权；未知名称逐项诊断，有效项仍展开。资产库维护按需展开：asset.save（将组件存入库）、asset.import（导入组件归档）、asset.delete（删除库条目）。',
   inputSchema: z.toJSONSchema(loadToolsSchema) as ModelJsonObject }

@@ -141,8 +141,8 @@ it('keeps the full current page and its history available without a workflow dur
   expect(documents.registry.get(documentId).read().model).toMatchObject({ source: page.replace('9 席', '4 席') })
 })
 
-it('discovers and runs a professional catalog lookup without adding file write authority', async () => {
-  const { send, requests, workspace, documents } = await fixture([{ name: 'tools.load', input: {} },
+it.each([{}, { families: [], names: [] }])('discovers and runs a professional catalog lookup without adding file write authority (%j)', async input => {
+  const { send, requests, workspace, documents } = await fixture([{ name: 'tools.load', input },
     { name: 'tools.load', input: { names: ['skills.list', 'skills.read'] } }, { name: 'skills.list', input: {} },
     { name: 'skills.read', input: { skill: 'data-and-report', limit: 400 } }, '已查。'])
   documents.tools.configureHostServices({ skills: new BundledSkillService(bundledSkills) })
