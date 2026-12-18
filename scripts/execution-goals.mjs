@@ -164,8 +164,10 @@ export function validateGoals(state, root, options = {}) {
         const evidence = c.evidence.map(e => {
           if (strict) {
             try {
+              const historical = options.retained ? options.retained.has(c)
+                : goal.status === 'achieved' || goal.status === 'partial'
               return checkEvidence(root, goal, c, e,
-                goal.status === 'achieved' && !options.scoped?.has(ref) ? unavailableHistoricalBuildFiles : undefined)
+                historical && !options.scoped?.has(ref) ? unavailableHistoricalBuildFiles : undefined)
             } catch (error) {
               if (!options.scoped) throw error
               const finding = { ref, reason: error.message }
@@ -216,10 +218,20 @@ export function mergeGoals(state, input, root) {
   validateIntegrity(state)
   if (!Array.isArray(input.goals) || !input.goals.length) fail('goal update needs a nonempty goals array')
   state.goals ??= {}
+  const retained = new Set()
   for (const patch of input.goals) {
     if (!nonempty(patch.id)) fail('goal id required')
     const old = state.goals[patch.id]
     const next = { ...old, ...patch }
+    // Reopening one criterion must not require reconstructing an accepted
+    // sibling's disposable unpacked build. New or resubmitted proof stays strict.
+    if (old && next.status === 'partial') {
+      for (const criterion of next.criteria ?? []) {
+        const previous = old.criteria.find(item => item.id === criterion.id)
+        if (previous?.status === 'verified' && JSON.stringify(previous) === JSON.stringify(criterion))
+          retained.add(criterion)
+      }
+    }
     if (old && (JSON.stringify(contract(old)) !== JSON.stringify(contract(next))
         || (old.status !== 'deferred' && next.status === 'deferred'))) {
       const change = patch.change
@@ -235,6 +247,6 @@ export function mergeGoals(state, input, root) {
     state.goals[next.id] = next
   }
   state.goalSetHash = digest(JSON.stringify(Object.keys(state.goals).sort()))
-  validateGoals(state, root, { only: input.goals.map(goal => goal.id) })
+  validateGoals(state, root, { only: input.goals.map(goal => goal.id), auditHistory: true, retained })
   return state
 }

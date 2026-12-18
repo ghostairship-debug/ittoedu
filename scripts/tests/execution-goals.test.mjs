@@ -195,6 +195,14 @@ test('a removed unpacked build is reported on historical audit and required for 
   assert.deepEqual(f.ok('closeout', 'stage').unavailableHistoricalBuildFiles, [artifact])
   f.reject(/missing evidence\/source file/, 'goals', patch)
 
+  const reopen = { ...f.ppt, criteria: [criteria[0], { ...criteria[1], status: 'pending' }] }
+  f.ok('goals', f.write('reopen.json', { goals: [reopen] }))
+  assert.deepEqual(f.ok('goal-audit').unavailableHistoricalBuildFiles, [artifact])
+  f.reject(/missing evidence\/source file/, 'goals', patch)
+  const altered = { ...criteria[0], evidence: [{ ...criteria[0].evidence[0], kinds: [...criteria[0].requires, 'extra'] }] }
+  f.reject(/missing evidence\/source file/, 'goals', f.write('altered.json', {
+    goals: [{ ...reopen, criteria: [altered, reopen.criteria[1]] }] }))
+
   f.write(artifact, 'different build at the same path')
   f.reject(/tested subject changed/, 'goal-audit')
   fs.unlinkSync(path.join(f.root, 'preview.json'))
