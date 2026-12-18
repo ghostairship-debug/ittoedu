@@ -4,7 +4,9 @@ import { appendRootContainers, testContainerInstance } from '../helpers/glxWorkF
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import * as assetManager from '../../src/renderer/project/assetManager'
+import { openEmbeddedSvg } from '../../src/renderer/composition/embeddedImage'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { CourseV10DocumentBridge } from '../../src/renderer/documents/CourseV10DocumentBridge'
@@ -35,6 +37,42 @@ async function setup(project: CourseProjectV10, resources: DocumentResources = {
   await bridge.connect(api)
   return { bridge, host, directory, documentId: initial.documentId, kernel: createEditorStoreKernel({ bridge, commit() {} }) }
 }
+
+it('edits an embedded SVG independently, keeps the original through cold open and refuses stale drafts', async () => {
+  const project = createBlankCourseProjectV10('集合点')
+  project.definitions[IMAGE_DEFINITION.id] = IMAGE_DEFINITION
+  const data = { ...createImageData('pin'), crop: { left: .1, right: 0, top: 0, bottom: 0 } }
+  for (const id of ['first', 'second']) project.instances[id] = { id, definitionId: IMAGE_DEFINITION.id, data }
+  testContainerInstance(project, 0).childIds = ['first', 'second']
+  project.assets.pin = { id: 'pin', path: 'assets/pin.svg', filename: 'pin.svg', mimeType: 'image/svg+xml' }
+  const source = '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="88"><text>集合点</text></svg>'
+  const { host, kernel, bridge, directory, documentId } = await setup(project, {
+    assets: { pin: new TextEncoder().encode(source) }, components: {},
+  })
+  bridge.selectInstances(documentId, ['second'], componentSurfaces(project)[0].id)
+  const open = () => openEmbeddedSvg(kernel, () => kernel.captureTarget())
+  const draft = open(), stale = open()
+  expect(draft.source).toBe(source)
+  const next = source.replace('集合点', '东门')
+  const decoder = vi.spyOn(assetManager, 'readImageDimensions').mockResolvedValue({ width: 72, height: 88 })
+  try {
+    await draft.onApply(next)
+    await expect(stale.onApply(source.replace('集合点', '西门'))).rejects.toThrow('图片来源已改变')
+    expect(open().source).toBe(next)
+  } finally { decoder.mockRestore() }
+  const filename = path.join(directory, '集合点.glx')
+  await host.internalAPI.save(documentId, filename)
+  const { model } = await new DocumentHostService(path.join(directory, 'cold')).internalAPI.open(filename)
+  if (model.kind !== 'course-v10') throw new Error('Expected V10')
+  const { assetId } = imageDataSchema.parse(model.project.instances.second.data)
+  expect(model.project.instances.second.data).toEqual({ ...data, assetId })
+  expect(model.project.instances.first.data).toEqual(data)
+  expect(new TextDecoder().decode(model.resources.assets[assetId])).toBe(next)
+  expect(new TextDecoder().decode(model.resources.assets.pin)).toBe(source)
+  await bridge.undo(documentId)
+  expect(open().source).toBe(source)
+  expect(kernel.readResources().assets[assetId]).toBeUndefined()
+})
 
 it('copies page scopes in the same formal undo entry while keeping global decorations shared', async () => {
   const project = createBlankCourseProjectV10('复制作用域')

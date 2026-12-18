@@ -38,7 +38,7 @@ import { designJumpPages } from '../../../core/course/embeddedDesign'
 import { editDesignField, extractEmbeddedDesign, readEmbeddedDesign, setDesignLayerJump } from '../embeddedDesign'
 import { isContentProgramImplementation } from '../../../shared/contentProgramImplementation'
 import { isLinkableProgram } from '../embeddedProgram'
-import { imageSourceAssetId } from '../embeddedImage'
+import { imageSourceAssetId, openEmbeddedSvg } from '../embeddedImage'
 import { readGlxTrialFigure, editGlxTrialFigure, refreshGlxTrialFigure } from '../../documentFiles/html/glxTrialFigure'
 import { workbookScale } from '../../../core/course/workbookScale'
 import { webTextChoice } from './webTextChoice'
@@ -787,6 +787,7 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
       const target = liveTarget(); const instance = target.instanceId ? editingInstance(target, target.instanceId) : null
       preview(instance ? componentPropertiesEdits(instance, target.project.definitions[instance.definitionId], value) : null) }),
       replaceImage: () => run(() => { liveTarget(); onReplaceImage() }),
+      openSvg: () => openEmbeddedSvg(kernel, liveTarget),
       transformImage: actions?.transformImage ? async operations => { liveTarget(); await actions.transformImage!(operations) } : undefined,
       clearPresentationOverride: () => run(() => {
         const target = liveTarget(), surface = componentContainers(target.project).find(value => value.id === target.surfaceId)

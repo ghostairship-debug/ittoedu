@@ -1,4 +1,7 @@
 import { LessonPathProperties, type LessonPathContext } from './LessonPathProperties'
+import { createPortal } from 'react-dom'
+import { SvgSourceEditor } from '../SvgSourceEditor'
+
 import {
   AlignCenter,
   AlignLeft,
@@ -100,6 +103,8 @@ import {
   type NativeTablePropertiesView,
 } from './NativeTableProperties'
 import { ContainerProperties, type PropertiesContainerView } from './ContainerProperties'
+
+type OpenSvg = () => { source: string; onApply(source: string): Promise<void> }
 
 export type DeepPartial<T> = T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T
 
@@ -229,6 +234,7 @@ export interface SlideNativePropertiesContext {
     readonly preview?: (patch: PropertiesPatch | null) => void
     readonly replaceImage: () => void
     readonly transformImage?: (operations: readonly ImageTransformOperation[]) => Promise<void>
+    readonly openSvg?: OpenSvg
     readonly clearPresentationOverride: () => void
     readonly openAutomation: () => void
     readonly openProfessionalAutomation: () => void
@@ -757,7 +763,31 @@ function FormulaProperties({ node, update, formulaAuthoring }: {
   )
 }
 
-export function ImageProperties({ node, update, onReplaceImage, onTransformImage, imageAsset }: {
+function EditSvgButton({ open }: { open: OpenSvg }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [draft, setDraft] = useState<ReturnType<OpenSvg>>()
+  const [error, setError] = useState('')
+  useLayoutEffect(() => { if (draft) dialog.current?.showModal() }, [draft])
+  const close = () => setDraft(undefined)
+  return <>
+    <button type="button" className="secondary-button" onClick={() => {
+      try { setDraft(open()); setError('') }
+      catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    }}>编辑 SVG</button>
+    {error && <p role="alert">{error}</p>}
+    {draft && createPortal(<dialog ref={dialog} aria-label="编辑 SVG" onCancel={close}
+      style={{ width: '92vw', height: '88vh', margin: 'auto', padding: 0, border: 0, borderRadius: 12 }}
+      onKeyDown={event => event.stopPropagation()}>
+      <SvgSourceEditor source={draft.source} onClose={close} onApply={async source => {
+        await draft.onApply(source)
+        close()
+      }} />
+    </dialog>, document.body)}
+  </>
+}
+
+export function ImageProperties({ node, update, onReplaceImage, onTransformImage, imageAsset, openSvg }: {
+  openSvg?: OpenSvg
   node: PropertiesImageView
   update(patch: PropertiesPatch): void
   onReplaceImage(): void
@@ -776,6 +806,8 @@ export function ImageProperties({ node, update, onReplaceImage, onTransformImage
     <section className="property-section">
       <h3 className="property-title"><ImageIcon size={14} />图片</h3>
       <button type="button" className="secondary-button" style={{ width: '100%', marginBottom: 12 }} onClick={onReplaceImage}><ImageIcon size={14} />替换图片</button>
+      {openSvg && imageAsset && (imageAsset.mimeType === 'image/svg+xml' || (!imageAsset.mimeType && /\.svg$/i.test(imageAsset.filename ?? imageAsset.path))) &&
+        <EditSvgButton open={openSvg} />}
       {node.originalAssetId && <button type="button" className="secondary-button"
         disabled={node.assetId === node.originalAssetId && Object.values(node.crop).every(value => value === 0)}
         onClick={() => update({ assetId: node.originalAssetId, crop: { left: 0, top: 0, right: 0, bottom: 0 } })}>恢复原图</button>}
@@ -959,6 +991,7 @@ export function SlideNativeTypeFields({
   chartCommands,
   formulaAuthoring,
   onTransformImage,
+  openSvg,
   imageAsset,
 }: {
   formulaAuthoring?: FormulaAuthoringBinding
@@ -971,6 +1004,7 @@ export function SlideNativeTypeFields({
   videoDiagnostics: readonly string[]
   onReplaceImage(): void
   onTransformImage?: (operations: readonly ImageTransformOperation[]) => Promise<void>
+  openSvg?: OpenSvg
   imageAsset?: ComponentAsset
   onOpenAutomation?: () => void
   textCommands: SlideNativeTextCommands
@@ -1011,7 +1045,7 @@ export function SlideNativeTypeFields({
         <FormulaProperties node={node} update={update} formulaAuthoring={formulaAuthoring} />
       )}
       {node.type === 'image' && (
-        <ImageProperties node={node} update={update} onReplaceImage={onReplaceImage} onTransformImage={onTransformImage} imageAsset={imageAsset} />
+        <ImageProperties node={node} update={update} onReplaceImage={onReplaceImage} onTransformImage={onTransformImage} imageAsset={imageAsset} openSvg={openSvg} />
       )}
       {node.type === 'video' && (
         <VideoProperties
@@ -1150,6 +1184,7 @@ export function SlideNativePropertiesPanel({
         videoDiagnostics={videoDiagnostics}
         onReplaceImage={commands.replaceImage}
         onTransformImage={commands.transformImage}
+        openSvg={commands.openSvg}
         imageAsset={node.type==='image'?component?.assets[node.assetId]:undefined}
         onOpenAutomation={!notices.surfaceBaseEditing
           ? commands.openAutomation

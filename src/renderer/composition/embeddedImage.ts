@@ -1,4 +1,7 @@
 import { imageSourceAssetId } from '../../core/course/embeddedImage'
+import { decodeSvg, encodeSvg } from './svgSource'
+import { imageDataSchema } from '../../components/image'
+import { componentDefinitionBuiltinKey } from '../../shared/contracts/component-platform/project'
 import { adoptSource, insertedSourceLink, planSourceLink, type SourceLinkInput } from '../../core/course/embeddedSourceLink'
 import type { WorkspaceSourceLink } from '../../shared/contracts/component-platform/project'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
@@ -11,6 +14,32 @@ import type { EditorStoreKernel } from '../store/editorStoreKernel'
 import { commitEmbeddedEdits } from './embeddedOffice'
 
 export { imageSourceAssetId }
+
+export function openEmbeddedSvg(kernel: EditorStoreKernel, liveTarget: () => CapturedCourseTarget) {
+  const target = liveTarget()
+  const instance = target.instanceId && target.editingProject.instances[target.instanceId]
+  if (!instance || componentDefinitionBuiltinKey(target.project.definitions[instance.definitionId]) !== 'guoling.image')
+    throw new Error('请重新选择 SVG 图片。')
+  const { assetId } = imageDataSchema.parse(instance.data)
+  const asset = target.project.assets[assetId], bytes = target.resources.assets[assetId]
+  if (!bytes || !asset || (asset.mimeType ?? fileResourceMime(asset.filename ?? asset.path)) !== 'image/svg+xml')
+    throw new Error('当前图片没有可编辑的 SVG。')
+  const source = decodeSvg(bytes)
+  const version = localImageVersion(bytes)
+  return { source, async onApply(next: string) {
+    if (next === source) return
+    const name = (asset.filename ?? asset.path).replace(/(?:-编辑稿)?\.svg$/i, '') + '-编辑稿.svg'
+    const image = await prepareImage(name, encodeSvg(next))
+    const current = liveTarget()
+    const data = imageDataSchema.safeParse(current.editingProject.instances[instance.id]?.data)
+    if (!data.success || data.data.assetId !== assetId || localImageVersion(current.resources.assets[assetId]) !== version)
+      throw new Error('图片来源已改变，未覆盖新内容。请复制草稿后重新打开 SVG。')
+    await commitEmbeddedEdits(kernel, current, [
+      { type: 'asset.add', asset: image.meta, bytes: image.bytes },
+      { type: 'data.set', instanceId: instance.id, path: [], value: { ...data.data, assetId: image.meta.id } },
+    ], [['assets', assetId]])
+  } }
+}
 
 // A project file edit can change the bytes behind an existing id. The immutable
 // resource snapshot is stable across selection, placement and display edits.
