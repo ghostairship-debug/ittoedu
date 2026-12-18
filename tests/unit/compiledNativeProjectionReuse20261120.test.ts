@@ -9,6 +9,7 @@ vi.mock('../../src/components/web/resources', async importOriginal => {
   const original = await importOriginal<typeof import('../../src/components/web/resources')>()
   return { ...original, resolveWebResourceBindings: vi.fn(original.resolveWebResourceBindings) }
 })
+const mountedKinds = vi.hoisted(() => vi.fn())
 // Browser lifecycle is covered by the native-iframe test. This fixture observes
 // the actual compiled data adapter independently of iframe/animation timing.
 vi.mock('../../src/player/components/runtime/SandboxComponentRuntime', async importOriginal => {
@@ -17,14 +18,16 @@ vi.mock('../../src/player/components/runtime/SandboxComponentRuntime', async imp
     snapshots: import('../../src/player/components/runtime/SandboxComponentRuntime').SandboxRuntimeSnapshots) => ({
     isWebDocument: () => true,
     implementation: { async mount(context: import('../../src/shared/contracts/component-platform').ComponentRuntimeContext) {
+      mountedKinds(snapshots.nativeDocument)
       await snapshots.instance?.(context.instance)
       return { async update(instance: import('../../src/shared/contracts/component-platform').ComponentInstance) { await snapshots.instance?.(instance) }, dispose() {} }
     } },
   }) }
 })
 
-it('reuses immutable native HTML projection and refreshes real state/author binding inputs', async () => {
-  const source = (label: string) => `<!doctype html><html><head><script>const worker=new Worker('./worker.js')</script></head><body><p>${label}</p><img src="cw-resource:picture"><button onclick="this.textContent='Clicked'">Apply</button></body></html>`
+it.each(['document', 'fragment'])('preserves native %s syntax through compiled references and refreshes state/author bindings', async kind => {
+  mountedKinds.mockClear()
+  const source = (label: string) => `${kind === 'document' ? '<!doctype html>' : ''}<script>const worker=new Worker('./worker.js')</script><p>${label}</p><img src="cw-resource:picture"><button onclick="this.textContent='Clicked'">Apply</button>`
   const payload: PublishedCourseV4 = { schemaVersion: 4, id: 'native-projection-reuse', title: 'Native projection reuse',
     rootIds: ['page'], entry: { rootInstanceId: 'page' }, global: { underlay: [], overlay: [] },
     definitions: { page: { id: 'page', role: 'mixed', implementation: { kind: 'builtin', key: 'guoling.container.slide' } },
@@ -53,6 +56,7 @@ it('reuses immutable native HTML projection and refreshes real state/author bind
   try {
     const prepareAssetBytes = vi.fn(async () => { await new Promise<void>(done => setTimeout(done, 0)); return { first: new Uint8Array([1]) } })
     player = await mountCompiledCourse(artifact, root, { keyboardNavigation: false, prepareAssetBytes })
+    expect(mountedKinds).toHaveBeenCalledWith(kind)
     const current = () => player!.runtime.targetSnapshots().find(value => value.reference.kind === 'instance' && value.instanceId === 'program')!.value as { html: string; resourceBindings: Record<string, string> }
     const calls = () => projection.mock.calls.filter(([instance]) => instance.id === 'program').length
     expect(current().html).toContain('Base')

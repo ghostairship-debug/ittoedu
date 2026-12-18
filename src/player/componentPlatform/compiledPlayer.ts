@@ -241,7 +241,12 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
    return preparePublishedNativeComponent({format:'esm',code:source.code,css:nativeDeliveryAssets(source.css),diagnostics:[]},signal,{...nativeSnapshots(),resourceBindings:implementation.resourceBindings,webInstance:value=>hasWebContentData(value.data)?resolveWebResourceBindings(value,id=>(assetSources[id]??world.contentAssetUrl(id))?webRuntimeResourceAddress(id):undefined,report,implementation.resourceBindings):value})
   },
   resolveBuiltin:async(_key,signal,instance)=>{
-   if(webEntry(instance)?.program.nativeData){await prepareNativeResources(signal);return preparePublishedNativeComponent({format:'esm',code:webContentRealmSource(),css:'',diagnostics:[]},signal,{...nativeSnapshots(),builtinKey:_key,instance:nativeInstance,nativeDocument:true})}
+   const program=webEntry(instance)?.program
+   if(program?.nativeData){
+    await prepareNativeResources(signal)
+    const nativeDocument=program.fragment===undefined?true:program.fragment?'fragment':'document'
+    return preparePublishedNativeComponent({format:'esm',code:webContentRealmSource(),css:'',diagnostics:[]},signal,{...nativeSnapshots(),builtinKey:_key,instance:nativeInstance,nativeDocument})
+   }
    return{isWebDocument:()=>true,implementation:{mount:async context=>{
    const entry=webFactories.get(instance.id)?.find(value=>value.signature===compiledProgramSignature(context.instance))
    if(!entry)throw new Error('该状态的 Web 程序未编译；原件保留在作者工程')

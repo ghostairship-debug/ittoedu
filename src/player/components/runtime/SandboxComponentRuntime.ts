@@ -49,7 +49,7 @@ export interface ComponentBootstrapTransport {
   releaseComponentBootstrap(input: { leaseId: string }): Promise<void>
 }
 type SandboxResourceTable = Record<string, string | Blob>
-export interface SandboxRuntimeSnapshots { state(): Record<string, JsonValue>; targets(profile: RuntimeTargetProfile): RuntimeTargetSnapshot[]; /** Trusted port transport; never decoded or mutated in the host. */ targetTransport?(profile: RuntimeTargetProfile): RuntimeTargetSnapshotTransport; /** World-backed carriers send a small invalidation, then read their own profile. */ targetChanges?: boolean; instance?(value: ComponentInstance): ComponentInstance<JsonValue | WebRuntimeData> | Promise<ComponentInstance<JsonValue | WebRuntimeData>>; webInstance?(value: ComponentInstance): ComponentInstance<JsonValue | WebRuntimeData> | Promise<ComponentInstance<JsonValue | WebRuntimeData>>; teacherController?: TeacherControllerPort; htmlAuthoring?: boolean; authorHtml?(instance: ComponentInstance): string | undefined; nativeDocument?: boolean; builtinKey?: string; connectOrigins?(): readonly string[]; themeCss?(): string; resources?(): Record<string, string>; /** Immutable binary transport for a compiled playback document's initial parser. */ resourceBlobs?(): SandboxResourceTable; resourceBindings?: Readonly<Record<string, string>>; bootstrap?: ComponentBootstrapTransport; hostAdapter?: SandboxRuntimeHostAdapter;
+export interface SandboxRuntimeSnapshots { state(): Record<string, JsonValue>; targets(profile: RuntimeTargetProfile): RuntimeTargetSnapshot[]; /** Trusted port transport; never decoded or mutated in the host. */ targetTransport?(profile: RuntimeTargetProfile): RuntimeTargetSnapshotTransport; /** World-backed carriers send a small invalidation, then read their own profile. */ targetChanges?: boolean; instance?(value: ComponentInstance): ComponentInstance<JsonValue | WebRuntimeData> | Promise<ComponentInstance<JsonValue | WebRuntimeData>>; webInstance?(value: ComponentInstance): ComponentInstance<JsonValue | WebRuntimeData> | Promise<ComponentInstance<JsonValue | WebRuntimeData>>; teacherController?: TeacherControllerPort; htmlAuthoring?: boolean; authorHtml?(instance: ComponentInstance): string | undefined; nativeDocument?: boolean | import('../../../shared/html/documentKind').HtmlDocumentKind; builtinKey?: string; connectOrigins?(): readonly string[]; themeCss?(): string; resources?(): Record<string, string>; /** Immutable binary transport for a compiled playback document's initial parser. */ resourceBlobs?(): SandboxResourceTable; resourceBindings?: Readonly<Record<string, string>>; bootstrap?: ComponentBootstrapTransport; hostAdapter?: SandboxRuntimeHostAdapter;
   /** Only the compiled reader can accept displayed PNG pixels from a Web program. */
   readerPng?: boolean
   /** Complete authorized table for direct realms. Static child documents keep their parser-time string transport. */
@@ -2275,7 +2275,9 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
           iframe.style.pointerEvents = (instance.style?.pointerEvents ?? instance.style?.['pointer-events']) === 'none' ? 'none' : 'auto'
         }
         updateFramePointer(context.instance)
-        let authorDocumentKind = web && typeof data?.html === 'string' ? htmlDocumentKind(data.html) : undefined
+        // A compiled instance contains a compiled-web:index reference, not author syntax.
+        let authorDocumentKind = typeof snapshots.nativeDocument === 'string' ? snapshots.nativeDocument
+          : web && typeof data?.html === 'string' ? htmlDocumentKind(data.html) : undefined
         let documentKind = snapshots.nativeDocument && authorDocumentKind ? 'document' : authorDocumentKind
         let projected = await projectInstance(context.instance)
         if (signal.aborted || !scope.isActive()) throw new Error('组件挂载已取消')
