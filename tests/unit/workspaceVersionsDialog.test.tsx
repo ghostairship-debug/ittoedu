@@ -166,6 +166,23 @@ it('leaves the selection and its source notice intact when the native ZIP dialog
   expect(screen.getByRole('status')).toHaveTextContent('已选中「春游.glx」')
 })
 
+it('shows the picker identity for different same-named source books at identical locations', async () => {
+  const link = { destination: '展示.glx', source: '原始资料.glx', locallyEdited: false, mode: 'live' as const,
+    locations: ['费用.xlsx · 汇总!A1:A1 · 来源工作簿「费用.xlsx」'] }
+  const book = (assetId: string) => ({ projectId: 'lesson', name: '费用.xlsx', assetId })
+  await mount(false, async () => ({ skipped: [], relations: [
+    { ...link, embedded: book('list'), state: 'same' },
+    { ...link, embedded: book('fee'), state: 'different' },
+    { ...link, source: '另一个.glx', embedded: book('other'), state: 'missing' },
+  ] }))
+  fireEvent.click(button('本地版本'))
+  fireEvent.click(await screen.findByRole('button', { name: '核对版本内来源' }))
+  const changed = (await screen.findByText('来源版本不同')).closest('article')
+  expect(changed).toHaveTextContent('来源工作簿 ID fee')
+  expect(screen.getByText('来源版本一致').closest('article')).toHaveTextContent('来源工作簿 ID list')
+  expect(screen.getByText('本版缺少来源或依赖').closest('article')).not.toHaveTextContent('来源工作簿 ID')
+})
+
 it('reports adopted and archived sources independently of local edits and the selected copy paths', async () => {
   const link = { destination: '春游.glx', source: '报名.xlsx', locallyEdited: false, locations: ['第 1 页 · 报名表'] }
   const requests = await mount(true, async () => ({
