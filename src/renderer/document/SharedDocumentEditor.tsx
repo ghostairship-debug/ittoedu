@@ -260,7 +260,7 @@ export interface SharedDocumentEditorHandle {
   objectPointer(input: DocumentObjectPointer): void
   captureInsertionSelection(activeOnly?: boolean): DocumentInsertionSelection | undefined
   clearSelection(targets?: readonly ExecutionSelectionTarget[]): void
-  focusAtClientPoint(point: { x: number; y: number }): boolean
+  focusAtClientPoint(point: { x: number; y: number; textHit?: { blockId: string; text: string; offset: number } }): boolean
   selectAtClientPoints(anchor: { x: number; y: number }, head: { x: number; y: number }): boolean
   /** Apply synchronous layout projection without treating its wrapper styles as author input. */
   paintProjection(paint: () => void): void
@@ -947,11 +947,18 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       const editor = layout.current
       if (!editor || mode !== 'layout' || latest.current.active === false || latest.current.readOnly || editor.view.composing) return false
       try {
-        const hit = editor.view.posAtCoords({ left: point.x, top: point.y })
-        if (!hit) return false
+        const { textHit } = point
+        let pos: number | undefined
+        if (textHit) editor.view.state.doc.descendants((node, start) => {
+          if (node.isTextblock && node.attrs.id === textHit.blockId && node.content.size === textHit.text.length && node.textContent === textHit.text)
+            pos = start + 1 + textHit.offset
+          return pos === undefined
+        })
+        pos ??= editor.view.posAtCoords({ left: point.x, top: point.y })?.pos
+        if (pos === undefined) return false
         ++inputGeneration.current
         editor.setInputActive(true)
-        editor.view.dispatch(editor.view.state.tr.setSelection(TextSelection.near(editor.view.state.doc.resolve(hit.pos))))
+        editor.view.dispatch(editor.view.state.tr.setSelection(TextSelection.near(editor.view.state.doc.resolve(pos))))
         editor.view.focus()
         return true
       } catch { return false }

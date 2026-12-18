@@ -31,7 +31,7 @@ import './xlsxFileEditor.css'
 import './xlsxRibbon.css'
 
 type Edit = Extract<OfficeEditContent, { format: 'xlsx' }>['edits'][number]
-type EmbeddedView = { bindingKey: string; sheet: string; cell: string }
+type EmbeddedView = { bindingKey: string; sheet: string; cell: string; openingInput?: { text: string; submit: boolean } }
 type RevealCell = WorkspaceCellTarget & { handled(): void }
 
 /** Register only GLX-owned inputs. File tabs already have their own flush owner. */
@@ -55,7 +55,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const handledReveal = useRef<RevealCell | undefined>(undefined)
   const [workspaceJump, setWorkspaceJump] = useState<RevealCell>()
   const inFlight = useRef<Promise<boolean> | undefined>(undefined)
-  const resumeFocus = useRef<HTMLElement | null>(null)
+  const resumeFocus = useRef<{ frame: HTMLElement; field: HTMLElement } | null>(null)
   const editVersion = useRef(0)
   const pendingCut = useRef<XlsxPendingCut | null>(null)
   const selectedSheetPart = useRef<string | undefined>(undefined), focusCallback = useRef(onFocusChange); focusCallback.current = onFocusChange
@@ -169,6 +169,13 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   function focus(cell: string) {
     setSelectedCell(cell); setAddressInput(cell)
   }
+  function beginBusy() {
+    const field = document.activeElement
+    const frame = embedded && grid.current?.viewport()?.closest<HTMLElement>('.embedded-workbook')
+    if (frame && field instanceof HTMLElement && field !== frame && frame.contains(field))
+      resumeFocus.current = { frame, field }
+    busyRef.current = true; setBusy(true); setError(null)
+  }
   function commit(extra: Edit[] = [], expectedBinding?: OfficeDocumentSnapshot['binding']): Promise<boolean> {
     if (!embedded) return apply(extra, expectedBinding)
     if (inFlight.current) return extra.length ? Promise.resolve(false) : inFlight.current
@@ -183,9 +190,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     edits.push(...extra)
     if (!edits.length) { setError(null); return true }
     if (busyRef.current) return false
-    if (embedded && document.activeElement instanceof HTMLElement && document.activeElement.closest('.embedded-workbook'))
-      resumeFocus.current = document.activeElement
-    busyRef.current = true; setBusy(true); setError(null)
+    beginBusy()
     try {
       await onEdit(expectedBinding ?? (baseline.current ?? latest.current).binding, { format: 'xlsx', edits })
       drafts.current.clear(); columnDrafts.current.clear(); baseline.current = null; onDirtyChange?.(false); update(value => value + 1)
@@ -194,25 +199,51 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     finally { busyRef.current = false; setBusy(false) }
   }
   useImperativeHandle(ref, () => ({ flush: () => commit() }))
-  useEffect(() => {
-    if (!busy && resumeFocus.current) {
-      if (document.activeElement === document.body) resumeFocus.current.focus({ preventScroll: true })
-      resumeFocus.current = null
+  useLayoutEffect(() => {
+    if (!resumeFocus.current) return
+    const { frame, field } = resumeFocus.current
+    const current = document.activeElement
+    // Disabled cells release focus in Chromium. Keep keys inside the workbook
+    // until both the command and any worksheet refresh have finished.
+    if (busy || !active) {
+      if (current === document.body || current === field && field.matches(':disabled')) frame.focus({ preventScroll: true })
+      return
     }
-  }, [busy])
-  useEffect(() => {
-    if (!embedded) return
-    const frame = requestAnimationFrame(() => {
-      // The user may have already started editing in the formula bar.
-      if (!document.activeElement?.closest('.office-sheet-editor')) grid.current?.jump(embedded.cell)
-    })
+    resumeFocus.current = null
+    if (current !== frame && current !== document.body) return
+    const target = field.isConnected || !field.dataset.cell ? field : grid.current?.viewport()?.querySelector<HTMLElement>(`[data-cell="${selectedCell}"]`)
+    target?.focus({ preventScroll: true })
+  }, [busy, active, selectedCell])
+  useLayoutEffect(() => {
+    if (!embedded || !active) return
+    const entry = embedded.openingInput
+    // An opening edit belongs to the exact displayed address, even if an
+    // outside click has already moved the caret and requested a flush.
+    const acceptsEntry = sheet?.name === embedded.sheet && !sheet.state && !selectedSubordinate &&
+      !index.hidden.has(selected.row) && !sheet.hiddenColumns?.some(range => range.min <= selected.column && selected.column <= range.max)
+    if (entry && acceptsEntry) setDraft(embedded.cell, entry.text)
+    const enter = () => {
+      const viewport = grid.current?.viewport()
+      if (!viewport) return false
+      // Hand off only from this opening panel. Never reclaim a formula bar or document caret.
+      if (document.activeElement !== document.body && document.activeElement !== viewport.closest('.embedded-workbook')) return
+      grid.current?.jump(embedded.cell)
+      const field = viewport.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-cell="${embedded.cell}"]`)
+      if (!field) return false
+      field.focus({ preventScroll: true })
+    }
+    const ready = enter()
+    if (entry?.submit && acceptsEntry) void commit()
+    if (ready !== false) return
+    // Off-screen cells may need a virtual grid scroll before their input mounts.
+    const frame = requestAnimationFrame(enter)
     return () => cancelAnimationFrame(frame)
   }, [])
   async function history(action: () => Promise<void>) {
     // The shared History owner drains this editor once more before publishing.
     // Its empty flush must succeed; this gate owns shortcut reentrancy instead.
     if (busyRef.current || !await commit() || busyRef.current) return
-    busyRef.current = true; setBusy(true); setError(null)
+    beginBusy()
     try { await action() } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { busyRef.current = false; setBusy(false) }
   }

@@ -1,11 +1,12 @@
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
+import type { FlowImageDrop } from '../media/flowImageDrop'
 import type { ComponentContainer } from '../../shared/contracts/component-platform'
 import { workspaceSourceType } from '../../shared/workbench/workspaceLinks'
 import { readWorkbookBytes, type WorkspaceMediaSource } from './workspaceMediaSourceContext'
 import { readWorkspaceMediaDrag, type WorkspaceDropFile } from './workspaceMediaDrag'
 
 export type WorkspaceMediaPlacement =
-  | { surface: 'slide' | 'program'; x: number; y: number; container?: ComponentContainer }
+  | { surface: 'slide' | 'program'; x: number; y: number; container?: ComponentContainer; flowImageDrop?: FlowImageDrop }
   | { surface: 'spatial'; x: number; y: number }
   | { surface: 'flow'; destination: 'paper'; x: number; y: number }
   | { surface: 'flow'; destination?: 'document'; afterBlockId: string | null; container?: ComponentContainer; index?: number }

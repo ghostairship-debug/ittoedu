@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { WorkspaceFilesTree } from '../../src/renderer/lessonWorkspace/view/WorkspaceFilesTree'
 import {
   parseWorkspaceEntryDrag, parseWorkspaceMediaDrag, resolveWorkspaceMediaDrag,
-  WORKSPACE_ENTRIES_DRAG_TYPE, WORKSPACE_MEDIA_DRAG_TYPE,
+  WORKSPACE_ENTRIES_DRAG_TYPE, WORKSPACE_IMAGE_DRAG_TYPE, WORKSPACE_MEDIA_DRAG_TYPE,
 } from '../../src/renderer/lessonWorkspace/workspaceMediaDrag'
 import type { WorkspaceFilesAPI, WorkspaceFilesRequest, WorkspaceListItem } from '../../src/shared/workbench/workspaceFiles'
 
@@ -42,9 +42,14 @@ it('adds a path-free media payload only for a pure media selection, while preser
   const image = await screen.findByRole('button', { name: 'photo.PNG' })
   const audio = screen.getByRole('button', { name: 'sound.mp3' })
   fireEvent.click(image)
+  const singleDrag = transfer()
+  fireEvent.dragStart(image, { dataTransfer: singleDrag.value })
+  expect(singleDrag.data.get(WORKSPACE_IMAGE_DRAG_TYPE)).toBe('1')
+  expect(parseWorkspaceMediaDrag(singleDrag.value.getData(WORKSPACE_MEDIA_DRAG_TYPE))?.entryIds).toEqual(['image'])
   fireEvent.click(audio, { ctrlKey: true })
   const mediaDrag = transfer()
   fireEvent.dragStart(image, { dataTransfer: mediaDrag.value })
+  expect(mediaDrag.data.has(WORKSPACE_IMAGE_DRAG_TYPE)).toBe(false)
   expect(parseWorkspaceEntryDrag(mediaDrag.value.getData(WORKSPACE_ENTRIES_DRAG_TYPE))).toEqual({ workspaceId: 'workspace', ids: ['image', 'audio'] })
   expect(parseWorkspaceMediaDrag(mediaDrag.value.getData(WORKSPACE_MEDIA_DRAG_TYPE))).toEqual({ version: 1, workspaceId: 'workspace', entryIds: ['image', 'audio'] })
   expect(JSON.stringify([...mediaDrag.data.values()])).not.toContain('C:\\lesson')

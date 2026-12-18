@@ -61,7 +61,8 @@ export interface CourseV10RuntimePorts {
   /** A pre-laid-out host delegates a real container to the same local projection. */
   renderContainer(containerId: string, projection?: CourseProjectV10, placement?: 'free' | 'flow'): ReactNode
   /** Free placement includes authored frames; flow placement continues reading order through document sections. */
-  renderInstance(instanceId: string, projection?: CourseProjectV10, placement?: 'free' | 'flow' | 'program'): ReactNode
+  renderInstance(instanceId: string, projection?: CourseProjectV10, placement?: 'free' | 'flow' | 'program',
+    renderRegion?: CourseV10RuntimePorts['renderContainer']): ReactNode
 }
 
 const RuntimeContext = createContext<CourseV10RuntimePorts | null>(null)
@@ -370,9 +371,9 @@ export function CourseV10RuntimeView(props: CourseV10RuntimeViewProps) {
     world, navigation, onElement: world.bind, onTargetElement: world.bindTarget, edit, onEdits: flowEdit,
     onComposition: compose, selectInstances, registerCamera, registerObservation, containerViewState,
     setPlaying, resetPlayback, previewAuthorSpot: world.previewAuthorSpot, renderContainer,
-    renderInstance: (id, projection = renderProject, placement = 'free') => projection.instances[id] && <InstanceView key={id} instance={projection.instances[id]} project={projection} authorProject={model.project} surfaceId={surfaceId ?? rootInstanceId} placement={placement}
+    renderInstance: (id, projection = renderProject, placement = 'free', renderRegion = renderContainer) => projection.instances[id] && <InstanceView key={id} instance={projection.instances[id]} project={projection} authorProject={model.project} surfaceId={surfaceId ?? rootInstanceId} placement={placement}
       selectedInstanceId={selectedInstanceId} selectedInstanceIds={selectedInstanceIds} selectionKind={selectionKind} player={player} isPlaying={() => world.isPlaying()} onSelect={onSelect} onElement={world.bind} onTargetElement={world.bindTarget}
-      renderContainer={renderContainer} />,
+      renderContainer={renderRegion} />,
   }
   const view = props.renderWorkspace ? props.renderWorkspace(ports) : props.children ?? <CourseV10DocumentView project={renderProject} authorProject={model.project} surfaceId={surfaceId} rootInstanceId={rootInstanceId}
     selectedInstanceId={selectedInstanceId} selectedInstanceIds={selectedInstanceIds} selectionKind={selectionKind} player={player} isPlaying={() => world.isPlaying()} onSelect={onSelect} onElement={world.bind} onTargetElement={world.bindTarget}

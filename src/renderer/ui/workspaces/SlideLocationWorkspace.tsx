@@ -44,14 +44,13 @@ import { ImageSafeAreaGuides } from './ImageSafeAreaGuides'
 import { CanvasEditableOutlines } from './CanvasEditableOutlines'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { authorFieldIdentity, interactionSelectionIdentity, selectionMatchesSpot, type CourseInteractionSelection } from '../../documents/interactionSelection'
-import { directPageRegion, inlineFlowRegion, resolveGroupSelectionIntent } from '../../documents/containerEditingContext'
+import { resolveGroupSelectionIntent } from '../../documents/containerEditingContext'
 import type { ComponentAuthorPointerEventDetail } from '../../../shared/contracts/component-platform/runtime'
 import { flowContentClientMatrix } from '../flow/flowParagraphLayout'
 import { SlideFlowDropGuide, slideFlowPress } from '../flow/slideFlowDrop'
 import { prepareFlowObjectFreeDrop } from '../../../core/course/courseFlowObjectDrop'
 import { QuickBarButton } from '../../editing/quickbar/SelectionQuickBar'
-import { FlowWorkspace } from '../FlowWorkspace'
-import { flushFlowWorkspace } from '../../document/flowWorkspaceRegistry'
+import { useInlineFlowEditor } from '../flow/useInlineFlowEditor'
 
 export type SlideCanvasMode = 'edit' | 'run'
 export type SlideLineDrawTool = 'line' | 'elbow-arrow' | null
@@ -378,24 +377,11 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   }, [Boolean(project)])
   const baseGestureContext=JSON.stringify([snapshot.documentId,snapshot.epoch,snapshot.rootInstanceId,snapshot.editingContainerId,snapshot.surfaceId,snapshot.activeStateId,snapshot.canvasMode,snapshot.editingScope])
   const office = useEmbeddedOfficeEditor(outlineHost, baseGestureContext)
-  const [body, setBody] = useState<{ id: string; at: GeometryPoint & { scrollTop?: number; scrollLeft?: number } } | null>(null)
-  const selectedRegion = directPageRegion(project, snapshot.surfaceId, snapshot.selectedInstanceIds.length === 1 ? snapshot.selectedInstanceIds[0] : null)
-  const selectedBody = selectedRegion?.container?.kind === 'flow' ? selectedRegion : undefined
-  useLayoutEffect(() => { setBody(null) }, [baseGestureContext])
-  // File drops, undo and layer selection can change the outer target without a
-  // canvas press. Retire the local editor as soon as another object owns input.
-  useLayoutEffect(() => {
-    if (body && body.id !== selectedBody?.id) setBody(null)
-  }, [body, selectedBody?.id])
+  const inline = useInlineFlowEditor({ documentId: snapshot.documentId, project, pageId: snapshot.surfaceId,
+    selectedIds: snapshot.selectedInstanceIds, context: baseGestureContext, host: outlineHost, onSelectImageAsset, onStatus: ports.report })
+  const { region: selectedRegion, selectedBody, active: activeBody } = inline
   const editContainer = (id: string, client: GeometryPoint) => {
-    const { ports } = latest.current, current = ports.read()
-    if (!inlineFlowRegion(current.project, current.surfaceId, id)) {
-      void ports.enterContainer?.(id)
-      return
-    }
-    const scroll = outlineHost(id)?.querySelector<HTMLElement>('[data-flow-paper-scroll]')
-    ports.select([id])
-    setBody({ id, at: { ...client, scrollTop: scroll?.scrollTop, scrollLeft: scroll?.scrollLeft } })
+    if (!inline.open(id, client, () => latest.current.ports.select([id]))) void latest.current.ports.enterContainer?.(id)
   }
   const priorBaseGestureContext=useRef(baseGestureContext)
   useEffect(() => {
@@ -871,13 +857,14 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     return point.x >= 0 && point.x <= canvas.width && point.y >= 0 && point.y <= canvas.height ? point : null
   }
   const onDrop = (event: React.DragEvent) => {
-    event.preventDefault(); setMediaDragOver(false)
+    event.preventDefault(); setMediaDragOver(false); inline.clearImage()
     if (snapshot.canvasMode !== 'edit' || !project || !surface) return
     const at = readDropPoint(event.clientX, event.clientY)
     if (!at) { ports.report('请将媒体拖到画布内'); return }
     const nativeDrop = onDropNativeMedia && hasNativeMediaDrop(event.dataTransfer) ? onDropNativeMedia : null
     const workspaceDrop = event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE) ? onDropWorkspaceMedia : null
     if (nativeDrop || workspaceDrop) {
+      if (!inline.flush()) return
       const captured = ports.capture(snapshot.documentId ?? undefined)
       // An empty selection cannot identify the global layer once file reads have started.
       const placement = globalEditing
@@ -885,7 +872,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         : at
       if (nativeDrop) { nativeDrop(Array.from(event.dataTransfer.files), placement, captured); return }
       const source = mediaSource
-      void deliverWorkspaceMediaDrop(event.dataTransfer.getData(WORKSPACE_MEDIA_DRAG_TYPE), source, { surface: 'slide', ...placement },
+      const flowImageDrop = !globalEditing ? inline.imageLane(event)?.drop : undefined
+      void deliverWorkspaceMediaDrop(event.dataTransfer.getData(WORKSPACE_MEDIA_DRAG_TYPE), source, { surface: 'slide', ...placement, flowImageDrop },
         { documentId: snapshot.documentId, projectId: project.id, revision: project.revision, locationId: surface.id, surfaceId: surface.id, sessionGeneration: snapshot.activation, captured },
         workspaceDrop!, () => mediaSourceRef.current.directory === source.directory && mediaSourceRef.current.files === source.files)
         .then(result => { if (!result.ok) ports.report(result.reason ?? '媒体未插入') })
@@ -921,7 +909,6 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     documentId: snapshot.documentId ?? '', selectedInstanceIds: snapshot.selectedInstanceIds, editingScope: 'global' }) : slideWorkspaceTargets(effectiveProject, surface.id, spatial)
   const selected = selectedFreeTargets(targets, snapshot.selectedInstanceIds)
   const editableSelected = selected.filter(target => !componentIsLocked(project, target.instanceId))
-  const activeBody = body && body.id === selectedBody?.id ? body : null
   const bodyObject = preview.bodyObject && selectedBody?.childIds?.includes(preview.bodyObject) ? preview.bodyObject : undefined
   const moveToSlide = async (id: string) => {
     try {
@@ -988,21 +975,16 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       if (event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE) || event.dataTransfer.types.includes('application/x-courseware-element')
         || onDropNativeMedia && hasNativeMediaDrop(event.dataTransfer)) {
         event.preventDefault(); event.dataTransfer.dropEffect = 'copy'
+        if (!globalEditing && onDropWorkspaceMedia) inline.previewImage(event)
         setMediaDragOver(Boolean(readDropPoint(event.clientX, event.clientY)))
       }
-    }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setMediaDragOver(false) }} onDrop={onDrop}
+    }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) { setMediaDragOver(false); inline.clearImage() } }} onDrop={onDrop}
     onPointerDownCapture={event => {
       plainSpotPointer.current = null
       nativeInlinePress.current = null
-      // The in-place text view owns typing and its width handle. A press on
-      // the wrapped object itself continues the same page drag as the preview.
-      const graphic = activeBody && event.target instanceof Element && !event.target.closest('button,[data-component-professional-editor]')
-        ? event.target.closest<HTMLElement>('[data-inline-flow] [data-flow-block-id][data-component-placement="flow"]') : null
-      if (activeBody && snapshot.documentId && graphic && event.button === 0 && !event.shiftKey && !hand && !space.current
-        && project.instances[graphic.dataset.flowBlockId!]?.frame && !snapshot.drawTool) {
+      if (activeBody && inline.isGraphic(event.target) && event.button === 0 && !event.shiftKey && !hand && !space.current && !snapshot.drawTool) {
         stop(event)
-        const ready = flushFlowWorkspace(snapshot.documentId)
-        if (!ready.ok) { ports.report(ready.reason ?? '请先完成当前正文输入'); return }
+        if (!inline.flush()) return
         captureInputIntent(); cancelPreviewMove()
         pointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId)
         setPreview(authoring.current!.pointerDown({ x: event.clientX, y: event.clientY }, mapping(), undefined,
@@ -1011,11 +993,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         return
       }
       if (outsideStage(event.target)) return
-      if (activeBody && snapshot.documentId) {
-        const ready = flushFlowWorkspace(snapshot.documentId)
-        if (!ready.ok) { stop(event); ports.report(ready.reason ?? '请先完成当前正文输入'); return }
-        setBody(null)
-      }
+      if (!inline.flush(true)) { stop(event); return }
       if (event.button === 1 || (event.button === 0 && (hand || space.current))) {
         cancelPreviewMove(); gestureContext.current = pointerContext(latest.current.ports.read())
         stop(event); pan.current = { id: event.pointerId, start: { x: event.clientX, y: event.clientY }, x: view.x, y: view.y }
@@ -1481,6 +1459,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     </NativeSelectionContext>
     {office.editor}
     {preview.flow && <SlideFlowDropGuide preview={preview.flow} mapping={mapping()} />}
+    {inline.imageGuide}
     <CourseNavigationControls canvasMode={snapshot.canvasMode} onCanvasModeChange={ports.setCanvasMode}
       navigation={ports.teacherController} beforeNavigate={ports.commitTextEdit} resetPlayback={ports.resetPlayback} report={ports.report} />
     {viewBar.render(<div className="canvas-view-bar">
@@ -1522,8 +1501,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         {snapshot.canvasMode === 'edit' && <div data-slide-authoring-hit-plane="" style={{ position: 'absolute', inset: 0, zIndex: 10, pointerEvents: 'auto' }} />}
         {activeBody && snapshot.documentId && <div key={activeBody.id} data-component-instance={activeBody.id}
           style={{ ...componentFrameStyle(project.instances[activeBody.id].frame), zIndex: 11, overflow: 'hidden' }}>
-          <FlowWorkspace documentId={snapshot.documentId} project={project} surfaceId={activeBody.id} inline={activeBody.at}
-            onSelectImageAsset={onSelectImageAsset} onStatus={ports.report} />
+          {inline.editor}
         </div>}
         {snapshot.canvasMode === 'edit' && <CanvasEditableOutlines project={project} surfaceId={surface.id}
           outlineHost={outlineHost} surfaceElement={stageRef}

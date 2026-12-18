@@ -1,6 +1,7 @@
 import { planCourseElementInsertion } from '../../core/course/courseElementInsertPlan'
 import { courseInsertionFrame as frame } from '../../core/course/courseInsertionGeometry'
-import { componentContainers } from '../../shared/contracts/component-platform/project'
+import { componentContainers, componentIsLocked } from '../../shared/contracts/component-platform/project'
+import { IDENTITY_MATRIX, reparentFrame } from '../../core/components/geometry'
 import { nanoid } from 'nanoid'
 import type { AssetMeta, AssetSource, ProjectAudioSettings, SoundDefinition } from '../../shared/contracts/media-v1'
 import type { ComponentAsset, ComponentDefinition, ComponentInstance } from '../../shared/contracts/component-platform/project'
@@ -11,6 +12,8 @@ import { equalComponentValue } from '../../shared/componentValue'
 import type { EditorStoreKernel } from '../store/editorStoreKernel'
 import type { CapturedCourseTarget, CourseV10ViewState } from '../documents/CourseV10DocumentBridge'
 import { capturedCourseViewIsCurrent } from '../documents/CourseV10DocumentBridge'
+import { inlineFlowRegion } from '../documents/containerEditingContext'
+import { flowImageDropLayout, type FlowImageDrop } from './flowImageDrop'
 import { IMAGE_DEFINITION, createImageData, imageDataSchema, planImageTransform, replaceImageSource } from '../../components/image'
 import { transformImageAssetOffThread } from '../project/imageTransformWorkerClient'
 import type { ImageTransformOperation } from '../../shared/imageTransformContract'
@@ -32,6 +35,7 @@ import { definitionInsertionEdits, courseAuthorData, insertionContainer, resolve
 export interface CourseInsertionOptions extends ElementInsertionOptions {
   /** Captured and mapped by the input owner; undefined retains explicit block-boundary placement. */
   flowSelection?: DocumentSelection | null
+  flowImageDrop?: FlowImageDrop
 }
 export interface CourseInsertionResult { instanceIds: string[]; documentId: string; surfaceId: string | null }
 
@@ -73,7 +77,12 @@ export async function commitCourseInsertion(kernel: EditorStoreKernel, target: C
   const edits: ComponentEdit[] = [...prepared.edits, ...definitionInsertionEdits(working, definition), ...additional,
     { type: 'instance.insert', container: placement.container, index: placement.index, instances, rootIds: ids }, ...placement.edits]
   await kernel.editCaptured(kernel.capture(edits, target))
-  if (capturedCourseViewIsCurrent(kernel.readView(), target)) kernel.selectInstances(ids, target.surfaceId, target.documentId)
+  if (capturedCourseViewIsCurrent(kernel.readView(), target)) {
+    // The outer page selects a reading region, just as it does after moving a canvas object into that region.
+    const selected = placement.container.kind === 'instance' && placement.container.instanceId === options.flowImageDrop?.bodyId
+      ? [placement.container.instanceId] : ids
+    kernel.selectInstances(selected, target.surfaceId, target.documentId)
+  }
   return { instanceIds: ids, documentId: target.documentId, surfaceId: target.surfaceId }
 }
 export async function insertCourseElement(kernel: EditorStoreKernel, target: CapturedCourseTarget,
@@ -144,6 +153,21 @@ export async function insertCourseMedia(kernel: EditorStoreKernel, target: Captu
         { ...options, ...(options.x === undefined ? {} : { x: options.x + index * 20 }), ...(options.y === undefined ? {} : { y: options.y + index * 20 }) }) }
   })
   const [definition, ...rest] = [...definitions.values()]
+  const drop = options.flowImageDrop
+  if (drop && items.length === 1 && items[0].meta.kind === 'image' && options.container?.kind !== 'global') {
+    const { project } = target
+    const body = inlineFlowRegion(project, target.surfaceId ?? target.rootInstanceId ?? null, drop.bodyId)
+    const paragraph = project.instances[drop.targetId]
+    const index = body?.childIds?.indexOf(drop.targetId) ?? -1
+    if (!body?.frame || index < 0 || !paragraph || paragraph.flowPlacement || componentIsLocked(project, paragraph.id)
+      || componentDefinitionBuiltinKey(project.definitions[paragraph.definitionId]) !== 'guoling.text')
+      throw new Error('目标正文段落已改变或锁定，请重新拖入图片')
+    const image = instances[0]
+    image.flowLayout = flowImageDropLayout(drop, image.frame!.width)
+    // Reading order controls the visible position. Preserve the original free drop frame in body coordinates.
+    image.frame = reparentFrame(image.frame!, IDENTITY_MATRIX, body.frame.transform)
+    options = { flowImageDrop: drop, destination: 'document', container: { kind: 'instance', instanceId: body.id }, index }
+  }
   return commitCourseInsertion(kernel, target, definition, instances, options,
     [...rest.flatMap(value => definitionInsertionEdits(target, value)), ...assetEdits(target, items)])
 }

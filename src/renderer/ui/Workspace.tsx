@@ -29,6 +29,8 @@ import { useEmbeddedOfficeEditor } from './workspaces/EmbeddedOfficeEditor'
 import { selectedRoots } from '../../core/course/courseObjectEdits'
 import { capturedCourseViewIsCurrent, type CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { flowContentClientMatrix } from './flow/flowParagraphLayout'
+import { useInlineFlowEditor } from './flow/useInlineFlowEditor'
+import { pageFlowDrag, SlideFlowDropGuide, type SlideFlowPreview } from './flow/slideFlowDrop'
 import { selectionHandleGesture, SlideLayerSelectionOverlay, spatialSelectionBounds, spatialSelectionClip } from './workspaces/SlideLayerSelectionOverlay'
 import { OBJECT_EDIT_EVENT, requestImageEdit } from '../editing/commands/objectContextMenu'
 import { useSlideNativeTextEditor } from './workspaces/useSlideNativeTextEditor'
@@ -176,7 +178,7 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
   useEffect(() => {
     if (!acceptsMedia) return
     const start = (event: DragEvent) => setReceivingMedia(!!event.dataTransfer?.types.includes(WORKSPACE_MEDIA_DRAG_TYPE))
-    const end = () => setReceivingMedia(false)
+    const end = () => { setReceivingMedia(false); inline.clearImage() }
     document.addEventListener('dragstart', start)
     // Keep the target mounted through React's bubbling drop handler.
     document.addEventListener('dragend', end, true)
@@ -190,10 +192,11 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
   const [, refreshNavigation] = useState(0)
   useEffect(() => runtime.navigation.subscribe(() => refreshNavigation(value => value + 1)), [runtime.navigation])
   const [preview, setPreview] = useState<Record<string, ComponentFrame>>({})
+  const [flowPreview, setFlowPreview] = useState<SlideFlowPreview>()
   const [marquee, setMarquee] = useState<ReturnType<typeof programBox> | null>(null)
   const objectPointer = useRef<{ pointerId: number; start: GeometryPoint; latest: GeometryPoint; ended: boolean; cancelled: boolean;
     target?: CapturedCourseTarget; gesture?: FreeTransformGesture; host?: HTMLElement; moved: boolean; shift?: boolean; alt?: boolean;
-    marquee?: 'root' | 'empty' } | null>(null)
+    flowDrag?: ReturnType<typeof pageFlowDrag>; flow?: SlideFlowPreview; marquee?: 'root' | 'empty' } | null>(null)
   const state = () => useEditorStore.getState()
   const objectId = (id: string) => {
     const current = bridge.read()
@@ -205,7 +208,11 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
     return frame?.dataset.componentInstance === id ? frame : target
       ?? [...(viewport.current?.querySelectorAll<HTMLElement>('[data-component-instance]') ?? [])].find(element => element.dataset.componentInstance === id)
   }
-  const office = useEmbeddedOfficeEditor(targetElement, JSON.stringify([runtime.documentId, view.snapshot?.epoch, rootInstanceId, canvasMode]))
+  const context = JSON.stringify([runtime.documentId, view.snapshot?.epoch, rootInstanceId, canvasMode])
+  const office = useEmbeddedOfficeEditor(targetElement, context)
+  const inline = useInlineFlowEditor({ documentId: runtime.documentId, project: runtime.project, pageId: rootInstanceId,
+    selectedIds: runtime.selectedInstanceIds, context, host: targetElement, onSelectImageAsset, onStatus: message => state().setError(message) })
+  const mapping = () => viewport.current && flowContentClientMatrix(viewport.current) || IDENTITY_MATRIX
   // The program root fills its viewport. Its measured box is not an author frame.
   const wholeTarget = (id: string, project: CourseProjectV10 = runtime.project) =>
     id === rootInstanceId ? null : measuredFreeTarget(project, id, targetElement(id))
@@ -268,12 +275,16 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
       kind: 'author-fields', instanceId: rootInstanceId, fields: fields.map(authorFieldFromSpot),
     } : null, runtime.surfaceId)
   }
+  const releaseObjectPointer = ({ host, pointerId }: NonNullable<typeof objectPointer.current>) => {
+    host?.removeAttribute('data-flow-dragging')
+    if (host?.hasPointerCapture?.(pointerId)) host.releasePointerCapture(pointerId)
+  }
   const cancelObjectPointer = () => {
     const pointer = objectPointer.current
-    objectPointer.current = null; setPreview({}); setMarquee(null)
+    objectPointer.current = null; setPreview({}); setMarquee(null); setFlowPreview(undefined)
     if (!pointer) return
     pointer.cancelled = true
-    if (pointer.host?.hasPointerCapture?.(pointer.pointerId)) pointer.host.releasePointerCapture(pointer.pointerId)
+    releaseObjectPointer(pointer)
   }
   const moveObjectPointer = (point: GeometryPoint, modifiers: { shift?: boolean; alt?: boolean } = {}) => {
     const pointer = objectPointer.current
@@ -284,6 +295,12 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
     if (!pointer.target || !capturedCourseViewIsCurrent(bridge.read(), pointer.target)) { cancelObjectPointer(); return }
     if (pointer.marquee) { setMarquee(programBox([pointer.start, point])); return }
     if (!pointer.gesture) return
+    if (pointer.flowDrag) {
+      const flow = pointer.flow = pointer.flowDrag.move(point, mapping(), modifiers.alt)
+      setFlowPreview(flow)
+      if (pointer.flowDrag.press) return
+      if (flow?.kind === 'line' && flow.active) { setPreview({ [flow.drop.sourceId]: flow.preview }); return }
+    }
     setPreview(Object.fromEntries(pointer.gesture.update(point, modifiers).edits.flatMap(edit => edit.type === 'frame.set' && edit.frame ? [[edit.instanceId, edit.frame]] : [])))
   }
   const finishObjectPointer = (point: GeometryPoint, modifiers: { shift?: boolean; alt?: boolean } = {}) => {
@@ -291,8 +308,8 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
     if (!pointer) return
     moveObjectPointer(point, modifiers); pointer.ended = true
     if (!pointer.target) return
-    objectPointer.current = null; setPreview({}); setMarquee(null)
-    if (pointer.host?.hasPointerCapture?.(pointer.pointerId)) pointer.host.releasePointerCapture(pointer.pointerId)
+    objectPointer.current = null; setPreview({}); setMarquee(null); setFlowPreview(undefined)
+    releaseObjectPointer(pointer)
     if (!capturedCourseViewIsCurrent(bridge.read(), pointer.target)) return
     if (pointer.marquee) {
       if (pointer.moved) void selectBox(programBox([pointer.start, point]), pointer.target).catch(error => state().setError(String(error)))
@@ -300,6 +317,19 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
       return
     }
     if (!pointer.moved || !pointer.gesture) return
+    if (pointer.flowDrag) {
+      try {
+        const drop = pointer.flowDrag.drop(pointer.flow)
+        if (drop) {
+          const target = pointer.target
+          void bridge.editCaptured(bridge.capture(drop.edits, target), crypto.randomUUID()).then(() => {
+            if (capturedCourseViewIsCurrent(bridge.read(), target)) bridge.selectInstances(runtime.documentId, [drop.selectId], runtime.surfaceId)
+          }).catch(error => state().setError(String(error)))
+          return
+        }
+      } catch (error) { state().setError(String(error)); return }
+      if (pointer.flowDrag.press) return
+    }
     const edits = pointer.gesture.update(point, modifiers).edits.filter(edit => edit.type !== 'frame.set'
       || JSON.stringify(edit.frame) !== JSON.stringify(pointer.target!.editingProject.instances[edit.instanceId]?.frame))
     if (edits.length) void bridge.editCaptured(bridge.capture(edits, pointer.target), crypto.randomUUID()).catch(error => state().setError(String(error)))
@@ -330,9 +360,16 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
         return target ? [target] : []
       })
       pointer.target = bridge.captureOwnedTarget(documentId)
+      if (mode === 'drag' && targets.length === 1)
+        pointer.flowDrag = pageFlowDrag(pointer.target.editingProject, rootInstanceId, targets[0].instanceId, id => targetElement(id) ?? null, pointer.start, fromHandle)
       if (targets.length) pointer.gesture = new FreeTransformGesture({ targets, mode, handle, pointer: pointer.start, surfaceToPointer: IDENTITY_MATRIX })
       if (pointer.ended) finishObjectPointer(pointer.latest, pointer)
-      else { pointer.host = viewport.current ?? undefined; pointer.host?.setPointerCapture?.(pointer.pointerId); moveObjectPointer(pointer.latest, pointer) }
+      else {
+        pointer.host = viewport.current ?? undefined
+        pointer.host?.setPointerCapture?.(pointer.pointerId)
+        if (pointer.flowDrag) pointer.host?.setAttribute('data-flow-dragging', '')
+        moveObjectPointer(pointer.latest, pointer)
+      }
     }).catch(error => { cancelObjectPointer(); state().setError(String(error)) })
   }
   const editObject = (rawId: string, client?: GeometryPoint) => {
@@ -355,7 +392,9 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
     if (native) { void authorInteraction.beginNative(id, native); return }
     void state().navigateCourseView(documentId => {
       bridge.selectInstances(documentId, [id], runtime.surfaceId)
-      if (instance.container) bridge.enterContainer(documentId, id)
+      if (instance.container) {
+        if (!client || !inline.open(id, client)) bridge.enterContainer(documentId, id)
+      }
       else if (['guoling.text', 'guoling.formula'].includes(componentDefinitionBuiltinKey(runtime.project.definitions[instance.definitionId]) ?? '')) {
         bridge.selectInstances(documentId, [id], runtime.surfaceId); state().beginSlideDataEdit(id)
       }
@@ -426,9 +465,16 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
   const shownProject = Object.keys(preview).length ? { ...runtime.project, instances: { ...runtime.project.instances,
     ...Object.fromEntries(Object.entries(preview).map(([id, frame]) => [id, { ...runtime.project.instances[id], frame }])) } } : runtime.project
   const inContent = (target: EventTarget | null): target is Element => target instanceof Element
-    && Boolean(viewport.current?.contains(target)) && !target.closest('[data-component-professional-editor],.canvas-plain-text-editor,.selection-quick-bar,.text-edit-toolbar')
+    && Boolean(viewport.current?.contains(target)) && !target.closest('[data-component-professional-editor],[data-inline-flow],.canvas-plain-text-editor,.selection-quick-bar,.text-edit-toolbar')
   return <main ref={root} tabIndex={-1} className="workspace workspace--program" data-testid="program-workspace"
     onPointerDownCapture={event => {
+      if (inline.active && event.target instanceof Element && event.target.closest('[data-inline-flow]')) {
+        if (event.button === 0 && !event.shiftKey && inline.isGraphic(event.target)) {
+          event.preventDefault(); event.stopPropagation()
+          if (inline.flush()) beginObjectPointer(startObjectPointer(event.pointerId, { x: event.clientX, y: event.clientY }), inline.active.id)
+        }
+        return
+      }
       const handle = (event.target as HTMLElement).closest<HTMLElement>('[data-handle]')?.dataset.handle as FreeResizeHandle | 'move' | 'rotate' | undefined
       if (handle && canvasMode === 'edit') {
         const intent = selectionHandleGesture(handle)
@@ -441,6 +487,7 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
       }
       if (!inContent(event.target) || canvasMode !== 'edit' || event.button !== 0) return
       event.preventDefault(); event.stopPropagation()
+      if (!inline.flush()) return
       const point = { x: event.clientX, y: event.clientY }, pointer = startObjectPointer(event.pointerId, point), initial = bridge.captureOwnedTarget(runtime.documentId)
       const input = { ...event, currentTarget: viewport.current!, preventDefault() {}, stopPropagation() {} }
       void resolveVisibleAt(point).then(hit => {
@@ -475,7 +522,7 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
     } }}
     style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', minWidth: 0, minHeight: 0, flex: 1 }}>
     <NativeSelectionContext documentId={runtime.documentId} revision={runtime.project.revision} surfaceId={runtime.surfaceId ?? rootInstanceId}
-      itemIds={runtime.selectedInstanceIds} enabled={canvasMode === 'edit'} textEditing={Boolean(contentDraft || office.editor)}
+      itemIds={runtime.selectedInstanceIds} enabled={canvasMode === 'edit'} textEditing={Boolean(contentDraft || office.editor || inline.active)}
       authorSpot={authorInteraction.selectedSpot} authorBounds={selectionBounds} bounds={id => {
         const element = targetElement(id), rect = spatialSelectionBounds(element) ?? element?.getBoundingClientRect()
         return rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : null
@@ -496,23 +543,29 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
       onDragOver={event => {
         if (canvasMode !== 'edit' || !onDropWorkspaceMedia || !event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE)) return
         event.preventDefault(); event.dataTransfer.dropEffect = 'copy'
+        inline.previewImage(event)
       }}
+      onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) inline.clearImage() }}
       onDrop={event => {
         if (canvasMode !== 'edit' || !onDropWorkspaceMedia || !event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE)) return
         event.preventDefault(); event.stopPropagation()
+        inline.clearImage()
+        if (!inline.flush()) return
         const matrix = flowContentClientMatrix(event.currentTarget)
         if (!matrix) { state().setError('暂时无法读取当前画布位置'); return }
         const point = transformPoint(invertMatrix(matrix), { x: event.clientX, y: event.clientY })
         const captured = bridge.captureOwnedTarget(runtime.documentId)
         const { container } = courseInsertionViewPlacement(captured, { scope: selectEditingScope(state()), plane: captured.editingPlane })
-        void deliverWorkspaceMediaDrop(event.dataTransfer.getData(WORKSPACE_MEDIA_DRAG_TYPE), source, { surface: 'program', ...point, container },
+        const flowImageDrop = selectEditingScope(state()) !== 'global' ? inline.imageLane(event)?.drop : undefined
+        void deliverWorkspaceMediaDrop(event.dataTransfer.getData(WORKSPACE_MEDIA_DRAG_TYPE), source, { surface: 'program', ...point, container, flowImageDrop },
           { captured, documentId: runtime.documentId, projectId: captured.project.id, revision: captured.project.revision,
             locationId: rootInstanceId, surfaceId: captured.surfaceId, sessionGeneration: view.activation }, onDropWorkspaceMedia,
           () => source.directory === latestSource.current.directory && source.files === latestSource.current.files)
           .then(result => { if (!result.ok) state().setError(result.reason ?? '文件未插入') })
       }}>
       {runtime.project.global.underlay.map(id => runtime.renderInstance(id, shownProject, 'free'))}
-      {runtime.renderInstance(rootInstanceId, shownProject, 'program')}
+      {runtime.renderInstance(rootInstanceId, shownProject, 'program', (id, project, placement) =>
+        inline.active?.id === id ? inline.editor : runtime.renderContainer(id, project, placement))}
       {runtime.project.global.overlay.map(id => runtime.renderInstance(id, shownProject, 'free'))}
       {acceptsMedia && receivingMedia && <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 1000 }} />}
       {canvasMode === 'edit' && <CanvasEditableOutlines project={runtime.project} surfaceId={runtime.surfaceId ?? rootInstanceId}
@@ -520,6 +573,8 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
         targets={Object.keys(runtime.project.instances).flatMap(id => { const target = nativeTarget(id); return target ? [target] : [] })}
         selection={view.interactionSelection} />}
       {canvasMode === 'edit' && nativeText.editor}
+      {flowPreview && <SlideFlowDropGuide preview={flowPreview} mapping={mapping()} />}
+      {inline.imageGuide}
       {canvasMode === 'edit' && marquee && <div aria-hidden="true" style={{ position: 'fixed', ...marquee, pointerEvents: 'none',
         background: '#2563eb22', border: '1px solid var(--accent)' }} />}
       {canvasMode === 'edit' && !contentDraft && selectedBoxes.map(({ spot, box }) =>
@@ -530,7 +585,7 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
       {canvasMode === 'edit' && !contentDraft && authorBounds && authorInteraction.selectedSpot &&
         <span aria-hidden="true" data-author-field-identity={authorFieldIdentity(authorInteraction.selectedSpot.instanceId, authorInteraction.selectedSpot)}
           style={{ position: 'fixed', ...authorBounds, pointerEvents: 'none' }} />}
-      {canvasMode === 'edit' && (authorTarget ? <SlideLayerSelectionOverlay targets={[authorTarget]} scale={1} surfaceToPointer={IDENTITY_MATRIX} clipPath={clipPath}
+      {canvasMode === 'edit' && !inline.active && (authorTarget ? <SlideLayerSelectionOverlay targets={[authorTarget]} scale={1} surfaceToPointer={IDENTITY_MATRIX} clipPath={clipPath}
         movable={fieldTransformable} resizable={fieldTransformable} rotatable={fieldTransformable} />
         : authorBounds ? <div data-program-field-selection="" aria-hidden="true" style={{ position: 'fixed', ...authorBounds, border: '1px solid var(--accent)', pointerEvents: 'none' }} />
           : selectedTargets.length > 0 ? <SlideLayerSelectionOverlay targets={selectedTargets} scale={1} surfaceToPointer={IDENTITY_MATRIX} clipPath={clipPath}

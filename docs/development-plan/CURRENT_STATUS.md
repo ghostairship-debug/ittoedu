@@ -16,6 +16,8 @@
 
 第六轮在程序页和自由页直接操作空间区物件。[潮间带实操](../../output/ai-native-r06/coast-el4Nup/report.json)改表、首拖、撤销和冷开再改，保留镜头、换站和独立计数。[模拟接手](../../output/ai-native-r06/takeover/README.md)改 7 为 8，合计从 16 变 17，右移 10 像素后重开，公式仍在。[非默认取景复核](../../output/ai-native-r06/independent/framing-sWhnhK/evidence.json)消除选框越界改错邻居。展开入口移到已有工具栏，避免换选挤动画布后点 B3 误入 B4。加载早期一次快拖未提交，首屏稳定后实测无预选直接拖动有效。程序页正文双击仍会进入容器。
 
+第七轮[潮间带手记](../../output/ai-native-r07/coast-1naAmj/cold/潮间带手记.glx)在程序页双击正文、拖图随文、改表和返回正文，换站与滚动保留。单文件冷开再改洞口数，原公式算出 19。[独审](../../output/ai-native-r07/independent/focus-history-open.json)复验撤销后 Delete 只清当前格，修复误删整表。首键不再漏收。[模拟接手](../../output/ai-native-r07/takeover/README.md)的后台定时操作曾点中旧帧，[前台复核](../../output/ai-native-r07/coast-lJEbNJ/report.json)按可见按钮能退出，点旁侧程序可换选。[动态旧稿](../../output/ai-native-r07/legacy/review.md)增长到 12 行双侧同排，无字相交，窄窗组件仍窄且首屏不见后文。普通网页稿的拖图绕排继续核对。
+
 开发组织按最新决定采用[轮次串行、轮内并行](AI_NATIVE_RECURSIVE_GOAL.md#rounds)。长期主智能体负责全局裁决与签收。跨轮默认新建干净上下文的轮次执行负责人，负责详细架构、核心实现、集成与实测。轮内按现场价值复用，独立验收另用干净上下文。此调整保留全部产品目标和验收范围。
 
 旧五层按下列范围签收。普通助手仍有专用交稿和工具扩张，旧式共页仍有容器切换和整页绕排反例，程序与原生同操作尚有差距。布巷两组均在工作台内，不能证明比独立裸 API 或外部通用 Agent 更快更好。详见[原目标与缺口](ai-native/10-decisions.md#goals)。

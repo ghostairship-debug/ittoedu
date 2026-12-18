@@ -4,6 +4,7 @@ import { workspaceSourceName } from '../../shared/workbench/workspaceLinks'
 /** File moves remain a separate tree operation. Neither drag format grants file access. */
 export const WORKSPACE_ENTRIES_DRAG_TYPE = 'application/x-guoling-workspace-entries'
 export const WORKSPACE_MEDIA_DRAG_TYPE = 'application/x-guoling-workspace-media'
+export const WORKSPACE_IMAGE_DRAG_TYPE = 'application/x-guoling-workspace-image'
 
 const MAX_DRAG_ENTRIES = 200
 const MAX_MEDIA_ENTRIES = 200
@@ -47,6 +48,7 @@ export function writeWorkspaceEntryDrag(dataTransfer: Pick<DataTransfer, 'setDat
     return kind && (kind !== 'original' || entries.length === 1)
   })) {
     dataTransfer.setData(WORKSPACE_MEDIA_DRAG_TYPE, JSON.stringify({ version: 1, workspaceId, entryIds: ids } satisfies WorkspaceMediaDrag))
+    if (entries.length === 1 && workspaceMediaKind(entries[0].name) === 'image') dataTransfer.setData(WORKSPACE_IMAGE_DRAG_TYPE, '1')
   }
   dataTransfer.effectAllowed = 'copyMove'
 }

@@ -76,23 +76,29 @@ const projectionTopology = (model: ComponentPlayerModel) => JSON.stringify([mode
 /** The stored topology already snapshots the old placement relation. On a real
  * structural mutation, park only roots below ancestors whose projection can
  * move, preserving unrelated pages' connected browsing contexts. */
-function mutatedProjectionInstances(before: string, after: string): ReadonlySet<string> {
+function mutatedProjectionInstances(before: string, after: string, keyedPages: boolean): ReadonlySet<string> {
   type Topology = [{ underlay: string[]; overlay: string[] }, string[], string | undefined, Array<[string, string | null, string[] | null]>]
   const old = JSON.parse(before) as Topology, next = JSON.parse(after) as Topology
   const oldNodes = new Map(old[3].map(node => [node[0], node])), nextNodes = new Map(next[3].map(node => [node[0], node]))
   const dirty = new Set<string>()
   const same = (a: readonly string[] | null | undefined, b: readonly string[] | null | undefined) =>
     (a?.length ?? 0) === (b?.length ?? 0) && (a ?? []).every((id, index) => id === b?.[index])
-  for (const id of new Set([...oldNodes.keys(), ...nextNodes.keys()])) {
-    const a = oldNodes.get(id), b = nextNodes.get(id)
-    if (!a || !b || a[1] !== b[1] || !same(a[2], b[2])) dirty.add(id)
-  }
   const changedList = (a: readonly string[], b: readonly string[]) => {
     const oldIds = new Set(a), nextIds = new Set(b)
     for (const id of a) if (!nextIds.has(id)) dirty.add(id)
     for (const id of b) if (!oldIds.has(id)) dirty.add(id)
     const retainedOld = a.filter(id => nextIds.has(id)), retainedNext = b.filter(id => oldIds.has(id))
     if (!same(retainedOld, retainedNext)) retainedOld.forEach(id => dirty.add(id))
+  }
+  for (const id of new Set([...oldNodes.keys(), ...nextNodes.keys()])) {
+    const a = oldNodes.get(id), b = nextNodes.get(id)
+    if (!a || !b || a[1] !== b[1]) dirty.add(id)
+    else if (!same(a[2], b[2])) {
+      // Keyed free-page siblings stay connected when a picture is inserted
+      // or transferred into text. Parking their iframe collapses its scroll.
+      if (keyedPages && old[1].includes(id) && (!a[1] || a[1] === 'slide')) changedList(a[2] ?? [], b[2] ?? [])
+      else dirty.add(id)
+    }
   }
   changedList(old[0].underlay, next[0].underlay); changedList(old[0].overlay, next[0].overlay); changedList(old[1], next[1])
   if (old[2] !== next[2]) { if (old[2]) dirty.add(old[2]); if (next[2]) dirty.add(next[2]) }
@@ -136,7 +142,7 @@ export function createV10ModelPlayer(options: ComponentModelHostOptions) {
     runtime.prepareResources(effectiveModel.project, effectiveModel.resources)
     const parked = topology !== nextTopology || projectionKey !== key
     if (parked && !controller.signal.aborted) runtime.beforeProjectionMutation(
-      topology !== undefined && projectionKey === key ? mutatedProjectionInstances(topology, nextTopology) : undefined)
+      topology !== undefined && projectionKey === key ? mutatedProjectionInstances(topology, nextTopology, !projection) : undefined)
     return { model: effectiveModel, key, topology: nextTopology, parked }
   }
   const finishProjection = (receipt: ComponentProjectionCommit) => {

@@ -1,7 +1,7 @@
 import { invertMatrix, multiplyMatrices, transformPoint, type AffineMatrix, type GeometryPoint } from '../../../core/components/geometry'
-import { flowObjectCanWrap, type FlowObjectDrop } from '../../../core/course/courseFlowObjectDrop'
+import { flowObjectCanWrap, prepareFlowObjectDrop, prepareFlowObjectFreeDrop, type FlowObjectDrop } from '../../../core/course/courseFlowObjectDrop'
 import { componentDefinitionBuiltinKey, componentIsLocked, type ComponentFrame, type CourseProjectV10 } from '../../../shared/contracts/component-platform'
-import { resolveFlowObjectWidth } from '../../../shared/flowMediaLayout'
+import { flowImageDropLayout, type FlowImageDrop } from '../../media/flowImageDrop'
 import { inlineFlowRegion } from '../../documents/containerEditingContext'
 import { flowContentClientMatrix } from './flowParagraphLayout'
 
@@ -52,19 +52,17 @@ export function slideFlowFreeFrame(press: SlideFlowPress, pointer: GeometryPoint
   return { ...press.frame, transform: [a, b, c, d, at.x - a * press.grab.x - c * press.grab.y, at.y - b * press.grab.x - d * press.grab.y] }
 }
 
-/** A pointer over prose is still a free drag. Only the marked paragraph
- * boundary changes the owner. Read current DOM boxes, including scroll. */
-export function slideFlowInsertion(project: CourseProjectV10, slideId: string, host: (id: string) => HTMLElement | null,
-  sourceId: string, point: GeometryPoint, origin?: SlideFlowPress): Insertion | undefined {
-  if (!flowObjectCanWrap(project, sourceId)) return
-  const source = project.instances[sourceId]
-  if (!source.frame || !origin && !project.instances[slideId].childIds?.includes(sourceId)) return
-  for (const bodyId of [...project.instances[slideId].childIds ?? []].reverse()) {
-    const body = inlineFlowRegion(project, slideId, bodyId)
-    if (!body || origin && origin.bodyId !== bodyId || componentIsLocked(project, bodyId)) continue
+/** Both file and canvas drags use the actual painted paragraph lane.
+ * Existing objects change ownership only on the explicit insertion line. */
+export function pageFlowParagraph(project: CourseProjectV10, pageId: string, host: (id: string) => HTMLElement | null | undefined,
+  point: GeometryPoint, fromFile: boolean, origin?: SlideFlowPress) {
+  for (const bodyId of [...project.instances[pageId].childIds ?? []].reverse()) {
+    const body = inlineFlowRegion(project, pageId, bodyId)
+    if (!body?.frame || origin && origin.bodyId !== bodyId || componentIsLocked(project, bodyId)) continue
     const scroll = host(bodyId)?.querySelector<HTMLElement>('[data-flow-paper-scroll]')
     if (!scroll || !inside(scroll.getBoundingClientRect(), point)) continue
-    let nearest: Insertion | undefined, distance = Infinity
+    let nearest: { drop: FlowImageDrop; node: HTMLElement; line: DOMRect; active: boolean } | undefined
+    let distance = Infinity
     const view = scroll.getBoundingClientRect()
     for (const node of scroll.querySelectorAll<HTMLElement>('[data-component-object][data-component-placement="flow"], [data-flow-block-id]')) {
       const targetId = node.dataset.componentObject ?? node.dataset.flowBlockId
@@ -72,30 +70,65 @@ export function slideFlowInsertion(project: CourseProjectV10, slideId: string, h
       const target = project.instances[targetId]
       if (componentDefinitionBuiltinKey(project.definitions[target.definitionId]) !== 'guoling.text' || componentIsLocked(project, targetId)) continue
       const line = node.getBoundingClientRect()
-      if (!line.width || line.top < view.top || line.top > view.bottom || point.x < line.left || point.x > line.right) continue
+      if (!line.width || line.top > view.bottom || point.x < line.left || point.x > line.right) continue
       const delta = Math.abs(line.top - point.y)
+      if (fromFile ? !inside(line, point) && delta > 10 : line.top < view.top) continue
       if (delta >= distance) continue
       distance = delta
-      const x = (point.x - line.left) / line.width
-      const wrap = x < .3 ? 'left' : x > .7 ? 'right' : 'both'
-      const widthPercent = source.flowLayout?.widthPercent ?? Math.min(48, source.frame.width * 100 / node.offsetWidth)
-      const mode = resolveFlowObjectWidth({ wrap, widthPercent }, node.offsetWidth).wrap
-      const label = mode === 'none' ? '独占一行' : mode === 'both' ? '双侧绕排' : mode === 'left' ? '图在左侧' : '图在右侧'
-      const paper = flowContentClientMatrix(node), viewport = flowContentClientMatrix(scroll)
-      if (!paper || !viewport || !body.frame) continue
-      const width = node.offsetWidth * widthPercent / 100
-      const left = mode === 'left' ? 0 : mode === 'right' ? node.offsetWidth - width : (node.offsetWidth - width) / 2
-      const at = transformPoint(invertMatrix(viewport), transformPoint(paper, { x: left, y: mode === 'none' ? 16 : 8 }))
-      const scale = width / source.frame.width
-      const preview: ComponentFrame = { ...source.frame, transform: [...multiplyMatrices(body.frame.transform, [scale, 0, 0, scale, at.x, at.y])] }
-      nearest = { kind: 'line', bodyId, line, label: (source.childIds?.length ? '整组 · ' : '') + label, active: delta <= 10, preview,
-        drop: { sourceId, targetId, side: 'before', wrap, widthPercent, fromSlideId: slideId } }
+      const drop = { bodyId, targetId, xRatio: (point.x - line.left) / line.width, laneWidth: node.offsetWidth }
+      nearest = { drop, node, line, active: fromFile || delta <= 10 }
     }
-    return nearest
+    return nearest && { ...nearest, scroll, frame: body.frame }
   }
 }
 
-export function SlideFlowDropGuide({ preview, mapping }: { preview: SlideFlowPreview; mapping: AffineMatrix }) {
+function slideFlowInsertion(project: CourseProjectV10, slideId: string, host: (id: string) => HTMLElement | null,
+  sourceId: string, point: GeometryPoint, origin?: SlideFlowPress): Insertion | undefined {
+  const source = project.instances[sourceId]
+  if (!source.frame) return
+  const lane = pageFlowParagraph(project, slideId, host, point, false, origin)
+  if (!lane) return
+  const { drop, node, line, active, scroll, frame } = lane
+  const { wrap, widthPercent } = flowImageDropLayout(drop, source.frame.width, source.flowLayout?.widthPercent)
+  const label = wrap === 'none' ? '独占一行' : wrap === 'both' ? '双侧绕排' : wrap === 'left' ? '图在左侧' : '图在右侧'
+  const paper = flowContentClientMatrix(node), viewport = flowContentClientMatrix(scroll)
+  if (!paper || !viewport) return
+  const width = node.offsetWidth * widthPercent / 100
+  const left = wrap === 'left' ? 0 : wrap === 'right' ? node.offsetWidth - width : (node.offsetWidth - width) / 2
+  const at = transformPoint(invertMatrix(viewport), transformPoint(paper, { x: left, y: wrap === 'none' ? 16 : 8 }))
+  const scale = width / source.frame.width
+  const preview: ComponentFrame = { ...source.frame, transform: [...multiplyMatrices(frame.transform, [scale, 0, 0, scale, at.x, at.y])] }
+  return { kind: 'line', bodyId: drop.bodyId, line, label: (source.childIds?.length ? '整组 · ' : '') + label, active, preview,
+    drop: { sourceId, targetId: drop.targetId, side: 'before', wrap, widthPercent, fromSlideId: slideId } }
+}
+
+/** Keep a free drag free until it reaches an insertion line. Once a wrapped
+ * object is grabbed, never turn a missed line into a move of the whole body. */
+export function pageFlowDrag(project: CourseProjectV10, pageId: string, id: string, host: (id: string) => HTMLElement | null,
+  point: GeometryPoint, fromHandle: boolean) {
+  const press = !fromHandle && project.instances[id].container?.kind === 'flow'
+    ? slideFlowPress(project, pageId, id, host(id), point) : undefined
+  const sourceId = press?.sourceId ?? id
+  if (!press && (!project.instances[pageId]?.childIds?.includes(sourceId) || !flowObjectCanWrap(project, sourceId))) return
+  return {
+    press,
+    move(pointer: GeometryPoint, mapping: AffineMatrix, alt?: boolean): SlideFlowPreview | undefined {
+      if (press) {
+        const rect = host(press.bodyId)?.getBoundingClientRect()
+        if (rect && !inside(rect, pointer)) return { kind: 'free', frame: slideFlowFreeFrame(press, pointer, mapping) }
+      }
+      if (!alt) return slideFlowInsertion(project, pageId, host, sourceId, pointer, press)
+    },
+    drop(preview?: SlideFlowPreview) {
+      if (preview?.kind === 'line' && preview.active)
+        return { edits: prepareFlowObjectDrop(project, preview.bodyId, preview.drop), selectId: preview.bodyId }
+      if (preview?.kind === 'free' && press)
+        return { edits: prepareFlowObjectFreeDrop(project, sourceId, { kind: 'instance', instanceId: pageId }, preview.frame), selectId: sourceId }
+    },
+  }
+}
+
+export function SlideFlowDropGuide({ preview, mapping }: { preview: SlideFlowPreview | Pick<Insertion, 'kind' | 'active' | 'line' | 'label'>; mapping: AffineMatrix }) {
   const active = preview.kind === 'free' || preview.active
   const color = active ? '#087967' : '#335b92'
   return <div data-slide-flow-drop={preview.kind} data-active={active} style={{ position: 'fixed', pointerEvents: 'none', zIndex: 30,

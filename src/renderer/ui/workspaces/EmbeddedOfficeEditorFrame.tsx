@@ -38,7 +38,10 @@ export function EmbeddedOfficeEditorFrame({ host, format, name, finish, extract,
         visibility: width && height && rect.width && rect.height ? 'visible' : 'hidden',
       })
     }
-    const outside = (event: PointerEvent) => {
+    const outside = (event: Event) => {
+      // A neighboring program forwards its own pointer phases. Its native
+      // pointerdown never reaches this window's click-away listener.
+      if (event instanceof CustomEvent && event.detail?.phase !== 'start') return
       if (!(event.target instanceof Element) || element.contains(event.target) || event.target.closest('.selection-quick-bar')) return
       void latest.current()
     }
@@ -50,8 +53,10 @@ export function EmbeddedOfficeEditorFrame({ host, format, name, finish, extract,
     place()
     if (!element.contains(element.ownerDocument.activeElement)) element.focus({ preventScroll: true })
     window.addEventListener('pointerdown', outside, true); window.addEventListener('resize', place)
+    if (grid) canvas.addEventListener('component-author-pointer', outside, true)
     return () => {
       resize.disconnect(); move.disconnect()
+      if (grid) canvas.removeEventListener('component-author-pointer', outside, true)
       window.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', place)
     }
   }, [host, grid])

@@ -251,6 +251,43 @@ describe('Excel mouse selection and fill gestures', () => {
     expect(editor).toHaveAttribute('aria-busy', 'false')
   })
 
+  it('keeps keys in the embedded workbook through history and refresh unless focus moved to the document', async () => {
+    const user = userEvent.setup(), initial = snapshot(2)
+    let settle!: () => void
+    const history = vi.fn(() => new Promise<void>(resolve => { settle = resolve }))
+    const view = (active: boolean) => <>
+      <textarea aria-label="正文编辑" />
+      <div className="embedded-workbook" tabIndex={-1}>
+        <XlsxFileEditor name="报名.xlsx" snapshot={initial} active={active} onEdit={vi.fn()} onUndo={history} onRedo={history}
+          embedded={{ bindingKey: 'signup', sheet: 'Data', cell: 'B2' }} />
+      </div>
+    </>
+    const { rerender } = render(view(true))
+    await nextFrame()
+    const frame = cell('B2').closest('.embedded-workbook')
+    expect(cell('B2')).toHaveFocus()
+    await user.keyboard('{Control>}z{/Control}')
+    expect(frame).toHaveFocus()
+    await act(async () => settle())
+    expect(cell('B2')).toHaveFocus()
+    await user.keyboard('{Control>}y{/Control}')
+    rerender(view(false))
+    await act(async () => settle())
+    expect(frame).toHaveFocus()
+    rerender(view(true))
+    expect(cell('B2')).toHaveFocus()
+    await user.keyboard('{Delete}')
+    expect(cell('B2')).toHaveValue('')
+    await user.keyboard('8')
+    expect(cell('B2')).toHaveValue('8')
+    await user.keyboard('{Control>}z{/Control}')
+    const body = screen.getByLabelText('正文编辑')
+    body.focus()
+    await act(async () => settle())
+    expect(body).toHaveFocus()
+    expect(history).toHaveBeenCalledTimes(3)
+  })
+
   it('allows the shared History owner to drain an already committed editor while keeping its command locked', async () => {
     const ref = createRef<OfficeEditorHandle>(), onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(async () => snapshot(2))
     const onUndo = vi.fn(async () => {

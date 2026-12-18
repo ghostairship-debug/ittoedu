@@ -86,7 +86,7 @@ export interface FlowWorkspaceProps {
   project: CourseProjectV10
   surfaceId: string
   /** The parent canvas owns the frame, zoom and outer selection during direct text editing. */
-  inline?: { x: number; y: number; scrollTop?: number; scrollLeft?: number }
+  inline?: Parameters<SharedDocumentEditorHandle['focusAtClientPoint']>[0] & { scrollTop?: number; scrollLeft?: number }
   toolbarContainer?: HTMLElement | null
   viewControlsContainer?: HTMLElement | null
   readOnly?: boolean
@@ -1109,7 +1109,10 @@ export function FlowWorkspace({ documentId, project, surfaceId, inline, toolbarC
           quickBarViewport={inPlace ? workspace.current?.closest('.workspace') : undefined}
           objectRevision={objectVersions.revision} objectRevisionFor={objectVersions.forBlock} objectChangedIds={objectVersions.changedSince}
           onLayoutMount={setLayoutBody}
-          beforeProjectionMutation={()=>runtime.world.beforeProjectionMutation()}
+          beforeProjectionMutation={() => {
+            if (inPlace) runtime.world.beforeProjectionRemoval(observationHost)
+            else runtime.world.beforeProjectionMutation()
+          }}
           afterProjectionMutation={()=>queueMicrotask(()=>runtime.world.afterProjectionMutation())}
           resolveImage={source => {const asset=Object.values(project.assets).find(asset=>asset.path===source);if(!asset)throw new Error(`素材引用不存在：${source}`);return {assetId:asset.id,source:{kind:'project'}}}}
           hiddenBlockIds={Object.values(project.instances).filter(instance => instance.visible === false).map(instance => instance.id)}

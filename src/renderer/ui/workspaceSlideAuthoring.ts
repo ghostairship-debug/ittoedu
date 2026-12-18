@@ -5,8 +5,7 @@ import { normalizeElbowLineAuthoring, normalizeStraightLineAuthoring, resolveNat
 import type { NativeLineGeometry } from '../../shared/contracts/native-v1/types'
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { inlineSpatialRegion, resolveGroupSelectionIntent } from '../documents/containerEditingContext'
-import { prepareFlowObjectDrop, prepareFlowObjectFreeDrop } from '../../core/course/courseFlowObjectDrop'
-import { slideFlowFreeFrame, slideFlowInsertion, slideFlowPress, type SlideFlowPress, type SlideFlowPreview } from './flow/slideFlowDrop'
+import { pageFlowDrag, type SlideFlowPreview } from './flow/slideFlowDrop'
 import { spatialWorldTargets } from '../componentPlatform/surfaces/spatial/targets'
 import { spatialWorldClientMatrix } from '../../player/components/runtime/componentClientMatrix'
 import { FreeTransformGesture, freeSurfaceTargets, hitFreeObject, marqueeFreeTargets, multiSelectionDragTargets, sameFreeTarget, selectedFreeTargets,
@@ -96,7 +95,7 @@ export function createSlideWorkspaceAuthoringController(ports: SlideWorkspaceAut
     else ports.select([instanceId])
   }
   let gesture: { target: CapturedCourseTarget; value: FreeTransformGesture; edits: ComponentEdit[]; origin: GeometryPoint; moved: boolean; click?: ClickTarget
-    dragId?: string; press?: SlideFlowPress } | null = null
+    flowDrag?: ReturnType<typeof pageFlowDrag> } | null = null
   let marquee: { start: GeometryPoint; extend: readonly string[]; target: CapturedCourseTarget } | null = null
   let output = empty()
   const cancelGesture = () => { gesture = null; marquee = null; output = empty(); return output }
@@ -147,14 +146,13 @@ export function createSlideWorkspaceAuthoringController(ports: SlideWorkspaceAut
     if (!selected.length) return cancelGesture()
     const single = (!handle || handle === 'move') && selected.length === 1 && selected[0].parent.kind !== 'global' ? selected[0] : undefined
     const id = single?.instanceId
-    const press = id && !handle && ports.host && state.project.instances[id].container?.kind === 'flow'
-      ? slideFlowPress(state.project, state.surfaceId, id, ports.host(id), pointer) : undefined
     // Moving a member on the canvas keeps its parent. An insertion would
     // detach it, so only offer the enclosing composition to the reading order.
     const area = inlineSpatialRegion(state.project, state.surfaceId, single?.ancestors[0])
     const dragId = area ? undefined : single?.ancestors[0] ?? id
     const snapTargets = targets.filter(target => inlineSpatialRegion(state.project, state.surfaceId, target.ancestors[0])?.id === area?.id)
-    gesture = { target: ports.capture(), origin: point(pointer), moved: false, click, dragId: press?.sourceId ?? dragId, press, edits: [], value: new FreeTransformGesture({
+    const flowDrag = dragId && ports.host ? pageFlowDrag(state.project, state.surfaceId, dragId, ports.host, pointer, !!handle) : undefined
+    gesture = { target: ports.capture(), origin: point(pointer), moved: false, click, flowDrag, edits: [], value: new FreeTransformGesture({
       mode: handle === 'rotate' ? 'rotate' : handle && handle !== 'move' ? 'resize' : 'drag', handle: handle === 'rotate' || handle === 'move' ? undefined : handle,
       targets: selected, pointer: point(pointer), surfaceToPointer, snapTargets,
       designSize: area ? undefined : componentContainers(state.project).find(surface => surface.id === state.surfaceId)?.designSize,
@@ -169,17 +167,11 @@ export function createSlideWorkspaceAuthoringController(ports: SlideWorkspaceAut
     if (!gesture) return output
     if (!gesture.moved && Math.hypot(pointer.x - gesture.origin.x, pointer.y - gesture.origin.y) < CLICK_SLOP) return output
     gesture.moved = true
-    const { dragId, target, press } = gesture
-    const flow = dragId && ports.host && target.surfaceId && !pointer.altKey
-      ? slideFlowInsertion(target.editingProject, target.surfaceId, ports.host, dragId, pointer, press) : undefined
-    if (press) {
-      const rect = ports.host?.(press.bodyId)?.getBoundingClientRect()
-      const outside = rect && (pointer.x < rect.left || pointer.x > rect.right || pointer.y < rect.top || pointer.y > rect.bottom)
-      return output = { ...empty(), flow: outside ? { kind: 'free', frame: slideFlowFreeFrame(press, pointer, surfaceToPointer) } : flow }
-    }
+    const flow = gesture.flowDrag?.move(pointer, surfaceToPointer, pointer.altKey)
+    if (gesture.flowDrag?.press) return output = { ...empty(), flow }
     const proposal = gesture.value.update(point(pointer), { shift: pointer.shiftKey, alt: pointer.altKey }, surfaceToPointer)
     gesture.edits = proposal.edits
-    if (flow?.active) return output = { ...empty(), flow, preview: { [flow.drop.sourceId]: flow.preview } }
+    if (flow?.kind === 'line' && flow.active) return output = { ...empty(), flow, preview: { [flow.drop.sourceId]: flow.preview } }
     const preview: Record<string, ComponentFrame> = {}
     for (const edit of proposal.edits) if (edit.type === 'frame.set' && edit.frame) preview[edit.instanceId] = edit.frame
     return output = { preview, guides: proposal.guides, marquee: null, flow }
@@ -200,8 +192,8 @@ export function createSlideWorkspaceAuthoringController(ports: SlideWorkspaceAut
     pointerMove(pointer, surfaceToPointer)
     const current = gesture, state = ports.read(), flow = output.flow
     cancelGesture()
-    if (current?.press && !current.moved) return output = { ...empty(), bodyObject: current.press.sourceId }
-    if (!current || !state || !(current.moved ? current.edits.length || current.press : current.click)) return output
+    if (current?.flowDrag?.press && !current.moved) return output = { ...empty(), bodyObject: current.flowDrag.press.sourceId }
+    if (!current || !state || !(current.moved ? current.edits.length || current.flowDrag?.press : current.click)) return output
     const latest = listSlideWorkspaceHitTargets(state)
     if (state.documentId !== current.target.documentId || state.surfaceId !== current.target.surfaceId ||
       (state.activeGroupId ?? null) !== (current.target.activeGroupId ?? null) ||
@@ -215,16 +207,11 @@ export function createSlideWorkspaceAuthoringController(ports: SlideWorkspaceAut
     }
     if (!current.moved && current.click) { selectOne(current.click); return output }
     try {
-      const project = current.target.editingProject
-      if (flow?.kind === 'line' && flow.active) {
-        await ports.commit(prepareFlowObjectDrop(project, flow.bodyId, flow.drop), current.target, crypto.randomUUID())
-        selectOne({ instanceId: flow.bodyId, groupId: null })
-      } else if (current.press) {
-        if (flow?.kind !== 'free') return output
-        const edits = prepareFlowObjectFreeDrop(project, current.press.sourceId, { kind: 'instance', instanceId: state.surfaceId }, flow.frame)
-        await ports.commit(edits, current.target, crypto.randomUUID())
-        selectOne({ instanceId: current.press.sourceId, groupId: null })
-      } else await ports.commit(current.edits, current.target, crypto.randomUUID())
+      const drop = current.flowDrag?.drop(flow)
+      if (drop) {
+        await ports.commit(drop.edits, current.target, crypto.randomUUID())
+        selectOne({ instanceId: drop.selectId, groupId: null })
+      } else if (!current.flowDrag?.press) await ports.commit(current.edits, current.target, crypto.randomUUID())
     }
     catch (error) { ports.report(error instanceof Error ? error.message : String(error)) }
     return output

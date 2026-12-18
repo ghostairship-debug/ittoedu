@@ -35,7 +35,7 @@ export function measuredFreeTarget(project: CourseProjectV10, id: string, elemen
   const key = componentDefinitionBuiltinKey(project.definitions[instance.definitionId])
   return { instanceId: id, frame: instance.frame, parentToSurface: multiplyMatrices(matrix, invertMatrix(rendered)),
     parent, ancestors, ordinaryGroup: key === 'guoling.group' && !instance.container, preserveAspectRatio: key === 'guoling.image',
-    ...(key === 'guoling.text' ? { resizeMode: 'box' as const } : {}) }
+    ...(key === 'guoling.text' || instance.container?.kind === 'flow' ? { resizeMode: 'box' as const } : {}) }
 }
 
 /** Derived from the one author tree. No measured DOM bounds become author frames. */

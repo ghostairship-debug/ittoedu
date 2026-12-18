@@ -13,9 +13,18 @@ export interface FlowObjectDrop {
   side: 'before' | 'after' | 'inside'
   wrap: 'none' | 'left' | 'right' | 'both'
   widthPercent?: number
-  /** Only an explicit reading insertion can move a free object into an embedded body. */
+  /** The free canvas that supplied an explicit insertion line, a slide or a program root. */
   fromSlideId?: string
 }
+
+/** A program's direct children have a page owner but no containing surface. */
+function freePageId(project: CourseProjectV10, id: string) {
+  const scope = componentContainerForInstance(project, id)
+  if (scope) return scope.kind === 'slide' ? scope.id : undefined
+  const owner = owningContainer(project, id)
+  return owner?.kind === 'instance' && project.rootIds.includes(owner.instanceId) ? owner.instanceId : undefined
+}
+
 export function flowObjectCanWrap(project:CourseProjectV10,id:string):boolean {
  const instance=project.instances[id],definition=instance&&project.definitions[instance.definitionId],key=componentDefinitionBuiltinKey(definition)
  if(!instance||instance.flowPlacement||instance.container||definition?.role==='behavior'||componentIsLocked(project,id)||['guoling.text','guoling.document-block'].includes(key??''))return false
@@ -30,8 +39,8 @@ export function prepareFlowObjectDrop(project:CourseProjectV10,surfaceId:string,
  if(componentContainerForInstance(project,target.id)?.id!==surfaceId||!isFlowBody(project,target.id))throw new Error('目标已离开当前正文')
  const origin = componentContainerForInstance(project, source.id)
  if (origin?.id !== surfaceId) {
-   if (!source.frame || origin?.kind !== 'slide' || origin.id !== input.fromSlideId
-     || componentContainerForInstance(project, surfaceId)?.id !== origin.id) throw new Error('请在同页正文插入线放下自由对象')
+   if (!source.frame || !input.fromSlideId || freePageId(project, source.id) !== input.fromSlideId
+     || freePageId(project, surfaceId) !== input.fromSlideId) throw new Error('请在同页正文插入线放下自由对象')
    requireMovableAcrossScopes(project, source.id, origin)
  }
  const container:ComponentContainer|null=input.side==='inside'?{kind:'instance',instanceId:target.id}:owningContainer(project,target.id)
@@ -56,12 +65,12 @@ export function prepareFlowObjectFreeDrop(project: CourseProjectV10, sourceId: s
   const source = project.instances[sourceId], flow = componentContainerForInstance(project, sourceId)
   if (!source?.frame || flow?.kind !== 'flow' || !flowObjectCanWrap(project, sourceId) || !isFlowBody(project, sourceId))
     throw new Error('请选择可移动的正文对象')
-  const slide = componentContainerForInstance(project, flow.id)
+  const pageId = freePageId(project, flow.id)
   const parentId = container.kind === 'instance' ? container.instanceId : container.kind === 'surface' ? container.surfaceId : undefined
   const parent = parentId && project.instances[parentId]
-  if (!parent || slide?.kind !== 'slide' || parent.id !== slide.id && (parent.container
+  if (!parent || !pageId || parent.id !== pageId && (parent.container
     || componentDefinitionBuiltinKey(project.definitions[parent.definitionId]) !== 'guoling.group'
-    || componentContainerForInstance(project, parent.id)?.id !== slide.id))
+    || freePageId(project, parent.id) !== pageId))
     throw new Error('请将正文对象放回同页的自由位置或编组')
   if (componentIsLocked(project, parent.id)) throw new Error('目标已锁定，请先解锁')
   requireMovableAcrossScopes(project, sourceId, flow)

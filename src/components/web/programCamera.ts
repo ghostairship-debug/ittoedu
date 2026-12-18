@@ -3,7 +3,7 @@ import type { ProgramCamera } from '../../shared/contracts/component-platform/pr
 /** Runs in both the live program document and the compiled reader. The host
  * serializes this function into the iframe. Keep its dependencies explicit. */
 export function mountProgramCamera(root: HTMLElement, read: () => readonly ProgramCamera[] | undefined,
-  boundTarget: (key: string) => Node | undefined) {
+  boundTarget: (key: string) => Node | undefined, playing: () => boolean = () => true) {
   const doc = root.ownerDocument, win = doc.defaultView!
   let host: HTMLElement | undefined, select: HTMLSelectElement, message: HTMLElement
   let previous: HTMLButtonElement, next: HTMLButtonElement
@@ -77,7 +77,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     })
   }
   const onScroll = () => { if (!animation) schedule() }
-  const dispose = () => {
+  const hide = () => {
     reset()
     if (pending) win.cancelAnimationFrame(pending)
     pending = 0
@@ -88,6 +88,9 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     host?.remove()
     host = undefined
     frames = []
+  }
+  const dispose = () => {
+    hide()
     active = ''
   }
   const mount = () => {
@@ -194,11 +197,13 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
   }
   const refresh = () => {
     const current = read()
-    if (!current?.length) { if (host) dispose(); return }
+    // Edit on the original canvas. Resume this instance's chosen shot only
+    // while its definition still exists, even if it changed during the pause.
+    if (active && current !== frames && !current?.some(frame => frame.id === active)) active = ''
+    if (!current?.length || !playing()) { if (host) hide(); return }
     if (frames === current) { schedule(); return }
     if (!host) mount()
     frames = current
-    if (!frames.some(frame => frame.id === active)) active = ''
     select.replaceChildren(new win.Option('原画面', ''), ...frames.map((frame, index) =>
       new win.Option((index + 1) + ' · ' + frame.title, frame.id)))
     show()

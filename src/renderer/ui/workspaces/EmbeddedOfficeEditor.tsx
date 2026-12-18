@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { GeometryPoint } from '../../../core/components/geometry'
 import { createComponentReferenceCapture, lockedAssetReader } from '../../../core/components/library/references'
 import { componentContainerForInstance, embeddedSourceId, type ComponentInstance, type OfficeView } from '../../../shared/contracts/component-platform/project'
@@ -53,7 +54,9 @@ export function useEmbeddedOfficeEditor(hostFor: (id: string) => HTMLElement | n
       : design ? { host, instanceId: instance.id, design, point } : { ...workbookTarget(instance, host, point), ...address }
     const next = { context, owner: { documentId, epoch, assetId }, ...placement }
     // A failed flush (e.g. an unapplied slide property) retains the old editor.
-    setTarget(previous => previous ?? next)
+    const enter = () => setTarget(previous => previous ?? next)
+    if ('direct' in placement && placement.direct) flushSync(enter)
+    else enter()
   }, [hostFor, context])
   useEffect(() => {
     if (!reveal || useEditorStore.getState().workbookReveal !== reveal) return

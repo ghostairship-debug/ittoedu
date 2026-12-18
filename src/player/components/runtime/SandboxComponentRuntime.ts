@@ -952,8 +952,8 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
           })
           cleanups.add(() => { contentAuthoring?.dispose(); contentAuthoring = undefined })
           if (webContent) {
-            programCamera = fragmentBox.programCamera(root, () => activity?.playing ? instance.authoring?.programCameras : undefined,
-              key => contentAuthoring?.boundTarget(key))
+            programCamera = fragmentBox.programCamera(root, () => instance.authoring?.programCameras,
+              key => contentAuthoring?.boundTarget(key), () => activity?.playing === true)
             cleanups.add(() => { programCamera?.dispose(); programCamera = undefined })
           }
         }

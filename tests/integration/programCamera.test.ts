@@ -10,7 +10,7 @@ import { programCameraEdits, programCameraOrder } from '../../src/renderer/cours
 import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
 import { createV10StoreHost } from '../helpers/courseV10StoreHost'
 
-it('keeps the collapsed camera reachable without stealing taps after a phone page scrolls', async () => {
+it('keeps phone controls reachable after scrolling and resumes a paused shot only in the same program', async () => {
   const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || (existsSync(chrome) ? chrome : undefined) })
   try {
@@ -18,9 +18,18 @@ it('keeps the collapsed camera reachable without stealing taps after a phone pag
     await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' +
       '<style>body{margin:0;height:200vh}button{position:absolute;right:30px;top:885px;height:44px}</style>' +
       '<button onclick="this.textContent=\'已换摆\'">换摆</button>')
-    await page.evaluate(source => {
-      const mount = (0, eval)('(' + source + ')')
-      mount(document.body, () => [{ id: 'near', kind: 'follow', title: '近景', authorKey: 'item', zoom: 2 }], () => document.querySelector('button'))
+    const camera = await page.evaluateHandle(source => {
+      const mount: typeof mountProgramCamera = (0, eval)('(' + source + ')')
+      const shots = [{ id: 'near', kind: 'follow', title: '近景', authorKey: 'item', zoom: 2 }] as const
+      let playing = true, enabled = true
+      const start = () => mount(document.body, () => enabled ? shots : undefined,
+        () => document.querySelector('button') ?? undefined, () => playing)
+      let session = start()
+      return {
+        play(value: boolean) { playing = value; session.refresh() },
+        setShot(value: boolean) { enabled = value; session.refresh() },
+        replay() { session.dispose(); session = start() },
+      }
     }, mountProgramCamera.toString())
     const target = page.locator('body button')
     const toggle = page.getByRole('button', { name: '展开或收起镜头' })
@@ -36,13 +45,34 @@ it('keeps the collapsed camera reachable without stealing taps after a phone pag
     expect(await covered()).toBe(false)
     await target.tap()
     expect(await target.innerText()).toBe('已换摆')
-    await toggle.tap()
-    await page.getByRole('button', { name: '下一个镜头' }).tap()
+    const next = page.getByRole('button', { name: '下一个镜头' })
+    const choice = page.locator('[data-program-camera] select')
     const center = () => target.evaluate(el => { const b = el.getBoundingClientRect(); return b.x + b.width / 2 })
+    const original = await center()
+    await toggle.tap()
+    await next.tap()
     await expect.poll(center).toBeCloseTo(195, 0)
+    await camera.evaluate(owner => owner.play(false))
+    expect(await page.locator('[data-program-camera]').count()).toBe(0)
+    expect(await center()).toBeCloseTo(original, 0)
+    expect(await page.evaluate(() => window.scrollY)).toBe(500)
+    await camera.evaluate(owner => owner.play(true))
+    expect(await choice.inputValue()).toBe('near')
+    await expect.poll(center).toBeCloseTo(195, 0)
+    await toggle.tap()
     await page.getByRole('button', { name: '退出镜头' }).tap()
     expect(await covered()).toBe(false)
     expect(await page.evaluate(() => window.scrollY)).toBe(500)
+    await camera.evaluate(owner => { owner.play(false); owner.play(true) })
+    expect(await choice.inputValue()).toBe('')
+    await toggle.tap()
+    await next.tap()
+    await camera.evaluate(owner => { owner.play(false); owner.setShot(false); owner.setShot(true); owner.play(true) })
+    expect(await choice.inputValue()).toBe('')
+    await toggle.tap()
+    await next.tap()
+    await camera.evaluate(owner => owner.replay())
+    expect(await choice.inputValue()).toBe('')
   } finally { await browser.close() }
 }, 15000)
 

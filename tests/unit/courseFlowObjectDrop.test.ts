@@ -2,13 +2,14 @@ import { expect, it } from 'vitest'
 import { IMAGE_DEFINITION, createImageData } from '../../src/components/image'
 import { TEXT_DEFINITION } from '../../src/components/text/adapters'
 import { createTextComponentData } from '../../src/components/text/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
+import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 import { prepareFlowObjectDrop, prepareFlowObjectFreeDrop } from '../../src/core/course/courseFlowObjectDrop'
 import type { ComponentFrame } from '../../src/shared/contracts/component-platform/frame'
 import { createV10StoreHost } from '../helpers/courseV10StoreHost'
 
-function fixture() {
-  const project = createBlankCourseProjectV10(), slide = project.instances[project.rootIds[0]]
+function fixture(project = createBlankCourseProjectV10()) {
+  const slide = project.instances[project.rootIds[0]]
   slide.childIds = ['map', 'body']
   project.definitions.body = { id: 'body', role: 'mixed', implementation: { kind: 'builtin', key: 'guoling.container.flow' } }
   project.definitions[IMAGE_DEFINITION.id] = IMAGE_DEFINITION
@@ -26,13 +27,15 @@ function fixture() {
   return { project, slide, drop }
 }
 
-it('moves the same image into reading order and back to a measured free frame, one undo step per drop', async () => {
-  const { project, slide, drop } = fixture()
+it.each(['slide', 'program'])('moves the same image into reading order and back to the %s, one undo step per drop', async kind => {
+  if (kind === 'program') await loadBuiltinComponentSource('guoling.html-program')
+  const { project, slide, drop } = fixture(kind === 'program' ? createBlankProgramProject() : undefined)
   const host = await createV10StoreHost(project, { assets: { plan: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>') }, components: {} })
   try {
     const current = () => host.model().project
     const before = current().instances
     await host.bridge.edit(prepareFlowObjectDrop(current(), 'body', { ...drop, fromSlideId: slide.id }))
+    expect(host.first.read().undoDepth).toBe(1)
     const reading = current().instances
     expect(reading[slide.id].childIds).toEqual(['body'])
     expect(reading.body.childIds).toEqual(['intro', 'badge', 'map', 'next'])
@@ -49,6 +52,19 @@ it('moves the same image into reading order and back to a measured free frame, o
     await host.bridge.undo()
     expect(current().instances).toEqual(before)
   } finally { host.bridge.dispose() }
+})
+
+it('keeps a program image on its own page even when neither root has a surface', async () => {
+  await loadBuiltinComponentSource('guoling.html-program')
+  const { project, slide: root, drop } = fixture(createBlankProgramProject())
+  project.rootIds.push('other')
+  project.instances.other = { ...root, id: 'other', childIds: ['map'] }
+  root.childIds = ['body']
+  for (const fromSlideId of project.rootIds)
+    expect(() => prepareFlowObjectDrop(project, 'body', { ...drop, fromSlideId })).toThrow('同页')
+  project.instances.other.childIds = []
+  project.instances.body.childIds!.push('map')
+  expect(() => prepareFlowObjectFreeDrop(project, 'map', { kind: 'instance', instanceId: 'other' })).toThrow('同页')
 })
 
 it('keeps cross-scope moves explicit and respects locks and local presentation state', () => {

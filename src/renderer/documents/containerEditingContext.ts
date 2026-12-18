@@ -28,7 +28,6 @@ export function directPageRegion(project: Pick<CourseProjectV10, 'instances'> | 
 
 /** A direct reading region uses its existing frame on the current free canvas. */
 export function inlineFlowRegion(project: ContainerEditingProject | null, surfaceId: string | null, id?: string | null) {
-  if (!surfaceId || project?.instances[surfaceId]?.container?.kind !== 'slide') return
   const area = directPageRegion(project, surfaceId, id)
   return area?.container?.kind === 'flow' ? area : undefined
 }
