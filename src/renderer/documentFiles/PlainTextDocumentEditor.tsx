@@ -60,7 +60,10 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
     const current = view.current
     if (!current || composing.current || target.revision !== latest.current.revision || draft.current !== latest.current.source
       || target.from < 0 || target.to < target.from || target.to > draft.current.length) return false
-    current.dispatch({ selection: { anchor: editorOffset(draft.current, target.from), head: editorOffset(draft.current, target.to) }, scrollIntoView: true })
+    // Explicit source jumps need surrounding context. Scrolling just to the
+    // lower edge can leave the selected value under the floating composer.
+    const anchor = editorOffset(draft.current, target.from), head = editorOffset(draft.current, target.to)
+    current.dispatch({ selection: { anchor, head }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
     current.focus()
     return true
   }, clearSelection: () => {

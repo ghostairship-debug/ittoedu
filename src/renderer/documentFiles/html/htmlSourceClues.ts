@@ -1,6 +1,8 @@
 import type { HtmlElementProbe } from '../../../shared/workbench/htmlPreview'
 import type { HtmlSourceAddress } from '../../../shared/html/sourceEditCommands'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
+import type { HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
+import { htmlProgramOrigin } from './htmlProgramOrigin'
 
 export interface HtmlSourceClue {
   label: string
@@ -15,6 +17,59 @@ export function lineAt(source: string, offset: number) {
     if (source[i] === '\r' || source[i] === '\n') line++
   }
   return line
+}
+
+/** The live page names an active declaration, never a source range. Select
+ * only unambiguous values in the current file, preserving original CSS spelling. */
+export function htmlPickedOrigin(analysis: HtmlSourceAnalysis, probe: HtmlElementProbe, node?: HtmlSourceNode) {
+  const program = htmlProgramOrigin(analysis, probe)
+  const paint: HtmlSourceClue[] = []
+  const attribute = (owner: HtmlSourceNode, property: string, label: string) => {
+    const tag = analysis.scan.tokens.find(token => token.kind === 'start-tag' && token.span.start === owner.address?.from)
+    const span = tag?.attributes?.find(attr => attr.name === property)?.valueSpan
+    if (span) paint.push({ label, preview: property + ': ' + owner.attributes[property],
+      address: { kind: 'text', from: span.start, to: span.end } })
+  }
+  const href = node?.name === 'use' && node.attributes.href
+  if (node?.address && href && href.startsWith('#')) {
+    const definitions = analysis.nodes.filter(item => item.attributes.id === href.slice(1))
+    if (definitions.length === 1 && definitions[0].address) {
+      const uses = analysis.nodes.filter(item => item.name === 'use' && item.attributes.href === href)
+      paint.push({ label: '本次引用', preview: analysis.source.slice(node.address.from, node.address.to), address: node.address })
+      const definition = definitions[0]
+      paint.push({ label: '共享定义 · ' + uses.length + ' 处引用', preview: href, address: definition.address! })
+      for (const name of ['stroke', 'stroke-width', 'fill']) if (definition.attributes[name])
+        attribute(definition, name, '定义属性 · ' + href)
+    }
+  }
+  function rule(selector: string, property: string) {
+    const candidates = analysis.structure.rules.flatMap(item => {
+      if (item.selector !== selector) return []
+      const found = [...item.declarations.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]+)/g)]
+      return found.flatMap(match => {
+        if (match[1] !== property) return []
+        const value = match[2].trim()
+        const from = item.address.from + match.index + match[0].lastIndexOf(match[2])
+        return [{ label: '样式 · ' + selector, preview: property + ': ' + value,
+          address: { kind: 'text' as const, from, to: from + value.length } }]
+      })
+    })
+    if (candidates.length === 1) paint.push(candidates[0])
+  }
+  for (const ink of probe.paint ?? []) {
+    if (ink.selector === 'attribute' && node?.address) {
+      const start = node.address.from
+      const owner = analysis.nodes.filter(item => item.address && item.address.from <= start && item.address.to > start
+        && item.attributes[ink.property] !== undefined).at(-1)
+      if (owner?.address && owner.attributes[ink.property] === ink.declaration)
+        attribute(owner, ink.property, '样式 · ' + owner.name)
+    } else if (ink.selector !== 'style') rule(ink.selector, ink.property)
+    for (const name of ink.variables ?? []) if (/^--[\w-]+$/.test(name.property)) rule(name.selector, name.property)
+  }
+  const linked = [...(program?.clues ?? []), ...paint]
+  const other = htmlSourceClues(analysis, probe)
+  const clues = program ? linked : [...linked, ...other]
+  return { title: program?.title, linked, clues }
 }
 
 /** Static clues only. A runtime observation never grants an edit on a guessed ancestor or script. */

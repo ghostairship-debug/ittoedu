@@ -1,6 +1,7 @@
 import type { HtmlElementProbe, HtmlPointProbeRequest } from '../../shared/workbench/htmlPreview'
 import { createAuthoringFrameGeometry } from '../../components/web/authoringFrame'
 import type { ComponentAuthorGeometry } from '../../shared/contracts/component-platform/runtime'
+import { elementPaintOrigin } from './elementPaintOrigin'
 
 const styleNames = ['color', 'background-color', 'font-size', 'font-weight', 'line-height', 'text-align',
   'border-radius', 'border', 'padding', 'margin', 'gap', 'width', 'height', 'opacity', 'display',
@@ -69,6 +70,37 @@ function textOf(element: Element) {
 }
 
 type Siblings = { indices: Map<Element, number>; counts: Map<string, number> }
+
+/** Reuse the preview's existing innerHTML interception. No evaluation, page
+ * annotations, stack walking or recording of markup or form values. */
+export function inlineMarkupWrites(doc: Document) {
+  const writes = new WeakMap<Element, { script: Element; classes: string; keys: [string, string][] }>()
+  return {
+    record(owner: Element) {
+      const script = doc.currentScript
+      if (!script || script.hasAttribute('src')) { writes.delete(owner); return }
+      const keys: [string, string][] = []
+      for (const attr of owner.attributes) if (attr.name.startsWith('data-') && attr.name.length <= 80
+        && /^[\w-]{1,160}$/.test(attr.value) && keys.length < 32) keys.push([attr.name, attr.value])
+      writes.set(owner, { script, classes: owner.getAttribute('class') ?? '', keys })
+    },
+    lookup(target: Element): HtmlElementProbe['markup'] {
+      let depth = 0
+      for (let element: Element | null = target; element; element = element.parentElement, depth++) {
+        const write = writes.get(element)
+        if (!write) continue
+        if (write.classes !== (element.getAttribute('class') ?? '')
+          || write.keys.some(([name, value]) => element!.getAttribute(name) !== value)) return
+        // The preview inserts its own inline frame bootstrap before the
+        // authored scripts. It has no position in a fresh source document.
+        const script = [...doc.querySelectorAll('script:not([src]):not([id^="cw-html-"])')].indexOf(write.script)
+        if (script >= 0) return { depth, script, keys: write.keys }
+        return
+      }
+    },
+  }
+}
+
 function pathOf(element: Element, cache: Map<ParentNode, Siblings>): HtmlElementProbe['path'] {
   const path: HtmlElementProbe['path'] = []
   for (let current: Element | null = element; current && path.length < 128; current = current.parentElement) {
@@ -92,13 +124,15 @@ function pathOf(element: Element, cache: Map<ParentNode, Siblings>): HtmlElement
 /** One layout read per distinct hit. Never walk or serialize the document for a brush stroke. */
 export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['points'], ancestors: boolean,
   runtime: (node: Node) => boolean, painted?: (x: number, y: number) => Element | undefined,
-  dragPreview?: ReturnType<typeof createElementDragPreview>): HtmlElementProbe[] {
+  dragPreview?: ReturnType<typeof createElementDragPreview>,
+  markupOf?: ReturnType<typeof inlineMarkupWrites>['lookup']): HtmlElementProbe[] {
   if (ancestors) dragPreview?.clear()
   const seen = new Set<Element>(), probes: HtmlElementProbe[] = []
   const siblings = new Map<ParentNode, Siblings>()
   for (const point of points) {
     if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) continue
     const native = doc.elementFromPoint?.(point.x, point.y)
+    const control = ancestors && native?.closest('button, a[href], [role="button"], [role="link"]')
     const paint = painted?.(point.x, point.y)
     let element = paint && !paint.contains(native) ? paint : native
     while (element?.shadowRoot) {
@@ -106,17 +140,30 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
       if (!inner || inner === element || inner.getRootNode() !== element.shadowRoot) break
       element = inner
     }
+    const front = element
+    // A pointer-transparent drawing may paint across a separate control.
+    // Preserve both, including when they have no common selectable ancestor.
+    const separate = control && !control.contains(front) && !front?.contains(control) ? control : null
     while (element && element !== doc.body && element !== doc.documentElement && !seen.has(element)) {
       seen.add(element)
       const { x, y, width, height } = element.getBoundingClientRect()
       const style = ancestors ? doc.defaultView?.getComputedStyle(element) : null
       const dynamic = element.getRootNode() !== doc || runtime(element)
       const drag = !dynamic && style && dragPreview?.observe(element, style)
+      const selected = ancestors && (element === control || element === front)
+      const markup = selected && markupOf?.(element)
+      const paint = selected && elementPaintOrigin(element)
       probes.push({ path: pathOf(element, siblings), rect: { x, y, width, height },
         dynamic, directText: textOf(element), ...(drag ? { drag } : {}),
+        ...(control === element ? { receiver: true } : {}),
+        ...(markup ? { markup } : {}), ...(paint && paint.length ? { paint } : {}),
         styles: style ? styleNames.map(name => [name, style.getPropertyValue(name).slice(0, 160)]) : [] })
       if (!ancestors || probes.length >= 10) break
-      element = element.parentElement ?? (element.getRootNode() as ShadowRoot).host
+      // The secondary item is not an ancestor. Keep the painted item's actual
+      // ancestor chain for navigation and the existing group drag.
+      if (separate && element === front) element = separate
+      else if (separate && element === separate) element = front?.parentElement ?? null
+      else element = element.parentElement ?? (element.getRootNode() as ShadowRoot).host
     }
     if (ancestors) break
   }

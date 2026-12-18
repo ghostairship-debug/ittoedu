@@ -7,13 +7,14 @@ import { elementAttributeLabels, elementAttributeNames, elementTextNode, htmlEle
 import { prepareExecutionContentOutput } from '../../../core/tools/ToolTargets'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import { TextAiButton } from '../../workbench/elementCards/ElementTextCards'
-import { beginElementDrag, inspectHtmlAt, probeLabel, probeSelector } from './htmlRegionTargets'
-import { htmlSourceClues, lineAt } from './htmlSourceClues'
+import { beginElementDrag, inspectHtmlAt, probeLabel, probeSelector, resolveHtmlProbe } from './htmlRegionTargets'
+import { htmlPickedOrigin, lineAt } from './htmlSourceClues'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import './htmlElementInspector.css'
 
 type Hit = Awaited<ReturnType<typeof inspectHtmlAt>>[number]
 interface InspectorProps {
+  initial?: Hit['probe'][]
   frame: RefObject<HTMLIFrameElement | null>
   view?: { left: number; top: number; scale: number }
   committed: DocumentSnapshot
@@ -71,7 +72,7 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
   const [edits, setEdits] = useState<Record<string, string>>({})
   const [status, setStatus] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [clue, setClue] = useState<number | null>(null)
-  const clues = useMemo(() => htmlSourceClues(analysis, probe), [analysis, probe])
+  const { title, linked, clues } = useMemo(() => htmlPickedOrigin(analysis, probe, node), [analysis, probe, node])
   const selectedClue = clue !== null ? clues[clue] : undefined
   const address = selectedClue?.address ?? node?.address
   const text = node?.children.length === 1 && probe.directText ? elementTextNode(node) : undefined
@@ -120,8 +121,23 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
       <button type="button" title="复制元素定位" aria-label="复制元素定位" onClick={() => void copy()}><Copy size={14} /></button>
       <button type="button" aria-label="关闭元素面板" onClick={close}><X size={15} /></button>
     </div>
-    <code title={probeSelector(probe)}>{probeSelector(probe)}</code>
-    {!node && <p>运行时元素或结构已变化。可复制位置，或核对下方源码线索后再交给 AI。</p>}
+    {title && <strong className="html-inspector__identity">{title}</strong>}
+    {!!linked.length && <div className="html-inspector__origins" aria-label="元素来源">
+      {linked.map((item, index) => {
+        const line = lineAt(analysis.source, item.address.from)
+        return <button key={index} type="button" title={item.preview} disabled={busy || hasEdits}
+          onClick={() => {
+            if (reveal) reveal(item.address)
+            else { setClue(index); select(item.address) }
+          }}>
+          <strong>{item.label}</strong><small>第 {line} 行 ↗</small>
+          <span>{item.preview}</span>
+        </button>
+      })}
+    </div>}
+    {linked.length ? <details><summary>元素路径</summary><code>{probeSelector(probe)}</code></details>
+      : <code title={probeSelector(probe)}>{probeSelector(probe)}</code>}
+    {!node && !title && <p>运行时元素或结构已变化。可复制位置，或核对下方源码线索后再交给 AI。</p>}
     {!!clues.length && <label className="html-inspector__clues">修改范围
       <select value={clue ?? ''} disabled={busy} onChange={event => {
         const index = event.currentTarget.value === '' ? null : Number(event.currentTarget.value)
@@ -142,7 +158,8 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
         <summary>{name}</summary>
         <div className="html-inspector__grid">
           {Object.entries(fields).map(([key, title]) => <label key={key}>{title}
-            <input placeholder={computed[key]} aria-label={title} value={edits[key] ?? ''} title={key + ' · ' + computed[key]}
+            <input placeholder={node.name === 'use' && name === '矢量' ? node.attributes[key] : computed[key]}
+              aria-label={title} value={edits[key] ?? ''} title={node.name === 'use' && name === '矢量' ? '当前引用的属性' : key + ' · ' + computed[key]}
               onChange={event => change(key, event.target.value)} />
           </label>)}
         </div>
@@ -168,9 +185,22 @@ type Drag = {
 }
 
 /** This surface intercepts only an explicit pick. The untrusted page cannot open a card or request a write. */
-export function HtmlElementInspector({ frame, view = { left: 0, top: 0, scale: 1 }, ...props }: InspectorProps) {
-  const [hits, setHits] = useState<Hit[]>([]), [index, setIndex] = useState(0)
-  const [left, setLeft] = useState(false), [error, setError] = useState('')
+export function HtmlElementInspector({ frame, initial, view = { left: 0, top: 0, scale: 1 }, ...props }: InspectorProps) {
+  // Inside a generated button the glyph is editable independently, while
+  // inspection starts with the key-bearing control and its complete hit area.
+  const primary = (hits: Hit[]) => {
+    const first = hits[0]?.probe
+    const owner = first?.markup && hits.findIndex(({ probe }) => probe.receiver && probe.markup
+      && probe.path.length === first.path.length - first.markup!.depth && probe.markup.script === first.markup!.script)
+    return owner !== undefined && owner > 0 ? owner : 0
+  }
+  const [hits, setHits] = useState<Hit[]>(() => initial?.map(probe => ({ probe, node: resolveHtmlProbe(props.analysis, probe) })) ?? [])
+  const [index, setIndex] = useState(() => primary(hits))
+  // Whichever glyph in the same control was picked, place the panel on
+  // the same side. Keep the actual point for large drawings and containers.
+  const leftOfControl = (hit?: Hit) => !!hit && hit.probe.rect.x + hit.probe.rect.width / 2 > (frame.current?.clientWidth ?? 0) / 2
+  const [left, setLeft] = useState(() => leftOfControl(hits[index]))
+  const [error, setError] = useState('')
   const serial = useRef(0), drag = useRef<Drag | null>(null), suppressClick = useRef(false)
   const [moving, setMoving] = useState<Hit['probe']['rect']>()
   const [pendingProperties, setPendingProperties] = useState(false)
@@ -182,11 +212,17 @@ export function HtmlElementInspector({ frame, view = { left: 0, top: 0, scale: 1
     const current = ++serial.current, box = iframe.getBoundingClientRect()
     const results = await inspectHtmlAt(iframe, [{ x, y }], true)
     if (serial.current !== current) return
-    setHits(results); setIndex(0); setLeft(x > box.left + box.width / 2)
-    props.select(results[0]?.node?.address ?? null)
+    const next = primary(results)
+    setHits(results); setIndex(next)
+    setLeft(results[next]?.probe.receiver ? leftOfControl(results[next]) : x > box.left + box.width / 2)
+    props.select(results[next]?.node?.address ?? null)
     setError(results.length ? '' : '这里没有可定位的元素，请重新拾取。')
   }
   const hit = hits[index]
+  const origin = hits[primary(hits)]?.probe
+  const whole = origin?.markup ? hits.findIndex(({ probe }) => probe.path.length === origin.path.length - origin.markup!.depth - 1)
+    : hits.findIndex(({ probe }) => probe.path.at(-1)?.name === 'svg')
+  const choose = (i: number) => { setIndex(i); props.select(hits[i].node?.address ?? null) }
   const update = async (current: Drag) => {
     const { target, delta } = current
     if (!target) return
@@ -223,7 +259,7 @@ export function HtmlElementInspector({ frame, view = { left: 0, top: 0, scale: 1
     }).catch(() => { if (drag.current === current) { cancel(); setError('未能定位元素，请重新拾取。') } })
   }
   const outline = moving ?? hit?.probe.rect
-  return <div className="html-inspector" onKeyDown={event => {
+  return <div className="html-inspector" data-attached={initial ? '' : undefined} onKeyDown={event => {
     if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
       event.preventDefault(); event.stopPropagation()
       if (drag.current) cancel()
@@ -244,12 +280,13 @@ export function HtmlElementInspector({ frame, view = { left: 0, top: 0, scale: 1
       onClick={event => { if (!suppressClick.current) void pick(event.clientX, event.clientY) }} aria-label="从预览拾取元素">
       {error ? <span role="alert">{error}</span> : !hit && !moving && <span role="status">拖动元素或图组，单击查看属性，按 Esc 退出</span>}
       {outline && <div className="html-inspector__outline" style={{ left: view.left + outline.x * view.scale, top: view.top + outline.y * view.scale,
-        width: outline.width * view.scale, height: outline.height * view.scale }} />}
+        width: Math.max(1, outline.width * view.scale), height: Math.max(1, outline.height * view.scale) }} />}
     </div>
     {hit && <aside aria-label="元素属性与定位" hidden={!!moving} style={left ? { left: 10 } : { right: 10 }}>
       {hits.length > 1 && <nav aria-label="元素层级">
+        {whole >= 0 && <button type="button" aria-pressed={index === whole} onClick={() => choose(whole)}>选回整图</button>}
         {hits.map(({ probe, node }, i) => <button key={i} type="button" aria-pressed={i === index}
-          onClick={() => { setIndex(i); props.select(node?.address ?? null) }}>{probeLabel(probe)}</button>)}
+          onClick={() => choose(i)}>{probe.receiver ? '控件 · ' : ''}{probeLabel(probe)}</button>)}
       </nav>}
       <ElementProperties key={serial.current + ':' + index} {...props} hit={hit} onPending={setPendingProperties} />
     </aside>}

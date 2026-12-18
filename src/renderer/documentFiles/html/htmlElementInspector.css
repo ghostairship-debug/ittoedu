@@ -1,10 +1,17 @@
 .html-inspector, .html-inspector__picker { position: absolute; inset: 0; overflow: hidden; }
 .html-inspector { z-index: 14; cursor: default; color: var(--text-primary); font-size: 13px; }
+.html-inspector[data-attached] { pointer-events: none; }
+.html-inspector[data-attached] aside { pointer-events: auto; }
 .html-inspector__picker { cursor: crosshair; outline: none; touch-action: none; user-select: none; }
 .html-inspector__picker[data-dragging] { cursor: grabbing; }
 .html-inspector__picker > [role=alert] { color: var(--danger); }
 .html-inspector__picker > span { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--panel-bg-elevated); border: 1px solid var(--border); color: var(--text-secondary); box-shadow: var(--shadow-md); border-radius: 24px; padding: 7px 14px; pointer-events: none; }
 .html-inspector__outline { position: absolute; pointer-events: none; outline: 2px solid var(--accent); background: var(--accent-faint); }
+.html-inspector__identity { display: block; margin: 2px 0 10px; font-size: 15px; }
+.html-inspector__origins { display: grid; gap: 5px; }
+.html-inspector .html-inspector__origins button { display: grid; grid-template-columns: 1fr auto; text-align: left; gap: 4px; padding: 7px; }
+.html-inspector__origins small { color: var(--text-secondary); }
+.html-inspector__origins span { grid-column: 1 / -1; font: 12px/1.5 monospace; overflow-wrap: anywhere; }
 .html-inspector aside {
   position: absolute; top: 10px;
   max-height: calc(100% - 20px - var(--assistant-clearance, 0px));

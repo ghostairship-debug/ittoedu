@@ -10,6 +10,8 @@ import { probeHtmlElements } from '../../src/player/htmlPreview/probeHtmlElement
 import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
 import { inspectHtmlPreview, registerHtmlInspection, resolveHtmlProbe } from '../../src/renderer/documentFiles/html/htmlRegionTargets'
 import { htmlSourceClues, lineAt } from '../../src/renderer/documentFiles/html/htmlSourceClues'
+import { htmlProgramOrigin } from '../../src/renderer/documentFiles/html/htmlProgramOrigin'
+import type { HtmlElementProbe } from '../../src/shared/workbench/htmlPreview'
 import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import { htmlPreviewPageMessageSchema } from '../../src/shared/workbench/htmlPreview'
 
@@ -23,6 +25,48 @@ function setup() {
 }
 
 describe('HTML point inspection', () => {
+  it('selects the specific occurrence even if two marks and both rows have the same value', () => {
+    const source = [
+      '<script>const teams = { b: {name:"Club", low:7, high:7}, a: {name:"Club", low:7, high:7} };',
+      'for (const [id, team] of Object.entries(teams)) {',
+      '  const lane = document.createElement("div"); lane.className = `lane ${id}`;',
+      '  lane.innerHTML = `<i class="mark" style="top:${team.low}%"></i><i style="top:${team.high}%" class="mark"></i>`;',
+      '  document.body.append(lane)',
+      '}</script>',
+    ].join('\n')
+    const probe: HtmlElementProbe = {
+      dynamic: true, directText: '', rect: { x: 0, y: 0, width: 10, height: 2 }, styles: [],
+      path: [{ name: 'div', index: 0, id: '', peers: 2, classes: 'lane b' }, { name: 'i', index: 1, id: '', peers: 2, classes: 'mark' }],
+      markup: { depth: 1, script: 0, keys: [] },
+      paint: [{ property: 'top', value: '35px', declaration: '7%', selector: 'style' }],
+    }
+    const analysis = new HtmlSourceAnalysis(source)
+    const high = htmlProgramOrigin(analysis, probe)?.clues[0]
+    expect(high?.address.from).toEqual(source.indexOf('high:7') + 5)
+    probe.path[1].index = 0
+    expect(htmlProgramOrigin(analysis, probe)?.clues[0]?.address.from).toEqual(source.indexOf('low:7') + 4)
+    probe.paint![0].declaration = '9%'
+    // The slot and all its reads still agree on the row. A changed position
+    // invalidates the field and formula only.
+    expect(htmlProgramOrigin(analysis, probe)?.clues.map(item => item.label)).toEqual(['数据行'])
+  })
+
+  it('does not label mixed or swapped inputs with the key of the control slot', () => {
+    const source = '<script>const teams={a:{label:"One",name:"Club"},b:{label:"Two",name:"Club"}};' +
+      'for (const [key, team] of Object.entries(teams)) {' +
+      'const button=document.querySelector(`[data-slot="${key}"]`);' +
+      'const other=teams[key === "a" ? "b" : "a"];' +
+      'button.innerHTML="<b>" + team.label + "</b>" + team.name;}</script>'
+    const probe: HtmlElementProbe = {
+      dynamic: true, directText: '', receiver: true, rect: { x: 2, y: 2, width: 10, height: 10 }, styles: [],
+      path: [{ name: 'button', index: 1, id: '', peers: 2, classes: '' }],
+      markup: { depth: 0, script: 0, keys: [['data-slot', 'b']] },
+    }
+    const title = (html: string) => htmlProgramOrigin(new HtmlSourceAnalysis(html), probe)?.title
+    expect(title(source)).toBe('Two · Club')
+    expect(title(source.replace('team.label', 'other.label'))).toBeUndefined()
+    expect(title(source.replaceAll('team.', 'other.'))).toBeUndefined()
+  })
   it('correlates duplicate siblings by their actual path, retains UTF-16 positions and reports related CSS and JS separately', () => {
     const { analysis, doc } = setup()
     const [text, canvas] = probeHtmlElements(doc, [1, 1, 2].map(x => ({ x, y: 0 })), false, () => false)

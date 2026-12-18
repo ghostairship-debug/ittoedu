@@ -6,7 +6,7 @@ import { vueCallSite } from './vueCallSite'
 import { HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema } from '../../shared/workbench/htmlPreview'
 import type { z } from 'zod'
 import type { HtmlPointProbeRequest } from '../../shared/workbench/htmlPreview'
-import { createElementDragPreview, probeHtmlElements } from './probeHtmlElements'
+import { createElementDragPreview, inlineMarkupWrites, probeHtmlElements } from './probeHtmlElements'
 import { authoringMutationRoots, createDomAuthoring } from '../../components/web/authoringDom'
 import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDom'
 import { installHtmlFrameAuthoring } from '../../shared/html/htmlFrameAuthoring'
@@ -60,6 +60,7 @@ type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPat
 type Command = Init | HtmlPointProbeRequest | Patch | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource
 
 interface RuntimeNodeTracking {
+  markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
   isRuntimeNode(node: Node): boolean
   receivedGesture(event: Event): boolean
   withoutTracking(work: () => void): void
@@ -70,6 +71,7 @@ interface RuntimeNodeTracking {
 function trackScriptMutations(doc: Document): RuntimeNodeTracking {
   const win = doc.defaultView as (Window & typeof globalThis) | null
   const marked = new WeakSet<Node>()
+  const markup = inlineMarkupWrites(doc)
   const gestures = new WeakSet<Event>()
   const restores: Array<() => void> = []
   let suppressed = false
@@ -142,7 +144,10 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
     setter(win.Node.prototype, 'textContent', self => self)
     setter(win.Node.prototype, 'nodeValue', self => self)
     setter(win.CharacterData.prototype, 'data', self => self)
-    setter(win.Element.prototype, 'innerHTML', self => self)
+    setter(win.Element.prototype, 'innerHTML', self => {
+      if (!suppressed && self instanceof win.Element) markup.record(self)
+      return self
+    })
     setter(win.Element.prototype, 'outerHTML', self => (self as Element).parentNode)
     setter(win.HTMLElement.prototype, 'innerText', self => self)
     setter(win.HTMLImageElement.prototype, 'src', self => self)
@@ -150,6 +155,7 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
     method(win.Document.prototype, 'writeln', () => { documentWritten = true })
   }
   return {
+    markupOf: markup.lookup,
     receivedGesture: event => gestures.has(event),
     isRuntimeNode(node) {
       if (documentWritten) return true
@@ -539,12 +545,20 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     for (const node of discoveredNodes) if (!node.isConnected || !liveDocuments.has(node.ownerDocument!)) forgetDiscovered(node)
   }
+  let inspected: Element | undefined
+  const retireInspection = () => {
+    if (!inspected) return
+    inspected = undefined
+    send({ event: 'inspection-lost' })
+  }
   const observer = new MutationObserver(records => {
     const roots = mutationRoots(records)
+    const target = inspected
+    if (target && (!target.isConnected || roots.some(root => root.contains(target) || target.contains(root)))) retireInspection()
     if (roots.length) { pruneDisconnected(); scheduleDiscovery(true, roots); diagnostics.layoutChanged() }
   })
   observer.observe(doc.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true })
-  const onViewportChange = () => scheduleDiscovery(false)
+  const onViewportChange = () => { retireInspection(); scheduleDiscovery(false) }
   win.addEventListener('scroll', onViewportChange, true)
   win.addEventListener('resize', onViewportChange)
   const pausedMedia = new Set<HTMLMediaElement>(), pausedAnimations = new Set<Animation>()
@@ -598,16 +612,29 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   let selectingText: { node: Text; handle: string; anchor: number } | undefined
   let previewClick: MouseEvent | undefined
+  const inspect = (points: HtmlPointProbeRequest['points'], ancestors: boolean) => {
+    if (ancestors) inspected = undefined
+    return readAuthoring(() => probeHtmlElements(doc, points, ancestors, tracking.isRuntimeNode,
+      typeof doc.elementsFromPoint === 'function' && doc.adoptedStyleSheets ? (x, y) => authoring.paintedElementAt(x, y) : undefined,
+      elementDrag, element => {
+        const markup = tracking.markupOf(element)
+        if (markup) inspected = element
+        return markup
+      }))
+  }
   const onClick = (event: MouseEvent) => {
     if (!visible || !loadId || event.button !== 0) return
     if (!editMode) { previewClick = event.detail === 2 ? event : undefined; return }
     authoring.refresh()
     const targetReport = targetReportAt(event)
-    if (targetReport) {
-      selected = targetReport.handle; drawMarkers()
-      send({ event: 'targets', targets: [targetReport], intent: 'select' })
-      event.preventDefault(); event.stopImmediatePropagation()
-    } else { selected = null; send({ event: 'targets', targets: [], intent: 'select' }) }
+    const element = isNode(event.target) && event.target.nodeType === 1 ? event.target as Element : undefined
+    const probes = element?.ownerDocument === doc && (!targetReport || element.closest('button,a[href],[role="button"]'))
+      ? inspect([{ x: event.clientX, y: event.clientY }], true) : []
+    const generated = probes.some(probe => probe.markup && (probe.receiver || !targetReport))
+    selected = targetReport?.handle ?? null
+    drawMarkers()
+    send({ event: 'targets', targets: targetReport ? [targetReport] : [], intent: 'select', ...(generated ? { probes } : {}) })
+    if (targetReport) { event.preventDefault(); event.stopImmediatePropagation() }
   }
   const onDoubleClick = (event: MouseEvent) => {
     if (!visible || !loadId || !editMode || event.button !== 0) return
@@ -755,8 +782,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (!loadId || message.loadId !== loadId) return
     if (message.type === 'html-preview.inspect-points' && visible) {
       if (typeof message.requestId !== 'string' || !Array.isArray(message.points) || message.points.length > HTML_PREVIEW_TARGET_MAX) return
-      const probes = readAuthoring(() => probeHtmlElements(doc, message.points, message.includeAncestors === true, tracking.isRuntimeNode,
-        typeof doc.elementsFromPoint === 'function' && doc.adoptedStyleSheets ? (x, y) => authoring.paintedElementAt(x, y) : undefined, elementDrag))
+      const probes = inspect(message.points, message.includeAncestors === true)
       send({ event: 'element-probes', requestId: message.requestId, probes })
       return
     }
@@ -854,6 +880,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.selection' && (editMode || editingHandle || message.editing)) {
       frameBridge.select(message.handle, message.editable, message.editing === true)
       selected = typeof message.handle === 'string' && nodes.has(message.handle) ? message.handle : null
+      if (!selected) hovered = null
       editingHandle = message.editing === true ? message.handle : null
       if (selected && !message.editable) confirmed.delete(selected)
       else if (selected) confirmed.add(selected)

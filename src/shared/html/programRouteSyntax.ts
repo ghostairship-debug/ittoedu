@@ -65,9 +65,13 @@ export function syntax(inputs: Script[]) {
     const add = (scope: Scope, id: AnyNode) => {
       if (id.type === 'Identifier') scope.set(id.name, scope.has(id.name) ? null : id)
     }
-    if (node.type === 'VariableDeclarator') add(frame, node.id)
+    if (node.type === 'VariableDeclarator') {
+      if (node.id.type === 'ArrayPattern') {
+        for (const id of node.id.elements) if (id) add(frame, id)
+      } else add(frame, node.id)
+    }
     if (node.type === 'FunctionDeclaration' && node.id) add(frame, node.id)
-    if (isFunction(node) || node.type === 'BlockStatement' || node.type === 'ForStatement'
+    if (isFunction(node) || node.type === 'BlockStatement' || node.type === 'ForStatement' || node.type === 'ForOfStatement'
       || node.type === 'Program' && (script.module || script.attribute)) frame = new Map()
     if (isFunction(node)) {
       for (const param of node.params) add(frame, param.type === 'AssignmentPattern' ? param.left : param)

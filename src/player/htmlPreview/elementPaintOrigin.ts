@@ -1,0 +1,127 @@
+type Paint = {
+  property: string
+  value: string
+  declaration: string
+  selector: string
+  variables?: { property: string; selector: string }[]
+}
+
+/** Read the selected element only. Keep the CSS declaration alongside its
+ * actual paint or position, as a percentage and a used pixel value can differ. */
+export function elementPaintOrigin(element: Element): Paint[] {
+  const doc = element.ownerDocument, view = doc.defaultView
+  if (!view || !(element instanceof view.HTMLElement || element instanceof view.SVGElement)) return []
+  const rules: CSSStyleRule[] = []
+  const visit = (list: CSSRuleList) => {
+    for (const rule of list) {
+      if (rule instanceof view.CSSStyleRule) rules.push(rule)
+      else if (rule instanceof view.CSSMediaRule && view.matchMedia(rule.conditionText).matches) visit(rule.cssRules)
+      else if (rule instanceof view.CSSSupportsRule && view.CSS.supports(rule.conditionText)) visit(rule.cssRules)
+    }
+  }
+  for (const sheet of [...doc.styleSheets, ...doc.adoptedStyleSheets]) {
+    if (sheet.disabled || sheet.media.mediaText && !view.matchMedia(sheet.media.mediaText).matches) continue
+    try { visit(sheet.cssRules) } catch { /* Cross-origin sheets have no readable source here. */ }
+  }
+
+  const sources = (node: Element, property: string) => {
+    const candidates = rules.filter(rule => rule.style.getPropertyValue(property) && node.matches(rule.selectorText))
+      .map(rule => ({ selector: rule.selectorText, style: rule.style }))
+    const inline = (node as HTMLElement).style
+    if (inline.getPropertyValue(property)) candidates.push({ selector: 'style', style: inline })
+    const important = candidates.filter(item => item.style.getPropertyPriority(property))
+    const active = important.length ? important : candidates
+    return (active.at(-1)?.style === inline ? active.slice(-1) : active)
+      .map(({ selector, style }) => ({ selector, declaration: style.getPropertyValue(property).trim() }))
+  }
+  const variableOwner = (start: Element, variable: string) => {
+    for (let node: Element | null = start; node; node = node.parentElement) {
+      const declarations = sources(node, variable)
+      if (declarations.length) return declarations.length === 1 ? { node, ...declarations[0] } : undefined
+    }
+  }
+
+  const computed = view.getComputedStyle(element), paints: Paint[] = []
+  const visible = (color: string) => color !== 'none' && !/^(?:transparent|rgba\(.+, 0\))$/.test(color)
+  const properties: string[] = []
+  const positions = ['left', 'top', 'right', 'bottom']
+  if (element instanceof view.SVGElement) {
+    if (visible(computed.stroke) && Number(computed.strokeOpacity) && parseFloat(computed.strokeWidth))
+      properties.push('stroke', 'stroke-width')
+    if (element.localName !== 'line' && visible(computed.fill) && Number(computed.fillOpacity)) properties.push('fill')
+  } else {
+    for (const edge of ['border-left', 'border-top', 'border-right', 'border-bottom']) {
+      if (parseFloat(computed.getPropertyValue(edge + '-width')) && visible(computed.getPropertyValue(edge + '-color')))
+        properties.push(edge)
+    }
+    if (visible(computed.backgroundColor)) properties.push('background')
+    if (computed.position !== 'static') properties.push(...positions)
+    for (const size of ['width', 'height'] as const) {
+      if (element.style[size].endsWith('%')) properties.push(size)
+    }
+  }
+
+  // Named colors (e.g. stroke="blue") survive CSSOM serialization, while
+  // computed paints use RGB. Compare in a detached canvas only if necessary.
+  let context: OffscreenCanvasRenderingContext2D | null = null
+  const sameColor = (first: string, second: string) => {
+    if (!view.CSS.supports('color', first) || !view.CSS.supports('color', second)) return false
+    context ??= new view.OffscreenCanvas(1, 1).getContext('2d')
+    if (!context) return false
+    context.fillStyle = first
+    const color = context.fillStyle
+    context.fillStyle = second
+    return color === context.fillStyle
+  }
+  const probe = doc.createElement('span').style
+  for (const property of properties) {
+    if (paints.length === 8) break
+    const value = property === 'background' ? computed.backgroundColor : computed.getPropertyValue(property)
+    if (value === 'auto') continue
+    let owner = element, declarations = sources(element, property)
+    while (owner instanceof view.SVGElement && !declarations.length) {
+      const attribute = owner.getAttribute(property)
+      if (attribute) {
+        declarations.push({ selector: 'attribute', declaration: attribute })
+        break
+      }
+      if (!(owner.parentElement instanceof view.SVGElement)) break
+      owner = owner.parentElement
+      declarations = sources(owner, property)
+    }
+    const matches: Paint[] = []
+    for (const source of declarations) {
+      const paint: Paint = { property, value, ...source }
+      const resolved = source.declaration.replace(/var\(\s*(--[\w-]+)\s*\)/, (_, variable: string) => {
+        const value = view.getComputedStyle(owner).getPropertyValue(variable).trim()
+        let from: Element = owner, name: string | undefined = variable
+        const chain: NonNullable<Paint['variables']> = []
+        while (name && !chain.some(part => part.property === name)) {
+          const next = variableOwner(from, name)
+          if (!next) break
+          chain.push({ property: name, selector: next.selector })
+          from = next.node
+          name = /^var\(\s*(--[\w-]+)\s*\)$/.exec(next.declaration)?.[1]
+        }
+        if (chain.length) paint.variables = chain
+        return value
+      })
+      // Let CSSOM normalize authors' color syntax without modifying the page.
+      probe.cssText = ''
+      probe.setProperty(property, resolved)
+      let parsed = property === 'background' ? probe.backgroundColor : probe.getPropertyValue(property)
+      if (property === 'stroke-width' && parsed && Number.isFinite(Number(parsed))) parsed += 'px'
+      if (parsed === 'currentcolor') parsed = view.getComputedStyle(owner).color
+      const dimension = positions.includes(property) || property === 'width' || property === 'height'
+      const actual = dimension ? element.computedStyleMap?.().get(property)?.toString() ?? value : value
+      if (!parsed || actual === 'auto') continue
+      if (parsed === actual || sameColor(parsed, actual)) matches.push(paint)
+      else if (property.startsWith('border-') && ['-width', '-style'].every(part =>
+        probe.getPropertyValue(property + part) === computed.getPropertyValue(property + part)) &&
+        sameColor(probe.getPropertyValue(property + '-color'), computed.getPropertyValue(property + '-color'))) matches.push(paint)
+    }
+    // Equal colors in two applicable rules are not sufficient to attribute either.
+    if (matches.length === 1) paints.push(matches[0])
+  }
+  return paints
+}

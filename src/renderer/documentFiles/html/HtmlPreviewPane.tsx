@@ -145,6 +145,8 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     return () => { clear(); unregister() }
   }, [committed.documentId, active])
   const [inspecting, setInspecting] = useState(false)
+  const [picked, setPicked] = useState<HtmlElementProbe[]>()
+  const [pickSerial, setPickSerial] = useState(0)
   const inspectorButton = useRef<HTMLButtonElement>(null)
   const [appliedSelection, setAppliedSelection] = useState<{ documentId: string; epoch: string; revision: number; probe: HtmlElementProbe }>()
   // The document update and command receipt can arrive in either order. The picker
@@ -176,7 +178,10 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     if (!canInspect || !iframe || !broker) return
     return registerHtmlInspection(iframe, { broker, analysis })
   }, [canInspect, analysis, committed.revision, lease.loadId])
-  useEffect(() => { if (!canInspect) setInspecting(false) }, [canInspect, committed.revision])
+  useEffect(() => {
+    setPicked(undefined)
+    if (!canInspect) setInspecting(false)
+  }, [canInspect, committed.revision])
   const [structureOpen, setStructureOpen] = useState(false)
   const [structureMounted, setStructureMounted] = useState(false)
   const [gestureFrame, setGestureFrame] = useState<ComponentFrame | null>(null)
@@ -331,7 +336,10 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     clipboardWrite.current = null
     clipboardScope.current = {}
     const instance = new HtmlPreviewController(iframe, lease, {
-      onTarget(target, message) {
+      onInspectionLost() { setPicked(undefined); setPickSerial(n => n + 1) },
+      onTarget(target, message, probes) {
+        setPicked(probes)
+        if (probes) setPickSerial(n => n + 1)
         const changed = target?.report.handle !== selectedTarget.current?.report.handle
         // A cleared field can still be waiting for its post-write refresh.
         // Its receipt owns the old draft, never the next field's editor.
@@ -712,10 +720,11 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
           style={{ pointerEvents: hand || modePending || modeIssue ? 'none' : undefined, left: canvas.left, top: canvas.top,
             width: canvas.width, height: canvas.height, transform: `scale(${canvas.scale})` }}
           onLoad={() => controller.current?.frameLoaded()} onError={() => { setModePending(false); setModeIssue('预览未能加载。可重新连接或切换源码，文档和输入均保留。') }} />
-        {inspecting && canInspect && <HtmlElementInspector key={lease.loadId + ':' + committed.revision}
-          frame={frame} view={canvas} analysis={analysis} committed={committed} lease={lease} close={() => setInspecting(false)}
+        {(inspecting || picked && !selected && editMode) && canInspect && <HtmlElementInspector key={lease.loadId + ':' + committed.revision + ':' + pickSerial}
+          initial={picked} frame={frame} view={canvas} analysis={analysis} committed={committed} lease={lease}
+          close={() => { setInspecting(false); setPicked(undefined) }}
           continueWithAi={(revision, probe) => {
-            setInspecting(false)
+            setInspecting(false); setPicked(undefined)
             setAppliedSelection({ documentId: committed.documentId, epoch: committed.epoch, revision, probe })
           }}
           select={address => {
@@ -723,7 +732,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
             locatedTarget.current = value ? targetStamp(value, lease.loadId) : null
             targetPublisher.current?.(value)
           }}
-          reveal={onRevealSource ? address => { setInspecting(false); onRevealSource(address) } : undefined} />}
+          reveal={onRevealSource ? address => { setInspecting(false); setPicked(undefined); onRevealSource(address) } : undefined} />}
         {selected && selectedBox && active && editMode && <div aria-label="HTML 对象选框"
           style={{ left: selectedBox.left, top: selectedBox.top, width: selectedBox.width, height: selectedBox.height,
             position: 'absolute', border: selectedBox.points ? undefined : '1px solid var(--accent)', pointerEvents: 'none', boxSizing: 'border-box', zIndex: 10 }}>
@@ -739,6 +748,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         </div>}
         {selected && quickBar && active && (editMode || contentEditing) && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
           key={selected.report.handle} onOpenDocument={onOpenDocument} commands={selectionCommands} target={selected} committed={committed} lease={lease} {...quickBar} editing={contentEditing} composing={inlineComposing}
+          onInspect={picked && canInspect ? () => { controller.current?.clearSelection(); setPicked(picked) } : undefined}
           style={{ ...selected.report.textStyle, ...selected.report.authoring?.record.overrides.style,
             ...analysis.authoring.authoringRecords[selected.report.authoring?.authorKey ?? '']?.overrides.style }}
           onEdit={() => contentEditing ? finishContentEditing() : controller.current?.beginContentEditing()} prepareTarget={prepareSelectedTarget}

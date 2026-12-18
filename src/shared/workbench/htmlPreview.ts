@@ -55,6 +55,17 @@ export const htmlElementProbeSchema = z.object({
   directText: z.string().max(160),
   dynamic: z.boolean(),
   styles: z.array(z.tuple([z.string().max(50), z.string().max(160)])).max(32),
+  /** A single explicit pick can see different paint and pointer owners. */
+  receiver: z.boolean().optional(),
+  /** The nearest inline script write, only while its owner still has the same identity. */
+  markup: z.object({
+    depth: revision, script: revision,
+    keys: z.array(z.tuple([z.string().max(80), z.string().max(160)])).max(32),
+  }).strict().optional(),
+  paint: z.array(z.object({
+    property: id, value: text, declaration: text, selector: text,
+    variables: z.array(z.object({ property: text, selector: text }).strict()).optional(),
+  }).strict()).max(8).optional(),
   drag: z.object({
     authorKey: id,
     parentToViewport: z.tuple([coordinate, coordinate, coordinate, coordinate, coordinate, coordinate]),
@@ -238,6 +249,8 @@ export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
     seq: z.number().int().nonnegative(), messages: z.array(z.string().min(1).max(180)).max(3) }).strict(),
   z.object({ event: z.literal('element-probes'), protocol: z.literal(1), leaseId: id, loadId: id,
     seq: z.number().int().nonnegative(), requestId: id, probes: z.array(htmlElementProbeSchema).max(HTML_PREVIEW_TARGET_MAX) }).strict(),
+  z.object({ event: z.literal('inspection-lost'), protocol: z.literal(1), leaseId: id, loadId: id,
+    seq: z.number().int().nonnegative() }).strict(),
   z.object({ event: z.literal('selection'), protocol: z.literal(1), leaseId: id, loadId: id, seq: z.number().int().nonnegative(),
     handle: id, anchor: z.number().int().nonnegative(), focus: z.number().int().nonnegative(), word: z.boolean().optional() }).strict(),
   z.object({ event: z.literal('card-targets'), protocol: z.literal(1), leaseId: id, loadId: id,
@@ -258,6 +271,7 @@ export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
     seq: z.number().int().nonnegative(),
     targets: z.array(htmlPreviewTargetReportSchema).max(HTML_PREVIEW_TARGET_MAX),
     intent: z.enum(['select', 'edit', 'observe']).optional(),
+    probes: z.array(htmlElementProbeSchema).max(HTML_PREVIEW_TARGET_MAX).optional(),
   }).strict(),
   z.object({
     event: z.literal('gesture'), protocol: z.literal(1), leaseId: id, loadId: id,

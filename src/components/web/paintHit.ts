@@ -3,7 +3,7 @@
  * Self contained because the same reader is embedded in HTML content realms.
  */
 export function componentPaintStack(root: Element | ShadowRoot, x: number, y: number, ignore = '', shadowOf?: (element: Element) => ShadowRoot | null | undefined,
-  scope?: { prepared: Map<Element | ShadowRoot, { inline: HTMLElement[]; styles: string[]; passiveCanvases?: Set<Element> }>; restore: Array<() => void>;
+  scope?: { prepared: Map<Element | ShadowRoot, { inline: (HTMLElement | SVGElement)[]; styles: string[]; passiveCanvases?: Set<Element> }>; restore: Array<() => void>;
     linearTransform?: (element: Element) => number[] | undefined
     paint: Map<Element, (x: number, y: number) => boolean>; shown: Map<Element, boolean> }): Element[] {
   const doc = root.ownerDocument, win = doc.defaultView
@@ -23,8 +23,8 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
       tree.adoptedStyleSheets = [...previousSheets, rule]
       restore = () => { tree.adoptedStyleSheets = previousSheets }
       if (scope) scope.restore.push(restore)
-      const inline = [root, ...root.querySelectorAll('[style]')].filter((element): element is HTMLElement =>
-        element instanceof win.HTMLElement && element.style.getPropertyPriority('pointer-events') === 'important'
+      const inline = [root, ...root.querySelectorAll('[style]')].filter((element): element is HTMLElement | SVGElement =>
+        (element instanceof win.HTMLElement || element instanceof win.SVGElement) && element.style.getPropertyPriority('pointer-events') === 'important'
         && element.style.pointerEvents === 'none' && !(ignore && element.closest(ignore)))
       prepared = { inline, passiveCanvases, styles: inline.map(element => element.getAttribute('style')!) }
       scope?.prepared.set(root, prepared)
@@ -177,10 +177,19 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
     const border = (x: number, y: number) => borders.some(({ side, width }) => side === 'top' ? y < rect.top + width * sy : side === 'bottom' ? y > rect.bottom - width * sy
       : side === 'left' ? x < rect.left + width * sx : x > rect.right - width * sx)
     if (element.namespaceURI === 'http://www.w3.org/2000/svg') {
-      const fill = !['svg', 'g', 'defs', 'symbol', 'a', 'switch'].includes(element.localName)
-        && (element.localName !== 'line' && color(style.fill) && Number(style.fillOpacity || '1') > 0
-          || color(style.stroke) && Number(style.strokeOpacity || '1') > 0 && parseFloat(style.strokeWidth || '1') > 0)
-      return (x, y) => fill || border(x, y)
+      if (['svg', 'g', 'defs', 'symbol', 'a', 'switch'].includes(element.localName)) return border
+      const fill = element.localName !== 'line' && color(style.fill) && Number(style.fillOpacity || '1') > 0
+      const stroke = color(style.stroke) && Number(style.strokeOpacity || '1') > 0 && parseFloat(style.strokeWidth || '1') > 0
+      // SVG auto hits transparent paint too. When only one part is visible,
+      // test that part at each point in the geometry's own coordinate space.
+      if (win.SVGGeometryElement && element instanceof win.SVGGeometryElement && fill !== stroke && (fill ? style.stroke : style.fill) !== 'none') {
+        const inverse = element.getScreenCTM()?.inverse()
+        if (inverse) return (x, y) => {
+          const point = new win.DOMPoint(x, y).matrixTransform(inverse)
+          return (fill ? element.isPointInFill(point) : element.isPointInStroke(point)) || border(x, y)
+        }
+      }
+      return (x, y) => fill || stroke || border(x, y)
     }
     if (element instanceof win.HTMLCanvasElement && element.getAttribute('aria-hidden') === 'true'
       && (prepared?.passiveCanvases?.has(element) ?? style.pointerEvents === 'none')

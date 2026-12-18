@@ -14,7 +14,7 @@ import type { HtmlSelectedTarget } from './htmlPreviewController'
 
 export interface HtmlSelectionToolbarHandle { toggleFormat(format: TextFormatShortcut): void }
 
-export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, style, onEdit, onStyle, onOpenDocument, prepareTarget, commands }: {
+export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, style, onEdit, onStyle, onOpenDocument, onInspect, prepareTarget, commands }: {
   target: HtmlSelectedTarget
   committed: DocumentSnapshot
   lease: HtmlPreviewLease
@@ -24,6 +24,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   composing: boolean
   style: Record<string, string | undefined>
   onEdit(): void
+  onInspect?(): void
   onOpenDocument?(path: string): Promise<void>
   onStyle(patch: Record<string, string | null>): Promise<HtmlPreviewEditOutcome>
   prepareTarget(): Promise<HtmlSelectedTarget>
@@ -53,6 +54,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
       {target.resolved.status === 'editable' && <QuickBarButton
         label={editing ? '完成编辑' : target.report.kind === 'text' ? '编辑文字' : '编辑图片'}
         text={editing ? '完成' : '编辑'} icon={editing ? <Check size={14} /> : <Pencil size={14} />} onClick={onEdit} />}
+      {!editing && onInspect && <QuickBarButton label="查看元素来源" text="来源" icon={<CodeXml size={14} />} onClick={onInspect} />}
       {!editing && tag && call && onOpenDocument && lease.development?.running && target.report.kind === 'text' &&
         <QuickBarPopoverButton label="改源文字" text="改源文字" icon={<CodeXml size={14} />}>
           {() => <HtmlJsxTextEditor key={JSON.stringify([lease.loadId, call, tag, target.report.rawText])}

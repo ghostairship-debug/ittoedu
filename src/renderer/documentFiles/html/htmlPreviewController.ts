@@ -15,7 +15,8 @@ type HtmlSourceChange = Extract<HtmlPreviewRequest, { type: 'html-preview.edit' 
 type HtmlEditIntent = Exclude<HtmlSourceChange, { kind: 'image' }>
   | (Omit<Extract<HtmlSourceChange, { kind: 'image' }>, 'bytes'> & { bytes: Uint8Array })
 export interface HtmlPreviewControllerEvents {
-  onTarget(target: HtmlSelectedTarget | null, issue?: string): void
+  onTarget(target: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[]): void
+  onInspectionLost?(): void
   onReady(sectionCount: number, ambiguous: boolean): void
   onDiagnostics?(messages: string[]): void
   onEditModeReady(enabled: boolean): void
@@ -93,6 +94,7 @@ export class HtmlPreviewController {
     if (message.event !== 'ready') this.lastSeq = message.seq
     if (message.event === 'ready') { this.lastSeq = -1; this.reloading = false; this.events.onReady(message.sectionCount, message.sectionsAmbiguous) }
     if (message.event === 'element-probes') this.inspections.get(message.requestId)?.(message.probes)
+    if (message.event === 'inspection-lost') this.events.onInspectionLost?.()
     if (message.event === 'diagnostics') this.events.onDiagnostics?.(message.messages)
     if (message.event === 'page') this.events.onPage(message.pageIndex, message.perPageScroll)
     if (message.event === 'card-targets') {
@@ -115,7 +117,8 @@ export class HtmlPreviewController {
     }
     if (this.visible && message.event === 'targets') {
       if (message.intent !== 'observe' || !this.resolvingSelection && message.targets[0]?.handle === this.selected?.report.handle) {
-        void this.resolve(message.targets, message.intent === 'observe' ? undefined : message.intent)
+        void this.resolve(message.targets, message.intent === 'observe' ? undefined : message.intent,
+          this.editMode && message.intent === 'select' ? message.probes : undefined)
       }
     }
     if (this.visible && this.editMode && message.event === 'gesture') this.receiveGesture(message)
@@ -234,13 +237,13 @@ export class HtmlPreviewController {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.selection', loadId: this.lease.loadId,
       handle: this.selected?.report.handle ?? null, editable: this.selected?.resolved.status === 'editable', editing: this.contentEditing }, '*')
   }
-  private select(value: HtmlSelectedTarget | null, issue?: string): void {
+  private select(value: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[]): void {
     if (value?.report.handle !== this.selected?.report.handle || !value || value.resolved.status !== 'editable') this.contentEditing = false
     this.selected = value
     if (!value) { this.resolvingSelection = null; this.pendingGesture = null }
     if (value?.intent === 'edit' && value.resolved.status === 'editable') this.contentEditing = true
     this.publishSelection()
-    this.events.onTarget(value, issue)
+    this.events.onTarget(value, issue, probes)
     this.events.onContentEditing?.(this.contentEditing)
   }
   private receiveGesture(gesture: HtmlPreviewGesture): void {
@@ -295,11 +298,11 @@ export class HtmlPreviewController {
     } catch { /* Discovery cannot block the existing click-to-resolve editor. */ }
   }
 
-  private async resolve(targets: HtmlTargetReport[], intent?: 'select' | 'edit'): Promise<void> {
+  private async resolve(targets: HtmlTargetReport[], intent?: 'select' | 'edit', probes?: HtmlElementProbe[]): Promise<void> {
     const serial = ++this.requestSerial
     if (targets.length !== 1) {
       if (this.events.beforeTargetChange && await this.events.beforeTargetChange(null) === false || serial !== this.requestSerial) return
-      this.select(null); return
+      this.select(null, undefined, probes); return
     }
     const report = targets[0]!
     const selection = this.resolvingSelection = { handle: report.handle, selection: report.selection }
@@ -322,7 +325,7 @@ export class HtmlPreviewController {
         } else this.select(next, '不能直接修改这个位置；可以让 AI 修改本页 HTML 源码。')
         return
       }
-      this.select(next)
+      this.select(next, undefined, probes)
       this.deliverGesture()
     } catch (error) { if (this.active && serial === this.requestSerial) this.select(null,
       error instanceof Error ? error.message : '未能读取此处编辑位置，可重新选择或在源码中继续。') }
