@@ -2,7 +2,7 @@
 
 ## AI-native 第一原则与新一轮设计 · 2026-12-18
 
-用户已明确 [AI-native 第一原则](../../DEVELOPMENT.md)。[新方案](ai-native/README.md)围绕普通作者直接创作、软件自动承接和原生深改重排工作。当前交付为设计，未启动新一轮产品实施或付费对照。接续读[执行入口](NEXT_EXECUTION.md)。
+用户已明确 [AI-native 第一原则](../../DEVELOPMENT.md)。[新方案](ai-native/README.md)围绕普通作者直接创作、软件自动承接和原生深改重排工作。已将 [Phlowork 评估](ai-native/11-phlowork.md#evidence)中值得吸收的机制分入原有工作包和联合验收。当前交付为设计，未启动新一轮产品实施或付费对照。接续读[执行入口](NEXT_EXECUTION.md)。
 
 旧五层按下列范围签收。普通助手仍有专用交稿和工具扩张，旧式共页仍有容器切换和整页绕排反例，程序与原生同操作尚有差距。布巷两组均在工作台内，不能证明比独立裸 API 或外部通用 Agent 更快更好。详见[原目标与缺口](ai-native/10-decisions.md#goals)。
 

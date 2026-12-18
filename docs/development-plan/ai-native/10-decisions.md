@@ -67,6 +67,10 @@
 - [并行接续](../GLX_AGENT_AUTHORING_HANDOFF.md)、[普通创作](../GLX_AUTHORING_RESULTS.md)、[精确改编](../GLX_PRECISE_EDITING_RESULTS.md)、[月湾](../GLX_MUSEUM_RESULTS.md)、[程序接手](../GLX_PROGRAM_TAKEOVER_RESULTS.md)、[自由页面](../GLX_FREE_PAGE_RESULTS.md)验证了若干实际动作。沿用真实稿和失败点，普通入口未采用、指定参数才能通或内外环境不独立的项目仍待验。
 - [五层方案](../GLX_RECURSIVE_DEVELOPMENT_PROPOSAL.md#L127)、[交接](../GLX_RECURSIVE_EXECUTION_HANDOFF.md)和[长程 Goal](../GLX_RECURSIVE_GOAL.md)提供模块依赖、返回和停止方法。它们是旧批次的执行依据。下一轮按本套设计和最新用户决定取舍。
 
+### 12 月 18 日　吸收 Phlowork 的局部优势
+
+[整合设计](11-phlowork.md)依据 `6503d756a` 的实际源码、历史验收和本机函数级观察提出。优先吸收普通工作目录接稿、局部例外转为可维护源码、计算结果回查来源、动态预览与更新后继续编辑。保留直连 API、独立 GLX、未存稿、专业原件和按需工作流。参考项目里可用的 CLI、模板或引擎都不成为果铃作者的必备条件。原生 Agent 的完整模型负担、未知程序可深改的范围和整件收益尚无足够证据支持整体替换。旧目标照原范围保留。
+
 <a id="goals"></a>
 ## 目标去向与现有签收边界
 

@@ -28976,6 +28976,74 @@
         "docs/development-plan/EXECUTION_CHECKPOINT.json"
       ],
       "commitMessage": "Establish AI-native principles and a recursive development plan for the Guoling workbench"
+    },
+    "AI-NATIVE-PHLOWORK-DESIGN-20261218": {
+      "id": "AI-NATIVE-PHLOWORK-DESIGN-20261218",
+      "status": "verified",
+      "modifiedFiles": [
+        "docs/development-plan/ai-native/README.md",
+        "docs/development-plan/ai-native/01-architecture.md",
+        "docs/development-plan/ai-native/02-authoring.md",
+        "docs/development-plan/ai-native/03-free-page.md",
+        "docs/development-plan/ai-native/04-mapping.md",
+        "docs/development-plan/ai-native/05-originals.md",
+        "docs/development-plan/ai-native/06-engineering.md",
+        "docs/development-plan/ai-native/07-production.md",
+        "docs/development-plan/ai-native/08-acceptance.md",
+        "docs/development-plan/ai-native/09-execution.md",
+        "docs/development-plan/ai-native/10-decisions.md",
+        "docs/development-plan/ai-native/11-phlowork.md",
+        "docs/development-plan/NEXT_EXECUTION.md",
+        "docs/development-plan/CURRENT_STATUS.md",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json"
+      ],
+      "changes": [
+        "在原 AI-native 方案中吸收 Phlowork 的自然工程接稿、实例改源、计算来源与专业状态预览机制。",
+        "将工作分回原 28 包，补齐同稿接续验收、历史证据边界和适用条件。本次仅设计。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797595360974-5675252c",
+          "taskId": "AI-NATIVE-PHLOWORK-DESIGN-20261218",
+          "label": "核对整合方案、章节引用、28 包与原目标覆盖以及 Phlowork 基线文件",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-18T12:02:41.523Z",
+          "log": "output/execution-checkpoints/1797595360974-5675252c/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "按用户实施授权沿 09-execution.md 首批任务和 11-phlowork.md 对应动作继续，不另开实施阶段。",
+      "supportOnly": true,
+      "updatedAt": "2026-12-18T12:03:07.388Z",
+      "evidence": [
+        "docs/development-plan/ai-native/11-phlowork.md",
+        "docs/development-plan/ai-native/02-authoring.md",
+        "docs/development-plan/ai-native/04-mapping.md",
+        "docs/development-plan/ai-native/06-engineering.md",
+        "docs/development-plan/ai-native/08-acceptance.md",
+        "docs/development-plan/ai-native/09-execution.md",
+        "output/execution-checkpoints/1797595360974-5675252c/command.log"
+      ],
+      "gitFiles": [
+        "docs/development-plan/ai-native/README.md",
+        "docs/development-plan/ai-native/01-architecture.md",
+        "docs/development-plan/ai-native/02-authoring.md",
+        "docs/development-plan/ai-native/03-free-page.md",
+        "docs/development-plan/ai-native/04-mapping.md",
+        "docs/development-plan/ai-native/05-originals.md",
+        "docs/development-plan/ai-native/06-engineering.md",
+        "docs/development-plan/ai-native/07-production.md",
+        "docs/development-plan/ai-native/08-acceptance.md",
+        "docs/development-plan/ai-native/09-execution.md",
+        "docs/development-plan/ai-native/10-decisions.md",
+        "docs/development-plan/ai-native/11-phlowork.md",
+        "docs/development-plan/NEXT_EXECUTION.md",
+        "docs/development-plan/CURRENT_STATUS.md",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json"
+      ],
+      "commitMessage": "Integrate Phlowork editing lessons into the AI-native workbench plan"
     }
   },
   "runs": {
@@ -46216,33 +46284,61 @@
       "exitCode": 0,
       "signal": null,
       "finishedAt": "2026-12-18T11:28:01.659Z"
+    },
+    "1797595360974-5675252c": {
+      "jobId": "1797595360974-5675252c",
+      "taskId": "AI-NATIVE-PHLOWORK-DESIGN-20261218",
+      "label": "核对整合方案、章节引用、28 包与原目标覆盖以及 Phlowork 基线文件",
+      "status": "passed",
+      "requestedAt": "2026-12-18T12:02:41.010Z",
+      "specFile": "output/execution-checkpoints/1797595360974-5675252c/spec.json",
+      "log": "output/execution-checkpoints/1797595360974-5675252c/command.log",
+      "statusFile": "output/execution-checkpoints/1797595360974-5675252c/result.json",
+      "supervisorPid": 85832,
+      "childPid": 61368,
+      "startedAt": "2026-12-18T12:02:41.193Z",
+      "lastHeartbeatAt": "2026-12-18T12:02:41.656Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-18T12:02:41.523Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "AI-NATIVE-PLAN-20261218",
+    "taskId": "AI-NATIVE-PHLOWORK-DESIGN-20261218",
     "status": "verified",
-    "at": "2026-12-18T11:28:28.201Z",
+    "at": "2026-12-18T12:03:07.391Z",
     "evidence": [
-      "docs/development-plan/ai-native/README.md",
-      "docs/development-plan/ai-native/01-architecture.md",
+      "docs/development-plan/ai-native/11-phlowork.md",
+      "docs/development-plan/ai-native/02-authoring.md",
+      "docs/development-plan/ai-native/04-mapping.md",
+      "docs/development-plan/ai-native/06-engineering.md",
+      "docs/development-plan/ai-native/08-acceptance.md",
       "docs/development-plan/ai-native/09-execution.md",
-      "docs/development-plan/ai-native/10-decisions.md",
-      "output/execution-checkpoints/1797593281212-b40192ce/command.log"
+      "output/execution-checkpoints/1797595360974-5675252c/command.log"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-18T11:28:28.061Z",
-    "head": "02b3e0cc66acaa5fe96542bb02af36d38eabfd99",
+    "checkedAt": "2026-12-18T12:03:07.257Z",
+    "head": "db3a776647c9622693c823a2ab178ace14c0421d",
     "status": [
-      " M DEVELOPMENT.md",
       " M docs/development-plan/CURRENT_STATUS.md",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
       " M docs/development-plan/NEXT_EXECUTION.md",
-      " M docs/development-plan/README.md",
-      "?? docs/development-plan/ai-native/"
+      " M docs/development-plan/ai-native/01-architecture.md",
+      " M docs/development-plan/ai-native/02-authoring.md",
+      " M docs/development-plan/ai-native/03-free-page.md",
+      " M docs/development-plan/ai-native/04-mapping.md",
+      " M docs/development-plan/ai-native/05-originals.md",
+      " M docs/development-plan/ai-native/06-engineering.md",
+      " M docs/development-plan/ai-native/07-production.md",
+      " M docs/development-plan/ai-native/08-acceptance.md",
+      " M docs/development-plan/ai-native/09-execution.md",
+      " M docs/development-plan/ai-native/10-decisions.md",
+      " M docs/development-plan/ai-native/README.md",
+      "?? docs/development-plan/ai-native/11-phlowork.md"
     ]
   },
-  "lastSavedAt": "2026-12-18T11:28:28.201Z",
+  "lastSavedAt": "2026-12-18T12:03:07.391Z",
   "goals": {
     "G01": {
       "id": "G01",
