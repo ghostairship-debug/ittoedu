@@ -6,7 +6,7 @@ import { refreshHtmlAuthoringConsumer } from '../../../shared/html/htmlAuthoring
 import { projectSiteEntry } from '../htmlImport/siteEntry'
 import { LocalDevelopment, readViteDevScript, type ConfirmDevelopment } from './localDevelopment'
 import type { ProjectSource } from '../viteProjectCopy'
-import { developmentEntry, developmentResource } from './developmentPreview'
+import { developmentEntry, developmentResource, refreshDevelopmentStyles } from './developmentPreview'
 import { locateJsxText, type ViteJsxMaps } from './viteJsxText'
 import { decorateHtmlFrameAuthoring, type HtmlFrameSources } from '../../../shared/html/htmlFrameAuthoring'
 import { promises as fs } from 'node:fs'
@@ -100,6 +100,7 @@ export interface HtmlPreviewServiceOptions {
 }
 
 interface ActiveLease {
+  styles?: Set<string>
   development?: LocalDevelopment
   developmentModels?: Map<string, string>
   jsxMaps?: ViteJsxMaps
@@ -407,6 +408,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     const active: ActiveLease = { public: lease, development, token, tabId: request.tabId, webContentsId: current.frame.webContentsId,
       developmentModels: lease.development?.running ? new Map() : undefined,
       jsxMaps: lease.development?.running ? new Map() : undefined,
+      styles: lease.development?.currentDraft ? new Set() : undefined,
       owner: current.owner, rootRealPath, entryRealPath, binding, entryName,
       resourceSources, collectResources, readDraftResource, openedSources, frameSources: {}, snapshot: snapshotNow, embeddedAssets: new Map(), unregisterFrame }
     for (const old of this.leases.values()) {
@@ -442,9 +444,19 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       return { running: false, issue: '网页入口已变化，开发服务已停止。请重新打开项目。' }
     }
     if (request.action === 'start') return session.start(async () => Boolean(await this.snapshotFor(lease)))
-    if (request.action === 'current') {
+    if (request.action === 'current' || request.action === 'styles') {
       if (!this.options.captureProjectSources) throw new Error('未连接项目当前稿。')
       const sources = await this.options.captureProjectSources(lease.rootRealPath)
+      if (request.action === 'styles') {
+        if (!lease.styles?.size || lease.public.development?.origin !== session.status.origin)
+          return { ...session.status, issue: '当前预览没有可单独更新的 CSS 模块，请刷新当前稿。' }
+        try {
+          const styles = await refreshDevelopmentStyles(session, lease.styles, sources)
+          return { ...session.status, styles }
+        } catch (error) {
+          return { ...session.status, issue: error instanceof Error ? error.message : '请检查样式后重试。' }
+        }
+      }
       return session.start(async () => Boolean(await this.snapshotFor(lease)), sources)
     }
     const status = session.status
@@ -589,7 +601,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       if ('entryHtml' in lease) return notFound(method)
       if (lease.development && lease.public.development?.running) {
         if (!await this.snapshotFor(lease)) return notFound(method)
-        return developmentResource(lease.development, target.path, request, lease.resourceSources, lease.developmentModels, lease.jsxMaps)
+        return developmentResource(lease.development, target.path, request, lease.resourceSources, lease.developmentModels, lease.jsxMaps, lease.styles)
       }
       if (!/\.(?:json|csv|txt|glb)$/i.test(target.path.split('?', 1)[0])) return notFound(method)
       target = parseHtmlPreviewProtocolUrl(`${htmlPreviewOrigin(lease.token)}/${lease.token}/file${target.path}`)
@@ -665,7 +677,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     }
     if (development) {
       const url = new URL(request.url)
-      return developmentResource(development, url.pathname.slice(`/${lease.token}/file`.length) + url.search, request, lease.resourceSources, lease.developmentModels, lease.jsxMaps)
+      return developmentResource(development, url.pathname.slice(`/${lease.token}/file`.length) + url.search, request, lease.resourceSources, lease.developmentModels, lease.jsxMaps, lease.styles)
     }
     const filename = lease.readDraftResource ? target.relativePath : await resolveHtmlPreviewResource(lease.rootRealPath, target.relativePath)
     const contentType = filename && htmlPreviewContentType(filename)

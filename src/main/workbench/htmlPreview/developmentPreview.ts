@@ -6,6 +6,8 @@ import { isGlb } from '../mediaFiles/glbFileEditing'
 import { resolveHtmlPreviewResource } from './htmlPreviewResources'
 import { htmlPreviewResponse } from './htmlPreviewResponse'
 import type { LocalDevelopment } from './localDevelopment'
+import type { ProjectSource } from '../viteProjectCopy'
+import { randomUUID } from 'node:crypto'
 import { rememberJsxMap, type ViteJsxMaps } from './viteJsxText'
 import { instrumentVuePreview } from './viteVueText'
 
@@ -36,12 +38,20 @@ async function rememberModel(session: LocalDevelopment, url: string, body: Uint8
 }
 
 export async function developmentResource(session: LocalDevelopment, pathname: string, request: Request,
-  sources: HtmlResourceSource[], models?: Map<string, string>, jsxMaps?: ViteJsxMaps) {
+  sources: HtmlResourceSource[], models?: Map<string, string>, jsxMaps?: ViteJsxMaps, styles?: Set<string>) {
   const method = request.method
   try {
     const response = await requestProject(session, pathname, method, request.headers.get('accept') ?? '*/*')
     const contentType = response.headers.get('content-type') ?? 'application/octet-stream'
     let body: Uint8Array | null = method === 'HEAD' || response.status === 204 ? null : new Uint8Array(await response.arrayBuffer())
+    if (styles && body && response.ok && contentType.includes('javascript')) {
+      const url = new URL(response.url)
+      if (url.pathname.startsWith(session.basePath) && /\.css$/i.test(url.pathname)
+        && !/\.module\.css$/i.test(url.pathname) && !['raw', 'inline', 'url'].some(key => url.searchParams.has(key))) {
+        const name = decodeURIComponent(url.pathname.slice(session.basePath.length))
+        if (!name.includes('\\') && !name.split('/').some(part => !part || part === '..' || part === 'node_modules')) styles.add(name)
+      }
+    }
     if (jsxMaps && body && response.status === 200) {
       rememberJsxMap(jsxMaps, request.url, response.url, session.basePath, body)
       body = instrumentVuePreview(jsxMaps, request.url, body)
@@ -54,6 +64,42 @@ export async function developmentResource(session: LocalDevelopment, pathname: s
   } catch {
     return htmlPreviewResponse('开发服务未响应，请检查项目后重新加载预览。', { status: 502, method })
   }
+}
+
+// Ask the already running Vite instance to transform changed CSS. Use a fresh
+// module URL so a fast undo does not depend on the file watcher's timing.
+export async function refreshDevelopmentStyles(session: LocalDevelopment, names: Set<string>, sources: ProjectSource[]) {
+  const root = session.previewRoot
+  if (!session.status.currentDraft || session.starting) throw new Error('请先启动当前稿预览。')
+  const drafts = new Map(sources.map(item => [item.name.split(path.sep).join('/'), item.source]))
+  const changes: { name: string; file: string; source: string; previous: string }[] = []
+  for (const name of names) {
+    const file = await resolveHtmlPreviewResource(root, name)
+    const original = await resolveHtmlPreviewResource(session.root, name)
+    if (!file || !original) throw new Error('样式文件已移动，请刷新当前稿。')
+    const source = drafts.get(name) ?? await fs.readFile(original, 'utf8')
+    const previous = await fs.readFile(file, 'utf8')
+    if (source !== previous) changes.push({ name, file, source, previous })
+  }
+  // Transform against one copy, including cross-file imports. A failed
+  // transform must not consume an earlier edit that the frame never saw.
+  const updates: { id: string; css: string }[] = []
+  if (root !== session.previewRoot) throw new Error('当前稿已切换。')
+  try {
+    for (const { file, source } of changes) await fs.writeFile(file, source)
+    for (const { name, file } of changes) {
+      const url = '/' + name.split('/').map(encodeURIComponent).join('/') + '?direct&revision=' + randomUUID()
+      const response = await requestProject(session, url, 'GET', 'text/css')
+      if (!response.ok || !response.headers.get('content-type')?.includes('text/css'))
+        throw new Error('Vite 未能更新 ' + name + '，请检查样式后重试。')
+      updates.push({ id: file.split(path.sep).join('/'), css: await response.text() })
+    }
+  } catch (error) {
+    if (root === session.previewRoot)
+      await Promise.all(changes.map(({ file, previous }) => fs.writeFile(file, previous)))
+    throw error
+  }
+  return updates
 }
 
 export async function developmentEntry(session: LocalDevelopment, source: string) {

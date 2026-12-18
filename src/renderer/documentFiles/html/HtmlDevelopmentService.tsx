@@ -2,6 +2,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import type { HtmlDevelopmentStatus, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { workbenchSelection } from '../../workbench/SelectionContextController'
 
+async function applyStyles(frame: HTMLIFrameElement, loadId: string, styles: NonNullable<HtmlDevelopmentStatus['styles']>) {
+  const channel = new MessageChannel()
+  const applied = await new Promise<boolean>(resolve => {
+    const timeout = setTimeout(() => resolve(false), 3000)
+    channel.port1.onmessage = event => { clearTimeout(timeout); resolve(event.data === true) }
+    frame.contentWindow?.postMessage({ type: 'html-preview.styles', loadId, styles }, '*', [channel.port2])
+  }).finally(() => channel.port1.close())
+  if (!applied) throw new Error('页面中未找到对应样式，请刷新当前稿。')
+}
+
 /** Source and preview keep separate toolbar instances. The tab owns one operation and one status check. */
 export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId: string, active: boolean,
   composing: RefObject<boolean>, onChange: (next: HtmlDevelopmentStatus) => void) {
@@ -17,7 +27,7 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
   }, [leaseId, tabId])
   useEffect(() => { setIssue(development?.issue) }, [tabId, documentId, lease?.epoch, lease?.bindingVersion, development?.issue])
 
-  const operate = useCallback(async (action: 'start' | 'current' | 'stop' | 'status') => {
+  const operate = useCallback(async (action: 'start' | 'current' | 'stop' | 'status' | 'styles') => {
     if (!leaseId || !documentId || !development || busy) return
     const ticket = ++request.current
     const manual = action !== 'status'
@@ -29,7 +39,11 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
         await workbenchSelection.flushInput(documentId)
         if (ticket !== request.current) return
       }
+      const frame = action === 'styles' && workbenchSelection.targetView(documentId)?.root()
+      if (action === 'styles' && !(frame instanceof HTMLIFrameElement)) throw new Error('请先切换到网页预览。')
       const next = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.development', leaseId, tabId, action })
+      if (ticket !== request.current) return
+      if (frame instanceof HTMLIFrameElement && next.styles?.length) await applyStyles(frame, lease!.loadId, next.styles)
       if (ticket !== request.current) return
       setIssue(next.issue || (!manual && !next.running ? '开发服务已退出，可点击“启动开发服务”重试。' : undefined))
       if (next.running !== development.running || next.running && next.origin !== development.origin) onChange(next)
@@ -44,7 +58,7 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
     } finally {
       if (manual && ticket === request.current) setBusy(false)
     }
-  }, [leaseId, documentId, development, tabId, busy, composing, onChange])
+  }, [lease, leaseId, documentId, development, tabId, busy, composing, onChange])
 
   useEffect(() => {
     if (!active || !development?.running || busy) return
@@ -73,6 +87,9 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
       <button type="button" disabled={busy} aria-busy={busy} aria-pressed={!!development.currentDraft}
         title="在临时副本预览项目，包含未保存修改。重新加载会重置页面运行状态。"
         onClick={() => void operate('current')}>{development.currentDraft ? '刷新当前稿' : '预览当前稿'}</button>
+      {development.currentDraft && <button type="button" disabled={busy} onMouseDown={event => event.preventDefault()}
+        title="只更新已导入的独立 CSS 文件，保留当前交互。脚本或入口变化请刷新当前稿。"
+        onClick={() => void operate('styles')}>更新样式</button>}
     </>,
     issue,
   }

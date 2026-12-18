@@ -59,7 +59,8 @@ type CardTargets = { type: 'html-preview.card-targets'; loadId: string; authorKe
 type SelectAuthor = { type: 'html-preview.select-author'; loadId: string; authorKey: string }
 type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPath: HtmlPreviewTargetReport['domPath']; kind: 'text' | 'image' | null; expectedText?: string }
 type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: PlacedImagePatch }
-type Command = Init | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource
+type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[] }
+type Command = Init | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
@@ -824,6 +825,14 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (!loadId || message.loadId !== loadId) return
+    if (message.type === 'html-preview.styles') {
+      const sheets = new Map(Array.from(win.document.querySelectorAll('style[data-vite-dev-id]'),
+        node => [node.getAttribute('data-vite-dev-id'), node]))
+      const found = message.styles.every(style => sheets.has(style.id))
+      if (found) for (const style of message.styles) sheets.get(style.id)!.textContent = style.css
+      event.ports[0]?.postMessage(found)
+      return
+    }
     if (message.type === 'html-preview.inspect-points' && visible) {
       if (typeof message.requestId !== 'string' || !Array.isArray(message.points) || message.points.length > HTML_PREVIEW_TARGET_MAX) return
       const probes = inspect(message.points, message.includeAncestors === true)

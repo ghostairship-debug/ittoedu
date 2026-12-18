@@ -138,7 +138,7 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
     call: jsxCallSite, tag: id, value: text }).strict(),
   z.object({
     type: z.literal('html-preview.development'), leaseId: id, tabId: id,
-    action: z.enum(['start', 'current', 'stop', 'status']),
+    action: z.enum(['start', 'current', 'styles', 'stop', 'status']),
   }).strict(),
   z.object({ type: z.literal('html-preview.edit-source'), operationId: id, documentId: id, epoch: id, baseRevision: revision, bindingVersion, leaseId: id, loadId: id, command: htmlSourceEditCommandSchema }).strict(),
   /** Open a preview lease for an already-open HTML document in a given tab. */
@@ -210,6 +210,7 @@ export type HtmlPreviewResolvedTarget =
 
 export interface HtmlDevelopmentStatus {
   running: boolean
+  styles?: { id: string; css: string }[]
   currentDraft?: boolean
   origin?: string
   issue?: string
