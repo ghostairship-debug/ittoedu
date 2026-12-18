@@ -50,7 +50,7 @@ function PageRow({ page, index, sortable, disabled, expanded, data, toggle }: {
   </div>
 }
 
-type Draft = { html: string; id: string; label: string; value: string; feedback?: Record<string, { label: string; value: string }> }
+type Draft = { html: string; id: string; label: string; value: string; feedback?: Record<string, { label: string; value: string; prefilled?: boolean }> }
 type Removal = { html: string; id: string; redirect: string }
 function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
   source: ProgramRouteSource; multiple: boolean; draft?: Draft; setDraft(next?: Draft): void
@@ -110,16 +110,18 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
     // Offer a draft only. Identical numbers can mean different things, and
     // a field the author already edited must keep its independent wording.
     const suggestions: NonNullable<Draft['feedback']> = {}
-    if (proposal?.kind === 'condition' && String(proposal.value) !== initial) {
+    if (proposal?.kind === 'condition') {
       const replacement = String(proposal.value)
       for (const field of feedback ?? []) {
-        if (changes?.[field.key]) continue
+        const current = changes?.[field.key]
+        if (current && !current.prefilled) continue
         const original = String(field.value)
         const value = original.replace(/(?<![\w.])-?\d+(?:\.\d+)?(?!\w|\.\d)/g, n => n === initial ? replacement : n)
-        if (value !== original) suggestions[field.key] = { label: field.label, value }
+        if (value !== (current?.value ?? original)) suggestions[field.key] = { label: field.label, value, prefilled: true }
       }
     }
     const suggested = Object.keys(suggestions).length
+    const refreshing = Object.keys(suggestions).some(key => changes?.[key]?.prefilled)
     return <div key={id} className="program-route__control">
       <label title={caption === label ? undefined : label}><span>{caption}</span>
         {sharedField && <small>来自 {sharedField}，改动会同步到所有引用处。</small>}
@@ -128,15 +130,19 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
       {feedback?.length && <>
         <small>同一函数中的反馈独立生效。修改门槛时请逐项核对文字和算式，应用时只改已编辑的值。</small>
         {pending && suggested > 0 && <button type="button" className="secondary-button"
-          onClick={() => update(draft.value, { ...changes, ...suggestions })}>
-          将 {suggested} 个反馈字段中的 {initial} 预填为 {draft.value}
+          onClick={() => {
+            const next = { ...changes, ...suggestions }
+            if (draft.value === initial) for (const key of Object.keys(suggestions)) delete next[key]
+            update(draft.value, next)
+          }}>
+          {refreshing ? `将 ${suggested} 个预填反馈更新为 ${draft.value}` : `将 ${suggested} 个反馈字段中的 ${initial} 预填为 ${draft.value}`}
         </button>}
         {feedback.map(field => {
           const props = {
             'aria-label': field.label, value: changes?.[field.key]?.value ?? String(field.value), disabled: !!draft && !pending,
             onChange: (event: { target: { value: string } }) => {
               const next = { ...changes }, value = event.target.value
-              if (value === String(field.value)) delete next[field.key]
+              if (value === String(field.value) && (!pending || draft.value === initial)) delete next[field.key]
               else next[field.key] = { label: field.label, value }
               update(pending ? draft.value : initial, next)
             },
