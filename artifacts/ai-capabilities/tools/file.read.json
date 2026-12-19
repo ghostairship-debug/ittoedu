@@ -1,5 +1,5 @@
 {
-  "description": "读取工作空间普通 UTF-8 文件，打开时取未保存稿。正文在 data.text，整份可给 limit=64000。HTML 可选 view:\"author\" 只读创作源码和手改信息，略去果铃运行脚本。将 nextCursor 传给 cursor 续页，修改后重新读取。工程内虚拟路径用 project.read。",
+  "description": "读取工作空间 UTF-8 当前稿，含未保存修改。正文在 data.text，整份可给 limit=64000。HTML 的 view 可用 author 读创作源码与手改，raw 读完整原文。nextCursor 传给 cursor 续页。工程内虚拟路径用 project.read。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -19,7 +19,10 @@
         "type": "string"
       },
       "view": {
-        "const": "author",
+        "enum": [
+          "author",
+          "raw"
+        ],
         "type": "string"
       }
     },

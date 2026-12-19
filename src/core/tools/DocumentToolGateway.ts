@@ -163,11 +163,11 @@ interface Handle {
 interface Cursor { runId: string; documentId: string; epoch: string; revision: number; target: string; method: string; digest: string; offset: number }
 const DEFAULT_READ_CHARS = 12_000
 
-// An untitled page has no path for file.read(view:author). Its document
-// preview and semantic cursor must page through the same author source.
-function draftAuthorSource(snapshot: DocumentSnapshot, target: ToolTarget) {
-  if (target.kind === 'document' && snapshot.binding.kind === 'untitled'
-    && snapshot.model.kind === 'text' && isHtmlDocument(snapshot)) return htmlAuthorRead(snapshot.model.source, true)
+// Preview and semantic read page through the same HTML before and after saving.
+// Explicit object reads and source ranges still address the full source.
+function documentAuthorSource(snapshot: DocumentSnapshot, target: ToolTarget) {
+  if (target.kind === 'document' && snapshot.model.kind === 'text' && isHtmlDocument(snapshot))
+    return htmlAuthorRead(snapshot.model.source, true)
 }
 interface ImageApplicationCapture { runId: string; operationId: string; requestDigest: string; snapshot: ComponentProjectSnapshot;
   target: Extract<ToolTarget, { kind: 'course-surface' | 'course-instance' }>; mode: 'insert' | 'replace'; handle: Handle; result?: ToolResult }
@@ -1451,14 +1451,14 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   private previewSnapshot(runId: string, snapshot: DocumentSnapshot, target: ToolTarget, maxChars: number) {
-    const draft = draftAuthorSource(snapshot, target)
-    const current = draft?.source ?? readSemanticTarget(snapshot.model, target)
+    const author = documentAuthorSource(snapshot, target)
+    const current = author?.source ?? readSemanticTarget(snapshot.model, target)
     this.recordContentRead(runId, snapshot, target)
     const content = typeof current === 'string' ? current : JSON.stringify(current)
     const nextCursor = content.length > maxChars ? `c${this.createId()}` : undefined
     if (nextCursor) this.cursors.set(nextCursor, { ...this.readIdentity(runId, snapshot, target), method: 'read', digest: documentDigest(content), offset: maxChars })
     return { kind: target.kind, text: content.slice(0, maxChars), total: content.length, truncated: !!nextCursor,
-      ...(nextCursor && { nextCursor }), ...(draft?.authoring && { authoring: draft.authoring }) }
+      ...(nextCursor && { nextCursor }), ...(author?.authoring && { authoring: author.authoring }) }
   }
 
   /** Diagnostic/settlement identity only. Does not validate or widen the writable grant. */
@@ -4822,8 +4822,8 @@ export class DocumentToolGateway implements ToolGateway {
       target = { ...target, stateId: input.state === null ? null : matches[0]!.id }
       handle = this.capturedHandle(runId, snapshot, target, original.writable && this.canWrite(this.run(runId), snapshot, target), original.readOnly)
     }
-    const draft = method === 'read' && input.detail !== 'object' ? draftAuthorSource(snapshot, target) : undefined
-    const current = draft?.source ?? (input.detail === 'object' ? readTarget(snapshot.model, target) : readSemanticTarget(snapshot.model, target))
+    const author = method === 'read' && input.detail !== 'object' ? documentAuthorSource(snapshot, target) : undefined
+    const current = author?.source ?? (input.detail === 'object' ? readTarget(snapshot.model, target) : readSemanticTarget(snapshot.model, target))
     if (method === 'inspect') {
       const refreshed = this.refreshReadHandle(handle, snapshot, target)
       const refreshedHandle = this.handle(runId, refreshed)
@@ -4852,7 +4852,7 @@ export class DocumentToolGateway implements ToolGateway {
     const end = Math.min(offset + limit, content.length)
     let data: unknown
     if (typeof content === 'string') data = { target: refreshed, text: content.slice(offset, end), offset, total: content.length, truncated: end < content.length,
-      ...(!offset && draft?.authoring && { authoring: draft.authoring }) }
+      ...(!offset && author?.authoring && { authoring: author.authoring }) }
     else data = content.slice(offset, end).map(child => {
       const writable = !refreshedHandle.readOnly && (refreshedHandle.writable && containsTarget(target, child.target, snapshot.model)
         || this.canWrite(this.run(runId), snapshot, child.target))

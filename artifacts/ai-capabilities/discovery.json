@@ -23,7 +23,7 @@
   ],
   "query": "query.mjs",
   "scope": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
-  "semanticVersion": "6d603d8482bc1c087c58dcf8607146dc92dffdfb5ae41023cbc172ec9c9b46bc",
+  "semanticVersion": "cb58c0d60da20a698f28fc44ce0ec5fa23187e40b13f07fda513dbcba06c15e7",
   "tools": [
     {
       "id": "artifact.save",

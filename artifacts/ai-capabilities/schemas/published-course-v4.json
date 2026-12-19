@@ -1489,6 +1489,36 @@
                           },
                           "type": "object"
                         },
+                        "inlineImage": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "alt": {
+                              "type": "string"
+                            },
+                            "side": {
+                              "enum": [
+                                "left",
+                                "right"
+                              ],
+                              "type": "string"
+                            },
+                            "src": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "width": {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "src",
+                            "alt",
+                            "side",
+                            "width"
+                          ],
+                          "type": "object"
+                        },
                         "src": {
                           "type": "string"
                         },
@@ -2720,6 +2750,36 @@
                                                   "type": "number"
                                                 }
                                               },
+                                              "type": "object"
+                                            },
+                                            "inlineImage": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "alt": {
+                                                  "type": "string"
+                                                },
+                                                "side": {
+                                                  "enum": [
+                                                    "left",
+                                                    "right"
+                                                  ],
+                                                  "type": "string"
+                                                },
+                                                "src": {
+                                                  "minLength": 1,
+                                                  "type": "string"
+                                                },
+                                                "width": {
+                                                  "exclusiveMinimum": 0,
+                                                  "type": "number"
+                                                }
+                                              },
+                                              "required": [
+                                                "src",
+                                                "alt",
+                                                "side",
+                                                "width"
+                                              ],
                                               "type": "object"
                                             },
                                             "src": {

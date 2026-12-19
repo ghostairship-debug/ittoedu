@@ -20,6 +20,7 @@ import type { ConversationRecord } from '../../src/shared/workbench/conversation
 import type { ExecutionSendInput, ExecutionSendResult, ExecutionWorkspace } from '../../src/shared/workbench/executionDesktop'
 import type { ModelChatMessage } from '../../src/shared/workbench/modelProvider'
 import { HTML_DRAFT_COMMIT_ITEM_ID } from '../../src/shared/workbench/executionEvents'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { htmlDraftDocumentId } from '../../src/shared/workbench/executionTimelineReadModel'
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
@@ -241,6 +242,28 @@ it('keeps the full current page and its history available without a workflow dur
   }
   expect(JSON.stringify(requests[2].messages)).toContain('溪边线 9 席')
   expect(documents.registry.get(documentId).read().model).toMatchObject({ source: page.replace('9 席', '4 席') })
+})
+
+it('receives saved edits on the first ordinary HTML read and keeps explicit raw reads available', async () => {
+  const page = '<!doctype html><html><head></head><body><p>出发</p><script>const n=3</script></body></html>'
+  const image = { alt: '插画', width: 80, side: 'left' as const, src: 'data:image/png;base64,AA==' }
+  const raw = patchHtmlAuthoringRecords(page, {
+    heading: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'p', index: 0 }], baseline: '出发' },
+      overrides: { text: '启程', inlineImage: image } },
+  })
+  const { send, requests, workspace, documents } = await fixture([
+    { name: 'file.read', input: { path: 'guide.html', limit: 64000 } },
+    { name: 'file.read', input: { path: 'guide.html', view: 'raw', limit: 900 } }, '已读。'])
+  const path = join(workspace.rootPath, 'guide.html')
+  await writeFile(path, raw)
+  const { documentId, epoch, revision } = await documents.open(path)
+  await send('核对这个网页的出发条件。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  const latest = (index: number) => JSON.parse(String(requests[index].messages.filter(m => m.role === 'tool').at(-1)?.content)).data
+  const author = latest(1)
+  expect(author).toMatchObject({ text: page, truncated: false, view: 'author',
+    authoring: { edits: [{ text: '启程', inlineImage: { alt: '插画', width: 80, side: 'left' } }] } })
+  expect(JSON.stringify(requests[1].messages)).not.toContain(image.src)
+  expect(latest(2)).toMatchObject({ version: author.version, view: 'raw', text: raw.slice(0, 900), truncated: true })
 })
 
 it('delivers the requested author page once while keeping default file reads and history compact', async () => {

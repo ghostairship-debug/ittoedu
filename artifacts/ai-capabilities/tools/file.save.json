@@ -1,5 +1,5 @@
 {
-  "description": "保存已打开文档的当前正式内容。target 使用宿主返回的文档短句柄，destination 仅用于另存为。返回确切保存版本与脏状态。",
+  "description": "保存已打开文档的当前稿，或将其另存为新文件。target 使用宿主返回的文档短句柄，destination 仅用于另存为。返回确切保存版本与脏状态。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,

@@ -27,12 +27,23 @@
       },
       "__schema3": {
         "type": "boolean"
-      }
+      },
+      "__schema4": {
+        "additionalProperties": {
+          "$ref": "#/$defs/__schema5"
+        },
+        "properties": {},
+        "type": "object"
+      },
+      "__schema5": {}
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
-      "content": {},
+      "content": {
+        "$ref": "#/$defs/__schema4",
+        "description": "给出 format 和 edits 数组。例如 {format:\"xlsx\",edits:[{sheet:\"清单\",cell:\"C5\",value:12}]}。docx 改段用 {type:\"paragraph\",index:0,text:\"…\"}，pptx 改字用 {slide:0,shapeId:\"…\",text:\"…\"}。表格关联改用 format 和 field，参数见 office.inspect 的 links。"
+      },
       "expectedVersion": {
         "maxLength": 256,
         "minLength": 1,

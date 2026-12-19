@@ -13,7 +13,7 @@ import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { scopedArtifactParent } from './HostArtifactDeliveryService'
 
-type Page = { runId: string; filename: string; version: string; offset: number; time: number; view?: 'author' }
+type Page = { runId: string; filename: string; version: string; offset: number; time: number; view?: 'author' | 'raw' }
 type Source = { source: string; version: string; dirty: boolean; snapshot?: DocumentSnapshot }
 const hash = (bytes: Uint8Array) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`
 const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
@@ -44,7 +44,7 @@ export class AgentFileText {
   }
 
   async read(context: AgentFileContext, filename: string, limit = 8_000, cursor?: string,
-    _operationId: string = randomUUID(), view?: 'author'): Promise<AgentFileOutcome> {
+    _operationId: string = randomUUID(), view?: Page['view']): Promise<AgentFileOutcome> {
     if (sourceFileKind(filename) === 'course-v10') throw new Error('果铃工程须通过正式文档工具读取')
     const position = cursor ? this.pages.get(cursor) : undefined
     if (cursor && (!position || position.runId !== context.runId || !samePath(position.filename, filename)
@@ -53,8 +53,9 @@ export class AgentFileText {
     const html = /\.html?$/i.test(filename)
     if (view && !html) throw new Error('作者视图只用于 HTML 文件。')
     const offset = position?.offset ?? 0
-    const opened = view ? undefined : await this.host.readOpenedSource(filename)
-    if (!opened && !view) {
+    const opened = await this.host.readOpenedSource(filename)
+    if (!position && !view && html && context.preferHtmlAuthorSource) view = 'author'
+    if (!opened && view !== 'author') {
       const current = await readUtf8File(filename, { from: offset, limit: limit + 1 })
       if (position && position.version !== current.version) throw new Error('文件版本已改变，请从当前版本重新读取')
       if (this.live(filename)) throw new Error('文件已在工作台打开，请重新读取当前文档')
@@ -63,14 +64,14 @@ export class AgentFileText {
       if (!length && current.text.length) length = Math.min(2, current.text.length)
       const end = offset + length, truncated = end < current.total
       const nextCursor = truncated ? randomUUID() : undefined
-      if (nextCursor) this.pages.set(nextCursor, { runId: context.runId, filename, version: current.version, offset: end, time: Date.now() })
+      if (nextCursor) this.pages.set(nextCursor, { runId: context.runId, filename, version: current.version, offset: end, time: Date.now(), view })
       return { data: { path: filename, text: current.text.slice(0, length), offset, total: current.total,
-        ...(html && !offset && htmlAuthorReadHint(current.text)),
+        ...(view ? { view } : html && !offset && htmlAuthorReadHint(current.text)),
         version: current.version, dirty: false, truncated, ...(nextCursor ? { nextCursor } : {}) } }
     }
     const current = opened ? liveSource(opened) : await this.source(filename)
     if (position && position.version !== current.version) throw new Error('文件分页已失效或版本已改变，请从首页重新读取')
-    const author = view ? htmlAuthorRead(current.source) : undefined
+    const author = view === 'author' ? htmlAuthorRead(current.source) : undefined
     const text = author?.source ?? current.source
     let end = Math.min(offset + limit, text.length)
     if (end < text.length && /[\uD800-\uDBFF]/u.test(text[end - 1] ?? '') && /[\uDC00-\uDFFF]/u.test(text[end] ?? '')) end--

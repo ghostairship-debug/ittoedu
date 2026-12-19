@@ -1,9 +1,17 @@
 {
-  "description": "点击最近一次 HTML 观察返回的元素句柄，随后重新读取真实状态和截图。旧句柄或页面变化会冲突；不得重复猜测同一点击是否发生。",
+  "description": "点击观察到的控件。可连续操作不同且未变化的控件，已点或变化的控件用新句柄。返回当前状态与截图，detail=state 只取状态。结果未知勿重试。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
+      "detail": {
+        "enum": [
+          "state",
+          "overview",
+          "full"
+        ],
+        "type": "string"
+      },
       "handle": {
         "maxLength": 256,
         "minLength": 1,

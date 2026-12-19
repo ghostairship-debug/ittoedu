@@ -553,6 +553,8 @@ function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file
       ? active?.loadedHostNames?.has(tool.name)
         ? { ...tool, description: '把 sources 复制到 destination，单个文件可用 name 改名，不覆盖。按本次要求另存当前网页时默认取现稿，补齐目录和本地依赖。其他复制默认磁盘版，目标需为已有目录。sourceVersion 可选 current 或 disk。' }
         : { ...tool, description: '按指定文件名另存当前网页，保留未存人改。成功后可用 file.patch 只改副本。', inputSchema: { type: 'object', properties: {}, additionalProperties: false } }
+      : binding === 'file' && tool.name === 'file.read'
+      ? { ...tool, description: '读取 UTF-8 当前稿，含未保存修改。HTML 默认给创作源码和手改，view="raw" 读完整原文。整份可给 limit=64000，nextCursor 传给 cursor 续页。' }
       : tool.name === 'file.write' && workspace?.destination && !active?.loadedHostNames?.has(tool.name)
       ? destinationWrite(tool)
       : binding === 'draft' && tool.name === 'file.patch' && quick.has(tool.name)
@@ -2925,10 +2927,11 @@ export class ExecutionEngine {
           if (ordinaryReply && question) questionText = readEditableTargetContent(snapshot.model, scope).text
           // S04-T06: the selected content travels with the task, so a local edit needs no first read.
           // A continuation must still observe the current document before any side effect.
-          let content: { text: string; total: number; truncated: boolean; nextCursor?: string } | undefined
+          let content: { text: string; total: number; truncated: boolean; nextCursor?: string; authoring?: unknown } | undefined
           if (!continuation && !(ordinaryProgram && scope.kind === 'course-surface' && source?.observed.length)) try {
             const preview = await this.options.gateway.previewTarget(runId, handle, SELECTION_PREVIEW_CHARS)
-            content = { text: preview.text, total: preview.total, truncated: preview.truncated, ...(preview.nextCursor ? { nextCursor: preview.nextCursor } : {}) }
+            content = { text: preview.text, total: preview.total, truncated: preview.truncated,
+              ...(preview.nextCursor && { nextCursor: preview.nextCursor }), ...(preview.authoring && { authoring: preview.authoring }) }
           } catch { /* The read tool remains the fallback. */ }
           const writableTarget = writableByScope.get(JSON.stringify(scope))
             ?? await this.options.gateway.issueWritableTargetWithinGrant(runId, document.documentId, scope, handle)
@@ -5079,6 +5082,7 @@ export class ExecutionEngine {
                 const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!,
                   assemblyRoot: active.assemblyRoot, readOnlyRoots,
                   htmlCopyFrom, ...(saveAs && active.copySource && { htmlCopySource: active.copySource }),
+                  preferHtmlAuthorSource: active.htmlCatalog === 'file',
                   conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
                   permission: active.permission, boundPaths: active.boundPaths,
                   ...(filePreflight?.outside && (reason || active.approveAll) && (decision === 'allow' || decision === 'allow-all')

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "6d603d8482bc1c087c58dcf8607146dc92dffdfb5ae41023cbc172ec9c9b46bc",
+  "semanticVersion": "cb58c0d60da20a698f28fc44ce0ec5fa23187e40b13f07fda513dbcba06c15e7",
   "entries": [
     {
       "id": "artifact.save",
@@ -675,7 +675,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "把已明确选定的本地历史文件另存为新 ZIP。commit 和 paths 取自 file.versions，仅收录用户要交付的完整文件，destination 用工作空间相对路径。保留当前文件，不对外发送。"
+      "summary": "仅将选定的本地历史版本文件打包为 ZIP。commit 和 paths 取自 file.versions，仅收录用户要交付的完整文件，destination 用工作空间相对路径。保留当前文件，不对外发送。"
     },
     {
       "id": "file.copy",
@@ -905,7 +905,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "读取工作空间普通 UTF-8 文件，打开时取未保存稿。正文在 data.text，整份可给 limit=64000。HTML 可选 view:\"author\" 只读创作源码和手改信息，略去果铃运行脚本。将 nextCursor 传给 cursor 续页，修改后重新读取。工程内虚拟路径用 project.read。"
+      "summary": "读取工作空间 UTF-8 当前稿，含未保存修改。正文在 data.text，整份可给 limit=64000。HTML 的 view 可用 author 读创作源码与手改，raw 读完整原文。nextCursor 传给 cursor 续页。工程内虚拟路径用 project.read。"
     },
     {
       "id": "file.reconcile",
@@ -974,7 +974,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "保存已打开文档的当前正式内容。target 使用宿主返回的文档短句柄，destination 仅用于另存为。返回确切保存版本与脏状态。"
+      "summary": "保存已打开文档的当前稿，或将其另存为新文件。target 使用宿主返回的文档短句柄，destination 仅用于另存为。返回确切保存版本与脏状态。"
     },
     {
       "id": "file.search",
@@ -1089,7 +1089,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "点击最近一次 HTML 观察返回的元素句柄，随后重新读取真实状态和截图。旧句柄或页面变化会冲突；不得重复猜测同一点击是否发生。"
+      "summary": "点击观察到的控件。可连续操作不同且未变化的控件，已点或变化的控件用新句柄。返回当前状态与截图，detail=state 只取状态。结果未知勿重试。"
     },
     {
       "id": "html.errors",
@@ -1135,7 +1135,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "向最近一次 HTML 观察返回的可编辑元素句柄输入 value，并触发页面输入事件，随后重新读取真实状态和截图。不可输入密码或文件控件。"
+      "summary": "向观察到的可编辑控件输入 value，返回当前状态与截图，detail=state 只取状态。不可输入密码或文件控件。"
     },
     {
       "id": "html.navigate",

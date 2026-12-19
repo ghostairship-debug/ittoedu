@@ -1,9 +1,17 @@
 {
-  "description": "向最近一次 HTML 观察返回的可编辑元素句柄输入 value，并触发页面输入事件，随后重新读取真实状态和截图。不可输入密码或文件控件。",
+  "description": "向观察到的可编辑控件输入 value，返回当前状态与截图，detail=state 只取状态。不可输入密码或文件控件。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
+      "detail": {
+        "enum": [
+          "state",
+          "overview",
+          "full"
+        ],
+        "type": "string"
+      },
       "handle": {
         "maxLength": 256,
         "minLength": 1,
