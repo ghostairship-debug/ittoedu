@@ -4,7 +4,7 @@
 
 ## 接手现场
 
-当前主窗口已按用户指令接管普通委托、无工具续改、自动解析和原生映射。接续时按[当前入口](NEXT_EXECUTION.md)先做这条主线。原生子智能体并行处理局部问题。外部 LangGraph 研发停派。工作区的执行检查点及本机实证保留。
+当前主窗口已按用户指令接管普通委托、按需用工具的续改、自动解析和原生映射。接续时按[当前入口](NEXT_EXECUTION.md)先做这条主线。原生子智能体并行处理局部问题。外部 LangGraph 研发停派。工作区的执行检查点及本机实证保留。
 
 - [小满缝补社同稿](../../output/ai-native-ultra/ordinary-main/海报同稿.md)已贯通普通首答、落盘文件、断网手改、图层、窄宽切换、冷开、局部段落接续和再交付。原先衣身首拖未动，旧拾取下拖压字，印章缩宽压店名，收到无 ID 段落也没写回。已逐处复现与回验。首创由独验实发，续改为本地模拟。试选状态在撤销时重置。图下说明避让只覆盖正常排版中的相邻段落。[再交独收](../../output/ai-native-ultra/poster-second/独收.md)窄屏操作仍需回滚看结果。[导出提示](../../output/ai-native-ultra/notice/export-layout/README.md)已移出发送按钮区域。
 - [随消息交入的文件](../../output/ai-native-ultra/ordinary-main/附件依赖.md)按普通网页的实际引用收齐样式、入口和嵌套脚本，区分当前、旧稿和历史同名原件。手改标题后单价续改生效，另存四件冷开与单 HTML 盲收均可点出 36 元。续改请求里相同依赖仍有重复。
@@ -26,13 +26,13 @@
 
 | 实际委托 | 已有证据与限制 |
 |---|---|
-| [J01 小满缝补社](../../output/ai-native-ultra/firstwork/独验记录.md) | 本地观察器首败在联网前。唯一一次 GPT-6 Luna Max 已完整回执，输入 336、输出 13,969（推理 7,177），零工具，254.813 秒收到正文，255.253 秒出现工作稿。原工作区与模型选择已恢复。保留首败、离线交件和文字手改后的遮挡反例 |
-| [小队选区续改](../../output/ai-native-ultra/caption-accept/README.md) | 一次 GPT-6 Luna Max，零工具，422 输入、357 输出，完整收齐，禁止重发。原答给出新活动名，旧版未落稿。修后用原答本地重放和独收，不能算第二次自主实发 |
+| [J01 小满缝补社](../../output/ai-native-ultra/firstwork/独验记录.md) | 本地观察器首败在联网前。唯一一次 GPT-6 Luna Max 已完整回执，输入 336、输出 13,969（推理 7,177），零工具，254.813 秒收到正文，255.253 秒出现工作稿。保留首败与交件。[续作](../../output/ai-native-ultra/poster-autonomous/usage.jsonl)一次 sending 后 response.failed，用量和结果未知，自动重试已拦。暂停该请求及依赖它的第二次通知 |
+| [小队选区续改](../../output/ai-native-ultra/caption-accept/README.md) | 一次 GPT-6 Luna Max，零工具，422 输入、357 输出，完整收齐，禁止重发。原答声称改名，未交付。撤回旧版根据声明覆盖选区及根据片段前后措辞写入的通过结论。[原回放](../../output/ai-native-ultra/ordinary-main/选区写回复核.md)保留 |
 | [I15 装箱](../../output/ai-native-ultra/i15-live/README.md) | 首败保留。后一次 32 次请求均收齐，1,194,372 tokens。模型最终改对规则，独验者保存导出。[投影对照](../../output/ai-native-ultra/i15-projection/projection.json)仅验证固定前缀的传输变化 |
 | [J02 同名场次](../../output/ai-native-ultra/j02-live/README.md) | 4 次请求收齐。改对东门并保留两处手改，提交后选区曾丢失。另有同稿试玩隔离和[并发冲突](../../output/ai-native-ultra/file-compare-delta/review.md)局部证据 |
 | [书店换料](../../output/ai-native-ultra/book-live/README.md) | 18 次请求收齐。模型沿原脚本更新排期，验收者另存，依赖有人工准备。不同于上述内嵌表回填的冷开验收 |
 
-服务金额和积分扣减明细未知。[J06 独验](../../output/ai-native-ultra/new-j06/README.md)仍缺获准的外部独立通路，保持封存。[布巷](../../output/glx-recursive-1218/audit/现版累计独算.md)两组都在果铃内，GLX 已计操作多 28.543 秒、未缓存输入多 659,737。保留[单件网页体积代价](../../output/playwright/independent-1219/README.md)，333,455 对 973 字节。局部改善不代表整件净收益。
+服务金额和积分扣减明细未知。[J06 前次独验](../../output/ai-native-ultra/new-j06/README.md)的外部通路限制已更新。独验可用现有订阅独立登录，按[现行范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)开展可比部分。[布巷](../../output/glx-recursive-1218/audit/现版累计独算.md)两组都在果铃内，GLX 已计操作多 28.543 秒、未缓存输入多 659,737。保留[单件网页体积代价](../../output/playwright/independent-1219/README.md)，333,455 对 973 字节。局部改善不代表整件净收益。
 
 ## 未完承诺
 
