@@ -23,7 +23,7 @@ import type { ComponentFrame } from '../../../shared/contracts/component-platfor
 import type { ComponentAuthorGeometry } from '../../../shared/contracts/component-platform/runtime'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import { htmlFieldAddress } from './HtmlTargetAiButton'
-import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, type HtmlEditingTarget } from './htmlEditingTarget'
+import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, sourceTextChange, type HtmlEditingTarget } from './htmlEditingTarget'
 import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
 import { HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSelectionToolbar'
 import { Hand, Smartphone } from 'lucide-react'
@@ -562,7 +562,8 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
     if (!active) { instance?.updateCommitted(committed, analysis); if (source !== latestSource.current) setStale(true); return }
     if (!instance || source === latestSource.current) { instance?.updateCommitted(committed, analysis); return }
     const previous = latestSource.current
-    if ((latestAnalysis.current.source === previous ? latestAnalysis.current : new HtmlSourceAnalysis(previous)).authoring.source === analysis.authoring.source) {
+    const prior = latestAnalysis.current.source === previous ? latestAnalysis.current : new HtmlSourceAnalysis(previous)
+    if (prior.authoring.source === analysis.authoring.source) {
       latestSource.current = source
       latestAnalysis.current = analysis
       instance.updateCommitted(committed, analysis)
@@ -597,12 +598,16 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
           if (exact) break
           exact = selectedTextChange(previous, source, hit, committed.revision, analysis)
         }
+        const unselected = !exact && sourceTextChange(prior, analysis)
         if (exact) {
           patchedText = true
           instance.patch({ ...exact.patch, expected: exact.beforeValue })
           history.current.push({ revision: committed.revision, beforeSource: previous, afterSource: source,
             beforeValue: exact.beforeValue, patch: exact.patch })
           if (history.current.length > 100) history.current.shift()
+        } else if (unselected) {
+          instance.patch(unselected)
+          patchedText = true
         } else {
           // Capture the live selection before updateCommitted retires the old
           // revision. The author may have moved on since an AI request began.

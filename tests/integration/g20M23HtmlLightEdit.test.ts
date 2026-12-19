@@ -12,6 +12,8 @@ import type { HtmlPreviewEditContext } from '../../src/main/workbench/htmlPrevie
 import { htmlPreviewRequestSchema, type HtmlPreviewRequest } from '../../src/shared/workbench/htmlPreview'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { HtmlPreviewPane } from '../../src/renderer/documentFiles/html/HtmlPreviewPane'
+import { sourceTextChange } from '../../src/renderer/documentFiles/html/htmlEditingTarget'
+import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
 import { htmlPaintFixture } from '../helpers/htmlPaintFixture'
 import { mountHtmlPreviewAgent } from '../../src/player/htmlPreview/htmlPreviewAgent'
 import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
@@ -260,6 +262,63 @@ it('replaces an img with no src by inserting one attribute and can undo to the o
     operationId: 'no-src-undo', actor: 'human', mutation: { type: 'undo' } })).status).toBe('applied')
   expect((await f.host.internalAPI.read(after.documentId)).model).toMatchObject({ source: '<html><body><img alt="待补图片" width="90"></body></html>' })
   await expect(fs.stat(path.join(f.root, 'lesson.assets'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('patches an unselected source leaf in place and never follows an identical shifted sibling', async () => {
+  const source = '<article><p>A &amp; B</p><p>A &amp; B</p></article><input><script>let n=0</script>'
+  const previous = new HtmlSourceAnalysis(source)
+  const next = new HtmlSourceAnalysis(source.replace('A &amp; B', 'A &lt; B'))
+  const edit = sourceTextChange(previous, next)
+  expect(edit).toMatchObject({ expected: 'A & B', value: 'A < B' })
+  expect(sourceTextChange(previous, new HtmlSourceAnalysis(source.replace('A', '<b>A</b>')))).toBeUndefined()
+  expect(sourceTextChange(previous, new HtmlSourceAnalysis(source.replace('n=0', 'n=1')))).toBeUndefined()
+  document.body.innerHTML = source
+  const [first, second] = document.querySelectorAll('p')
+  // Assertions run in the same realm as the simulated page. Observe the DOM
+  // with its original getter, without creating a dependency for that page.
+  const read = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!.get!
+  const post = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {})
+  onTestFinished(mountHtmlPreviewAgent(document))
+  const command = (data: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data }))
+  command({ type: 'html-preview.init', leaseId: 'lease', loadId: 'load' })
+  document.querySelector('input')!.value = 'draft'
+  const apply = () => command({ type: 'html-preview.patch', loadId: 'load', ...edit })
+  apply()
+  expect(read.call(first)).toBe('A < B')
+  expect(read.call(second)).toBe('A & B')
+  command({ type: 'html-preview.patch', loadId: 'load', ...sourceTextChange(next, previous) })
+  expect(read.call(first)).toBe('A & B')
+  expect(document.querySelector('input')!.value).toBe('draft')
+  first!.remove()
+  await Promise.resolve()
+  apply()
+  expect(read.call(second)).toBe('A & B')
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ event: 'html-preview.patch-result', ok: false }), '*')
+})
+
+it.each(['load', 'first frame', 'click'])('reloads when a page cached the old text for a calculation at %s', async phase => {
+  const source = '<p>15</p><button>Pair</button>'
+  document.body.innerHTML = source
+  const post = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {})
+  onTestFinished(mountHtmlPreviewAgent(document))
+  const command = (data: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data }))
+  command({ type: 'html-preview.init', leaseId: 'lease', loadId: 'load' })
+  let total = 0
+  const cache = () => { total = 2 * Number(document.querySelector('p')!.textContent) }
+  if (phase === 'load') {
+    window.addEventListener('load', cache, { once: true })
+    window.dispatchEvent(new Event('load'))
+  } else if (phase === 'first frame') await new Promise<void>(resolve => window.requestAnimationFrame(() => { cache(); resolve() }))
+  else {
+    const button = document.querySelector('button')!
+    button.onclick = cache
+    button.click()
+  }
+  const edit = sourceTextChange(new HtmlSourceAnalysis(source), new HtmlSourceAnalysis(source.replace('15', '20')))
+  command({ type: 'html-preview.patch', loadId: 'load', ...edit })
+  expect(total).toBe(30)
+  expect(document.querySelector('p')!.textContent).toBe('15')
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ event: 'html-preview.patch-result', ok: false }), '*')
 })
 
 it('rewrites responsive candidates on hot patch, restores them on undo, and rejects script changes', () => {

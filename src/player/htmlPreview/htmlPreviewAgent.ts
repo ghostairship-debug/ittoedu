@@ -46,7 +46,9 @@ function jsxCallSite(element: Element, text: Text): HtmlPreviewTargetReport['jsx
 }
 
 type Init = { type: 'html-preview.init'; leaseId: string; loadId: string }
-type Patch = { type: 'html-preview.patch'; loadId: string; handle: string; kind: 'text' | 'image'; value: string; expected: string; authoringAnchor?: string; authoringRecords?: Record<string, ComponentAuthorRecord> }
+type Patch = { type: 'html-preview.patch'; loadId: string; value: string; expected: string; authoringAnchor?: string; authoringRecords?: Record<string, ComponentAuthorRecord> }
+  & ({ handle: string; kind: 'text' | 'image' }
+    | { handle?: never; kind: 'text'; domPath: HtmlPreviewTargetReport['domPath']; attributes: Record<string, string> })
 type Navigate = { type: 'html-preview.navigate'; loadId: string; index: number }
 type Restore = { type: 'html-preview.restore'; loadId: string; index: number; scroll: number }
 type EditMode = { type: 'html-preview.edit-mode'; loadId: string; requestId: string; enabled: boolean }
@@ -67,6 +69,8 @@ interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
   sourceOrder: ReturnType<typeof observeHtmlSourceOrder>
   isRuntimeNode(node: Node): boolean
+  readByPage(node: Node): boolean
+  previewRead<T>(work: () => T): T
   receivedGesture(event: Event): boolean
   withoutTracking(work: () => void): void
   destroy(): void
@@ -76,8 +80,11 @@ interface RuntimeNodeTracking {
 function trackScriptMutations(doc: Document): RuntimeNodeTracking {
   const win = doc.defaultView as (Window & typeof globalThis) | null
   const marked = new WeakSet<Node>()
+  const pageReads = new WeakSet<Node>()
+  const inserted = new Set<Element>()
   const finishOrder = observeHtmlSourceOrder(doc)
   let capturing = true
+  let readingPreview = false
   const markup = inlineMarkupWrites(doc)
   const gestures = new WeakSet<Event>()
   const restores: Array<() => void> = []
@@ -100,10 +107,20 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
     } })
     restores.push(() => Object.defineProperty(owner, name, descriptor))
   }
-  const setter = (owner: object, name: string, target: (self: unknown) => unknown) => {
+  const setter = (owner: object, name: string, target: (self: unknown) => unknown, text = false) => {
     const descriptor = Object.getOwnPropertyDescriptor(owner, name)
     if (!descriptor?.set || !descriptor.configurable) return
-    Object.defineProperty(owner, name, { ...descriptor, set: function (this: unknown, value: unknown) {
+    // A page can cache a value in any callback. Track the node it actually
+    // read, excluding the workbench's own hit testing and patch comparisons.
+    const get = text && descriptor.get ? function (this: Node) {
+      const value = descriptor.get!.call(this)
+      if (value && !suppressed && !readingPreview && this.isConnected) {
+        const script = doc.currentScript
+        if (script?.id !== 'cw-html-authoring-consumer' && script?.id !== 'cw-html-frame-bootstrap') pageReads.add(this)
+      }
+      return value
+    } : descriptor.get
+    Object.defineProperty(owner, name, { ...descriptor, get, set: function (this: unknown, value: unknown) {
       mark(target(this))
       descriptor.set!.call(this, value)
     } })
@@ -129,17 +146,29 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
         if (markGesture) Reflect.apply(native, self, [type, markGesture, options])
       })
     }
-    method(win.Document.prototype, 'createElement', () => {}, mark)
-    method(win.Document.prototype, 'createElementNS', () => {}, mark)
+    const created = (node: unknown) => {
+      if (capturing && !suppressed && node instanceof win.Element) inserted.add(node)
+      mark(node)
+    }
+    method(win.Document.prototype, 'createElement', () => {}, created)
+    method(win.Document.prototype, 'createElementNS', () => {}, created)
     method(win.Document.prototype, 'createTextNode', () => {}, mark)
     // Moving an existing sibling during parsing preserves its source. A new
     // element or a redrawn value still carries its original runtime mark.
     const insert = (parent: unknown, child: unknown) => {
       if (capturing && child instanceof win.Element && child.isConnected && child.parentElement === parent) return
+      if (capturing && !suppressed) {
+        if (child instanceof win.Element) inserted.add(child)
+        if (child instanceof win.DocumentFragment) for (const element of child.children) inserted.add(element)
+      }
       mark(child)
     }
     method(win.Node.prototype, 'appendChild', (self, args) => insert(self, args[0]))
     method(win.Node.prototype, 'insertBefore', (self, args) => insert(self, args[0]))
+    method(win.Element.prototype, 'insertAdjacentElement', (self, args) => {
+      const outside = args[0] === 'beforebegin' || args[0] === 'afterend'
+      insert(outside ? (self as Element).parentElement : self, args[1])
+    })
     method(win.Node.prototype, 'replaceChild', (_self, args) => mark(args[0]))
     for (const name of ['append', 'prepend', 'before', 'after', 'replaceWith']) {
       method(win.Element.prototype, name, (self, args) => {
@@ -158,22 +187,41 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
     for (const name of ['appendData', 'deleteData', 'insertData', 'replaceData']) {
       method(win.CharacterData.prototype, name, self => mark(self))
     }
-    setter(win.Node.prototype, 'textContent', self => self)
-    setter(win.Node.prototype, 'nodeValue', self => self)
-    setter(win.CharacterData.prototype, 'data', self => self)
+    setter(win.Node.prototype, 'textContent', self => self, true)
+    setter(win.Node.prototype, 'nodeValue', self => self, true)
+    setter(win.CharacterData.prototype, 'data', self => self, true)
     setter(win.Element.prototype, 'innerHTML', self => {
       if (!suppressed && self instanceof win.Element) markup.record(self)
       return self
-    })
+    }, true)
     setter(win.Element.prototype, 'outerHTML', self => (self as Element).parentNode)
-    setter(win.HTMLElement.prototype, 'innerText', self => self)
+    setter(win.HTMLElement.prototype, 'innerText', self => self, true)
     setter(win.HTMLImageElement.prototype, 'src', self => self)
     method(win.Document.prototype, 'write', () => { documentWritten = true })
     method(win.Document.prototype, 'writeln', () => { documentWritten = true })
   }
   return {
     markupOf: markup.lookup,
-    sourceOrder() { capturing = false; return finishOrder() },
+    sourceOrder() {
+      capturing = false
+      const order = finishOrder()
+      // Parser and JS appends interleave. Remove the JS additions only after
+      // parsing finishes so later source siblings keep their actual addresses.
+      const parents = new Set([...inserted].filter(element => element.isConnected).map(element => element.parentNode))
+      for (const parent of parents) if (parent) order.set(parent, (order.get(parent) ?? [...parent.childNodes])
+        .filter(node => !(node instanceof Element && inserted.has(node))))
+      inserted.clear()
+      return order
+    },
+    previewRead(work) {
+      if (readingPreview) return work()
+      readingPreview = true
+      try { return work() } finally { readingPreview = false }
+    },
+    readByPage(node) {
+      for (let current: Node | null = node; current; current = current.parentNode) if (pageReads.has(current)) return true
+      return false
+    },
     receivedGesture: event => gestures.has(event),
     isRuntimeNode(node) {
       if (documentWritten) return true
@@ -252,6 +300,27 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const order = tracking.sourceOrder()
   const sourceChildren: SourceChildren = parent => order.get(parent)?.filter((node): node is Element =>
     node.nodeType === Node.ELEMENT_NODE) ?? parent.children
+  const changedSiblings = new WeakSet<Node>()
+  function sourceElement(domPath: HtmlPreviewTargetReport['domPath'], patching = false) {
+    const path = htmlPreviewTargetReportSchema.shape.domPath.safeParse(domPath)
+    if (!path.success) return
+    let element: Element | undefined
+    for (const step of path.data) {
+      const parent: Element | Document = element ?? doc
+      if (patching && changedSiblings.has(parent) && !order.has(parent)) return
+      element = sourceChildren(parent)[step.index]
+      if (element?.localName !== step.name) return
+    }
+    return element?.isConnected ? element : undefined
+  }
+  function patchNode(message: Patch) {
+    if (message.handle !== undefined) return nodes.get(message.handle)
+    const element = sourceElement(message.domPath, true)
+    const node = element?.firstChild
+    if (!element || !isText(node) || node.nextSibling || !editableText(node) || tracking.isRuntimeNode(node)) return
+    if (!message.attributes || Object.entries(message.attributes).some(([name, value]) => element.getAttribute(name) !== value)) return
+    return node
+  }
   const inputOptions: PreviewInputOwner['options'] = inheritedInput?.options ?? { editing: () => false, select: () => {} }
   const releaseInput = inheritedInput?.release ?? installAuthoringInputArbitration(doc, inputOptions)
   const inputWindow = win as Window & { __cwHtmlPreviewInputOwner?: PreviewInputOwner['options'] }
@@ -317,7 +386,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   })
   const readAuthoring = <T>(work: () => T): T => {
     const current = authoring as typeof authoring & { withReadScope?<T>(work: () => T): T }
-    return current.withReadScope ? current.withReadScope(work) : work()
+    return tracking.previewRead(() => current.withReadScope ? current.withReadScope(work) : work())
   }
   const handleOf = (node: Node): string => {
     let handle = handles.get(node)
@@ -325,7 +394,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (!nodes.has(handle)) nodes.set(handle, node)
     return handle
   }
-  const report = (node: PreviewNode, selectedText = false): HtmlPreviewTargetReport | null => {
+  const report = (node: PreviewNode, selectedText = false): HtmlPreviewTargetReport | null => tracking.previewRead(() => {
     const element = isText(node) ? node.parentElement : node
     if (!element || !element.isConnected) return null
     const run = isText(node) && node.ownerDocument === doc && paragraphTextRun(node)
@@ -365,7 +434,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       rect, scriptCreated: node.ownerDocument !== doc || tracking.isRuntimeNode(node), ...(geometry ? { geometry } : {}),
       ...(textStyle ? { textStyle } : {}),
       ...(observation ? { bindingStatus: observation.bindingStatus, authoring: { authorKey: observation.authorKey, record: observation.record } } : {}) }
-  }
+  })
   let visible = true
   let scanSerial = 0
   let scanId = ''
@@ -498,7 +567,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (value) send({ event: 'targets', targets: [value], intent: 'observe' })
   }
   let viewportChanged = false
-  const discoverTargets = () => {
+  const discoverTargets = () => tracking.previewRead(() => {
     discoveryFrame = 0
     if (!editMode || !visible || disposed) return
     if (discoveryDirty) {
@@ -545,7 +614,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     for (let start = 0; start < reports.length; start += HTML_PREVIEW_TARGET_MAX) {
       send({ event: 'edit-targets', scanId, targets: reports.slice(start, start + HTML_PREVIEW_TARGET_MAX) })
     }
-  }
+  })
   const scheduleDiscovery = (invalidate = true, roots?: readonly Node[]) => {
     if (invalidate) {
       discoveryDirty = true
@@ -603,6 +672,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     send({ event: 'inspection-lost' })
   }
   const observer = new MutationObserver(records => {
+    // A removed sibling can leave another identical label at its old index.
+    for (const record of records) if (record.type === 'childList' && (record.removedNodes.length || record.nextSibling)
+      && [...record.removedNodes, ...record.addedNodes].some(node => node.nodeType === Node.ELEMENT_NODE)) changedSiblings.add(record.target)
     const roots = mutationRoots(records)
     const target = inspected
     if (target && (!target.isConnected || roots.some(root => root.contains(target) || target.contains(root)))) retireInspection()
@@ -655,12 +727,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const pickTarget = (event: PointerLocation): PreviewNode | null => {
     const document = isNode(event.target) ? event.target.ownerDocument ?? doc : doc
     const rootPoint = pointInRoot(document, { x: event.clientX, y: event.clientY })
-    const observed = rootPoint && authoring.hit(rootPoint.x, rootPoint.y)?.node
+    const observed = rootPoint && tracking.previewRead(() => authoring.hit(rootPoint.x, rootPoint.y)?.node)
     // Hover, first press and capture-retargeted double clicks all consume the
     // same painted target, including decorations with pointer-events:none.
     return isPreviewNode(observed) ? observed : null
   }
-  const targetReportAt = (event: MouseEvent) => {
+  const targetReportAt = (event: MouseEvent) => tracking.previewRead(() => {
     const target = pickTarget(event)
     if (isImage(target) || isDrawing(target)) return report(target)
     const text = target
@@ -674,7 +746,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (value && offset !== null && offset !== undefined) value.selection = { anchor: offset, focus: offset, ...(event.type === 'dblclick' ? { word: true } : {}) }
     if (value && text) selectingText = { node: text, handle: value.handle, anchor: offset ?? 0 }
     return value
-  }
+  })
   let selectingText: { node: Text; handle: string; anchor: number } | undefined
   let previewClick: MouseEvent | undefined
   const inspect = (points: HtmlPointProbeRequest['points'], ancestors: boolean, layers = false) => {
@@ -699,7 +771,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const onClick = (event: MouseEvent) => {
     if (!visible || !loadId || event.button !== 0) return
     if (!editMode) { previewClick = event.detail === 2 ? event : undefined; return }
-    authoring.refresh()
+    tracking.previewRead(() => authoring.refresh())
     const targetReport = targetReportAt(event)
     const element = isNode(event.target) && event.target.nodeType === 1 ? event.target as Element : undefined
     const drawing = targetReport?.kind === 'image' && !targetReport.attributeName
@@ -795,7 +867,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (!visible || !loadId || editMode || editingHandle || event.button !== 0 || event.pointerType !== 'mouse'
       || !previewTextGesture(event) || tracking.receivedGesture(event)) return
     const node = pickTarget(event)
-    if (!isText(node) || !editableText(node) || tracking.isRuntimeNode(node)) return
+    if (!isText(node) || !tracking.previewRead(() => editableText(node)) || tracking.isRuntimeNode(node)) return
     const range = win.getSelection()
     if (range && !range.isCollapsed && range.containsNode(node, true)) return
     previewPress = { down: event, node, started: false }
@@ -949,7 +1021,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   win.addEventListener('pointerdown', dragImage)
   win.addEventListener('pointerup', endImageDrag)
   win.addEventListener('pointercancel', endImageDrag)
-  const onMessage = (event: MessageEvent<Command>) => {
+  const onMessage = (event: MessageEvent<Command>) => tracking.previewRead(() => {
     if (event.source !== win.parent || !event.data || typeof event.data !== 'object') return
     const message = event.data
     if (message.type === 'html-preview.init') {
@@ -988,14 +1060,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (message.type === 'html-preview.select-source' && visible) {
-      const path = htmlPreviewTargetReportSchema.shape.domPath.safeParse(message.domPath)
-      if (!path.success || !path.data.length) return
-      let element: Element | undefined
-      for (const step of path.data) {
-        element = sourceChildren(element ?? doc)[step.index]
-        if (element?.localName !== step.name) return
-      }
-      if (!element?.isConnected) return
+      const element = sourceElement(message.domPath)
+      if (!element) return
       element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
       if (!editMode) return
       let node: PreviewNode | undefined
@@ -1107,14 +1173,14 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       pagination.restore({ pageIndex: message.index, perPageScroll: Math.max(0, message.scroll) })
     }
     if (message.type === 'html-preview.patch' && typeof message.value === 'string') {
-      if (frameBridge.isRemoteHandle(message.handle) && message.authoringRecords) {
+      if (message.handle && frameBridge.isRemoteHandle(message.handle) && message.authoringRecords) {
         const parsed = componentAuthorRecordsSchema.safeParse(message.authoringRecords)
         if (!parsed.success) return
         authorWindow.__cwHtmlAuthoringRecords = parsed.data
         frameBridge.setRecords(parsed.data)
         return
       }
-      const node = nodes.get(message.handle)
+      const node = patchNode(message)
       if (node?.isConnected && node.ownerDocument !== doc && message.authoringRecords) {
         // Nested records own the projection, including the entry-relative image
         // base. A raw patch here would resolve replacement URLs in the child.
@@ -1132,7 +1198,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       // a different live value still rejects the stale patch. Images retain
       // their responsive-attribute checks below.
       const textAlreadyApplied = message.kind === 'text' && node?.nodeType === Node.TEXT_NODE && current === message.value
-      if (!node?.isConnected || current === null || current !== message.expected && !textAlreadyApplied) {
+      if (!node?.isConnected || current === null || !textAlreadyApplied && current !== message.expected
+        || isText(node) && message.expected !== message.value && tracking.readByPage(node)) {
         win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
           handle: message.handle, ok: false }, '*')
         return
@@ -1199,7 +1266,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       authoring.refresh()
       placeholders.refresh()
     }
-  }
+  })
   win.addEventListener('click', onClick, true)
   win.addEventListener('dblclick', onDoubleClick, true)
   win.addEventListener('dblclick', onPreviewDoubleClick)

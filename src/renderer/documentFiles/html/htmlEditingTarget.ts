@@ -2,6 +2,8 @@ import type { HtmlSourceAddress } from '../../../shared/html/sourceEditCommands'
 import type { HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
 import type { HtmlSelectedTarget, HtmlTargetReport } from './htmlPreviewController'
 import { htmlAuthorClasses } from '../../../shared/html/htmlAuthorClasses'
+import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
+import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 
 /** This is a transient HTML author target, never a grant or a saved DOM identity. */
 export interface HtmlEditingTarget {
@@ -61,4 +63,26 @@ export function htmlNodePath(roots: readonly HtmlSourceNode[], key: string): Htm
     }
   }
   return visit(roots, [])
+}
+
+/** A single source text change has an address even if nobody has clicked it.
+ * Require the entire body leaf in both parses so markup and script changes
+ * still take the normal reload path. Use the browser's decoded text values. */
+export function sourceTextChange(before: HtmlSourceAnalysis, after: HtmlSourceAnalysis) {
+  const change = documentSourceReplacement(before.source, after.source)
+  if (!change) return
+  const leaf = (node: HtmlSourceNode) => node.children.length === 1 && node.children[0]?.kind === 'text'
+    && node.contentSpan && node.children[0].address?.from === node.contentSpan.from
+    && node.children[0].address.to === node.contentSpan.to
+  const previous = before.nodes.find(node => node.contentSpan && node.contentSpan.from <= change.from
+    && change.to <= node.contentSpan.to && leaf(node))
+  if (!previous?.contentSpan) return
+  const { from, to } = previous.contentSpan
+  const next = after.nodes.find(node => node.contentSpan?.from === from && node.name === previous.name
+    && node.contentSpan.to === to + (after.source.length - before.source.length) && leaf(node))
+  if (!next) return
+  const domPath = htmlNodePath(before.structure.roots, previous.key)
+  if (!domPath?.some(step => step.name === 'body')) return
+  return { kind: 'text' as const, domPath, attributes: previous.attributes,
+    expected: previous.children[0]!.value!, value: next.children[0]!.value! }
 }
