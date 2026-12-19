@@ -26,6 +26,7 @@ export type LessonFileTab = {
   mediaSnapshot?: MediaFileSnapshot
   pptxSnapshot?: PptxPreviewSnapshot
   docxSnapshot?: DocxPreviewSnapshot
+  docxProgress?: string
   officeSnapshot?: OfficeDocumentSnapshot
   officePending?: boolean
   officeSaveAsPending?: boolean
@@ -82,7 +83,8 @@ export interface DocumentTabsController {
   commitPptx(id: string, binding: FileArtifactBinding, bytes: Uint8Array): Promise<PptxPreviewSnapshot>
   officeEditorRef(id: string): (editor: OfficeEditorHandle | null) => void
   movePptxHistory(id: string, action: 'undo' | 'redo'): Promise<void>
-  reloadDocx(id: string): Promise<DocxPreviewSnapshot>
+  reloadDocx(id: string): Promise<DocxPreviewSnapshot | undefined>
+  cancelDocxPreview(id: string): void
   reloadOffice(id: string): Promise<OfficeDocumentSnapshot>
   editOffice(id: string, binding: FileArtifactBinding, content: OfficeEditContent): Promise<OfficeDocumentSnapshot>
   moveOfficeHistory(id: string, action: 'undo' | 'redo'): Promise<OfficeDocumentSnapshot>
@@ -519,7 +521,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
   }), [])
   useEffect(() => window.desktopAPI?.onDocxPreviewProgress?.(({ requestId, message }) => {
     const id = [...docxRequests.current].find(([, current]) => current === requestId)?.[0]
-    if (id) updateOfficeTab(id, tab => ({ ...tab, officeMessage: message }))
+    if (id) updateOfficeTab(id, tab => ({ ...tab, docxProgress: message }))
   }), [])
   useEffect(() => () => {
     cancelNavigation()
@@ -562,9 +564,14 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
   }
   function cancelOfficeRead(id: string) {
     officeReadTokens.current.set(id, (officeReadTokens.current.get(id) ?? 0) + 1)
+    cancelDocxPreview(id)
+  }
+  function cancelDocxPreview(id: string) {
     const requestId = docxRequests.current.get(id)
+    if (!requestId) return
     docxRequests.current.delete(id)
-    if (requestId) void window.desktopAPI?.cancelDocxPreview?.({ requestId }).catch(() => {})
+    updateOfficeTab(id, tab => ({ ...tab, docxProgress: undefined }))
+    void window.desktopAPI?.cancelDocxPreview?.({ requestId }).catch(() => {})
   }
   function publishOfficeSnapshot(id: string, snapshot: PptxPreviewSnapshot | DocxPreviewSnapshot | OfficeDocumentSnapshot, previousPath?: string) {
     const tab = tabsRef.current.find(item => item.id === id), latest = latestOfficeBindings.current.get(id)
@@ -616,7 +623,6 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
       throw reason
     } finally {
       if (officeReadTokens.current.get(id) === ticket) {
-        docxRequests.current.delete(id)
         updateOfficeTab(id, current => ({ ...current, officePending: false, officeMessage: undefined }))
       }
     }
@@ -625,16 +631,26 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     if (tabsRef.current.find(tab => tab.id === id)?.kind !== 'presentation') throw new Error('演示文稿标签已关闭')
     return await readOfficeTab(id) as PptxPreviewSnapshot
   }
-  async function reloadDocx(id: string): Promise<DocxPreviewSnapshot> {
-    if (tabsRef.current.find(tab => tab.id === id)?.kind !== 'word') throw new Error('Word 文件标签已关闭')
-    const tab = tabsRef.current.find(item => item.id === id)!
+  async function reloadDocx(id: string): Promise<DocxPreviewSnapshot | undefined> {
+    const tab = tabsRef.current.find(item => item.id === id)
+    if (tab?.kind !== 'word') throw new Error('Word 文件标签已关闭')
+    cancelDocxPreview(id)
     const requestId = crypto.randomUUID(); docxRequests.current.set(id, requestId)
+    updateOfficeTab(id, current => ({ ...current, docxProgress: '正在准备 Word 版式预览…' }))
     try {
       const snapshot = await window.desktopAPI?.docxPreview?.({ type: 'docx-preview.open', path: tab.path, requestId })
+      if (docxRequests.current.get(id) !== requestId) return
       if (!snapshot) throw new Error('分页对照服务尚未连接')
       updateOfficeTab(id, current => ({ ...current, docxSnapshot: snapshot }))
       return snapshot
-    } finally { docxRequests.current.delete(id) }
+    } catch (error) {
+      if (docxRequests.current.get(id) === requestId) throw error
+    } finally {
+      if (docxRequests.current.get(id) === requestId) {
+        docxRequests.current.delete(id)
+        updateOfficeTab(id, current => ({ ...current, docxProgress: undefined }))
+      }
+    }
   }
   async function reloadOffice(id: string): Promise<OfficeDocumentSnapshot> {
     const tab = tabsRef.current.find(item => item.id === id)
@@ -893,6 +909,8 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     setOfficeFieldTarget(request)
   }
   function updateDirty(path: string, dirty: boolean) {
+    // A pending layout must not replace the editor after new input arrived.
+    if (dirty) cancelDocxPreview(path)
     updateOfficeTab(path, tab => {
       const clearNotice = !dirty && tab.officeError === '请先应用或取消对象面板中的修改，再关闭或切换工作空间。'
       if (isOfficeTab(tab)) {
@@ -958,7 +976,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     }
     return drafts
   }
-  return { tabs, activeTab, revealOfficeField, officeFieldTarget, setDocumentVisible(visible) { documentVisible.current = visible }, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, showCurrentCourse, isCourseActive: tabs.some(tab => tab.id === activeTab && tab.kind === 'course'), createMarkdown, createText, createHtml, setActiveTab, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
+  return { tabs, activeTab, revealOfficeField, officeFieldTarget, setDocumentVisible(visible) { documentVisible.current = visible }, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, showCurrentCourse, isCourseActive: tabs.some(tab => tab.id === activeTab && tab.kind === 'course'), createMarkdown, createText, createHtml, setActiveTab, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, cancelDocxPreview, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
 }
 
 function isOfficeTab(tab: LessonFileTab) {

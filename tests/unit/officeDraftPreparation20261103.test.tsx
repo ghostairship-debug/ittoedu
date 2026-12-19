@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useDocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
 import type { RecoverableDocumentFilePort } from '../../src/renderer/documentFiles/documentFileSession'
 import type { OfficeDocumentRequest, OfficeDocumentSnapshot } from '../../src/shared/workbench/officeDocument'
+import type { DocxPreviewProgress, DocxPreviewSnapshot } from '../../src/shared/workbench/officePreview'
 import type { FileArtifactSaveAsResult } from '../../src/shared/workbench/fileArtifactSaveAs'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -18,6 +19,48 @@ async function fixture(saveFileArtifactAs?: () => Promise<FileArtifactSaveAsResu
   })
   return hook
 }
+it('keeps the latest Word preview and draft when cancelled requests finish out of order', async () => {
+  const path = 'D:/waiting.docx'
+  const pending: Array<{ requestId: string; finish: (snapshot: DocxPreviewSnapshot) => void }> = []
+  const cancel = vi.fn(async () => {})
+  let progress!: (event: DocxPreviewProgress) => void
+  vi.stubGlobal('desktopAPI', {
+    officeDocument: async () => ({ ...opened(path), draftDirty: true }),
+    onDocxPreviewProgress: (listener: typeof progress) => { progress = listener },
+    cancelDocxPreview: cancel,
+    docxPreview: ({ requestId }: { requestId: string }) => new Promise<DocxPreviewSnapshot>(finish => pending.push({ requestId, finish })),
+  })
+  const port = { documents: { subscribe: () => () => {} } } as unknown as RecoverableDocumentFilePort
+  const { result } = renderHook(() => useDocumentTabsController({ documentPort: port }))
+  await act(async () => { await result.current.openTab({ path, name: 'waiting.docx', kind: 'word', lesson: null }) })
+  const tab = () => result.current.tabs[0]
+  const id = tab().id
+  const snapshot = { binding: opened(path).binding, pdfBytes: new Uint8Array(), sourceSha256: 'current',
+    pageCount: 1, pages: [], engine: { name: 'Word', version: '16' }, notices: [] }
+  let first!: Promise<unknown>, retry!: Promise<unknown>
+  act(() => { first = result.current.reloadDocx(id) })
+  act(() => { result.current.cancelDocxPreview(id); retry = result.current.reloadDocx(id) })
+  expect(cancel).toHaveBeenCalledWith({ requestId: pending[0].requestId })
+  await act(async () => {
+    progress({ requestId: pending[1].requestId, message: '排版中' })
+    progress({ requestId: pending[0].requestId, message: '旧进度' })
+    pending[0].finish({ ...snapshot, sourceSha256: 'old' })
+    expect(await first).toBeUndefined()
+  })
+  expect(tab().docxSnapshot).toBeUndefined()
+  expect(tab().docxProgress).toBe('排版中')
+  await act(async () => { pending[1].finish(snapshot); expect(await retry).toBe(snapshot) })
+  expect(tab().docxProgress).toBeUndefined()
+  await act(async () => {
+    const refresh = result.current.reloadDocx(id)
+    result.current.updateDirty(id, true)
+    pending[2].finish({ ...snapshot, sourceSha256: 'superseded' })
+    expect(await refresh).toBeUndefined()
+  })
+  expect(tab().docxSnapshot).toBe(snapshot)
+  expect(tab().officeInputDirty).toBe(true)
+  expect(tab().dirty).toBe(true)
+})
 describe('Office input preparation before AI submission', () => {
   it('closes the main draft after a replaced initial open can no longer recreate it', async () => {
     const path = 'D:/pending.docx'

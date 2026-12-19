@@ -52,8 +52,7 @@ export function WorkspaceContentHost({ props, layout }: {
   const openWordLayout = (tabId: string) => void actions.run(async () => {
     const target = tabs.tabs.find(tab => tab.id === tabId)
     if (!target || !await tabs.prepareOfficeFiles([target.path])) return
-    await tabs.reloadDocx(tabId)
-    setLayoutPreview(target.path)
+    if (await tabs.reloadDocx(tabId)) setLayoutPreview(target.path)
   });
   const openActiveExternal = async () => {
     if (!activeFileTab) return;
@@ -167,7 +166,7 @@ export function WorkspaceContentHost({ props, layout }: {
             <OfficeFieldLinks tab={tab} capture={() => tabs.captureOfficeForImport(tab.id)}>
             <OfficeSelectionHost.Provider value={{ path: tab.path, prepare: () => tabs.prepareOfficeFiles([tab.path]), inputPending: tab.officeInputDirty, closing: tab.officeClosePending || tab.officeCloseLocked || tab.officeWindowSuspended,
               toolbarTrailing: tab.kind === 'word' && layoutPreview !== tab.path ? <>
-                <button type="button" disabled={tab.officePending} onClick={() => openWordLayout(tab.id)}>版式预览</button>
+                <button type="button" disabled={tab.officePending || !!tab.docxProgress} onClick={() => openWordLayout(tab.id)}>版式预览</button>
                 {props.onImportFlow && <button type="button" disabled={tab.officePending || state.busy || tab.officeClosePending || !tab.officeSnapshot}
                   title="将当前文稿（含未保存修改）复制为可编辑的 Flow 工程，保留 Word 原件"
                   onClick={() => void actions.run(async () => {
@@ -182,6 +181,10 @@ export function WorkspaceContentHost({ props, layout }: {
               <button type="button" disabled={tab.officeCloseLocked || tab.officeWindowSuspended} onClick={() => void tabs.resolveOfficeClose(tab.id, 'cancel')}>取消关闭</button>
             </div>}
             <div className="office-file-view" inert={tab.officeSaveAsPending || tab.officeCloseLocked || tab.officeWindowSuspended || undefined}>
+              {tab.docxProgress && <div className="office-file-view__message office-file-view__message--transient">
+                <span role="status">{tab.docxProgress}</span>{' '}
+                <button type="button" style={{ pointerEvents: 'auto' }} onClick={() => tabs.cancelDocxPreview(tab.id)}>取消预览</button>
+              </div>}
               {tab.officePending && <p className={`office-file-view__message${tab.pptxSnapshot || tab.officeSnapshot || tab.docxSnapshot ? ' office-file-view__message--transient' : ''}`} role="status">
                 {tab.officeMessage}{tab.officeStale ? ' 当前仍显示上一版本，载入完成后更新。' : ''}
               </p>}
@@ -191,7 +194,7 @@ export function WorkspaceContentHost({ props, layout }: {
                   else await tabs.reloadOffice(tab.id)
                 })}>重新读取文件状态</button>}</p>}
               {tab.kind === 'word' && layoutPreview === tab.path && <div className="office-file-view__modes">
-                <button type="button" onClick={() => setLayoutPreview(null)}>返回正文编辑</button>
+                <button type="button" onClick={() => { tabs.cancelDocxPreview(tab.id); setLayoutPreview(null) }}>返回正文编辑</button>
               </div>}
               {tab.pptxSnapshot?.editingError && <p className="office-file-view__message" role="alert">{tab.pptxSnapshot.editingError}</p>}
               {tab.kind === 'presentation' && tab.pptxSnapshot ? <PptxFileEditor
