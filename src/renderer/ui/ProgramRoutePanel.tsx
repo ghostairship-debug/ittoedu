@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight, GripVertical, ListOrdered } from 'lucide-rea
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { VisibleComponentAuthorHit } from '../components/componentAuthorHit'
 import { changeProgramRoute, focusProgramSource, programRouteSources, type ProgramRouteSource, type ProgramStructureEdit } from '../course/programRouteCommands'
+import { programCellReadings, selectedProgramCell } from '../course/programCellReadings'
 import { useEditorStore } from '../store/editorStore'
 import { proEditorRailController } from './proEditorRailController'
 import { ProgramCanvasMove } from './ProgramCanvasMove'
@@ -102,6 +103,10 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
   const current = pages.find(page => page.id === selected)
+  const cells = useMemo(() => {
+    const project = view.editingProject, item = project?.instances[source.instanceId]
+    return current && list && !list.localWindow && project && item ? programCellReadings(project, item) : []
+  }, [current, list, view.editingProject, source.instanceId])
   const route = routes?.pages.find(page => page.id === selected)
   const incoming = routes?.fixed.filter(action => action.target === selected && action.pageId !== selected) ?? []
   const removing = remove && remove.id === selected && remove.html === html ? remove : undefined
@@ -113,7 +118,7 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
         setDraft(undefined)
         setRemove(undefined)
         if (edit.kind === 'duplicate') select(route?.copyId)
-        else if (list || edit.kind === 'order' || edit.kind === 'delete') select(undefined)
+        else if (edit.kind !== 'cell' && (list || edit.kind === 'order' || edit.kind === 'delete')) select(undefined)
       }
     } finally { setBusy(false) }
   }
@@ -250,7 +255,11 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
         </> : routes.structureIssue && <small>{routes.structureIssue}</small>)}
         {current.fields.map(field => {
           const { key, value } = field
-          return control('field:' + key, fieldLabel(key), String(value),
+          const reading = 'reading' in field ? field.reading : undefined
+          const chosen = selectedProgramCell(cells, reading)
+          const choices = list && (!('source' in field) || !field.source || reading)
+            ? cells.filter(cell => (cell.assetId || cell === chosen) && typeof cell.value === typeof value) : []
+          const literal = !reading && control('field:' + key, fieldLabel(key), String(value),
           input => {
             if (!list) return { kind: 'field', id: current.id, key, value: input }
             if (typeof value === 'number' && (!input || !Number.isFinite(Number(input)))) return
@@ -260,6 +269,24 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
             : typeof value === 'number' ? <input {...props} type="number" step="any" /> : <textarea {...props} rows={2} />,
           fieldLabel(key), 'source' in field && typeof field.source === 'string' ? field.source : undefined,
           undefined, 'area' in field ? field.area : undefined)
+          if (!list || !choices.length && !reading) return literal
+          return <div key={key} className="program-route__control">
+            {literal}
+            <label><span>{fieldLabel(key)}来源</span>
+              <select aria-label={fieldLabel(key) + '来源'} disabled={!!draft}
+                value={chosen ? choices.indexOf(chosen) : reading ? 'missing' : ''}
+                onChange={event => {
+                  const linked = event.target.value !== '' && choices[Number(event.target.value)]
+                  const cell = linked || chosen
+                  if (cell) void write({ kind: 'cell', group: list.key, id: current.id, key, value: cell.value,
+                    reading: linked ? cell.reading : undefined })
+                }}>
+                <option value="" disabled={!!reading && !chosen}>{reading ? '解除关联，保留当前值' : '独立值'}</option>
+                {reading && !chosen && <option value="missing" disabled>读数不可用 · {reading.sheet}!{reading.cell}</option>}
+                {choices.map((cell, index) => <option key={index} value={index}>{cell.address} · {String(cell.value)}</option>)}
+              </select>
+            </label>
+          </div>
         })}
       </div>}
       {fixed && !sortable && fixed.length > 1

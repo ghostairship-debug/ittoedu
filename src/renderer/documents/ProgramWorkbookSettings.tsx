@@ -65,7 +65,7 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
         : planWorkbookUnbinding(target, { assetId }, id)
       await commitEmbeddedEdits(kernel, { ...target, activeStateId: null }, edits, 'assetId' in source ? [['assets', source.assetId]] : [])
       setBook(undefined)
-      await onApplied(selection ? '已向网页提供「' + book.name + '」的所选读数。请试运行核对页面数值。若仍显示旧值，请检查网页如何取数。'
+      await onApplied(selection ? '已向网页提供「' + book.name + '」的所选读数。请试运行核对页面数值。在「数据列表」中可为独立字段选择单元格来源。'
         : '已解除「' + book.name + '」的联动。网页保留这本工作簿的读数快照。')
     } finally { pending('') }
   }
@@ -75,7 +75,7 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
       {bindings.length === 1 && readSheets && readSheets.size > 1 && ' · ' + readSheets.size + ' 张表'}</summary>
     <fieldset disabled={disabled || locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <p className="property-hint">{locked ? '请先解锁这段网页程序。' :
-        '整本表保存在工程中。只有选定的读数和试算结果会交给读者。网页需在脚本中使用这些值才能跟随表格更新，原有文案保持不变。'}</p>
+        '整本表保存在工程中。只有选定的读数和试算结果会交给读者。只有读取这些值的字段才随表更新。若网页有「数据列表」，可在列表中展开记录，为独立字段选择单元格来源。'}</p>
       {!locked && bindings.length > 0 && <p className="property-hint">选中当前工作簿可调整开放范围。另选一本后，可添加或替换联动。</p>}
       {bindings.length > 0 && <p className="property-hint">{hasDataFile
         ? '源码目录已有 workbook.json。网页读取该文件时使用文件里的数据，改表不会改写它。'

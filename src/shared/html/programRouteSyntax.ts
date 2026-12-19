@@ -88,19 +88,18 @@ export function syntax(inputs: Script[]) {
     }
   }
   for (const script of inputs) walk(script, script.root)
-  function binding(node: AnyNode) {
-    if (node.type !== 'Identifier') return
+  function bindingAt(node: AnyNode, name: string) {
     let current: AnyNode | undefined = node
     while (current) {
       const scope = scopes.get(current)!
-      if (scope.has(node.name)) return scope.get(node.name)
+      if (scope.has(name)) return scope.get(name)
       current = parents.get(current)
     }
-    return global.get(node.name)
+    return global.get(name)
   }
   function ref(node: AnyNode): string | undefined {
     if (node.type === 'Identifier') {
-      const id = binding(node)
+      const id = bindingAt(node, node.name)
       if (id) return scripts.get(id)!.offset + ':' + id.start
     } else if (node.type === 'MemberExpression') {
       const owner = ref(node.object), key = property(node.property, node.computed)
@@ -116,6 +115,6 @@ export function syntax(inputs: Script[]) {
     while (current && !isFunction(current) && current.type !== 'Program') current = parent(current)
     return current
   }
-  return { nodes, ref, script, source, key, parent, enclosing }
+  return { nodes, ref, script, source, key, parent, enclosing, bindingAt }
 }
 export type Syntax = ReturnType<typeof syntax>

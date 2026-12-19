@@ -3,23 +3,42 @@ import { suggestClickAreas, type ClickArea } from './programCanvasAreas'
 import { isFunction, number, property, scripts, string, syntax, type Syntax } from './programRouteSyntax'
 
 type Scalar = string | number | boolean
-type Field = { key: string; value: Scalar; source?: string; area?: ClickArea }
+export type ProgramCell = { sheet: string; cell: string }
+type Field = { key: string; value: Scalar; source?: string; area?: ClickArea; reading?: ProgramCell }
 type Span = { start: number; end: number }
 export interface ProgramDataRows {
   name: string
   key: string
   rows: { id: string; title: string; fields: Field[] }[]
   orderIssue?: string
+  localWindow?: boolean
 }
 export type ProgramDataEdit =
   | { kind: 'order'; group: string; ids: string[] }
   | { kind: 'move'; group: string; id: string; x: number; y: number; moveArea?: string }
   | { kind: 'field'; group: string; id: string; key: string; value: Scalar; moveArea?: string }
+  | { kind: 'cell'; group: string; id: string; key: string; value: Scalar; reading?: ProgramCell }
 
 function scalar(node: AnyNode): Scalar | undefined {
   if (node.type === 'Literal' && typeof node.value === 'boolean') return node.value
   const value = number(node)
   return value !== undefined && Number.isFinite(value) ? value : string(node) ?? undefined
+}
+
+// The field itself contains the read. A plain source directory without the
+// workbook can still run using the value at the time of linking.
+function cellRead(node: AnyNode, ast: Syntax) {
+  if (node.type !== 'ConditionalExpression' || ast.bindingAt(node, 'window') !== undefined) return
+  const isBook = (expr: AnyNode) => expr.type === 'MemberExpression' && property(expr.property, expr.computed) === 'workbook'
+    && expr.object.type === 'Identifier' && expr.object.name === 'window'
+  const read = node.consequent
+  if (!isBook(node.test) || read.type !== 'CallExpression' || read.arguments.length !== 1 ||
+    read.callee.type !== 'MemberExpression' || property(read.callee.property, read.callee.computed) !== 'cell') return
+  const open = read.callee.object
+  if (open.type !== 'CallExpression' || open.arguments.length !== 1 || open.callee.type !== 'MemberExpression'
+    || property(open.callee.property, open.callee.computed) !== 'sheet' || !isBook(open.callee.object)) return
+  const sheet = string(open.arguments[0]), cell = string(read.arguments[0]), value = scalar(node.alternate)
+  if (sheet && cell && value !== undefined) return { reading: { sheet, cell }, value }
 }
 
 /** Follow the actual declaration, including a nested configuration property
@@ -28,6 +47,14 @@ function declaration(cursor: AnyNode, ast: Syntax) {
   const keys: string[] = []
   for (;;) {
     const parent = ast.parent(cursor)
+    if (parent?.type === 'AssignmentExpression' && parent.operator === '=' && parent.right === cursor &&
+      parent.left.type === 'MemberExpression' && parent.left.object.type === 'Identifier') {
+      const root = parent.left.object.name, key = property(parent.left.property, parent.left.computed)
+      if (!key || !['window', 'globalThis', 'self'].includes(root) || ast.bindingAt(parent, root) !== undefined) return
+      const name = [root, key, ...keys].join('.')
+      // Public data can be consumed through aliases or another script.
+      return { name, binding: 'global:' + name, external: true }
+    }
     if (parent?.type === 'VariableDeclarator' && parent.id.type === 'Identifier' && cursor === parent.init) {
       const binding = ast.ref(parent.id)
       if (binding) return { name: [parent.id.name, ...keys].join('.'),
@@ -55,7 +82,7 @@ function owner(array: AnyNode, ast: Syntax) {
     array = call
   }
   const list = declaration(array, ast)
-  return list && { ...list, orderIssue }
+  return list && { ...list, orderIssue: list.external ? '全局数据可在其他脚本中按行号使用。此处可修改字段。' : orderIssue }
 }
 
 function checkOrder(binding: string, ast: Syntax) {
@@ -161,9 +188,9 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, includeA
     for (const row of node.elements) {
       if (row?.type !== 'ObjectExpression') break
       const editable = new Map<string, Field>(), entries = new Map<string, Span>()
-      const add = (key: string, value: Scalar, node: AnyNode, source?: string) => {
+      const add = (key: string, value: Scalar, node: AnyNode, source?: string, reading?: ProgramCell) => {
         const offset = ast.script(node).offset
-        editable.set(key, { key, value, ...(source && { source }) })
+        editable.set(key, { key, value, ...(source && { source }), ...(reading && { reading }) })
         entries.set(key, { start: offset + node.start, end: offset + node.end })
       }
       // JavaScript applies properties left to right. An unknown spread can
@@ -190,7 +217,9 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, includeA
           continue
         }
         const key = property(item.key, item.computed), value = scalar(item.value)
+        const read = cellRead(item.value, ast)
         if (!key) { unresolved = true; editable.clear() }
+        else if (read && key !== '__proto__') add(key, read.value, item.value, read.reading.sheet + '!' + read.reading.cell, read.reading)
         else if (value === undefined || item.kind !== 'init' || key === '__proto__') { unresolved = true; editable.delete(key) }
         else add(key, value, item.value)
       }
@@ -215,7 +244,8 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, includeA
     }
     for (const row of rows) if (repeated.has(row.title) && !row.id.startsWith('@')) row.title += ' · ' + row.id
     const orderIssue = list.orderIssue || (unresolved ? '有些字段由程序生成。请在源码中核对顺序。' : checkOrder(list.binding, ast))
-    const model = { name: list.name, key: ast.key(node), rows, orderIssue }
+    const model = { name: list.name, key: ast.key(node), rows, orderIssue,
+      ...(ast.bindingAt(node, 'window') !== undefined && { localWindow: true }) }
     groups.push({ model, nodes, values, offset: ast.script(node).offset, binding: list.binding })
   }
   return groups
@@ -238,12 +268,21 @@ export function applyProgramDataEdit(html: string, edit: ProgramDataEdit, kind: 
   const { nodes, values, model, offset } = group
   if (edit.kind !== 'order') {
     const index = model.rows.findIndex(row => row.id === edit.id)
+    if (edit.kind === 'cell') {
+      const field = model.rows[index]?.fields.find(field => field.key === edit.key)
+      const span = values[index]?.get(edit.key)
+      if (!span || !field || field.source && !field.reading || model.localWindow || typeof field.value !== typeof edit.value) return
+      if (!edit.reading) return field.reading ? writeProgramValue(html, span, edit.value) : undefined
+      const quote = (value: Scalar) => JSON.stringify(value).replace(/</g, '\\u003c')
+      const call = 'window.workbook.sheet(' + quote(edit.reading.sheet) + ').cell(' + quote(edit.reading.cell) + ')'
+      return html.slice(0, span.start) + 'window.workbook ? ' + call + ' : ' + quote(edit.value) + html.slice(span.end)
+    }
     const changes: (Span & { value: Scalar })[] = []
     const fields = edit.kind === 'field' ? [edit] : [{ key: 'x', value: edit.x }, { key: 'y', value: edit.y }]
     for (const { key, value } of fields) {
       const field = model.rows[index]?.fields.find(field => field.key === key)
       const span = values[index]?.get(key)
-      if (!field || !span || typeof field.value !== typeof value || typeof value === 'number' && !Number.isFinite(value)) return
+      if (!field || field.reading || !span || typeof field.value !== typeof value || typeof value === 'number' && !Number.isFinite(value)) return
       if (edit.kind === 'move' && (field.source || typeof value !== 'number')) return
       if (field.value === value) continue
       changes.push({ ...span, value })

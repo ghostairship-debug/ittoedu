@@ -160,7 +160,7 @@ export function ProgramSettings({ context, sheets, program }: {
     } catch { /* Keep the range editable while typing. */ }
   }, [trial, sheet, range])
   const cannotApply = busy || !sheet || !!warning || !!unchanged && !problem || (trial ? !range || !selected : !refs.length)
-  const bindLabel = unchanged ? (problem ? '重新计算' : '已联动')
+  const bindLabel = unchanged ? (problem ? '重新计算' : '已开放读数')
     : linked ? '更新联动' : count > 1 ? '替换全部工作簿联动' : count ? '替换原工作簿联动' : '联动网页'
   async function apply(action: 'bind' | 'append' | 'detach') {
     wait(action)

@@ -1,5 +1,8 @@
 import type { WebData } from '../../components/web/data'
 import { webModuleCompilationInput } from '../../components/web/moduleGraph'
+import { planProgramMemberEdit, programCanvasEntry } from '../../core/course/embeddedProgramFiles'
+import { commitEmbeddedEdits } from '../composition/embeddedOffice'
+import { programCellReadings, selectedProgramCell } from './programCellReadings'
 import { captureProgramTarget, pagePrograms, programDirectoryEntry } from './currentPageProgram'
 import { componentIsLocked } from '../../shared/contracts/component-platform/project'
 import { applyProgramRouteEdit, inspectProgramRoutes, type ProgramRouteEdit, type ProgramRoutes } from '../../shared/html/programRoutes'
@@ -105,11 +108,33 @@ export function changeProgramRoute(view: CourseV10ViewState, source: ProgramRout
       throw new Error('程序或编辑位置已变化，请按当前页面重新选择。')
     const text = current.module?.text ?? current.html
     const kind = current.module ? 'module' : 'html'
+    const target = captureProgramTarget(state.courseBridge, documentId, current.instanceId)
+    const item = target.editingProject.instances[current.instanceId]
+    if (edit.kind === 'cell') {
+      const ref = edit.reading ?? current.list?.rows.find(row => row.id === edit.id)?.fields.find(field => field.key === edit.key)?.reading
+      const before = view.editingProject && selectedProgramCell(programCellReadings(view.editingProject, view.editingProject.instances[current.instanceId]), ref)
+      const cell = selectedProgramCell(programCellReadings(target.editingProject, item), ref)
+      if (!cell || !before || before.assetId !== cell.assetId || before.address !== cell.address || cell.value !== edit.value ||
+        edit.reading && !cell.assetId) throw new Error('单元格或读数已变化，请重新选择。')
+    }
     const value = 'group' in edit ? edit.group === current.list?.key ? applyProgramDataEdit(text, edit, kind) : undefined
       : current.routes ? applyProgramRouteEdit(text, edit, kind) : undefined
     if (value === undefined) throw new Error('无法确认这处修改的范围，已保留原程序。请在源码中核对。')
-    if (value !== text) await state.courseBridge.editCaptured(state.courseBridge.capture([
+    if (value === text) return
+    if (edit.kind === 'cell' && item.authoring?.programOriginal && !current.linked && !target.activeStateId) {
+      // Reverse the normal source projection so an inline script edit lands
+      // in its actual member. Preserve the user's other pending canvas edits.
+      const data = item.data as WebData
+      const next = current.module ? { ...data, modules: { ...data.modules, [current.module.path]: value } } : { ...data, html: value }
+      const entry = programCanvasEntry({ ...item, data: next }, target.resources.assets, 'materialize')
+      if (!entry?.changed.size || !window.desktopAPI?.embeddedProgram)
+        throw new Error('无法定位数据所在的网页原稿文件，已保留当前稿。')
+      const plan = await planProgramMemberEdit(target, item.id, Object.fromEntries(entry.changed), window.desktopAPI.embeddedProgram)
+      await commitEmbeddedEdits(state.courseKernel, target, plan.edits, plan.readPaths)
+      return
+    }
+    await state.courseBridge.editCaptured(state.courseBridge.capture([
       { type: 'data.set', instanceId: current.instanceId, path: current.module ? ['modules', current.module.path] : ['html'], value },
-    ], captureProgramTarget(state.courseBridge, documentId, current.instanceId)))
+    ], target))
   })
 }
