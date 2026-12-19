@@ -2,12 +2,73 @@
 import { strToU8, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
 import { compareProgramCopies, resolvedCopyEdits } from '../../src/renderer/documents/programCopyFiles'
+import { applyProgramDataEdit, inspectProgramDataRows } from '../../src/shared/html/programDataRows'
 import type { ComponentAuthoring } from '../../src/shared/contracts/component-platform'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 
 const entry = 'index.html'
 const pack = (files: Record<string, string>) => zipSync(Object.fromEntries(
   Object.entries(files).map(([path, text]) => [path, strToU8(text)])))
+
+it('merges new display labels with an unsaved amount on the same record', () => {
+  const base = 'const rows=[{id:"A",label:"west",amount:1},{id:"B",label:"east",amount:1}];' +
+    'const get=k=>rows.find(r=>r.id===k).amount;const featured=rows.map(r=>r.label).join("-")'
+  const local = base.replace('amount:1', 'amount:9')
+  const incoming = base.replace('west', 'West door').replace('east', 'East door'), path = 'rows.js'
+  const { comparisons } = compareProgramCopies(entry, [path], path, strToU8(base), strToU8(incoming), () => local)
+  expect(comparisons[0].plan.conflicts).toEqual([])
+  const [edit] = resolvedCopyEdits(comparisons)
+  expect(edit.next).toBe(incoming.replace('amount:1', 'amount:9'))
+  expect(Function(edit.next + ';return [get("A"),get("B"),featured]')()).toEqual([9, 1, 'West door-East door'])
+})
+
+it.each([
+  'const get=k=>rows.find(r=>r.id===k).amount',
+  'const get=k=>rows.find(({id})=>id===k).amount',
+  'const match=k=>r=>r.id===k; const get=k=>rows.find(match(k)).amount',
+  'const list=rows; const get=k=>list.find(r=>r.id===k).amount',
+])('does not let a secondary lookup redirect an edit when reading via %s', read => {
+  const source = (a: string, b: string, heading: string) =>
+    'const rows=[{id:"A",code:"' + a + '",amount:1},{id:"B",code:"' + b + '",amount:1}];' + read +
+    ';const featured=rows.find(r=>r.code==="01").id;const heading="' + heading + '"'
+  const base = source('01', '02', 'Before'), local = base.replace('amount:1', 'amount:9')
+  const incoming = source('02', '01', 'After'), path = 'rows.js'
+  const { comparisons } = compareProgramCopies(entry, [path], path, strToU8(base), strToU8(incoming), () => local)
+  expect(comparisons[0].plan.conflicts).toMatchObject([{ resolution: null, label: expect.stringContaining('rows') }])
+  const [edit] = resolvedCopyEdits(comparisons)
+  expect(edit.next).toBe(local.replace('Before', 'After'))
+  expect(Function(edit.next + ';return [get("A"),get("B"),featured,heading]')()).toEqual([9, 1, 'A', 'After'])
+})
+
+it.each([
+  ['id', 'code', 'index.html'],
+  ['code', 'id', 'rows.js'],
+])('keeps a direct edit on the record read by %s after swapping %s in %s', (key, other, path) => {
+  const kind = path === entry ? 'html' : 'module'
+  const wrap = (js: string) => kind === 'html' ? '<script>' + js + '</script>' : js
+  const read = 'const pick=k=>data.rows.find(r=>k===r.' + key + ').amount;'
+  const shadow = 'function report(data){return data.rows.find(r=>r.' + other + '==="01")}'
+  for (const first of [true, false]) {
+    const row = (value: string, code: string, order: boolean) => {
+      const a = key + ':"' + value + '"', b = other + ':"' + code + '"'
+      return '{' + (order ? [a, b] : [b, a]).join(',') + ',amount:1}'
+    }
+    const source = (rows: string[]) => 'const data={rows:[' + rows.join(',') + ']};' + read + shadow
+    const base = wrap(source([row('A', '01', first), row('B', '02', first)]))
+    const [list] = inspectProgramDataRows(base, undefined, kind)
+    const local = applyProgramDataEdit(base, { kind: 'field', group: list.key, id: list.rows[0].id,
+      key: 'amount', value: 9 }, kind)!
+    const remote = wrap(source([row('B', '01', !first), row('A', '02', !first)]))
+    const { comparisons } = compareProgramCopies(entry, path === entry ? undefined : [path], path,
+      strToU8(base), strToU8(remote), () => local)
+    expect(comparisons[0].plan.conflicts).toEqual([])
+    const [edit] = resolvedCopyEdits(comparisons)
+    expect(edit.before).toBe(local)
+    const script = edit.next.replace(/^<script>|<\/script>$/g, '')
+    expect(Function(script + ';return [pick("A"),pick("B")]')()).toEqual([9, 1])
+    expect(edit.next).toBe(remote.replace('amount:1}]', 'amount:9}]'))
+  }
+})
 
 it('accepts the exported ZIP for a standalone page, without treating another member as its HTML', () => {
   const base = pack({ [entry]: '<p>旧文</p>', 'workbook.json': '{"people":15}' })

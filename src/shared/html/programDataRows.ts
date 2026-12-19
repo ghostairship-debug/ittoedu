@@ -176,14 +176,71 @@ function inspect(html: string, pageName?: string, kind: 'html' | 'module' = 'htm
   return groups
 }
 
-export function programDataDeclarations(ast: Syntax, pageName?: string, includeAmbiguous = false) {
+function lookupKey(ast: Syntax, source: AnyNode) {
+  const member = ast.parent(source)
+  if (member?.type !== 'MemberExpression' || member.object !== source) return
+  const action = property(member.property, member.computed), call = ast.parent(member)
+  if (action !== 'find' && action !== 'findIndex' || call?.type !== 'CallExpression' || call.callee !== member) return
+  const predicate = call.arguments[0]
+  if (!isFunction(predicate) || predicate.params.length !== 1 || predicate.params[0].type !== 'Identifier') return
+  const row = ast.ref(predicate.params[0]), body = predicate.body
+  const test = body.type !== 'BlockStatement' ? body : body.body.length === 1 && body.body[0].type === 'ReturnStatement'
+    ? body.body[0].argument : null
+  if (!row || test?.type !== 'BinaryExpression' || test.operator !== '===') return
+  const field = (node: AnyNode) => node.type === 'MemberExpression' && ast.ref(node.object) === row
+    ? property(node.property, node.computed) : undefined
+  const left = field(test.left), right = field(test.right), key = left || right
+  if (!key || left && right) return
+  const value = left ? test.right : test.left
+  const probe = ast.ref(value)
+  if (scalar(value) !== undefined || probe && probe !== row && !probe.startsWith(row + '/')) return key
+}
+
+// Only narrow competing keys when every reference to this declaration
+// is accounted for. An alias or opaque callback can use another key.
+function lookupKeys(ast: Syntax, binding: string) {
+  const keys = new Set<string>()
+  let complete = true
+  for (const node of ast.nodes) {
+    const ref = ast.ref(node)
+    if (!ref || ref !== binding && !binding.startsWith(ref + '/')) continue
+    const parent = ast.parent(node)
+    if (parent?.type === 'VariableDeclarator' && parent.id === node ||
+      parent?.type === 'Property' && !parent.computed && parent.key === node && !parent.shorthand ||
+      parent?.type === 'MemberExpression' && !parent.computed && parent.property === node) continue
+    // A static path is checked at the member itself. Passing its owner
+    // elsewhere can also expose the nested list under a different name.
+    if (ref !== binding) {
+      if (parent?.type !== 'MemberExpression' || !property(parent.property, parent.computed)) complete = false
+      continue
+    }
+    const key = lookupKey(ast, node)
+    if (key) keys.add(key)
+    else complete = false
+  }
+  return { keys, complete }
+}
+
+function mergeKeys(fields: Field[], candidates: Field[], reads?: ReturnType<typeof lookupKeys>) {
+  if (!reads?.keys.size || !candidates.length) return candidates
+  const lookedUp = fields.filter(f => reads.keys.has(f.key))
+  if (lookedUp.length !== reads.keys.size) return []
+  // A predicate can also be a status filter. It can distinguish two
+  // candidate keys, but cannot on its own replace a different record key.
+  return reads.complete && lookedUp.some(f => candidates.includes(f)) ? lookedUp : [...new Set([...candidates, ...lookedUp])]
+}
+
+export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge = false) {
   const sources = spreadSources(ast)
-  const groups: { model: ProgramDataRows; nodes: AnyNode[]; values: Map<string, Span>[]; offset: number; binding: string }[] = []
+  const groups: { model: ProgramDataRows; nodes: AnyNode[]; values: Map<string, Span>[]; offset: number; binding: string
+    untrackedReads: boolean }[] = []
   for (const node of ast.nodes) {
     if (node.type !== 'ArrayExpression' || !node.elements.length || ast.script(node).attribute) continue
     const list = owner(node, ast)
     if (!list || list.name === pageName) continue
     const rows: ProgramDataRows['rows'] = [], nodes: AnyNode[] = [], values: Map<string, Span>[] = []
+    // An immediate map can redefine a lookup field on its result.
+    const reads = forMerge && ast.parent(node)?.type !== 'MemberExpression' ? lookupKeys(ast, list.binding) : undefined
     let unresolved = false
     for (const row of node.elements) {
       if (row?.type !== 'ObjectExpression') break
@@ -225,15 +282,19 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, includeA
       }
       const fields = [...editable.values()]
       const label = ['title', 'name', 'label', 'caption'].map(key => fields.find(f => f.key === key)?.value).find(Boolean)
-      const identity = fields.find(f => /^(id|key|slug|code)$/i.test(f.key))
-      // When there is no business key, the caller pins the whole source
-      // revision. The address refers to the literal, never to a displayed row.
-      const id = identity ? identity.key + ':' + JSON.stringify(identity.value) : '@' + ast.key(row)
-      rows.push({ id, title: String(label ?? identity?.value ?? fields[0]?.value ?? '由程序生成'), fields: fields.filter(f => f !== identity) })
+      const candidates = fields.filter(f => /^(id|key|slug|code)$/i.test(f.key))
+      // A control addresses a literal within a pinned revision. For merging,
+      // require all observed lookup keys, or all candidates when unreferenced.
+      // Never transfer an edit using the control's choice of a single field.
+      const keys = forMerge ? mergeKeys(fields, candidates, reads) : candidates.slice(0, 1)
+      const parts = keys.map(f => f.key + ':' + JSON.stringify(f.value)).sort()
+      const complete = parts.length && (!forMerge || !keys.some(f => f.source))
+      const id = !complete ? '@' + ast.key(row) : parts.length === 1 ? parts[0] : JSON.stringify(parts)
+      rows.push({ id, title: String(label ?? keys[0]?.value ?? fields[0]?.value ?? '由程序生成'), fields: fields.filter(f => !keys.includes(f)) })
       nodes.push(row)
       values.push(entries)
     }
-    if (rows.length !== node.elements.length || !includeAmbiguous && new Set(rows.map(row => row.id)).size !== rows.length ||
+    if (rows.length !== node.elements.length || !forMerge && new Set(rows.map(row => row.id)).size !== rows.length ||
       unresolved && !rows.some(row => row.fields.length)) continue
     // Key fields are deliberately not editable. Keep them visible when two
     // captions coincide; never present a syntax offset as a business key.
@@ -246,7 +307,8 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, includeA
     const orderIssue = list.orderIssue || (unresolved ? '有些字段由程序生成。请在源码中核对顺序。' : checkOrder(list.binding, ast))
     const model = { name: list.name, key: ast.key(node), rows, orderIssue,
       ...(ast.bindingAt(node, 'window') !== undefined && { localWindow: true }) }
-    groups.push({ model, nodes, values, offset: ast.script(node).offset, binding: list.binding })
+    groups.push({ model, nodes, values, offset: ast.script(node).offset, binding: list.binding,
+      untrackedReads: forMerge && !reads?.complete })
   }
   return groups
 }

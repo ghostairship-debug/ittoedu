@@ -12,6 +12,70 @@ const revise = (text: string) => text.replace(/\[(\{[^}]+\}),(\{[^}]+\})\]/g, '[
 const local = move(base), remote = revise(base), expected = revise(local)
 
 describe('returning a program copy', () => {
+  it.each([
+    ['data={rows:[', ']}', 'const alias=data;const get=k=>alias.rows.find(r=>r.id===k)', 'data.rows', 'id'],
+    ['rows=[', ']', 'const get=k=>rows.find(({serial})=>serial===k)', 'rows', 'serial'],
+  ])('keeps the edited record intact through an opaque reader %s', (prefix, suffix, read, path, key) => {
+    const row = (id: string, code: string) => '{' + key + ':"' + id + '",code:"' + code + '",amount:1}'
+    const source = (...rows: string[]) => 'const ' + prefix + rows.join(',') + suffix + ';' + read +
+      ';const featured=' + path + '.find(r=>r.code==="01")'
+    const base = source(row('A', '01'), row('B', '02')), mine = base.replace('amount:1', 'amount:9')
+    const exchange = planProgramScriptMerge(base, mine, source(row('A', '02'), row('B', '01')))
+    expect(exchange.conflicts).toHaveLength(1)
+    expect(mergedDocumentSource(exchange)).toBe(mine)
+    const reorder = planProgramScriptMerge(base, mine, source(row('B', '02'), row('A', '01')))
+    expect(reorder.conflicts).toHaveLength(0)
+    expect(Function(mergedDocumentSource(reorder) + ';return [get("A").amount,get("B").amount]')()).toEqual([9, 1])
+  })
+
+  it.each([
+    ['active:true', 'active:false', 'id', 'r.active===true'],
+    ['code:"01"', 'code:"02"', 'serial', 'r.serial===k'],
+    ['category:"01"', 'category:"02"', 'serial', 'r.serial===k'],
+  ])('does not substitute a filter for an unrelated record key (%s)', (a, b, key, predicate) => {
+    const source = (left: string, right: string) =>
+      'const rows=[{' + left + ',' + key + ':"A",amount:1},{' + right + ',' + key + ':"B",amount:1}];' +
+      'const pick=k=>rows.find(r=>' + predicate + ')'
+    const base = source(a, b), mine = base.replace('amount:1', 'amount:9')
+    const plan = planProgramScriptMerge(base, mine, source(b, a))
+    expect(plan.conflicts).toHaveLength(1)
+    expect(mergedDocumentSource(plan)).toBe(mine)
+  })
+
+  it.each(['', 'const find=k=>rows.find(r=>r.id===k);const index=k=>rows.findIndex(r=>r.code===k);'])(
+    'leaves opposing keys for local resolution, preserving other changes (%s)', uses => {
+      const base = 'const rows=[{code:"01",id:"A",amount:1},{code:"02",id:"B",amount:1},' +
+        '{id:"C",code:"03",amount:3}];' + uses + 'const heading="Old";'
+      const mine = base.replace('amount:1', 'amount:9')
+      const incoming = base.replace('code:"01"', 'code:"tmp"').replace('code:"02"', 'code:"01"')
+        .replace('code:"tmp"', 'code:"02"').replace('Old', 'New').replace('amount:3', 'amount:4')
+      const plan = planProgramMemberMerge('rows.js', base, mine, incoming)
+      expect(plan.conflicts).toMatchObject([{ label: expect.stringContaining('rows'), resolution: null }])
+      expect(plan.conflicts[0].local).not.toContain('"C"')
+      expect(mergedDocumentSource(plan)).toBe(mine.replace('Old', 'New').replace('amount:3', 'amount:4'))
+      plan.conflicts[0].resolution = plan.conflicts[0].remote
+      expect(mergedDocumentSource(plan)).toBe(incoming)
+    })
+
+  it('can replay on agreeing keys despite row and field reordering, with no lookup', () => {
+    const base = 'const rows=[{id:"A",code:"01",amount:1},{id:"B",code:"02",amount:1}]'
+    const remote = 'const rows=[{code:"02",id:"B",amount:1},{code:"01",id:"A",amount:1}]'
+    const plan = planProgramScriptMerge(base, base.replace('amount:1', 'amount:9'), remote)
+    expect(plan.conflicts).toEqual([])
+    expect(mergedDocumentSource(plan)).toBe(remote.replace('amount:1}]', 'amount:9}]'))
+  })
+
+  it('preserves inserted and removed records when a changed record still has its lookup key', () => {
+    const a = '{id:"A",amount:1}', b = '{id:"B",amount:1}', c = '{id:"C",amount:3}'
+    const source = (...rows: string[]) => 'const data=[' + rows.join(',') + '];const find=k=>data.find(r=>r.id===k)'
+    const base = source(a, b)
+    for (const returned of [source(a), source(c, b, a)]) {
+      const plan = planProgramScriptMerge(base, base.replace('amount:1', 'amount:9'), returned)
+      expect(plan.conflicts).toEqual([])
+      expect(mergedDocumentSource(plan)).toBe(returned.replace(a, a.replace(':1', ':9')))
+    }
+  })
+
   it('keeps the local variable with its use when an external helper replaces a conditional', () => {
     const original = `const title = '星光工坊'
 const limit = 3

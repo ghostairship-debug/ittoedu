@@ -3,25 +3,67 @@ import { programDataDeclarations } from './programDataRows'
 import { scripts, syntax } from './programRouteSyntax'
 
 type Group = ReturnType<typeof programDataDeclarations>[number]
-function rows(text: string, group: Group) {
+
+// An opaque reader may distinguish records with a field other than the
+// declared key. Only an unchanged, unique value pointing to another row
+// competes with that key. A new caption is an independent edit.
+function competingRows(base: Group, local: Group, remote: Group) {
+  const competing = new Set<string>()
+  if (!base.untrackedReads && !local.untrackedReads && !remote.untrackedReads) return competing
+  function owners(group: Group) {
+    const byValue = new Map<string, string | null>()
+    for (const row of group.model.rows) for (const field of row.fields) {
+      if (field.source) continue
+      const token = JSON.stringify([field.key, field.value])
+      byValue.set(token, byValue.has(token) ? null : row.id)
+    }
+    return byValue
+  }
+  const mine = owners(local), theirs = owners(remote)
+  for (const [token, id] of owners(base)) {
+    const next = theirs.get(token)
+    if (!id || !next || id === next || mine.get(token) !== id) continue
+    competing.add(id)
+    competing.add(next)
+  }
+  return competing
+}
+
+// If a run of records cannot be matched, keep independent records on either
+// side out of that choice. Never split a reordered block on array positions.
+function sections(competing: Set<string>, ...groups: Group[]) {
+  const lists = groups.map(group => group.model.rows.map(row => row.id))
+  const count = lists[0].length
+  const whole = [[0]]
+  if (lists.some(ids => ids.length !== count || ids.some(id => id.startsWith('@')) || new Set(ids).size !== count)) return whole
+  const same = (i: number) => !competing.has(lists[0][i]) && lists.every(ids => ids[i] === lists[0][i])
+  let first = 0, end = count
+  while (first < count && same(first)) first++
+  if (first === count) return whole
+  while (end > first && same(end - 1)) end--
+  return [[0, first], [first, end], [end, count]].filter(([a, b]) => a < b)
+}
+
+function rows(text: string, group: Group, first: number, limit = group.nodes.length) {
   const { nodes, offset, model } = group
-  const start = nodes[0].start + offset, end = nodes[nodes.length - 1].end + offset
-  const fields = new Map<string, { from: number; to: number; text: string; label: string }>()
+  const start = nodes[first].start + offset, end = nodes[limit - 1].end + offset
+  const fields = new Map<string, { from: number; to: number; text: string; label: string; row: string }>()
+  const list = { start, end, text: text.slice(start, end), name: model.name }
   const ids = new Set<string>()
-  for (const [i, row] of model.rows.entries()) {
-    // A syntax offset identifies a row in one revision only.
-    if (row.id.startsWith('@') || ids.has(row.id)) return { start, end, text: text.slice(start, end) }
+  for (let i = first; i < limit; i++) {
+    const row = model.rows[i]
+    if (row.id.startsWith('@') || ids.has(row.id)) return list
     ids.add(row.id)
     for (const field of row.fields) {
       if (field.source) continue
       const span = group.values[i].get(field.key)!
       fields.set(JSON.stringify([row.id, field.key]), {
-        label: [model.name, row.id, field.key].join(' · '),
+        label: [model.name, row.id, field.key].join(' · '), row: row.id,
         from: span.start - start, to: span.end - start, text: text.slice(span.start, span.end),
       })
     }
   }
-  return { start, end, text: text.slice(start, end), fields }
+  return { ...list, fields }
 }
 type Rows = ReturnType<typeof rows>
 
@@ -32,19 +74,22 @@ function conflict(base: string, local: string, remote: string): DocumentSourceMe
 
 // The incoming declaration owns row order and formatting. Only replay local
 // literal edits whose keys and entire local change are accounted for.
-function mergeRows(base: Rows, local: Rows, remote: Rows) {
+function mergeRows(base: Rows, local: Rows, remote: Rows, competing: Set<string>) {
   if (base.text === local.text || base.text === remote.text || local.text === remote.text)
     return planDocumentSourceMerge(base.text, local.text, remote.text)
-  const unresolved = () => conflict(base.text, local.text, remote.text)
-  if (!base.fields || !local.fields || !remote.fields) return unresolved()
+  const unresolved = () => {
+    const part = conflict(base.text, local.text, remote.text)
+    part.conflicts[0].label = base.name + ' · 请核对记录与手改的对应关系'
+    return part
+  }
+  if (!('fields' in base) || !('fields' in local) || !('fields' in remote)) return unresolved()
   const replay: DocumentSourceMerge = { base: base.text, edits: [], conflicts: [] }
   const plan: DocumentSourceMerge = { base: remote.text, edits: [], conflicts: [] }
   for (const [key, field] of base.fields) {
-    const mine = local.fields.get(key)
+    const mine = local.fields.get(key), theirs = remote.fields.get(key)
     if (!mine || mine.text === field.text) continue
+    if (!theirs || competing.has(field.row)) return unresolved()
     replay.edits.push({ ...field, text: mine.text })
-    const theirs = remote.fields.get(key)
-    if (!theirs) return unresolved()
     if (theirs.text === field.text) plan.edits.push({ ...theirs, text: mine.text })
     else if (theirs.text !== mine.text) {
       const { from, to } = theirs
@@ -76,17 +121,20 @@ export function planProgramScriptMerge(base: string, local: string, remote: stri
   for (const group of groups) {
     const matches = (item: Group) => item.model.name === group.model.name
     const left = mine.filter(matches), right = theirs.filter(matches)
-    const original = rows(base, group)
-    if (original.start < b) continue
+    if (group.nodes[0].start + group.offset < b) continue
     // Identical declarations in different scopes cannot prove which copy
     // changed. A surviving sibling must never stand in for the edited one.
     if (left.length !== 1 || right.length !== 1 || groups.filter(matches).length !== 1)
       return conflict(base, local, remote)
-    const a = rows(local, left[0]), c = rows(remote, right[0])
-    if (a.start < l || c.start < r) return conflict(base, local, remote)
-    append(planDocumentSourceMerge(base.slice(b, original.start), local.slice(l, a.start), remote.slice(r, c.start)))
-    append(mergeRows(original, a, c))
-    b = original.end; l = a.end; r = c.end
+    const competing = competingRows(group, left[0], right[0])
+    for (const [first, end] of sections(competing, group, left[0], right[0])) {
+      const original = rows(base, group, first, end)
+      const a = rows(local, left[0], first, end), c = rows(remote, right[0], first, end)
+      if (a.start < l || c.start < r) return conflict(base, local, remote)
+      append(planDocumentSourceMerge(base.slice(b, original.start), local.slice(l, a.start), remote.slice(r, c.start)))
+      append(mergeRows(original, a, c, competing))
+      b = original.end; l = a.end; r = c.end
+    }
   }
   append(planDocumentSourceMerge(base.slice(b), local.slice(l), remote.slice(r)))
   return plan
