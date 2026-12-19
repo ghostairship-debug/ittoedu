@@ -394,6 +394,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (!nodes.has(handle)) nodes.set(handle, node)
     return handle
   }
+  const paragraphFloat = (image: HTMLImageElement) => image.ownerDocument === doc && image.parentElement?.localName === 'p'
+    && ['left', 'right'].includes(win.getComputedStyle(image).cssFloat)
   const report = (node: PreviewNode, selectedText = false): HtmlPreviewTargetReport | null => tracking.previewRead(() => {
     const element = isText(node) ? node.parentElement : node
     if (!element || !element.isConnected) return null
@@ -429,6 +431,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       domPath: pathFor(element, sourceChildren), sectionOrder: sectionOrder(element, sourceChildren),
       rawText: isText(node) ? node.data : isImage(node) ? node.getAttribute('src') ?? '' : '',
       attributeName: isImage(node) ? 'src' : null,
+      ...(isImage(node) && paragraphFloat(node) && { paragraphFloat: true as const }),
       // A child DOM path must never resolve against an accidentally similar
       // element in the outer source. Nested edits use the bound author record.
       rect, scriptCreated: node.ownerDocument !== doc || tracking.isRuntimeNode(node), ...(geometry ? { geometry } : {}),
@@ -1003,15 +1006,18 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const dragImage = (event: PointerEvent) => {
     const target = event.target
     if (!event.isTrusted || !visible || editMode || !isImage(target) || event.button !== 0 || !event.isPrimary
-      || !target.getAttribute('src')?.startsWith('data:image/') || target.style.position !== 'absolute' && !target.style.cssFloat
+      || !target.getAttribute('src')?.startsWith('data:image/')
       || target.closest('a,button,[role="button"],[draggable],[contenteditable]') || event.defaultPrevented) return
+    const floating = paragraphFloat(target)
+    if (!floating && target.style.position !== 'absolute' && !target.style.cssFloat) return
     const { clientX: x, clientY: y } = event
     const image = inspect([{ x, y }], false)[0]
     const inlineKey = target.getAttribute('data-cw-inline-image')
     if (!image || image.dynamic && !inlineKey || image.path.at(-1)?.name !== 'img') return
     event.preventDefault()
     imagePress = event.pointerId
-    send({ event: 'image-drag', origin: { x, y, image, pointerId: event.pointerId, ...(inlineKey && { inlineKey }) } })
+    send({ event: 'image-drag', origin: { x, y, image, pointerId: event.pointerId,
+      ...(inlineKey && { inlineKey }), ...(floating && { paragraphFloat: true }) } })
   }
   const endImageDrag = (event: PointerEvent) => {
     if (imagePress !== event.pointerId || !event.isTrusted) return

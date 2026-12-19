@@ -1073,7 +1073,9 @@ shapeKeys = svgShapeKeys) {
           && element.parentElement && /^(block|flow-root)$/.test(win.getComputedStyle(element.parentElement).display)) {
           const caption = win.getComputedStyle(below)
           const after = parseFloat(baseStyle('margin-bottom')), before = parseFloat(caption.marginTop)
-          if (caption.display === 'block' && /^(static|relative)$/.test(caption.position) && caption.float === 'none'
+          // A paragraph containing a dropped float establishes its own block
+          // formatting context, but still follows the drawing in normal flow.
+          if (/^(block|flow-root)$/.test(caption.display) && /^(static|relative)$/.test(caption.position) && caption.float === 'none'
             && before >= 0 && after >= 0) styles['margin-bottom'] = `${Math.max(before, after) + dy}px`
         }
       }

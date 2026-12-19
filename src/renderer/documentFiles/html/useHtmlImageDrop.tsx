@@ -21,12 +21,12 @@ type ParagraphDrop = { rect: HtmlElementProbe['rect'] }
 type Guide = { point: Point; move?: Move; pending?: boolean; blocked?: boolean; paragraph?: ParagraphDrop }
 export type ImageChange = { beforeSource: string; afterSource: string; image: { forward: PlacedImagePatch; reverse: PlacedImagePatch } }
 
-function movingImage(node: HtmlSourceNode | undefined, rect: Move['rect'], start: Point): Move | undefined {
+function movingImage(node: HtmlSourceNode | undefined, rect: Move['rect'], start: Point, paragraphFloat?: boolean): Move | undefined {
   if (!node?.address || node.name !== 'img' || !node.attributes.src?.startsWith('data:image/')
     || node.attributes['data-cw-author-key'] || node.attributes.srcset) return
   const style = document.createElement('span').style
   style.cssText = node.attributes.style ?? ''
-  if (style.position !== 'absolute' && !['left', 'right'].includes(style.cssFloat) && !style.getPropertyValue('--flow-bilateral')) return
+  if (!paragraphFloat && style.position !== 'absolute' && !['left', 'right'].includes(style.cssFloat) && !style.getPropertyValue('--flow-bilateral')) return
   return { node, rect, start, grab: { x: start.x - rect.x, y: start.y - rect.y } }
 }
 
@@ -108,7 +108,10 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
     const side = point.x < probe.rect.x + probe.rect.width / 2 ? 'left' : 'right'
     if (paragraph) {
       const laneWidth = probe.rect.width
-      const { wrap } = flowImageDropLayout({ laneWidth, xRatio: (point.x - probe.rect.x) / laneWidth }, move?.rect.width)
+      // Before drop the file's dimensions are unavailable. Keep a centre drop
+      // where both text lanes fit. The paragraph measures the actual image and
+      // stacks it above the text whenever the remaining space is too narrow.
+      const { wrap } = flowImageDropLayout({ laneWidth, xRatio: (point.x - probe.rect.x) / laneWidth }, move?.rect.width ?? 0)
       return { paragraph, rect: probe.rect, side: wrap === 'both' ? 'both' : side }
     }
     // A generated paragraph can be recreated on each step. Bind a new image
@@ -164,7 +167,7 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
     if (event.phase === 'start' && target.resolved.status === 'editable') {
       const span = target.resolved.locator.elementSpan
       const node = span && analysis.nodes.find(n => n.name === 'img' && n.address?.from === span.start)
-      pointer.current = movingImage(node, target.report.rect, event)
+      pointer.current = movingImage(node, target.report.rect, event, target.report.paragraphFloat)
     }
     const move = pointer.current
     if (!move) return false
@@ -189,7 +192,7 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
     const { image: { rect }, inlineKey, x, y } = origin
     const move = inlineKey && analysis.authoring.authoringRecords[inlineKey]?.overrides.inlineImage
       ? { inlineKey, start: origin, rect, grab: { x: x - rect.x, y: y - rect.y } }
-      : movingImage(resolveHtmlProbe(analysis, origin.image), rect, origin)
+      : movingImage(resolveHtmlProbe(analysis, origin.image), rect, origin, origin.paragraphFloat)
     hostPoint.current = undefined
     if (move) setDrag({ ...move, pointerId: origin.pointerId })
   }

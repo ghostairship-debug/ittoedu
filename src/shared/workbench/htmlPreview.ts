@@ -125,6 +125,8 @@ export const htmlPreviewTargetReportSchema = z.object({
   layerPath: componentAuthorRecordSchema.shape.binding.shape.path.optional(),
   attributeName: z.string().nullable(),
   rect,
+  /** The rendered paragraph floats this image, including via a stylesheet. */
+  paragraphFloat: z.literal(true).optional(),
   /** True when the page created this node at runtime rather than parsing it. */
   scriptCreated: z.boolean(),
   jsxCall: jsxCallSite.optional(),
@@ -261,7 +263,7 @@ export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
     file: z.custom<File>(value => typeof File !== 'undefined' && value instanceof File).nullable().optional() }).strict(),
   z.object({ event: z.literal('image-drag'), protocol: z.literal(1), leaseId: id, loadId: id,
     seq: revision, origin: z.object({ x: coordinate, y: coordinate, pointerId: revision, image: htmlElementProbeSchema,
-      inlineKey: id.optional() }).strict().nullable(),
+      inlineKey: id.optional(), paragraphFloat: z.literal(true).optional() }).strict().nullable(),
     cancelled: z.boolean().optional() }).strict(),
   z.object({ event: z.literal('diagnostics'), protocol: z.literal(1), leaseId: id, loadId: id,
     seq: z.number().int().nonnegative(), messages: z.array(z.string().min(1).max(180)).max(3) }).strict(),
