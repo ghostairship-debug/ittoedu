@@ -636,7 +636,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
     if (target.source) {
       const node = htmlTargetNode(target, analysis.nodes, committed.revision)
       const path = node && htmlNodePath(analysis.structure.roots, node.key)
-      if (node && path) instance.selectSource(path, node.name === 'img' ? 'image' : node.kind === 'text' ? 'text' : null, node.value)
+      if (node && path) instance.selectSource(path, ['img', 'svg', 'canvas'].includes(node.name) ? 'image' : node.kind === 'text' ? 'text' : null, node.value)
     } else if (target.authorKey) instance.selectAuthor(target.authorKey)
   }, [active, frameReady, target, analysis, committed.revision, lease.loadId])
   useEffect(() => { if (active && stale) refreshPreservingView() }, [active, stale, lease.url])
@@ -957,7 +957,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
           onTargetChange={(value, node, path) => {
             controller.current?.clearSelection()
             targetPublisher.current?.(value)
-            if (path) controller.current?.selectSource(path, node.name === 'img' ? 'image' : node.kind === 'text' ? 'text' : null, node.value)
+            if (path) controller.current?.selectSource(path, ['img', 'svg', 'canvas'].includes(node.name) ? 'image' : node.kind === 'text' ? 'text' : null, node.value)
           }}
           pendingDraft={pendingSourceDraft} beforeSourceEdit={async () => !retainedDrafts.length || await preserveTextDrafts?.() === true} loading={!frameReady} />
       </Suspense>}

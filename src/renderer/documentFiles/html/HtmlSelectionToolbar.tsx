@@ -1,5 +1,6 @@
 import { useImperativeHandle, useState, type Ref } from 'react'
 import type { TextFormatShortcut } from '../../../shared/editorShortcuts'
+import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { CodeXml, MoreHorizontal, Pencil, Check } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewEditOutcome, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
@@ -37,6 +38,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   const [lineHeight, setLineHeight] = useState(''), [width, setWidth] = useState('')
   const authoring = target.report.authoring ?? (target.resolved.status === 'editable' ? target.resolved.locator.authoring : undefined)
   const svg = authorSpotIsSvgText({ binding: authoring?.record.binding })
+  const drawing = authorInlineGraphic(authoring?.record)
   const view = domTextFormatView(target.report.rawText, style, svg)
   const call = target.report.jsxCall, tag = target.report.domPath.at(-1)?.name
   const apply = async (patch: Record<string, string | null>) => {
@@ -56,9 +58,9 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
       ? <span style={{ display: 'inline-block', verticalAlign: 'middle', lineHeight: '15px' }}>
         这里只改显示。可在「结构与样式」<br />查看程序数据。
       </span>
-      : editing ? '内容编辑' : target.report.kind === 'text' ? '文字对象' : '图片对象'}</QuickBarLabel>
+      : editing ? '内容编辑' : drawing ?? (target.report.kind === 'text' ? '文字对象' : '图片对象')}</QuickBarLabel>
     <fieldset disabled={busy || composing} style={{ display: 'contents' }}>
-      {target.resolved.status === 'editable' && <QuickBarButton
+      {!drawing && target.resolved.status === 'editable' && <QuickBarButton
         label={editing ? '完成编辑' : target.report.kind === 'text' ? '编辑文字' : '编辑图片'}
         text={editing ? '完成' : '编辑'} icon={editing ? <Check size={14} /> : <Pencil size={14} />} onClick={onEdit} />}
       {!editing && onInspect && <QuickBarButton label="查看元素来源" text="来源" icon={<CodeXml size={14} />} onClick={onInspect} />}
@@ -81,7 +83,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
           </div>}
         </QuickBarPopoverButton>
       </>}
-      {!partialSource && <>
+      {!partialSource && !drawing && <>
         <QuickBarSeparator />
         <HtmlTargetAiButton target={target} committed={committed} lease={lease} prepareTarget={prepareTarget} />
       </>}

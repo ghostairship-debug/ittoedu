@@ -102,7 +102,7 @@ export function textBlockAddress(binding: ComponentAuthorBinding, scope: Compone
 export function createDomAuthoring(root: HTMLElement, options: {
   records(): Record<string, ComponentAuthorRecord>
   sourceHtml?(): string | undefined
-  inlineGraphics?: boolean
+  inlineGraphics?: boolean | 'frame'
   /** The host projects viewport geometry together with DOM client rects. */
   viewportGeometry?: boolean
   /** Parser document identity, shared by observation and record rebinding. */
@@ -206,6 +206,9 @@ shapeKeys = svgShapeKeys) {
   const movableDrawing = (node: Node): node is Drawing => {
     if (!options.inlineGraphics || !graphic(node) || node.closest('button,a[href],[contenteditable]')
       || node.parentElement?.closest('[role="button"],[role="link"]')) return false
+    // The page editor moves a drawing by its outer frame. Its element
+    // inspector still owns individual paths and drawing internals.
+    if (options.inlineGraphics === 'frame' && (shape(node) || symbolInstance(node))) return false
     if (!shape(node)) return !node.closest('[aria-hidden="true"]')
     // Decorative does not mean invisible. Keep control icons, reusable definitions
     // and professional chart ink with the objects that already own their edits.
@@ -392,6 +395,7 @@ shapeKeys = svgShapeKeys) {
     // Headings and paragraphs also form a movable unit in normal flow. A
     // heading can use flex to align an emphasized word and its decoration.
     const prose = /^(?:p|blockquote|h[1-6])$/.test(box.localName)
+      || box.localName === 'div' && box.querySelector('br') !== null
     const flex = (prose || button) && css.display === 'flex'
     if (css.position !== 'absolute' && !((prose || button) && /^(static|relative)$/.test(css.position))
       || css.display !== 'block' && css.display !== 'flow-root' && !flex && !(button && css.display === 'grid') || !box.offsetParent || shadowOf(box)) return
@@ -984,6 +988,21 @@ shapeKeys = svgShapeKeys) {
     applyPresentation(record, state, control)
     illustrate(key, state, contentBound && record.kind === 'text' ? record.overrides.inlineImage : undefined)
   }
+  // In a spaced flex row the distance to the previous item, not the page
+  // width, is the room a text block can move through. Layout offsets exclude
+  // our transform. Reusing the same basis on read and write preserves the
+  // pointer delta and returns to the original placement when widened.
+  const flowSpace = (element: HTMLElement) => {
+    const parent = element.parentElement, before = element.previousElementSibling
+    if (!parent || !(before instanceof win.HTMLElement) || element.offsetParent !== before.offsetParent
+      || !/^(static|relative)$/.test(win.getComputedStyle(element).position)) return
+    const flex = win.getComputedStyle(parent)
+    if (flex.display !== 'flex' || flex.flexDirection !== 'row' || flex.justifyContent !== 'space-between'
+      || flex.direction !== 'ltr' || flex.flexWrap !== 'nowrap') return
+    const top = element.offsetParent === parent ? 0 : parent.offsetTop + parent.clientTop
+    return { width: Math.max(0, element.offsetLeft - before.offsetLeft - before.offsetWidth),
+      height: Math.max(0, element.offsetTop - top - (parseFloat(flex.paddingTop) || 0)) }
+  }
   const applyPresentation = (record: ComponentAuthorRecord, state: Applied, control?: Styled) => {
     const element = state.element, geometry = record.overrides.geometry
     if (state.control && control !== state.control.element) {
@@ -991,7 +1010,7 @@ shapeKeys = svgShapeKeys) {
       state.control = undefined
     }
     const basis = control instanceof win.HTMLElement && (geometry?.fractionX !== undefined || geometry?.fractionY !== undefined)
-      ? control.offsetParent ?? undefined : undefined
+      ? (geometry.textBlock && flowSpace(control) ? control.parentElement : control.offsetParent) ?? undefined : undefined
     if (state.basis !== basis) {
       state.resize?.disconnect()
       state.basis = basis
@@ -1041,9 +1060,22 @@ shapeKeys = svgShapeKeys) {
         const angle = (geometry.rotation ?? 0) * Math.PI / 180, cosine = Math.cos(angle), sine = Math.sin(angle)
         const x = (origin[0] ?? 0) * (geometry.scaleX ?? 1), y = (origin[1] ?? 0) * (geometry.scaleY ?? geometry.scaleX ?? 1)
         const basis = element instanceof win.HTMLElement && (geometry.control || geometry.textBlock) && (geometry.fractionX !== undefined || geometry.fractionY !== undefined) ? element.offsetParent : null
-        const dx = (geometry.translateX ?? 0) + (geometry.fractionX ?? 0) * (basis?.clientWidth ?? 0) + cosine * x - sine * y - (origin[0] ?? 0)
-        const dy = (geometry.translateY ?? 0) + (geometry.fractionY ?? 0) * (basis?.clientHeight ?? 0) + sine * x + cosine * y - (origin[1] ?? 0)
+        const gap = basis && geometry.textBlock && element instanceof win.HTMLElement ? flowSpace(element) : undefined
+        const dx = (geometry.translateX ?? 0) + (geometry.fractionX ?? 0) * (gap?.width ?? basis?.clientWidth ?? 0) + cosine * x - sine * y - (origin[0] ?? 0)
+        const dy = (geometry.translateY ?? 0) + (geometry.fractionY ?? 0) * (gap?.height ?? basis?.clientHeight ?? 0) + sine * x + cosine * y - (origin[1] ?? 0)
         styles.translate = `calc(${base[0] === 'none' ? '0px' : base[0]} + ${dx}px) calc(${base[1] ?? '0px'} + ${dy}px)`
+        // A block illustration and the prose immediately below it share a
+        // normal flow. Keep the space occupied by a downward move in that
+        // flow, including the larger of two collapsing margins.
+        const below = element.nextElementSibling
+        if (dy > 0 && options.inlineGraphics === 'frame' && graphic(element) && below?.matches('p,figcaption')
+          && baseStyle('display') === 'block' && /^(static|relative)$/.test(baseStyle('position')) && baseStyle('float') === 'none'
+          && element.parentElement && /^(block|flow-root)$/.test(win.getComputedStyle(element.parentElement).display)) {
+          const caption = win.getComputedStyle(below)
+          const after = parseFloat(baseStyle('margin-bottom')), before = parseFloat(caption.marginTop)
+          if (caption.display === 'block' && /^(static|relative)$/.test(caption.position) && caption.float === 'none'
+            && before >= 0 && after >= 0) styles['margin-bottom'] = `${Math.max(before, after) + dy}px`
+        }
       }
       if (geometry.scaleX !== undefined || geometry.scaleY !== undefined) {
         const source = baseStyle('scale'), base = (!source || source === 'none' ? '1 1' : source).split(/\s+/)
@@ -1365,7 +1397,10 @@ shapeKeys = svgShapeKeys) {
       const basis = (control || block) && style.position === 'absolute' && element instanceof win.HTMLElement ? element.offsetParent : null
       const author = observation?.record.overrides.geometry ?? {}
       const follows = (a: string, b: string) => [a, b].some(name => String(typed.get(name)).includes('%'))
+      const gap = block && element instanceof win.HTMLElement ? flowSpace(element) : undefined
       const axes = {
+        ...(gap?.width ? { width: gap.width } : {}),
+        ...(gap?.height ? { height: gap.height } : {}),
         ...(basis?.clientWidth && (author.fractionX !== undefined || follows('left', 'right')) ? { width: basis.clientWidth } : {}),
         ...(basis?.clientHeight && (author.fractionY !== undefined || follows('top', 'bottom')) ? { height: basis.clientHeight } : {}),
       }

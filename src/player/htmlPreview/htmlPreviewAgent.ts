@@ -214,6 +214,12 @@ const isImage = (node: unknown): node is HTMLImageElement => Boolean(node && typ
 const isText = (node: unknown): node is Text => Boolean(node && typeof node === 'object' && (node as Node).nodeType === 3)
 const isNode = (node: unknown): node is Node => Boolean(node && typeof node === 'object' && 'nodeType' in node)
 
+type PreviewNode = Text | HTMLImageElement | SVGSVGElement | HTMLCanvasElement
+const isDrawing = (node: unknown): node is SVGSVGElement | HTMLCanvasElement => isNode(node)
+  && node.nodeType === 1 && ((node as Element).localName === 'canvas'
+    || (node as Element).localName === 'svg' && !(node as SVGSVGElement).ownerSVGElement)
+const isPreviewNode = (node: unknown): node is PreviewNode => isText(node) || isImage(node) || isDrawing(node)
+
 function editableText(node: Text): boolean {
   const parent = node.parentElement
   return Boolean(parent && node.data.trim() && !parent.closest('script,style,noscript,template,textarea,title,option,[contenteditable]'))
@@ -271,7 +277,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   if (previousConsumer && previousConsumer !== inheritedConsumer) previousConsumer.dispose()
   let syncDocuments = () => {}
   const authoring = inheritedConsumer ?? createNestedDomAuthoring(doc.documentElement, createDomAuthoring, {
-    records: () => authorWindow.__cwHtmlAuthoringRecords ?? {},
+    records: () => authorWindow.__cwHtmlAuthoringRecords ?? {}, inlineGraphics: 'frame',
     shadowRoot: host => frameBridge.shadowRoot(host),
     resourceReference: value => frameBridge.resourceReference(value),
     resolveResource: value => frameBridge.resolveResource(value),
@@ -319,8 +325,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (!nodes.has(handle)) nodes.set(handle, node)
     return handle
   }
-  const report = (node: Text | HTMLImageElement, selectedText = false): HtmlPreviewTargetReport | null => {
-    const element = isImage(node) ? node : node.parentElement
+  const report = (node: PreviewNode, selectedText = false): HtmlPreviewTargetReport | null => {
+    const element = isText(node) ? node.parentElement : node
     if (!element || !element.isConnected) return null
     const run = isText(node) && node.ownerDocument === doc && paragraphTextRun(node)
     if (run) {
@@ -349,10 +355,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       for (let depth = 0; scope['react:key:' + depth] !== undefined; depth++)
         jsxCall.reactKey = scope['react:key:' + depth]
     }
-    return { handle: handleOf(node), kind: isImage(node) ? 'image' : 'text',
+    return { handle: handleOf(node), kind: isText(node) ? 'text' : 'image',
       ...(jsxCall && { jsxCall }),
       domPath: pathFor(element, sourceChildren), sectionOrder: sectionOrder(element, sourceChildren),
-      rawText: isImage(node) ? node.getAttribute('src') ?? '' : node.data,
+      rawText: isText(node) ? node.data : isImage(node) ? node.getAttribute('src') ?? '' : '',
       attributeName: isImage(node) ? 'src' : null,
       // A child DOM path must never resolve against an accidentally similar
       // element in the outer source. Nested edits use the bound author record.
@@ -366,9 +372,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   let discoveryFrame = 0
   let discoveryDirty = true, discoveryFull = true
   const dirtyRoots = new Set<Node>()
-  const discoveredNodes = new Set<Text | HTMLImageElement>()
+  const discoveredNodes = new Set<PreviewNode>()
   const intersecting = new Set<Element>()
-  const nodesByElement = new Map<Element, Set<Text | HTMLImageElement>>()
+  const nodesByElement = new Map<Element, Set<PreviewNode>>()
   const visibilityElement = new WeakMap<Node, Element>()
   const Intersection = (win as Window & typeof globalThis).IntersectionObserver
   const intersection = typeof Intersection === 'function' ? new Intersection(entries => {
@@ -378,7 +384,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     scheduleDiscovery(false)
   }) : null
-  const forgetDiscovered = (node: Text | HTMLImageElement) => {
+  const forgetDiscovered = (node: PreviewNode) => {
     discoveredNodes.delete(node)
     const element = visibilityElement.get(node), targets = element && nodesByElement.get(element)
     targets?.delete(node)
@@ -387,10 +393,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     visibilityElement.delete(node)
   }
-  const rememberDiscovered = (node: Text | HTMLImageElement) => {
+  const rememberDiscovered = (node: PreviewNode) => {
     if (!node.isConnected || isText(node) && !editableText(node)) return
     // display:contents has no own intersection box; observe its layout ancestor.
-    let element: Element | null = isImage(node) ? node : node.parentElement
+    let element: Element | null = isText(node) ? node.parentElement : node
     while (element?.parentElement && element.ownerDocument.defaultView?.getComputedStyle(element).display === 'contents') element = element.parentElement
     if (!element) return
     const oldElement = visibilityElement.get(node)
@@ -406,7 +412,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (!cardAuthorKeys.length) return
     const reports: HtmlPreviewTargetReport[] = []
     for (const node of nodes.values()) {
-      if (!isImage(node) && !isText(node)) continue
+      if (!isPreviewNode(node)) continue
       const observation = authoring.describe(node)
       if (observation && cardAuthorKeys.includes(observation.authorKey)) {
         const value = report(node); if (value && !reports.some(previous => previous.authoring?.authorKey === value.authoring?.authorKey)) reports.push(value)
@@ -478,7 +484,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         mark.dataset.htmlPreviewEditTarget = handle
         mark.dataset.state = state
         mark.dataset.editable = String(editable)
-        const label = state === 'hovered' ? isImage(nodes.get(handle)) ? '图片 · 点此选中' : '文字 · 点此编辑' : ''
+        const label = state === 'hovered' ? isText(nodes.get(handle)) ? '文字 · 点此编辑' : '图形 · 点此选中' : ''
         if (mark.textContent !== label) mark.textContent = label
         const style = `position:fixed;box-sizing:border-box;pointer-events:none;left:${rect.x - 2}px;top:${rect.y - 2}px;width:${rect.width + 4}px;height:${rect.height + 4}px;border:1px ${editable && !active ? 'dashed' : 'solid'} ${editable ? active ? '#2563eb' : 'rgba(37,99,235,.22)' : '#b45309'};background:transparent;color:#174b8b;font:11px/1.3 sans-serif;text-shadow:0 0 3px white,0 0 3px white;`
         if (mark.getAttribute('style') !== style) mark.setAttribute('style', style)
@@ -488,7 +494,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   const observeSelection = () => {
     const node = selected ? nodes.get(selected) : undefined
-    const value = isText(node) || isImage(node) ? report(node, true) : undefined
+    const value = isPreviewNode(node) ? report(node, true) : undefined
     if (value) send({ event: 'targets', targets: [value], intent: 'observe' })
   }
   let viewportChanged = false
@@ -498,15 +504,15 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (discoveryDirty) {
       syncDocuments()
       authoring.refresh()
-      const owner = authoring as typeof authoring & { targets?(scope?: Node): Array<Text | HTMLImageElement> }
+      const owner = authoring
       if (discoveryFull || !owner.targets) {
         const latest = new Set(owner.targets ? owner.targets() : authoring.scan().map(({ node }) => node))
         for (const node of discoveredNodes) if (!latest.has(node)) forgetDiscovered(node)
-        for (const node of latest) if (isImage(node) || isText(node)) rememberDiscovered(node)
+        for (const node of latest) if (isPreviewNode(node)) rememberDiscovered(node)
       } else for (const root of dirtyRoots) {
         const latest = new Set(owner.targets(root))
         for (const node of discoveredNodes) if ((node === root || root.contains(node)) && !latest.has(node)) forgetDiscovered(node)
-        for (const node of latest) if (isImage(node) || isText(node)) rememberDiscovered(node)
+        for (const node of latest) if (isPreviewNode(node)) rememberDiscovered(node)
       }
       for (const node of discoveredNodes) if (!node.isConnected) forgetDiscovered(node)
       dirtyRoots.clear(); discoveryFull = false; discoveryDirty = false
@@ -520,12 +526,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     candidates.clear()
     const reports = readAuthoring(() => {
       const reports: HtmlPreviewTargetReport[] = []
-      const visibleNodes: Iterable<Text | HTMLImageElement> = intersection
+      const visibleNodes: Iterable<PreviewNode> = intersection
         ? new Set([...intersecting].flatMap(element => [...(nodesByElement.get(element) ?? [])])) : discoveredNodes
       for (const node of visibleNodes) {
         if (!node.isConnected) continue
         if (node === markers || markers?.contains(node)) continue
-        if (!isImage(node) && !(isText(node) && editableText(node))) continue
+        if (isText(node) && !editableText(node)) continue
         const observation = report(node)
         if (!observation || observation.rect.x + observation.rect.width <= 0 || observation.rect.y + observation.rect.height <= 0
           || observation.rect.x >= win.innerWidth || observation.rect.y >= win.innerHeight) continue
@@ -646,18 +652,18 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   doc.addEventListener('animationstart', onActivity, true)
   doc.addEventListener('transitionrun', onActivity, true)
   type PointerLocation = Pick<MouseEvent, 'target' | 'clientX' | 'clientY'>
-  const pickTarget = (event: PointerLocation): Text | HTMLImageElement | null => {
+  const pickTarget = (event: PointerLocation): PreviewNode | null => {
     const document = isNode(event.target) ? event.target.ownerDocument ?? doc : doc
     const rootPoint = pointInRoot(document, { x: event.clientX, y: event.clientY })
     const observed = rootPoint && authoring.hit(rootPoint.x, rootPoint.y)?.node
     // Hover, first press and capture-retargeted double clicks all consume the
     // same painted target, including decorations with pointer-events:none.
-    return isText(observed) || isImage(observed) ? observed : null
+    return isPreviewNode(observed) ? observed : null
   }
   const targetReportAt = (event: MouseEvent) => {
     const target = pickTarget(event)
-    if (isImage(target)) return report(target)
-    const text = isText(target) ? target : null
+    if (isImage(target) || isDrawing(target)) return report(target)
+    const text = target
     const value = text && report(text, true)
     const local = text && authoringCaretOffset(text.ownerDocument, text, event.clientX, event.clientY)
     const run = text && paragraphTextRun(text)
@@ -696,12 +702,13 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     authoring.refresh()
     const targetReport = targetReportAt(event)
     const element = isNode(event.target) && event.target.nodeType === 1 ? event.target as Element : undefined
-    const probes = element?.ownerDocument === doc && (!targetReport || element.closest('button,a[href],[role="button"]'))
+    const drawing = targetReport?.kind === 'image' && !targetReport.attributeName
+    const probes = element?.ownerDocument === doc && (drawing || !targetReport || element.closest('button,a[href],[role="button"]'))
       ? inspect([{ x: event.clientX, y: event.clientY }], true) : []
     const generated = probes.some(probe => probe.markup && (probe.receiver || !targetReport))
     selected = targetReport?.handle ?? null
     drawMarkers()
-    send({ event: 'targets', targets: targetReport ? [targetReport] : [], intent: 'select', ...(generated ? { probes } : {}) })
+    send({ event: 'targets', targets: targetReport ? [targetReport] : [], intent: 'select', ...(generated || drawing && probes.length ? { probes } : {}) })
     if (targetReport) { event.preventDefault(); event.stopImmediatePropagation() }
   }
   const onDoubleClick = (event: MouseEvent) => {
@@ -709,7 +716,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const targetReport = targetReportAt(event)
     if (targetReport) {
       selected = targetReport.handle; drawMarkers()
-      send({ event: 'targets', targets: [targetReport], intent: 'edit' })
+      if (targetReport.kind === 'image' && !targetReport.attributeName) {
+        // Inspect the painted part on double-click. Moving the drawing and
+        // editing an inner path need neither an image URL nor a replacement file.
+        selected = null
+        send({ event: 'targets', targets: [], intent: 'select', probes: inspect([{ x: event.clientX, y: event.clientY }], true, true) })
+      } else send({ event: 'targets', targets: [targetReport], intent: 'edit' })
       event.preventDefault(); event.stopImmediatePropagation()
     }
   }
@@ -752,7 +764,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const gesture: NonNullable<PreviewInputOwner['options']['gesture']> = (point, event, phase) => {
     if (phase === 'start') {
       const target = selected ? nodes.get(selected) : undefined
-      const value = isText(target) || isImage(target) ? report(target) : undefined
+      const value = isPreviewNode(target) ? report(target) : undefined
       pointerTarget = value?.geometry && value.authoring && isNode(event.target)
         ? { handle: value.handle, pointerId: (event as PointerEvent).pointerId ?? 0, document: event.target.ownerDocument ?? doc } : undefined
     }
@@ -986,8 +998,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       if (!element?.isConnected) return
       element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
       if (!editMode) return
-      let node: Text | HTMLImageElement | undefined
-      if (message.kind === 'image' && isImage(element)) node = element
+      let node: PreviewNode | undefined
+      if (message.kind === 'image' && (isImage(element) || isDrawing(element))) node = element
       else if (message.kind === null && element.localName === 'button') {
         // Use the caption that already owns the button frame. Do not fire its action.
         const walker = doc.createTreeWalker(element, 4 /* SHOW_TEXT */)
@@ -1015,7 +1027,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (message.type === 'html-preview.select-author' && typeof message.authorKey === 'string' && editMode && visible) {
       const node = [...nodes.values()].find(node => authoring.describe(node)?.authorKey === message.authorKey)
-      const value = isText(node) || isImage(node) ? report(node, true) : null
+      const value = isPreviewNode(node) ? report(node, true) : null
       if (value) { selected = value.handle; drawMarkers(); send({ event: 'targets', targets: [value] }) }
       return
     }
@@ -1114,7 +1126,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       }
       const textRun = isText(node) ? paragraphTextRun(node) : undefined
       const current = node?.nodeType === Node.TEXT_NODE ? textRun?.text ?? (node as Text).data
-        : isImage(node) ? node.getAttribute('src') ?? '' : null
+        : isImage(node) ? node.getAttribute('src') ?? '' : isDrawing(node) && message.authoringRecords ? '' : null
       // Canonical author records can arrive before the edit receipt and have
       // already projected this exact text. Accept that idempotent completion;
       // a different live value still rejects the stale patch. Images retain

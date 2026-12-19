@@ -152,7 +152,11 @@ function locateTarget(source: string, report: HtmlPreviewTargetReport, identity:
   if (renderedSectionOrder(target) !== report.sectionOrder) return rejection(report.handle, 'not-unique')
   let valueSpan: { start: number; end: number } | null = null
   let attributeName: string | null = null
-  if (report.kind === 'image') {
+  if (record && authorInlineGraphic(record)) {
+    // The whole inline drawing owns its pose. There is no src to replace.
+    if (element.name !== record.binding.path.at(-1)?.tag || report.attributeName !== null || report.rawText
+      || record.binding.baseline || record.overrides.src !== undefined) return rejection(report.handle, 'unsupported-target')
+  } else if (report.kind === 'image') {
     if (element.name !== 'img' || report.attributeName !== 'src') return rejection(report.handle, 'unsupported-target')
     const tag = scan.tokens.find(token => token.kind === 'start-tag' && token.span.start === element.startTag.start)
     const attributes = tag?.attributes?.filter(attribute => attribute.name === 'src') ?? []

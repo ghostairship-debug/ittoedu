@@ -159,6 +159,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
     const record = this.records.get(recordKey(request.leaseId, request.loadId, request.target))
     if (!record || record.revision !== request.baseRevision || record.resolved.status !== 'editable'
       || ((request.change.kind === 'text' || request.change.kind === 'image') && record.report.kind !== request.change.kind)) return { status: 'rejected', reason: 'not-editable' }
+    if (request.change.kind === 'image' && record.report.attributeName !== 'src') return { status: 'rejected', reason: 'not-editable' }
     if (request.change.kind === 'inline-image' && (record.report.kind !== 'text' || record.report.bindingStatus !== 'bound'
       || record.report.authoring?.record.kind !== 'text')) return { status: 'rejected', reason: 'not-editable' }
     const resolvedRecord = record.resolved

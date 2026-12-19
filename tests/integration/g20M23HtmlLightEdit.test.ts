@@ -92,6 +92,37 @@ it('saves an independent HTML text format through Main, undo/redo and a cold sav
   } finally { frame.remove() }
 })
 
+it('moves an inline drawing as a single authored frame without turning it into a replaceable img', async () => {
+  const source = '<html><body><svg id="map" viewBox="0 0 80 50"><circle cx="26" cy="18" r="12"/></svg><p>Trail</p></body></html>'
+  const f = await setup(source)
+  const frame = document.createElement('iframe'); document.body.append(frame)
+  try {
+    const doc = frame.contentDocument!
+    doc.open(); doc.write(source); doc.close()
+    const adapter = createDomAuthoring(doc.documentElement, { records: () => ({}), inlineGraphics: 'frame' })
+    const { authorKey, record } = adapter.describe(doc.querySelector('svg')!)!
+    expect(adapter.targets().filter(node => node.nodeType === 1)).toEqual([doc.querySelector('svg')])
+    adapter.dispose()
+    const report = { handle: 'drawing', kind: 'image' as const, domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 },
+      { name: 'svg', index: 0 }], rawText: '', sectionOrder: null, attributeName: null,
+      rect: { x: 0, y: 0, width: 80, height: 50 }, scriptCreated: false, authoring: { authorKey, record }, bindingStatus: 'bound' as const }
+    const { targets } = await f.service.resolveTarget({ type: 'html-preview.resolve-target', leaseId: 'lease', loadId: 'load',
+      revision: f.snapshot.revision, targets: [report] }, f.context)
+    expect(targets[0]).toMatchObject({ status: 'editable', locator: { elementSpan: { start: source.indexOf('<svg') }, valueSpan: null } })
+    const request = { type: 'html-preview.edit' as const, documentId: f.snapshot.documentId, epoch: f.snapshot.epoch,
+      baseRevision: f.snapshot.revision, bindingVersion: f.lease.bindingVersion, leaseId: 'lease', loadId: 'load', target: 'drawing' }
+    expect((await f.service.edit({ ...request, operationId: 'replace', change: { kind: 'image', bytes: new Uint8Array([1]),
+      name: 'wrong.png', mimeType: 'image/png' } }, f.context)).status).toBe('rejected')
+    const geometry = { translateX: 12, translateY: 35 }
+    expect((await f.service.edit({ ...request, operationId: 'move', change: { kind: 'geometry', geometry } }, f.context)).status).toBe('applied')
+    await f.host.internalAPI.save(f.snapshot.documentId)
+    const cold = await new DocumentHostService(path.join(f.root, 'reopen-map')).open(f.filename)
+    if (cold.model.kind !== 'text') throw new Error('text')
+    expect(cold.model.source).toContain('<circle cx="26" cy="18" r="12"/></svg><p>Trail</p>')
+    expect(readHtmlAuthoringRecords(cold.model.source)[authorKey].overrides).toEqual({ geometry })
+  } finally { frame.remove() }
+})
+
 it('saves a text edit beyond 64 KiB after more than 4096 target reports without losing the original selection', async () => {
   const f = await setup('<html><body><p>old</p><button>keep</button></body></html>')
   const report = { handle: 'selected', kind: 'text' as const, domPath: [{ name: 'html', index: 0 },
