@@ -1,13 +1,36 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { programDataContext } from '../../src/main/workbench/execution/programDataContext'
+import { programDataContext, programValueLocations } from '../../src/shared/html/programDataContext'
+import { writeProgramValue } from '../../src/shared/html/programDataRows'
 import type { ToolTarget } from '../../src/shared/workbench/tools'
 
-function textTarget(baseline: string, scope: Record<string, string> = {}): ToolTarget {
+function textTarget(baseline: string, scope: Record<string, string> = {}): Extract<ToolTarget, { kind: 'course-instance' }> {
   return { kind: 'course-instance', surfaceId: 's', instanceId: 's', authorField: {
     initialValue: baseline, kind: 'text', scope,
     binding: { kind: 'dom', baseline, path: [{ tag: 'strong', index: 0 }] } } }
 }
+
+it('keeps equal numbers separate and edits only the source location the author picked', () => {
+  const html = '<strong>12</strong><script>const stock={a:{name:"桂花",price:12,units:12},b:{name:"玫瑰",price:12}}</script>'
+  const matches = programValueLocations(html, textTarget('12').authorField!)
+  expect(matches.map(m => m.label)).toEqual(['stock.a.price', 'stock.a.units', 'stock.b.price'])
+  const units = matches[1]!
+  expect(units.before).toContain('桂花')
+  expect(writeProgramValue(html, units, 15)).toBe(html.replace('units:12', 'units:15'))
+  expect(programValueLocations(html, textTarget('12', { 'html:frame': 'child' }).authorField!)).toEqual([])
+})
+
+it('uses the same keyed record as the assistant and preserves script boundaries for typed text', () => {
+  const source = script('work.html', 'let list=[{id:1,title:"咖啡"},{id:2,title:"咖啡"}]')
+  const target = textTarget('咖啡', { 'dom:0:data-key': '2' })
+  const locations = programValueLocations(source.file.text, target.authorField!)
+  expect(locations).toHaveLength(1)
+  const hit = programDataContext([source], [target])[0]!, picked = locations[0]!
+  expect(hit.offset + hit.text.indexOf('"咖啡"')).toBe(picked.start)
+  const changed = writeProgramValue(source.file.text, picked, '午茶</script>')
+  expect(changed.match(/<\/script>/g)).toHaveLength(1)
+  expect(programValueLocations(changed, textTarget('午茶</script>').authorField!)[0]?.before).toContain('id:2')
+})
 function script(path: string, text: string) {
   const prefix = path.endsWith('.html') ? '<p>📦</p><script>' : ''
   return { text, css: false, start: prefix.length,

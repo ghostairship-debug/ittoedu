@@ -1,6 +1,8 @@
 import { parse, type AnyNode, type Node } from 'acorn'
-import type { PageTextScanInput } from '../../../shared/runtimeText/scanPageText'
-import type { ToolTarget } from '../../../shared/workbench/tools'
+import type { ComponentAuthorField } from '../contracts/component-platform/runtime'
+import type { PageTextScanInput } from '../runtimeText/scanPageText'
+import type { ToolTarget } from '../workbench/tools'
+import { scanHtmlSource } from './htmlSourceScanner'
 
 interface SourceBlock { file: PageTextScanInput; text: string; start: number; css: boolean }
 interface DataExcerpt { file: PageTextScanInput; offset: number; text: string; place: string; status: string }
@@ -49,11 +51,10 @@ function excerpt(block: SourceBlock, span: Pick<Node, 'start' | 'end'>, focus: N
     place: place.slice(0, 120), status: status + (start > span.start || end < span.end ? '（节选）' : '') }
 }
 
-/** Return source evidence only. A matching value is never a binding or a row identity. */
-export function programDataContext(blocks: readonly SourceBlock[], selection: readonly ToolTarget[]): DataExcerpt[] {
-  const probes = selection.flatMap(target => {
-    if (target.kind !== 'course-instance' || target.authorField?.kind !== 'text') return []
-    const { binding, scope } = target.authorField
+function findProgramData(blocks: readonly SourceBlock[], fields: readonly ComponentAuthorField[]) {
+  const probes = fields.flatMap(field => {
+    if (field.kind !== 'text') return []
+    const { binding, scope } = field
     if (!binding || scope?.['document:path'] || scope?.['html:frame']) return []
     const keys = new Set(Object.entries(scope ?? {}).filter(([name]) => /^(?:dom:\d+:data-|react:)/.test(name))
       .map(([, value]) => value.trim()).filter(Boolean))
@@ -62,15 +63,16 @@ export function programDataContext(blocks: readonly SourceBlock[], selection: re
     const caption = binding.baseline.trim()
     return caption || keys.size ? [{ caption, keys }] : []
   })
-  if (!probes.length) return []
+  if (!probes.length) return
 
   interface Candidate {
     score: number
     block: SourceBlock
-    node: Node
+    node: AnyNode
     hit: DataExcerpt
     names: string[]
     matched: string[]
+    caption: string
   }
   const rows = probes.map((): Candidate[] => [])
   const captionMatches = probes.map(() => 0)
@@ -118,7 +120,7 @@ export function programDataContext(blocks: readonly SourceBlock[], selection: re
           if (candidates.length >= 4) continue
           const hit = excerpt(block, node, visible?.node ?? identity?.node ?? node, owner || '对象',
             keyed ? '与选区标识同值的数据候选' : '与显示文字同值的数据候选')
-          candidates.push({ score, hit, block, node, names: fields.map(f => f.name),
+          candidates.push({ score, hit, block, node, caption, names: fields.map(f => f.name),
             matched: fields.filter(f => f === identity || f === visible).map(f => f.name) })
         }
       } else if (node.type === 'MemberExpression') {
@@ -144,6 +146,36 @@ export function programDataContext(blocks: readonly SourceBlock[], selection: re
     } catch { /* Unparsed scripts remain available through ordinary project reads. */ }
   }
 
+  return { rows, captionMatches, declarations, uses, consumers, functions, aliases }
+}
+
+/** Keep each same-value location separate. A person must inspect the surrounding
+ * record and pick the literal to change. Never bind by caption or by row order. */
+export function programValueLocations(html: string, field: ComponentAuthorField) {
+  const file = { path: 'index.html', text: html, kind: 'html' as const }
+  const blocks = scanHtmlSource(html).tokens.flatMap(token => token.kind === 'raw-text' && token.rawKind === 'script'
+    ? [{ file, start: token.span.start, text: html.slice(token.span.start, token.span.end), css: false }] : [])
+  const candidates = findProgramData(blocks, [field])?.rows[0] ?? []
+  return candidates.flatMap(({ node, block, caption, hit }) => {
+    if (node.type !== 'ObjectExpression') return []
+    return node.properties.flatMap(p => {
+      if (p.type !== 'Property' || p.kind !== 'init' || p.value.type !== 'Literal') return []
+      const key = fieldName(p.key, p.computed), value = p.value.value
+      if (!key || !caption || typeof value !== 'number' && typeof value !== 'string' || String(value) !== caption) return []
+      const start = block.start + p.value.start, end = block.start + p.value.end
+      return [{ start, end, value, label: hit.place + '.' + key,
+        before: html.slice(Math.max(block.start + node.start, start - 120), start),
+        after: html.slice(end, Math.min(block.start + node.end, end + 100)) }]
+    })
+  })
+}
+
+/** Return source evidence only. A matching value is never a binding or a row identity. */
+export function programDataContext(blocks: readonly SourceBlock[], selection: readonly ToolTarget[]): DataExcerpt[] {
+  const found = findProgramData(blocks, selection.flatMap(target =>
+    target.kind === 'course-instance' && target.authorField ? [target.authorField] : []))
+  if (!found) return []
+  const { rows, captionMatches, declarations, uses, consumers, functions, aliases } = found
   const result: DataExcerpt[] = []
   const add = (hit: DataExcerpt) => {
     if (!result.some(r => r.file.path === hit.file.path && r.offset <= hit.offset

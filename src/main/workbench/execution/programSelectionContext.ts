@@ -12,7 +12,7 @@ import { scanPageText, type PageTextScanInput } from '../../../shared/runtimeTex
 import type { DocumentModel } from '../../../shared/workbench/document'
 import type { ToolTarget } from '../../../shared/workbench/tools'
 import { programWritingContext } from './programWritingContext'
-import { programDataContext } from './programDataContext'
+import { programDataContext } from '../../../shared/html/programDataContext'
 import { indexStyleTargets, relatedStyleBlocks } from './relatedCssRules'
 
 type WebEntry = NonNullable<ReturnType<typeof projectEntryDirectory>>

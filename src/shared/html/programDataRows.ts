@@ -227,6 +227,10 @@ export function inspectProgramDataRows(html: string, pageName?: string, kind: 'h
 
 /** The caller checks the exact current HTML before applying the returned
  * source through its normal document transaction. */
+export function writeProgramValue(source: string, { start, end }: Span, value: Scalar) {
+  return source.slice(0, start) + JSON.stringify(value).replace(/</g, '\\u003c') + source.slice(end)
+}
+
 export function applyProgramDataEdit(html: string, edit: ProgramDataEdit, kind: 'html' | 'module' = 'html'): string | undefined {
   const groups = inspect(html, undefined, kind)
   const group = groups.find(group => group.model.key === edit.group)
@@ -254,7 +258,7 @@ export function applyProgramDataEdit(html: string, edit: ProgramDataEdit, kind: 
       }
     }
     for (const change of changes.sort((a, b) => b.start - a.start))
-      html = html.slice(0, change.start) + JSON.stringify(change.value).replace(/</g, '\\u003c') + html.slice(change.end)
+      html = writeProgramValue(html, change, change.value)
     return html
   }
   if (model.orderIssue || edit.ids.length !== nodes.length || new Set(edit.ids).size !== nodes.length) return
