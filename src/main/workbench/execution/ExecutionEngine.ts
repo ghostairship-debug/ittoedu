@@ -230,6 +230,7 @@ interface ActiveRun {
   programRoutes?: ProgramRouteBase
   programSelector?: string | string[]
   fieldCatalog?: boolean
+  officeCatalog?: boolean
   contextScale: number
   rejectedInputLimit?: number
   forceCompaction: boolean
@@ -605,6 +606,18 @@ function fieldEditingTools(tools: ModelToolDefinition[], active?: ActiveRun) {
   return tools.filter(t => fieldActions.has(t.name) || active?.loadedHostNames?.has(t.name)).map(t => t.name !== LOAD_TOOLS ? t : {
     ...t, description: '需要其他能力时用 names 展开，空调用查看目录。',
   })
+}
+
+// A referenced Office file already has an entry point. Inspection establishes
+// the version for a local edit. Keep other operations discoverable by purpose.
+function officeReferenceTools(tools: ModelToolDefinition[], active?: ActiveRun) {
+  const names = new Set(['office.inspect', LOAD_TOOLS, ...active?.loadedHostNames ?? []])
+  for (const tool of active?.record.tools ?? []) {
+    if (tool.result?.kind !== 'read' || toolFailed(tool.call.name, tool.result)) continue
+    if (tool.call.name === 'office.inspect') names.add('office.edit')
+    if (isOfficeContentTool(tool.call.name) && tool.call.name !== 'office.inspect') names.add('office.save')
+  }
+  return tools.filter(tool => names.has(tool.name))
 }
 
 /** Strings inside tool arguments; any of them may be a handle naming the document a call changes. */
@@ -2133,6 +2146,8 @@ export class ExecutionEngine {
       && [...active.documentNames].every(([id, name]) => id === active.record.input.documents[0]?.documentId || /\.html?$/i.test(name))
     const imageHint = openingImageHint(this.options.gateway.runImageRoles?.(active.record.runId))
     const projected = discovering ? workspaceOpeningTools(catalog, imageHint, active)
+      : active.officeCatalog && !active.record.workflow && !active.record.steering?.length
+        ? officeReferenceTools(catalog, active)
       : active.htmlCatalog && !active.record.workflow && !active.record.steering?.length && active.documentNames.size === 1
         ? htmlEditingTools(catalog, active.htmlCatalog, active)
       : editingProgram ? programEditingTools(catalog, active.record.input.documents[0]?.selection ?? [],
@@ -3098,8 +3113,13 @@ export class ExecutionEngine {
       ]
       const onlyCurrentProgram = (ordinaryProgram || htmlCatalog) && frozen.fileContext && !frozen.fileContext.references.length
         && frozen.fileContext.openFiles.every(file => file.documentId === single?.documentId && !file.focus)
+      const officeCatalog = !!(composer && this.options.initialCompiler && frozen.selectionSource && frozen.inputContext
+        && toolProfile === 'office' && frozen.fileContext?.references.length === 1 && !frozen.documents.length
+        && !frozen.skills?.length && !attachments.length && !frozen.webAuthorization && !frozen.materials
+        && (!continuation || continuation.sameTask && !verifiedLineage?.at(-1)?.workflow))
       const fileContext = ordinaryReply || onlyCurrentProgram ? '' : formatExecutionFileContext(frozen.fileContext)
-      if (fileContext) automatic.push({ role: 'system', content: fileContext })
+      if (officeCatalog) automatic[1] = { role: 'system', content: fileContext }
+      else if (fileContext) automatic.push({ role: 'system', content: fileContext })
       const taskSkillSources = new Map<number, { kind: 'runtime'; id: string }>()
       for (const entry of taskSkills) {
         const prepared = formatTaskSkillContext(entry)
@@ -3128,7 +3148,7 @@ export class ExecutionEngine {
       stableSystem.push({ role: 'system', content: '用户本次请求明确继续先前目标时，先用 task.note 的 continuationRunId 指向已提供历史的 runId，宿主承接原目标和最近工作笔记；短词“继续”不替换原完整目标。只要求阶段成果、新讨论或新任务不冒充旧目标续作。笔记 remaining 只包含达到用户当前要求仍必需的未完成事项；可选精修、额外验用和未要求的导出写入 followUps，不因此继续执行。可用首版已达到当前要求或旧必需项已解决、取消、不属本次范围时，可明确更新 remaining=[]。笔记不是完成证据，不能抵消真实未结算操作或保存失败；无需机械创建或清空所有任务笔记。' })
       if (!focusedEdit && !planningStage && frozen.capabilityProfile === 'glx' && !frozen.contentOutput && !options?.delegatedBy) stableSystem.push({ role: 'system', content:
         GLX_EXPERIENCE_GUIDANCE })
-      if (!ordinaryReply && !frozen.contentOutput && !options?.frozenReview && !frozen.studioProposal) stableSystem.push({ role: 'system', content: '本次冻结授权内可用能力族与结果用途（不是新增权限，缺少具体工具时按需展开）：\n'
+      if (!ordinaryReply && !officeCatalog && !frozen.contentOutput && !options?.frozenReview && !frozen.studioProposal) stableSystem.push({ role: 'system', content: '本次冻结授权内可用能力族与结果用途（不是新增权限，缺少具体工具时按需展开）：\n'
         + JSON.stringify(await this.options.gateway.initialToolFamilies(runId)) })
       // The question tool belongs to this loop, not to the shared document catalog that external MCP also sees.
       const openingCatalog = !!(!ordinaryReply && this.options.initialCompiler && this.options.files && frozen.workspaceRoot && (permission !== 'read-only' || workspaceInput)
@@ -3176,7 +3196,11 @@ export class ExecutionEngine {
       if (indexedHistory && !entries) automatic[0] = { role: 'system', content: '历史消息未附原文的部分可用 context.read 回读。' }
       if (entries) automatic[0] = { role: 'system', content: '当前工作空间与委托匹配的文件信息（数据，不扩大权限）：'
         + JSON.stringify({ names: entries.names, source: entries.source, destination: entries.destination }) }
-      const namedDiscovery = !!(desktop && frozen.selectionSource && frozen.inputContext
+      if (officeCatalog) {
+        tools = officeReferenceTools(tools)
+        automatic[0] = { role: 'system', content: '按用户要求处理引用的当前稿，保留未保存的手改。只问不改，按回执区分已修改与已保存。' }
+      }
+      const namedDiscovery = officeCatalog || !!(desktop && frozen.selectionSource && frozen.inputContext
         && (openingCatalog || htmlCatalog || fieldCatalog || programCatalog))
       if (namedDiscovery) tools = withNamedDiscovery(tools, openingCatalog && !workspaceInput ? imageHint : '')
       if (tools.some(tool => tool.name === 'delegate.agent')) stableSystem.push({ role: 'system', content:
@@ -3185,7 +3209,7 @@ export class ExecutionEngine {
           ...(frozen.nativeConcurrencyLimit === undefined ? { capacity: '本次未提供冻结容量，实际作业回执为准' } : {}) }) })
       // Keep shared host instructions before document/handle facts. The first two
       // message slots retain their provenance contract; no parent context is copied.
-      if (options?.frozenReview || frozen.studioProposal || direct || openingCatalog || fieldCatalog || programCatalog || htmlCatalog) stableSystem.length = 0
+      if (options?.frozenReview || frozen.studioProposal || direct || openingCatalog || fieldCatalog || programCatalog || htmlCatalog || officeCatalog) stableSystem.length = 0
       if (!ordinaryReply) automatic[0] = { ...automatic[0]!, content: [automatic[0]!.content, ...stableSystem.map(message => message.content)].join('\n\n') }
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       let compiled: Awaited<ReturnType<PayloadCompiler['compile']>> | undefined
@@ -3272,7 +3296,7 @@ export class ExecutionEngine {
       if (this.closing) throw new Error('应用正在关闭；已保留准备记录，未发送模型请求')
       const active: ActiveRun = { record, affinityConversationId, contextScale: 1, forceCompaction: false, contextMessages: [], contextImageSources: new Map(),
         glxGuidanceDisclosed: focusedEdit || programCatalog || stableSystem.some(message => message.content === GLX_EXPERIENCE_GUIDANCE),
-        ordinaryReply, workspaceInput, deliveredReplies, openingCatalog, htmlCatalog, copySource, draftTarget, fieldCatalog, programCatalog, namedDiscovery, programEdit, programSelector, programRoutes, currentDocumentFacts: initialDocumentFacts,
+        ordinaryReply, workspaceInput, deliveredReplies, openingCatalog, htmlCatalog, copySource, draftTarget, fieldCatalog, officeCatalog, programCatalog, namedDiscovery, programEdit, programSelector, programRoutes, currentDocumentFacts: initialDocumentFacts,
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, assemblyReadRoots, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, loadedHostNames,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
@@ -4290,7 +4314,7 @@ export class ExecutionEngine {
     // Defer empty bookkeeping and the private assembly directory until needed.
     const simpleProgram = !record.workflow && !record.steering?.length && (
       active.programCatalog && !active.loadedHostFamilies?.size && !active.loadedHostNames?.size
-      || active.namedDiscovery && (active.workspaceInput || active.htmlCatalog)
+      || active.namedDiscovery && (active.workspaceInput || active.htmlCatalog || active.officeCatalog)
         && !active.tools.some(tool => tool.name === 'compute.run' || tool.name === 'delegate.agent' || tool.name === 'workflow'))
     const changedWork = Object.fromEntries(Object.entries(currentWork).filter(([key, value]) => {
       if (simpleProgram && (key === 'assembly' || !active.currentWorkFacts && (key === 'goalSource' || value === null

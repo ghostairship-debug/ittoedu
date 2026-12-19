@@ -6,12 +6,14 @@ import { PDFDocument } from 'pdf-lib'
 import PptxGenJS from 'pptxgenjs'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
+import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import * as proofPdf from '../../src/main/workbench/office/officeProofPdf'
 import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -38,7 +40,7 @@ function complete(request: ModelRequest, id?: string, name?: string, input?: unk
     finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls.map(call => ({ id: call.id, name: call.function.name, argumentsText: call.function.arguments })),
     assistant: { role: 'assistant', content: calls.length ? '' : '已完成。', ...(calls.length ? { tool_calls: calls } : {}) } }
 }
-async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices, 'compute' | 'materials'> = {}) {
+async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices, 'compute' | 'materials'> = {}, initialCompiler?: PayloadCompiler) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'unified-office-engine-')); roots.push(directory)
   const workspace = path.join(directory, 'workspace'), lesson = path.join(workspace, 'lesson'); await fs.mkdir(lesson, { recursive: true })
   const host = new DocumentHostService(path.join(directory, 'owner'))
@@ -49,12 +51,58 @@ async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices
       boundPaths: Object.values(access.boundPaths ?? {}), approvedOutsidePaths: approvedPaths, assertActive, signal }, name, input, operationId, candidateBytes, readImage)
     return { kind: 'read', data: result.data, proofImages: result.proofImages }
   } } })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
+  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, initialCompiler,
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   return { host, engine, workspace, lesson }
 }
 
 describe('Office content tools in the general execution engine', () => {
+  it('reads a pinned Excel cell from the human draft before offering edits and loads deep edits on demand', async () => {
+    const requests: ModelRequest[] = []
+    const target = { sheet: '预算', cell: 'B2' }
+    const f = await fixture({ async *stream(request) {
+      requests.push(structuredClone(request))
+      if (requests.length === 1) yield complete(request, 'cell', 'office.inspect', {
+        path: filename, object: { format: 'xlsx', target },
+      })
+      else if (requests.length === 2) yield complete(request, 'deep-edit-tool', 'tools.load', { query: 'XML' })
+      else yield complete(request)
+    } }, {}, new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }))
+    const filename = path.join(f.lesson, '报价.xlsx')
+    const book = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create',
+      sheets: [{ name: target.sheet, rows: [['项目', '费用'], ['门票', 80]] }] })
+    await fs.writeFile(filename, book.bytes)
+    const office = new OfficeFileService(f.host)
+    await office.edit(await office.bindWorking(filename, true), { operation: 'edit', format: 'xlsx',
+      edits: [{ ...target, value: 125 }] }, { actor: 'human' })
+    const draft = await office.bindWorking(filename)
+    const focus = { sheet: target.sheet, range: target.cell }
+    const instruction = '这笔费用现在是多少？'
+    const started = await f.engine.start({ conversationId: 'conversation', taskId: 'pinned-cell', instruction,
+      documents: [], workspaceRoot: f.workspace, permission: 'workspace', selection,
+      selectionSource: { role: 'conversation', reason: 'fixture' },
+      inputContext: { id: 'question', capturedAt: Date.now(), instruction, context: [], attachments: [] },
+      fileContext: { openFiles: [{ ...draft, name: '报价.xlsx', format: 'xlsx', active: true, focus }],
+        references: [{ ...draft, scope: 'range', pinned: true, focus }] } })
+    const final = await f.engine.wait(started.runId)
+    expect(final.status, JSON.stringify(final.failure)).toBe('completed')
+    const cell = requests[1]!.messages.find(item => item.role === 'tool' && item.tool_call_id === 'cell')
+    expect(JSON.parse(String(cell?.content))).toMatchObject({ kind: 'read', data: {
+      object: { target, xml: expect.stringContaining('>125<') },
+    } })
+    const read = ['office.inspect', 'tools.load']
+    const edit = ['office.edit', ...read]
+    expect(requests.map(request => request.tools?.map(tool => tool.name).sort()))
+      .toEqual([read, edit, ['office.deepEdit', ...edit]])
+    const schema = requests[1]!.tools!.find(tool => tool.name === 'office.edit')!.inputSchema
+    const { content } = schema.properties as { content: { description: string; $ref?: string } }
+    expect(content.description).toMatch(/format.*edits.*sheet.*cell.*value/)
+    expect(content.$ref ? (schema.$defs as Record<string, unknown>)[content.$ref.split('/').at(-1)!] : content)
+      .toMatchObject({ type: 'object' })
+    expect(requests[2]!.tools?.find(tool => tool.name === 'office.deepEdit')?.inputSchema.properties).toHaveProperty('content')
+  })
+
   it.each(['supported', 'unsupported'] as const)('delivers ordered Office print pages with vision %s and keeps the structural read', async vision => {
     const pdf = await PDFDocument.create()
     pdf.addPage([200, 100]).drawText('Budget')

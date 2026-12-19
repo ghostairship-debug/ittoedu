@@ -24,8 +24,11 @@ export type OfficeLinkRead = z.infer<typeof links>
 // ordinary model requests and return examples only on a focused read.
 const fieldEdit = z.strictObject({ format: z.enum(['docx', 'pptx']),
   field: z.looseObject({ action: z.enum(['bind', 'bindRange', 'relink', 'refresh', 'unlink']) }).describe('参数见 office.inspect 的 links。') })
-const editContent = z.unknown().refine(input => !input || typeof input !== 'object' || !('field' in input && 'edits' in input),
+// Providers see the input side of the pipe. Show the edit envelope here
+// without repeating every format's full operation schema on every turn.
+const editContent = z.looseObject({}).refine(input => !('field' in input && 'edits' in input),
   '请分开提交 edits 与 field。').pipe(z.union([officeAgentEditContentSchema, fieldEdit]))
+  .describe('给出 format 和 edits 数组。例如 {format:"xlsx",edits:[{sheet:"清单",cell:"C5",value:12}]}。docx 改段用 {type:"paragraph",index:0,text:"…"}，pptx 改字用 {slide:0,shapeId:"…",text:"…"}。表格关联改用 format 和 field，参数见 office.inspect 的 links。')
 export const officeContentSchemas = {
   'office.inspect': z.object({ path, preview: readPreview, links: links.optional(), trial: xlsxTrial.optional(), find: xlsxFindSchema.optional(), object: officeObjectSourceTargetSchema
     .optional().describe('底层修改前读取指定对象的原生内容。页、段落和表格索引从 0 开始。') }).strict()
