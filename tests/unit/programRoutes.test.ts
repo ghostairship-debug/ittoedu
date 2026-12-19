@@ -201,17 +201,18 @@ it('uses the actual findIndex key for a cyclic route and keeps it distinct from 
 
 it('binds a dispatch menu to the same cursor as delegated buttons and updates only one feedback branch', () => {
   const html = '<script>' + [
-    "let cursor=0, paid=false; const panel={}, labels=['选择','进度','取票']",
+    "let cursor=0, paid=false; const panel=document.querySelector('main'), nav=document.querySelector('nav'), labels=['选择','进度','取票']",
     "const button=(id,text)=>" + '`<button data-jump="\${id}">\${text}</button>`',
     "function choose(){return button(1,'查看进度')}",
     "function status(){return button(2,'去取票')}",
     "function ticket(){return button(0,'重新选择')}",
     "function to(id){if(id===2&&!paid)return;cursor=id}",
-    "function click(node){const data=node.dataset;to(+data.jump)}",
-    "function menu(){return labels.map((text,i)=>" + '`<button data-jump="\${i}" disabled="\${i===cursor}">\${text}</button>`' + ")}",
+    "function click(event){const node=event.target.closest('button');const data=node.dataset;to(+data.jump);render()}",
+    "document.addEventListener('click',click)",
+    "function menu(){return labels.map((text,i)=>" + '`<button data-jump="\${i}" aria-pressed="\${i===cursor}">\${text}</button>`' + ").join('')}",
     "function update(){let note=paid?'完成':'待支付';panel.textContent=note}",
-    "function render(){panel.innerHTML=[choose,status,ticket][cursor]();if(cursor===1)update()}",
-  ].join('\n') + '</script>'
+    "function render(){nav.innerHTML=menu();panel.innerHTML=[choose,status,ticket][cursor]();if(cursor===1)update()}",
+  ].join('\n') + '</script><nav></nav><main></main>'
   const model = inspectProgramRoutes(html)!
   expect(model.relative).toBe(false)
   expect(model.pages.map(page => page.title)).toEqual(['选择', '进度', '取票'])
@@ -222,12 +223,72 @@ it('binds a dispatch menu to the same cursor as delegated buttons and updates on
     { kind: 'fixed', key: model.fixed[2].key, target: 'status' },
   ])!
   const body = changed.split('<script>')[1].split('</script>')[0]
-  const state = Function(body + '\nclick({dataset:{jump:"1"}});render();return {panel,ticket:ticket(),labels}')()
-  expect(state.panel.textContent).toBe('等待付款')
-  expect(state.ticket).toContain('data-jump="1"')
-  expect(state.labels[2]).toBe('我的票')
-  expect(Function(body + '\npaid=true;to(1);render();return panel.textContent')()).toBe('完成')
+  const doc = document.implementation.createHTMLDocument()
+  doc.body.innerHTML = '<nav></nav><main></main>'
+  const pay = Function('document', body + '\nrender();return ()=>{paid=true;render()}')(doc)
+  const click = (selector: string) => doc.querySelector<HTMLButtonElement>(selector)!.click()
+  const panel = doc.querySelector('main')!
+  click('main button')
+  expect(panel.textContent).toBe('等待付款')
+  click('nav button:last-child')
+  expect(panel.textContent).toBe('等待付款')
+  pay()
+  expect(panel.textContent).toBe('完成')
+  expect(doc.querySelector('nav button:last-child')!.textContent).toBe('我的票')
+  click('nav button:last-child')
+  expect(panel.textContent).toBe('重新选择')
+  click('main button')
+  expect(panel.textContent).toBe('完成')
   expect(inspectProgramRoutes(html.replace('+data.jump', '+data.other'))).toBeUndefined()
+  expect(inspectProgramRoutes(html.replace("document.addEventListener('click',click)", ''))).toBeUndefined()
+})
+
+it('binds a helper argument only where its output is inserted under its own delegate and matches the clicked element', () => {
+  const html = `<header><nav></nav></header><main></main><script>
+    const nav=document.querySelector('nav'), panel=document.querySelector('main'), labels=['Start','Check','End']
+    let at=0
+    const part=(id,caption)=>\`<button data-index="\${id}">\${caption}</button>\`
+    const note=(id,caption)=>\`<span data-index="\${id}">\${caption}</span>\`
+    function first(){
+      part(1,'Discarded')
+      nav.innerHTML+=part(1,'Jump')+note(1,'Count')
+      return part(1,'Answer')
+    }
+    function second(){return 'Check'}
+    function third(){return 'End'}
+    function show(){
+      nav.innerHTML=labels.map((label,i)=>\`<button data-index="\${i}" aria-pressed="\${at===i}">\${label}</button>\`).join('')
+      panel.innerHTML=[first,second,third][at]()
+    }
+    function go(id){at=id;show()}
+    document.querySelector('header').onclick=e=>{
+      const item=e.target.closest('button[data-index]')
+      if(item) go(Number(item.dataset.index))
+    }
+  </script>`
+  const { routes } = inspectProgramStructure(html)
+  expect(routes?.fixed.map(b => b.title)).toEqual(['Start · Jump'])
+  const edit = { kind: 'fixed', key: routes!.fixed[0].key, target: 'third' } as const
+  expect(applyProgramRouteEdit(html, edit)).toBe(html.replace("part(1,'Jump')", "part(2,'Jump')"))
+  const detached = html.replace('e.target.closest', 'panel.closest')
+  expect(applyProgramRouteEdit(detached, edit)).toBeUndefined()
+  const sibling = html.replace("document.querySelector('header').onclick", 'nav.onclick')
+  expect(inspectProgramRoutes(sibling)?.fixed.map(b => b.title)).toEqual(['Start · Jump'])
+  const module = sibling.split('<script>')[1].split('</script>')[0]
+  const buttons = inspectProgramStructure(module, 'module').routes!.fixed
+  expect(buttons.map(b => b.title)).toEqual(['Start · Jump'])
+  expect(applyProgramRouteEdit(module, { ...edit, key: buttons[0].key }, 'module'))
+    .toBe(module.replace("part(1,'Jump')", "part(2,'Jump')"))
+  const reversed = sibling.replace('nav.onclick', 'panel.onclick')
+  expect(inspectProgramRoutes(reversed)?.fixed.map(b => b.title)).toEqual(['Start · Answer'])
+  for (const selector of ['nav button[data-index]', 'button[data-index]:not(main button)']) {
+    const delegated = sibling.replace('nav.onclick', 'document.onclick').replace('button[data-index]', selector)
+    expect(inspectProgramRoutes(delegated)?.fixed.map(b => b.title)).toEqual(['Start · Jump'])
+    const script = delegated.split('<script>')[1].split('</script>')[0]
+    expect(inspectProgramStructure(script, 'module')?.routes?.fixed).toEqual([])
+    expect(inspectProgramStructure(script, 'module', '<nav></nav><main></main>').routes?.fixed.map(b => b.title))
+      .toEqual(['Start · Jump'])
+  }
 })
 
 it('keeps usable fields local when order is dynamic and rejects ambiguous or conflicting edits', () => {

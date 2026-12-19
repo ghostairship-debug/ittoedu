@@ -336,9 +336,9 @@ function lookupArguments(ast: Syntax, indices: IndexUse[], assigned: Set<string>
 /** Follow the concrete page read, its cursor writes and any direct setter
  * parameters. Reordering is a source permutation plus a translation of fixed
  * indices. The program still owns all guards, listeners and rendering. */
-export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'html') {
+export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string) {
   if (kind === 'html' && !/<script\b/i.test(html)) return
-  const { inputs, labels } = scripts(html, kind)
+  const { inputs, labels } = scripts(html, kind, entryHtml)
   return analyzeRouteSyntax(syntax(inputs), labels)
 }
 
@@ -608,8 +608,8 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
   return plans.length === 1 ? { ...plans[0], ast } : undefined
 }
 
-export function inspectProgramRoutes(html: string, kind: 'html' | 'module' = 'html'): ProgramRoutes | undefined {
-  const plan = analyzeProgramRoutes(html, kind)
+export function inspectProgramRoutes(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string): ProgramRoutes | undefined {
+  const plan = analyzeProgramRoutes(html, kind, entryHtml)
   if (!plan) return
   return {
     name: plan.name,
@@ -638,14 +638,14 @@ function literal(value: Scalar) {
 }
 
 /** The caller owns the revision check and the single history transaction. */
-export function applyProgramRouteEdit(html: string, edit: ProgramRouteEdit, kind: 'html' | 'module' = 'html'): string | undefined {
-  return applyProgramRouteEdits(html, [edit], kind)
+export function applyProgramRouteEdit(html: string, edit: ProgramRouteEdit, kind: 'html' | 'module' = 'html', entryHtml?: string): string | undefined {
+  return applyProgramRouteEdits(html, [edit], kind, entryHtml)
 }
 
 /** Resolve every target against one snapshot. When a page moves, edits to its
  * own fields and internal links move with the record, including fixed links. */
-export function applyProgramRouteEdits(html: string, edits: readonly ProgramRouteEdit[], kind: 'html' | 'module' = 'html'): string | undefined {
-  const plan = analyzeProgramRoutes(html, kind)
+export function applyProgramRouteEdits(html: string, edits: readonly ProgramRouteEdit[], kind: 'html' | 'module' = 'html', entryHtml?: string): string | undefined {
+  const plan = analyzeProgramRoutes(html, kind, entryHtml)
   if (!plan || !edits.length) return
   const { orderIssue, pages, fixed, ast, conditions, pinned } = plan
   const patches: Patch[] = []
@@ -789,7 +789,7 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
   if (resize && result) {
     // Parenthesized expressions can use a comma as an operator instead of
     // separating array rows. Confirm the resulting identities before writing.
-    const next = analyzeProgramRoutes(result, kind)
+    const next = analyzeProgramRoutes(result, kind, entryHtml)
     if (!next || next.pages.length !== ids.length || next.pages.some((page, i) => page.id !== ids[i])) return
   }
   return result

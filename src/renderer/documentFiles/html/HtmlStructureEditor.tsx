@@ -134,7 +134,7 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
     const html = analysis.authoring.source
     const modules = programModules(html, committed, lease)
     return [{ path: '', text: html, info: analysis.program }, ...modules
-      .map(file => ({ ...file, info: inspectProgramStructure(file.text, 'module') }))]
+      .map(file => ({ ...file, info: inspectProgramStructure(file.text, 'module', html) }))]
   }, [tab, active, analysis, committed.binding.kind, committed.model.resources, lease])
   const scriptAction = async (script: OpenScript, type: 'undo' | 'redo' | 'save') => {
     if (!editable) return
@@ -160,7 +160,7 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
       setIssue(null)
       try {
         if (beforeSourceEdit && !await beforeSourceEdit()) throw new Error('请先保留正在编辑的文字。')
-        const result = await commitProgramEdit(committed, lease, { path, text: html }, edit)
+        const result = await commitProgramEdit(committed, lease, { path, text: html, entryHtml: analysis.authoring.source }, edit)
         if (result.reload) onScriptChange?.()
         if (result.notice) setIssue(result.notice)
         return true

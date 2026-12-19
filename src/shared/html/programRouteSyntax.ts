@@ -2,7 +2,7 @@ import { parse, type AnyNode } from 'acorn'
 import { scanHtmlSource, type HtmlAttributeSpan } from './htmlSourceScanner'
 
 type Input = { code: string; offset: number; attribute?: HtmlAttributeSpan; label?: string }
-export type Script = Input & { root: AnyNode; module: boolean }
+export type Script = Input & { root: AnyNode; module: boolean; documentSource?: string }
 export const string = (node?: AnyNode | null) =>
   node?.type === 'Literal' && typeof node.value === 'string' ? node.value
     : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : undefined
@@ -18,12 +18,12 @@ export const isFunction = (node?: AnyNode) => node?.type === 'FunctionDeclaratio
 
 // Read the author script and event attributes without mounting the program or
 // performing a click. Keep attribute offsets in decoded JS until final encoding.
-export function scripts(html: string, kind: 'html' | 'module' = 'html') {
+export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string) {
   const inputs: Script[] = []
   const labels = new Map<string, string>()
   const read = (input: Input, module = false) => {
     try {
-      inputs.push({ ...input, module, root: parse(input.code, {
+      inputs.push({ ...input, module, documentSource: kind === 'html' ? html : entryHtml, root: parse(input.code, {
         ecmaVersion: 'latest', sourceType: module ? 'module' : 'script', allowReturnOutsideFunction: !!input.attribute,
       }) })
     } catch { /* Preserve scripts the editor cannot parse. */ }

@@ -21,7 +21,7 @@ const inspected = new WeakMap<object, { html: string; routes?: ProgramRoutes; li
 function routeModules(data: WebData): RouteModule[] {
   const modules: RouteModule[] = []
   for (const { path, text } of programScriptEntries(data)) {
-    const { routes, lists } = inspectProgramStructure(text, 'module')
+    const { routes, lists } = inspectProgramStructure(text, 'module', data.html)
     if (routes || lists.length) modules.push({ path, text, routes, lists })
   }
   return modules
@@ -108,7 +108,7 @@ export function changeProgramRoute(view: CourseV10ViewState, source: ProgramRout
         edit.reading && !cell.assetId) throw new Error('单元格或读数已变化，请重新选择。')
     }
     const applicable = 'group' in edit ? edit.group === current.list?.key : !!current.routes
-    const value = applicable ? editProgramStructure(text, edit, kind) : undefined
+    const value = applicable ? editProgramStructure(text, edit, kind, current.html) : undefined
     if (value === undefined) throw new Error('无法确认这处修改的范围，已保留原程序。请在源码中核对。')
     if (value === text) return
     if (edit.kind === 'cell' && item.authoring?.programOriginal && !current.linked && !target.activeStateId) {

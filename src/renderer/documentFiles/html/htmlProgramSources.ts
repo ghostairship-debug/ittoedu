@@ -9,7 +9,7 @@ import { commitHtmlSource } from './commitHtmlSource'
 
 export { programTextField } from '../../../shared/html/programTextBindings'
 
-type Module = { path: string; text: string }
+type Module = { path: string; text: string; entryHtml?: string }
 
 export function programModules(html: string, entry: DocumentSnapshot, lease: HtmlPreviewLease): Module[] {
   const files = pageSources(html, entry.model.resources).files.filter(file => file.script)
@@ -25,7 +25,7 @@ export async function commitProgramEdit(entry: DocumentSnapshot, lease: HtmlPrev
   edit: ProgramStructureEdit | { field: ProgramTextHit; value: string }, inline = false) {
   if (entry.model.kind !== 'text') throw new Error('当前网页已关闭。')
   const next = 'field' in edit ? replaceProgramText(edit.field, edit.value)
-    : editProgramStructure(file.text, edit, file.path ? 'module' : 'html')
+    : editProgramStructure(file.text, edit, file.path ? 'module' : 'html', file.entryHtml)
   if (next === undefined) throw new Error('这处改动无法定位到当前网页，原稿已保留。')
   if (!file.path) {
     const rewrite = reconcileHtmlRewrite(entry.model.source, next)

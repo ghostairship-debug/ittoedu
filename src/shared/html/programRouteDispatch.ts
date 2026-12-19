@@ -1,4 +1,5 @@
 import type { AnyNode } from 'acorn'
+import { routeDelegation } from './programRouteDelegation'
 import { isFunction, number, property, string, type Syntax } from './programRouteSyntax'
 import type { Page, RoutePlan } from './programRoutes'
 
@@ -13,9 +14,19 @@ export function dispatchRoutes(ast: Syntax): RoutePlan[] {
   const calls = nodes.filter(n => n.type === 'CallExpression')
   const declarations = nodes.filter(n => n.type === 'VariableDeclarator')
   const assignments = nodes.filter(n => n.type === 'AssignmentExpression' && n.operator === '=')
-  const declaration = (node: AnyNode) => {
-    const binding = ref(node)
-    return binding && declarations.find(d => ref(d.id) === binding)?.init || undefined
+  const assigned = new Set(nodes.flatMap(n => n.type === 'AssignmentExpression' ? [ref(n.left)]
+    : n.type === 'UpdateExpression' ? [ref(n.argument)] : []))
+  const resolve = (node: AnyNode) => {
+    const seen = new Set<string>()
+    while (node.type === 'Identifier') {
+      const binding = ref(node)
+      if (!binding || seen.has(binding) || assigned.has(binding)) break
+      const init = declarations.find(d => ref(d.id) === binding)?.init
+      if (!init) break
+      seen.add(binding)
+      node = init
+    }
+    return node
   }
   const named = (fn: AnyNode) => {
     if (fn.type === 'FunctionDeclaration' && fn.id) return ref(fn.id)
@@ -24,8 +35,9 @@ export function dispatchRoutes(ast: Syntax): RoutePlan[] {
   }
   const definition = (target: AnyNode) => {
     const name = ref(target)
-    if (name) return functions.find(fn => named(fn) === name)
+    if (name && !assigned.has(name)) return functions.find(fn => named(fn) === name)
   }
+  const delegation = routeDelegation(ast, resolve, definition, assigned)
   const plans: RoutePlan[] = []
   for (const access of accesses) {
     if (access.type !== 'MemberExpression' || access.object.type !== 'ArrayExpression') continue
@@ -36,42 +48,34 @@ export function dispatchRoutes(ast: Syntax): RoutePlan[] {
     const pages: Page[] = renderers.map(node => ({ id: source(node!), title: source(node!), node: node!, fields: [] }))
     if (new Set(pages.map(p => p.id)).size !== pages.length) continue
     const fixed: RoutePlan['fixed'] = []
-    const dataKeys = new Set<string>()
+    const listeners = []
     for (const write of assignments) {
       if (write.type !== 'AssignmentExpression' || ref(write.left) !== cursor) continue
       const fn = enclosing(write)
       if (!isFunction(fn) || !named(fn) || !ref(write.right)) continue
       const slot = fn.params.findIndex(p => ref(p) === ref(write.right))
-      if (slot < 0) continue
+      if (slot < 0 || assigned.has(ref(write.right))) continue
       for (const use of calls) {
-        if (ref(use.callee) !== named(fn)) continue
-        let arg = use.arguments[slot]
-        if (arg?.type === 'UnaryExpression' && arg.operator === '+') arg = arg.argument
-        else if (arg?.type === 'CallExpression' && arg.callee.type === 'Identifier' && arg.callee.name === 'Number')
-          arg = arg.arguments[0]
-        if (arg?.type !== 'MemberExpression') continue
-        const owner = declaration(arg.object) ?? arg.object
-        const dataKey = property(arg.property, arg.computed)
-        if (dataKey && owner.type === 'MemberExpression' && property(owner.property, owner.computed) === 'dataset')
-          dataKeys.add(dataKey)
+        if (definition(use.callee) !== fn || !use.arguments[slot] || use.arguments.slice(0, slot).some(a => a.type === 'SpreadElement')) continue
+        listeners.push(...delegation.listeners(use.arguments[slot]))
       }
     }
-    if (!dataKeys.size) continue
+    if (!listeners.length) continue
 
-    // A corresponding navigation menu must actually use its map index for
-    // both the active page comparison and the delegated destination.
+    // A rendered menu can be a passive progress display. Its own label and
+    // active-page comparison establish the page names, not where clicks go.
     const menus = []
     for (const call of calls) {
       const { callee, arguments: args } = call
       const cb = args[0]
       if (callee.type !== 'MemberExpression' || property(callee.property, callee.computed) !== 'map'
         || !isFunction(cb) || cb.params.length < 2 || cb.body.type !== 'TemplateLiteral') continue
-      const labels = declaration(callee.object)
-      if (labels?.type !== 'ArrayExpression' || labels.elements.length !== pages.length || !labels.elements.every(string)) continue
+      const labels = resolve(callee.object)
+      if (labels.type !== 'ArrayExpression' || labels.elements.length !== pages.length || !labels.elements.every(string)) continue
       const index = ref(cb.params[1])
       if (!index || !nodes.some(n => n.type === 'BinaryExpression' && n.operator === '===' && enclosing(n) === cb
         && (ref(n.left) === index && ref(n.right) === cursor || ref(n.right) === index && ref(n.left) === cursor))) continue
-      if (!dataParameter(cb.body, index, dataKeys, ast)
+      if (!delegation.destination(call) || !delegation.matches(cb.body, index, listeners, 'label')
         || !cb.body.expressions.some(n => ref(n) === ref(cb.params[0]))) continue
       menus.push(labels)
     }
@@ -88,11 +92,13 @@ export function dispatchRoutes(ast: Syntax): RoutePlan[] {
         const helper = definition(call.callee)
         if (!helper || helper.body.type !== 'TemplateLiteral') continue
         const body = helper.body
+        const host = delegation.destination(call, invocation)
+        if (!host) continue
         for (const [slot, param] of helper.params.entries()) {
-          const binding = ref(param)
-          if (!binding || !dataParameter(body, binding, dataKeys, ast)) continue
           const node = call.arguments[slot], index = number(node)
-          if (index === undefined || !pages[index]) continue
+          if (index === undefined || !pages[index] || call.arguments.slice(0, slot).some(a => a.type === 'SpreadElement')) continue
+          const binding = ref(param)
+          if (!binding || !delegation.matches(body, binding, listeners, host)) continue
           const caption = call.arguments.find((arg, j) => j !== slot && string(arg)
             && helper.params[j] && body.expressions.some(e => ref(e) === ref(helper.params[j])))
           const title = caption && string(caption)
@@ -114,15 +120,6 @@ export function dispatchRoutes(ast: Syntax): RoutePlan[] {
       orderIssue: '步骤由固定按钮和进入条件控制。可改步骤名称、反馈和指定按钮的去向。' })
   }
   return plans
-}
-
-function dataParameter(body: Extract<AnyNode, { type: 'TemplateLiteral' }>, binding: string,
-  dataKeys: Set<string>, ast: Syntax) {
-  return body.expressions.some((value, i) => {
-    if (ast.ref(value) !== binding) return false
-    const attr = /\sdata-([a-z0-9_-]+)\s*=\s*(["']?)$/i.exec(body.quasis[i].value.cooked ?? '')
-    return !!attr && dataKeys.has(attr[1]) && (body.quasis[i + 1].value.cooked ?? '').startsWith(attr[2])
-  })
 }
 
 function feedback(page: Page, update: AnyNode, ast: Syntax) {

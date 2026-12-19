@@ -172,6 +172,35 @@ it('edits the actual module entry once, preserving its src, unused files and fix
   expect(source().module?.text).toBe(code)
 })
 
+it('uses the host page for delegated module buttons when opening, writing and undoing a directory edit', async () => {
+  const entry = '<nav></nav><main></main><script type="module" src="./guide.js"></script>'
+  const code = `const nav=document.querySelector('nav'), panel=document.querySelector('main'), labels=['A','B']
+    let at=0
+    const part=(id,caption)=>\`<button data-index="\${id}">\${caption}</button>\`
+    function first(){nav.innerHTML+=part(1,'Jump');return part(1,'Answer')}
+    function second(){return 'B'}
+    function go(id){at=id;show()}
+    function show(){
+      nav.innerHTML=labels.map((label,i)=>\`<button data-index="\${i}" aria-pressed="\${at===i}">\${label}</button>\`).join('')
+      panel.innerHTML=[first,second][at]()
+    }
+    document.addEventListener('click', e=>{
+      const button=e.target.closest('nav button[data-index]')
+      if(button)go(+button.dataset.index)
+    })
+    show()`
+  const { host, source, id } = await setup(entry, { 'guide.js': code })
+  expect(source().routes?.fixed.map(item => item.title)).toEqual(['A · Jump'])
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'first' } })
+  await act(async () => { fireEvent.click(screen.getByText('应用')) })
+  expect(host.model().project.instances[id].data).toEqual({
+    html: entry, modules: { 'guide.js': code.replace("part(1,'Jump')", "part(0,'Jump')") },
+  })
+  expect(host.first.read().undoDepth).toBe(1)
+  await act(async () => { await store().courseBridge.undo(host.first.documentId) })
+  expect(source().module?.text).toBe(code)
+})
+
 it('writes the current program once per edit and rebuilds the directory on history and source changes', async () => {
   const { host, source } = await setup()
   const apply = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: '应用' })) })
