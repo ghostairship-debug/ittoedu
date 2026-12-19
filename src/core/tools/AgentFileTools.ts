@@ -108,6 +108,7 @@ export interface AgentFileContext {
   readOnlyRoots?: readonly string[]
   /** Frozen HTML for an independent copy. Never part of the model's call. */
   htmlCopySource?: string
+  htmlCopyFrom?: string
   /** Exact files explicitly bound by the user/host. Their parent directories are not granted. */
   boundPaths?: readonly string[]
   /** Exact outside paths approved for this one mutation after host preflight. */

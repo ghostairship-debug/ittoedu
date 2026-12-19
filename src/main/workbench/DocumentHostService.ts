@@ -222,7 +222,7 @@ export class DocumentHostService {
       workbookChanges: (filename, from, to) => this.artifacts.workbookChanges(filename, from, to),
       creationReceiptDirectory: path.join(directory, 'creation-receipts'),
       aroundOperation: perform => this.fileCoordinator.withFileOperation(perform),
-      captureCopyContent: async (source, kind) => {
+      captureCopyContent: async (source, kind, html) => {
         const captured = []
         for (const observed of this.registry.list()) {
           if (observed.binding.kind !== 'file') continue
@@ -234,8 +234,13 @@ export class DocumentHostService {
           if (snapshot.binding.kind !== 'file' || canonicalKey(snapshot.binding.path) !== canonicalKey(observed.binding.path)) throw new Error('复制期间当前稿文件位置已变化')
           const driver = this.drivers.find(driver => driver.kind === snapshot.model.kind)
           if (!driver) throw new Error('当前稿格式没有可用的保存编码器')
-          const copyModel = await captureDocumentSaveModel(snapshot.model, snapshot.binding, { currentSource: this.currentResource })
+          const page = kind === 'file' && snapshot.model.kind === 'text' && /\.html?$/i.test(source)
+          // A supplied manuscript may add or remove references. Resolve these
+          // from its original directory, just as on an ordinary document save.
+          const model = page && html !== undefined ? { ...snapshot.model, source: html } : snapshot.model
+          const copyModel = await captureDocumentSaveModel(model, snapshot.binding, { currentSource: this.currentResource })
           captured.push({ sourcePath: snapshot.binding.path, relativePath: kind === 'file' ? '' : relative,
+            ...(page && { htmlResources: copyModel.resources }),
             bytes: await driver.serialize(copyModel), ...(snapshot.model.kind === 'markdown'
               ? { markdown: { source: snapshot.model.source, resources: copyModel.resources } } : {}) })
         }

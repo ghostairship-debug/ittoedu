@@ -457,6 +457,32 @@ it('copies a pinned page from the dirty document and offers a local patch on the
   ])
 })
 
+it.each(['file.copy', 'file.write'])('carries the current linked script when %s delivers to another directory', async name => {
+  const source = page.replace('</body>', '<script src="js/step.js"></script></body>')
+  const { documents, workspace, send } = await desktop((_, i) => i ? '完成。'
+    : { name, input: name === 'file.copy' ? {} : { content: source.replace('开放日', '家庭版') } })
+  const root = workspace.rootPath, original = join(root, '通知.html'), linked = join(root, 'js/step.js')
+  if (name === 'file.copy') await mkdir(join(root, '交付'))
+  await mkdir(join(root, 'js'))
+  await writeFile(linked, 'const step = 1')
+  await writeFile(original, source)
+  const { documentId, epoch, revision } = await documents.internalAPI.open(original)
+  const script = await documents.internalAPI.open(linked)
+  await documents.internalAPI.dispatch({ documentId: script.documentId, epoch: script.epoch, baseRevision: script.revision,
+    operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: 'const step = 7' } } })
+  const run = await send('请根据当前网页制作一份家庭版，不要修改原稿，另存为「交付/家庭版.html」。', {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+  })
+  expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { operation: {
+    affectedPaths: expect.arrayContaining([join(root, '交付/js/step.js')]),
+  } } })
+  expect(await readFile(join(root, '交付/家庭版.html'), 'utf8')).toContain(name === 'file.copy' ? '<h1>开放日</h1>' : '<h1>家庭版</h1>')
+  expect(await readFile(join(root, '交付/js/step.js'), 'utf8')).toBe('const step = 7')
+  expect(await readFile(linked, 'utf8')).toBe('const step = 1')
+  expect(documents.registry.get(script.documentId).read().dirty).toBe(true)
+})
+
 it('undoes consecutive patches from one reply together, separate from the human edit and next reply', async () => {
   const { documents, send } = await desktop((body, i) => {
     if (!i) return page
@@ -839,7 +865,7 @@ it('routes identical source to chat, the bound draft and one discovered save wit
   expect(htmlReplyCandidates(reply)).toMatchObject([{ source: changed }])
   // Neither the requested object nor a veto should depend on the other.
   for (const instruction of [listing, [edit, veto].join('，')]) {
-    expect(await ordinaryDelivery({ ...chat, input: { ...chat.input, ...target(before.revision), permission: 'workspace', instruction } },
+    expect(await ordinaryDelivery({ ...chat, input: { ...chat.input, ...target(), permission: 'workspace', instruction } },
       reply, async () => undefined)).toEqual({ kind: 'chat' })
   }
   await service.runs.save({ ...chat, status: 'running', version: chat.version + 1 })

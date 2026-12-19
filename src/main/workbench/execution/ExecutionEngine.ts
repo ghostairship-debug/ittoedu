@@ -399,7 +399,8 @@ function bindWorkspaceCall({ source, destination }: WorkspaceReferences, call: M
   if (source && call.name === 'file.read' && !('path' in call.input))
     call.input = { ...call.input, path: source }
   else if (currentPage && source && destination && /\.html?$/i.test(destination) && call.name === 'file.copy' && !Object.keys(call.input).length)
-    call.input = { sources: [source], destination: path.dirname(destination), name: path.basename(destination), sourceVersion: 'current' }
+    call.input = { sources: [source], destination: path.dirname(destination), name: path.basename(destination),
+      sourceVersion: 'current', resourcePolicy: 'copy' }
   else if (attachmentId && call.name === 'material.read' && !('path' in call.input) && !('attachmentId' in call.input))
     call.input = { ...call.input, attachmentId }
   else if (destination && call.name === 'file.write' && (!('mode' in call.input) || call.input.mode === 'create')
@@ -4988,7 +4989,8 @@ export class ExecutionEngine {
               tool.result = await agentFileRegistration(tool.call.name)!.handler({ execute: async (name, input) => {
                 const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!,
                   assemblyRoot: active.assemblyRoot, readOnlyRoots,
-                  ...(saveAs && active.copySource && { htmlCopySource: active.copySource }),
+                  ...(saveAs && active.copySource && { htmlCopySource: active.copySource,
+                    htmlCopyFrom: active.workspaceInput?.source && path.resolve(record.input.workspaceRoot!, active.workspaceInput.source) }),
                   conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
                   permission: active.permission, boundPaths: active.boundPaths,
                   ...(filePreflight?.outside && (reason || active.approveAll) && (decision === 'allow' || decision === 'allow-all')

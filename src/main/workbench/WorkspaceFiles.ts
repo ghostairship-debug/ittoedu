@@ -9,7 +9,7 @@ import type { WorkbookChanges } from '../../shared/workbench/workbookStructure'
 export type { WorkspaceEntryKind, WorkspaceOperationStatus, WorkspaceMutationKind, RegisteredWorkspaceRoot, ResolvedWorkspaceEntry, WorkspaceListItem, WorkspaceListPage, WorkspaceItemResult, WorkspaceOperationResult, WorkspaceMutationAction } from '../../shared/workbench/workspaceFiles'
 import { readDocumentFileVersion } from './documentJournal'
 import { markdownReferences } from './documentSourceResources'
-import { prepareMarkdownMoveResources } from './markdownMoveResources'
+import { prepareMarkdownMoveResources, prepareSourceAttachments } from './markdownMoveResources'
 
 export type WorkspaceAroundMutation = (
   action: WorkspaceMutationAction,
@@ -19,7 +19,8 @@ export type WorkspaceAroundMutation = (
 export interface WorkspaceFilesDependencies {
   workbookChanges?(filename: string, from: readonly string[], to: string): Promise<WorkbookChanges | undefined>
   creationReceiptDirectory?: string
-  captureCopyContent?(source: string, kind: WorkspaceEntryKind): Promise<readonly { sourcePath: string; relativePath: string; bytes: Uint8Array;
+  captureCopyContent?(source: string, kind: WorkspaceEntryKind, html?: string): Promise<readonly { sourcePath: string; relativePath: string; bytes: Uint8Array;
+    htmlResources?: DocumentResources
     markdown?: { source: string; resources: DocumentResources } }[]>
   createId?: () => string
   trashItem?: (resolvedPath: string) => Promise<void>
@@ -314,6 +315,7 @@ export class WorkspaceFiles {
 
   createFile(input: { operationId: string; workspaceId: string; targetDirectoryId: string; name: string;
     format: 'markdown' | 'course-v9' | 'course-v10' | 'file'; bytes: Uint8Array; overwrite?: boolean; exclusive?: true;
+    htmlCopyFrom?: string
     creationReceipt?: { runId: string; requestDigest: string; details: Record<string, unknown> } }, beforeCommit?: () => void): Promise<WorkspaceOperationResult> {
     const bytes = Uint8Array.from(input.bytes)
     const creation = input.creationReceipt ? structuredClone({ ...input.creationReceipt, operationId: input.operationId }) : undefined
@@ -327,12 +329,18 @@ export class WorkspaceFiles {
       validateWorkspaceEntryName(input.name)
       if (expected && path.extname(input.name).toLowerCase() !== expected) throw new WorkspaceFilesError('format-extension-mismatch', `该格式要求 ${expected} 文件名`)
       const target = await this.destination(input.workspaceId, input.targetDirectoryId, input.name)
+      const original = input.htmlCopyFrom
+      const htmlResources = original && this.pathKey(path.dirname(original)) !== this.pathKey(target.resolvedDirectoryPath)
+        ? (await this.dependencies.captureCopyContent?.(original, 'file', new TextDecoder().decode(bytes)))?.[0]?.htmlResources : undefined
       const action = this.action(input.operationId, input.workspaceId, 'create-file', [], target, !!input.overwrite)
       const result = await this.coordinate(action, async () => {
         await this.requireAvailableTarget(target.resolvedPath, !!input.overwrite)
         const temporary = this.temporarySibling(target.resolvedPath, input.operationId)
         await fs.writeFile(temporary, bytes, { flag: 'wx' })
+        let attachments: Awaited<ReturnType<typeof prepareSourceAttachments>> | undefined
         try {
+          if (original && htmlResources)
+            attachments = await prepareSourceAttachments(path.dirname(original), target.resolvedPath, htmlResources, beforeCommit)
           beforeCommit?.()
           // rename can replace a file that appeared after requireAvailableTarget.
           if (input.exclusive) {
@@ -343,11 +351,20 @@ export class WorkspaceFiles {
             }
             await fs.rm(temporary, { force: true }).catch(() => {})
           } else await this.renamePath(temporary, target.resolvedPath)
-        } catch (error) { await fs.rm(temporary, { force: true }).catch(() => {}); throw error }
+        } catch (error) {
+          await fs.rm(temporary, { force: true }).catch(() => {})
+          await attachments?.rollback()
+          throw error
+        }
         const entry = await this.provisionalEntry(input.workspaceId, target.resolvedPath, 'file')
         return {
-          result: { status: 'success', entryId: entry.entryId, targetPath: target.resolvedPath, affectedPaths: [target.resolvedPath] },
-          rollback: async () => { await this.removePath(target.resolvedPath); this.forgetTree(input.workspaceId, target.resolvedPath) },
+          result: { status: 'success', entryId: entry.entryId, targetPath: target.resolvedPath,
+            affectedPaths: [target.resolvedPath, ...(attachments?.affectedPaths ?? [])] },
+          rollback: async () => {
+            await this.removePath(target.resolvedPath)
+            await attachments?.rollback()
+            this.forgetTree(input.workspaceId, target.resolvedPath)
+          },
           commit: () => this.remember(entry),
         }
       }, beforeCommit)
@@ -522,13 +539,14 @@ export class WorkspaceFiles {
     return this.coordinate(action, async () => {
       await this.requireAvailableTarget(target.resolvedPath, overwrite)
       await this.assertTreeClosed(workspaceId, source.resolvedPath)
+      const affectedPaths = [source.resolvedPath, target.resolvedPath]
       let rollbackResources: (() => Promise<void>) | undefined
-      if (current.length) rollbackResources = await this.copyCurrentContent(source.resolvedPath, target.resolvedPath, source.kind, operationId, current, resourcePolicy, beforeCommit)
+      if (current.length) rollbackResources = await this.copyCurrentContent(source.resolvedPath, target.resolvedPath, source.kind, operationId, current, affectedPaths, resourcePolicy, beforeCommit)
       else await this.copyVerified(source.resolvedPath, target.resolvedPath, source.kind, operationId, beforeCommit)
       const copied = await this.provisionalEntry(target.workspaceId, target.resolvedPath, source.kind)
       return {
           result: { status: 'success', sourceEntryId: source.entryId, entryId: copied.entryId, sourcePath: source.resolvedPath,
-            targetPath: target.resolvedPath, affectedPaths: [source.resolvedPath, target.resolvedPath], copied: current.length ? 'current-draft' : 'disk-version' },
+            targetPath: target.resolvedPath, affectedPaths, copied: current.length ? 'current-draft' : 'disk-version' },
           rollback: async () => { await this.removePath(target.resolvedPath); await rollbackResources?.(); this.forgetTree(target.workspaceId, target.resolvedPath) },
         commit: () => this.remember(copied),
       }
@@ -700,9 +718,10 @@ export class WorkspaceFiles {
   }
 
   private async copyCurrentContent(source: string, target: string, kind: WorkspaceEntryKind, operationId: string,
-    content: Awaited<ReturnType<NonNullable<WorkspaceFilesDependencies['captureCopyContent']>>>, resourcePolicy?: 'copy' | 'cancel', beforeCommit?: () => void): Promise<() => Promise<void>> {
+    content: Awaited<ReturnType<NonNullable<WorkspaceFilesDependencies['captureCopyContent']>>>, affectedPaths: string[],
+    resourcePolicy?: 'copy' | 'cancel', beforeCommit?: () => void): Promise<() => Promise<void>> {
     const temporary = this.temporarySibling(target, operationId)
-    const resources: Awaited<ReturnType<typeof prepareMarkdownMoveResources>>[] = []
+    const resources: { rollback(): Promise<void> }[] = []
     const rollbackResources = async () => { for (const resource of resources.reverse()) await resource.rollback() }
     await fs.rm(temporary, { recursive: true, force: true })
     try {
@@ -710,6 +729,12 @@ export class WorkspaceFiles {
       for (const captured of content) {
         const filename = kind === 'file' ? temporary : path.resolve(temporary, captured.relativePath)
         if (kind === 'directory' && !this.isSameOrDescendant(filename, temporary)) throw new Error('当前稿副本越出复制目录')
+        if (kind === 'file' && captured.htmlResources && resourcePolicy === 'copy'
+          && this.pathKey(path.dirname(source)) !== this.pathKey(path.dirname(target))) {
+          const prepared = await prepareSourceAttachments(path.dirname(source), target, captured.htmlResources, beforeCommit)
+          resources.push(prepared)
+          affectedPaths.push(...prepared.affectedPaths)
+        }
         if (captured.markdown && (await markdownReferences(captured.markdown.source)).length) {
           if (resourcePolicy === 'cancel') throw new WorkspaceOperationCancelledError('已取消当前稿及附件复制')
           if (resourcePolicy !== 'copy' && this.pathKey(path.dirname(source)) !== this.pathKey(path.dirname(target)))

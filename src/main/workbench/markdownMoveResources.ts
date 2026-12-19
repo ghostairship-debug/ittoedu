@@ -51,12 +51,26 @@ export async function prepareMarkdownMoveResources(sourcePath: string, targetPat
   }
   const sourceInfo = await fs.lstat(source)
   if (!sourceInfo.isFile() || sourceInfo.isSymbolicLink()) throw new Error('移动源必须是普通 Markdown 文件')
-  const sourceRoot = await fs.realpath(path.dirname(source)), targetRoot = await fs.realpath(path.dirname(target))
+  const sourceRoot = await fs.realpath(path.dirname(source))
   const sourceVersion = await readDocumentFileVersion(source, 'markdown')
   if (sourceVersion === null) throw new Error('移动源文件已不存在')
   const references = await markdownReferences(captured?.source ?? await fs.readFile(source, 'utf8'))
   for (const relative of references) await resourcePath(sourceRoot, relative, { rejectSymlinks: true })
-  const resources = structuredClone(captured?.resources ?? await readDocumentMarkdownResources(source))
+  const resources = captured?.resources ?? await readDocumentMarkdownResources(source)
+  const checkSource = async () => {
+    if (!captured && await readDocumentFileVersion(source, 'markdown') !== sourceVersion)
+      throw new DocumentJournalError('file-conflict', '移动准备期间源文档或附件已改变')
+  }
+  const prepared = await prepareSourceAttachments(sourceRoot, target, resources, beforeCommit, ownedCopyRoot, checkSource)
+  return { sourceVersion, rollback: prepared.rollback }
+}
+
+/** HTML and Markdown publish only the dependencies captured by their own
+ * source reader. The caller commits the entry or rolls back these files. */
+export async function prepareSourceAttachments(sourceRoot: string, target: string, captured: DocumentResources,
+  beforeCommit?: () => void, ownedCopyRoot?: string, checkSource?: () => Promise<void>) {
+  const targetRoot = await fs.realpath(path.dirname(target))
+  const resources = structuredClone(captured)
   const ownedRelative = ownedCopyRoot === undefined ? null : path.relative(path.resolve(ownedCopyRoot), targetRoot)
   const replaceOwnCopy = ownedRelative !== null && ownedRelative !== '..' && !ownedRelative.startsWith(`..${path.sep}`) && !path.isAbsolute(ownedRelative)
   if (ownedCopyRoot !== undefined && !replaceOwnCopy) throw new Error('当前稿资源覆盖越出本次私有副本')
@@ -109,7 +123,7 @@ export async function prepareMarkdownMoveResources(sourcePath: string, targetPat
       if (!existing.isFile() || hash(await fs.readFile(filename)) !== hash(bytes)) throw conflict()
     } else files.push({ relative, target: filename, bytes })
   }
-  if (!captured && await readDocumentFileVersion(source, 'markdown') !== sourceVersion) throw new DocumentJournalError('file-conflict', '移动准备期间源文档或附件已改变')
+  await checkSource?.()
 
   const created: Owned[] = [], staging: Owned[] = []
   let rolledBack = false
@@ -153,7 +167,7 @@ export async function prepareMarkdownMoveResources(sourcePath: string, targetPat
     }
   }
   try {
-    if (!files.length && !packages.length) return { sourceVersion, rollback }
+    if (!files.length && !packages.length) return { rollback, affectedPaths: [] }
     beforeCommit?.()
     const stage = await fs.mkdtemp(path.join(targetRoot, '.guoling-move-'))
     staging.push({ filename: stage, stat: await fs.lstat(stage) })
@@ -191,9 +205,10 @@ export async function prepareMarkdownMoveResources(sourcePath: string, targetPat
       await fs.rename(bundle.prepared!, bundle.target)
       bundle.owned = owned.map(item => ({ ...item, filename: path.join(bundle.target, path.relative(bundle.prepared!, item.filename)) }))
     }
-    if (!captured && await readDocumentFileVersion(source, 'markdown') !== sourceVersion) throw new DocumentJournalError('file-conflict', '移动准备期间源文档或附件已改变')
+    await checkSource?.()
     await removeOwned(staging)
-    return { sourceVersion, rollback }
+    return { rollback, affectedPaths: [...created.filter(item => item.digest !== undefined).map(item => item.filename),
+      ...packages.map(bundle => bundle.target)] }
   } catch (error) {
     try { await rollback() } catch (cleanupError) { throw new AggregateError([error, cleanupError], '移动资源准备失败，清理未完成') }
     throw error

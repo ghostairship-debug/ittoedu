@@ -105,6 +105,7 @@ export class AgentFileText {
       if (!samePath(root.resolvedPath, directory)) throw new Error('目标文件夹已改变，请重新确认')
       context.assertActive?.()
       const receipt = await this.host.files.createFile({ operationId, workspaceId: root.workspaceId,
+        ...(copy && context.htmlCopyFrom && { htmlCopyFrom: context.htmlCopyFrom, exclusive: true }),
         targetDirectoryId: root.rootEntryId, name: path.basename(filename), format: 'file', bytes: Buffer.from(content, 'utf8') }, context.assertActive)
       const created = receipt.items.find(item => item.status === 'success')
       return { data: { path: filename, operation: receipt, saved: !!created,
