@@ -4,6 +4,8 @@
 
 [当前优先与返回点](NEXT_EXECUTION.md) · [完整启动语](AI_NATIVE_RECURSIVE_GOAL.md#launch) · [独立纠偏](AI_NATIVE_RECURSIVE_GOAL.md#course-review) · [接手时快照](ULTRA_HANDOFF_20261219.md)
 
+[Word 同稿往返](../../output/ai-native-ultra/word-rejoin/README.md)曾把新段号当成删除。真实重存只改西门为东门，工作台用已存发出版本主动刷新，保留另一段手改落款。仅带 GLX 冷开再取 DOCX，独立 Word 继续改、保存重开通过。再在[同句原稿](../../output/ai-native-ultra/word-choice/README.md)选中“南”改成同事的“东”，刷新、另存、带回件换工作区再刷新，保留署名及关联。只覆盖本次原件与可确认的段落。
+
 [含等号的开放日四页稿](../../output/ai-native-ultra/move35/README.md)从第 35 版换场。22 个名额已报 18，东门 4 人可报、5 人候补。取源改提示交回，运营再改到 21，工程、讲演和家庭网页分开离线实点均为 3 人可报、4 人候补。第 44 版来自纠错后再导出，双击错行另回第 41 版实测修复。严格小于的第 54 版独立保留。
 
 [书店换表](../../output/ai-native-ultra/book-ops/README.md)失败后停止，工作台显示已生效的修改和失败步骤。改正输入，只重做排期，未存手改标题保留。独收工程实点晚场 32 人、加场 9 人。脚本代答，有本机依赖准备帮助，不代表自主成功或模型净收益。
