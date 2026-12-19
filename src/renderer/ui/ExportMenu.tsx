@@ -41,8 +41,12 @@ export function ExportMenu({ busy, hasFlowSurface, onExport, onExportSettings, o
       <div className="export-menu__title">选择导出格式</div>
       <button type="button" role="menuitem" disabled={busy} data-testid="export-single-html" className="export-menu__item" onClick={(event) => choose(event, 'single-html', 'offline-portable')}>
         <Code size={18} />
-        <span><strong>单文件 HTML</strong><small>整件作品按画布布局显示。需要联网时会提示</small></span>
+        <span><strong>单文件 HTML</strong><small>整件作品按画布布局播放，手机上可能缩小。需要联网时会提示</small></span>
       </button>
+      {onExportSettings && <button type="button" role="menuitem" disabled={busy} data-testid="export-settings" className="export-menu__item" onClick={event => {
+        event.currentTarget.closest('details')?.removeAttribute('open')
+        onExportSettings()
+      }}><SlidersHorizontal size={18} /><span><strong>导出设置</strong><small>单独导出互动网页时保留网页自身布局。也可选页、调序和设置纸型</small></span></button>}
       <button type="button" role="menuitem" disabled={busy} data-testid="export-web-package" className="export-menu__item" onClick={(event) => choose(event, 'web-package')}>
         <Archive size={18} />
         <span><strong>网页包</strong><small>整件作品与资源分开存放，适合大型工程</small></span>
@@ -73,10 +77,6 @@ export function ExportMenu({ busy, hasFlowSurface, onExport, onExportSettings, o
         event.currentTarget.closest('details')?.removeAttribute('open')
         onOriginals()
       }}><FolderOutput size={18} /><span><strong>取出原件和源码</strong><small>文稿、联动 Office 文件、原图、设计稿和网页原稿</small></span></button>}
-      {onExportSettings && <button type="button" role="menuitem" disabled={busy} data-testid="export-settings" className="export-menu__item" onClick={event => {
-        event.currentTarget.closest('details')?.removeAttribute('open')
-        onExportSettings()
-      }}><SlidersHorizontal size={18} /><span><strong>导出设置</strong><small>按网页自身布局单独导出，或选页面、顺序与纸型</small></span></button>}
     </div>
   </details>
 }
