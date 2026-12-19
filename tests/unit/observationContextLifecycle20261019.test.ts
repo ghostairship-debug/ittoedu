@@ -60,6 +60,24 @@ it('retires revision and generation authority while current controls, unique fee
   expect(revisionView.slice(6)).toEqual(latest.slice(6))
 })
 
+it('keeps each HTML state transition and receipt but exposes only the last live controls in one response', () => {
+  const calls = ['first', 'second'].map(id => ({ id, type: 'function', function: { name: modelToolWireName('html.click'), arguments: '{}' } }))
+  const messages: ModelChatMessage[] = [{ role: 'assistant', content: null, tool_calls: calls }]
+  for (const [index, call] of calls.entries()) {
+    const state = capture(1, index + 1, index ? '全部完成' : '还差一件')
+    messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ kind: 'read', data: {
+      ...state, source: 'live-html-preview', identity: { ...state.identity, loadId: 'current' }, image: undefined,
+      actionReceipt: { operationId: call.id, application: 'applied' },
+    } }) })
+  }
+  const projected = retireSupersededObservationMessages('run', messages, 0)
+  const previous = JSON.parse(String(projected[1]!.content)).data
+  expect(previous).toMatchObject({ historicalText: ['还差一件'], actionReceipt: { operationId: 'first', application: 'applied' } })
+  expect(previous).not.toHaveProperty('elements')
+  expect(projected[2]).toBe(messages[2])
+  expect(String(messages[1]!.content)).toContain('handle-1-1')
+})
+
 it('does not use failed, unknown or ordinary authored reads as a successor or rewrite explicitly reread historical images', () => {
   const first = round('first', capture(1, 1, '结果待确认'))
   const ordinary = round('ordinary', capture(2, 1, '普通文件内容'))

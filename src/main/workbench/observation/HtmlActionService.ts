@@ -99,6 +99,8 @@ export interface PublishedActionObservation extends Omit<HtmlActionObservation, 
   navigation?: ObservationResult['navigation']
 }
 type PageActionObservation = HtmlPageObservation | PublishedActionObservation
+type PreviousControls = { pageIndex: number; url: string; handles: Map<string, string> }
+const controlKey = (element: HtmlPageElement) => JSON.stringify([element.frameProcessId, element.frameToken, element.path, element.fingerprint])
 type VisualObservationInput = HtmlObservationInput & { cursor?: never; detail?: 'overview' | 'full' }
 export interface HtmlObservationInput {
   viewport?: ObservationViewport
@@ -215,9 +217,8 @@ export class HtmlActionService {
     if (action.name === 'html.navigate') return this.navigate(runId, input.index!, action.operationId)
     if (action.name === 'html.errors') return this.errors(runId)
     if (!action.operationId) throw new Error('HTML 操作缺少宿主执行身份')
-    return action.name === 'html.click'
-      ? this.click(runId, { operationId: action.operationId, handle: input.handle! })
-      : this.input(runId, { operationId: action.operationId, handle: input.handle!, value: input.value! })
+    return this.action(runId, action.operationId, input.handle!, action.name === 'html.click'
+      ? { type: 'click' } : { type: 'input', value: input.value! }, input.detail) as Promise<HtmlPageObservation>
   }
 
   async beginRun(runId: string, input: { leaseId: string; loadId: string; revision: number }): Promise<HtmlActionIdentity> {
@@ -385,8 +386,8 @@ export class HtmlActionService {
   private observeCurrent(session: Extract<ActionSession, { kind: 'html' }>): Promise<HtmlActionObservation>
   private observeCurrent(session: Extract<ActionSession, { kind: 'html' }>, input: HtmlObservationInput): Promise<HtmlPageObservation>
   private observeCurrent(session: Extract<ActionSession, { kind: 'published' }>, input?: undefined, signal?: AbortSignal): Promise<PublishedActionObservation>
-  private observeCurrent(session: ActionSession): Promise<PageActionObservation>
-  private async observeCurrent(session: ActionSession, input?: HtmlObservationInput, observationSignal?: AbortSignal): Promise<PageActionObservation> {
+  private observeCurrent(session: ActionSession, input?: HtmlObservationInput, observationSignal?: AbortSignal, previous?: PreviousControls): Promise<PageActionObservation>
+  private async observeCurrent(session: ActionSession, input?: HtmlObservationInput, observationSignal?: AbortSignal, previous?: PreviousControls): Promise<PageActionObservation> {
     return this.waitForRun(session.runId, async signal => {
     const deadline = new ObservationDeadline(observationSignal ? AbortSignal.any([signal, observationSignal]) : signal,
       this.options.observationTimeoutMs)
@@ -426,8 +427,9 @@ export class HtmlActionService {
       for (const entries of frameElements.values()) ordered.push(...entries.slice(offset, offset + 120))
     session.observationPageSize = 120 * Math.max(1, frameElements.size,
       state.observationScope?.frames.filter(frame => frame.status === 'observed').length ?? 0)
+    const unchanged = previous?.pageIndex === state.pageIndex && previous.url === reportUrl(state.url) ? previous.handles : undefined
     const elements = ordered.map(element => {
-      const handle = randomUUID()
+      const handle = unchanged?.get(controlKey(element)) ?? randomUUID()
       session.handles.set(handle, element)
       const { path: _path, fingerprint: _fingerprint, frameToken: _frameToken, frameProcessId: _frameProcessId, ...report } = element
       return { ...report, handle }
@@ -545,10 +547,10 @@ export class HtmlActionService {
   }
 
   private action(runId: string, operationId: string, handle: string,
-    input: { type: 'click' } | { type: 'input'; value: string }): Promise<PageActionObservation> {
+    input: { type: 'click' } | { type: 'input'; value: string }, detail?: HtmlObservationInput['detail']): Promise<PageActionObservation> {
     const session = this.require(runId)
     if (!operationId || operationId.length > 256) throw new Error('HTML 操作身份无效')
-    const digest = JSON.stringify({ handle, input })
+    const digest = JSON.stringify({ handle, input, detail })
     const prior = session.actionReceipts.get(operationId)
     if (prior) {
       if (prior.digest !== digest) throw new Error('HTML 操作身份冲突')
@@ -563,6 +565,14 @@ export class HtmlActionService {
     used.add(operationId)
     this.usedActionIds.set(runId, used)
     session.busy = true
+    // A successful post-action observation can reissue unchanged siblings.
+    // Never carry the consumed handle, a cursor or a handle into another load.
+    const previous = session.kind === 'html' && session.lastObservation ? {
+      pageIndex: session.lastObservation.pageIndex, url: session.lastObservation.currentUrl, handles: new Map<string, string>(),
+    } : undefined
+    if (previous) for (const [id, element] of session.handles) {
+      if (id !== handle) previous.handles.set(controlKey(element), id)
+    }
     session.handles.clear()
     session.lastObservation = undefined
     const promise = (async () => {
@@ -597,7 +607,7 @@ export class HtmlActionService {
         // The trusted input port measures retention before returning its ACK.
         if (input.type === 'input') facts.goal = 'achieved'
         facts.observation = 'failed'
-        const observation = await this.observeCurrent(session)
+        const observation = await this.observeCurrent(session, { detail }, undefined, previous)
         facts.observation = 'complete'
         return { ...observation, actionReceipt: { ...facts } }
       } catch (cause) {

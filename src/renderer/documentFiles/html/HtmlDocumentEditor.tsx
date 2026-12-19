@@ -166,15 +166,23 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       opening = true
       leaseQueue.current = leaseQueue.current.catch(() => {}).then(async () => {
         while (live && requestedRevision !== null) {
+          const openingRevision = requestedRevision
           requestedRevision = null
           try {
             const value = await files({ type: 'html-preview.open', documentId, epoch, expectedBindingVersion: bindingVersion, tabId })
             if (live) {
               openedLease.current = value
+              setPreviewError(null)
               setLease(value)
               if (requestedRevision !== null && requestedRevision <= value.revision) requestedRevision = null
             } else await files({ type: 'html-preview.release', leaseId: value.leaseId, tabId })
-          } catch (reason) { if (live) setPreviewError(reason instanceof Error ? reason.message : String(reason)) }
+          } catch (reason) {
+            // Source edits can overtake resource collection. Report a failure
+            // only for the current request, never for a superseded revision.
+            if (!live) return
+            if (latestRevision.current > openingRevision) requestedRevision = latestRevision.current
+            else if (requestedRevision === null) setPreviewError(reason instanceof Error ? reason.message : String(reason))
+          }
         }
       }).finally(() => { opening = false; if (live && requestedRevision !== null) open() })
     }

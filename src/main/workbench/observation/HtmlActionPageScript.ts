@@ -125,10 +125,17 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     return element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
       || (element instanceof HTMLElement && (element.isContentEditable || element.getAttribute('role') === 'textbox'))
   }
+  // Two successive rows may render the very same button at the same path.
+  // Keep node identity in this frame only, without marking up the artwork.
+  const key = Symbol.for('guoling.preview.nodes')
+  const doc = document as Document & { [key]?: WeakMap<Element, string> }
+  const nodes = doc[key] ??= new WeakMap<Element, string>()
   const fingerprint = (element: Element): string => {
+    let node = nodes.get(element)
+    if (!node) { node = crypto.getRandomValues(new Uint32Array(2)).join('-'); nodes.set(element, node) }
     const value = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
       ? element.value : ''
-    return JSON.stringify([element.localName, element.getAttribute('id'), element.getAttribute('name'),
+    return JSON.stringify([node, element.localName, element.getAttribute('id'), element.getAttribute('name'),
       element.getAttribute('role'), element.getAttribute('type'), labelOf(element), value])
   }
   const stableIdentity = (element: Element): string => JSON.stringify([element.localName, element.id, element.getAttribute('name'),

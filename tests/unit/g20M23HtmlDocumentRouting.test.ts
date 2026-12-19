@@ -140,6 +140,37 @@ it('reloads a changed HTML source with a fresh lease while keeping the view and 
   await waitFor(() => expect(workspaceFiles).toHaveBeenCalledWith({ type: 'html-preview.release', leaseId: 'lease-2', tabId: 'tab' }))
 })
 
+it('clears a superseded preview failure after rapid source edits but reports the latest failure', async () => {
+  let rejectOld!: (reason: Error) => void, opens = 0
+  const workspaceFiles = vi.fn(async (request: { type: string }) => {
+    if (request.type !== 'html-preview.open') return { released: true }
+    opens++
+    if (opens === 2) return new Promise((_, reject) => { rejectOld = reject })
+    if (opens === 4) throw new Error('当前稿缺少入口')
+    return { leaseId: 'lease-' + opens, documentId: 'doc', epoch: 'epoch', revision: opens, bindingVersion: 1,
+      loadId: 'load-' + opens, url: 'courseware-preview://generation-' + opens + '.app/page.html' }
+  })
+  Object.defineProperty(window, 'desktopAPI', { configurable: true, value: { workspaceFiles } })
+  const editor = (revision: number) => {
+    const source = '<script>let n=' + revision + '</script>'
+    const committed = { documentId: 'doc', epoch: 'epoch', revision,
+      model: { kind: 'text', source, resources: { assets: {}, components: {} } },
+      binding: { kind: 'file', path: '/lesson/page.html', version: 'v1', bindingVersion: 1 } } as DocumentSnapshot
+    return createElement(HtmlDocumentEditor, { tabId: 'tab', source, committed, onDraft: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() })
+  }
+  const mounted = render(editor(1))
+  const frame = await screen.findByTitle('HTML 预览')
+  mounted.rerender(editor(2))
+  await waitFor(() => expect(opens).toBe(2))
+  mounted.rerender(editor(3))
+  await act(async () => rejectOld(new Error('旧版本已变化')))
+  await waitFor(() => expect(frame.getAttribute('src')).toContain('generation-3'))
+  expect(screen.queryByText('重试预览')).toBeNull()
+  mounted.rerender(editor(4))
+  expect(await screen.findByRole('alert')).toHaveTextContent('当前稿缺少入口')
+  expect(opens).toBe(4)
+})
+
 async function editingFrame(frame: HTMLIFrameElement, leaseId = 'lease', loadId = 'load', resume = false) {
   Object.defineProperty(frame, 'offsetWidth', { configurable: true, value: 800 })
   Object.defineProperty(frame, 'offsetHeight', { configurable: true, value: 600 })

@@ -347,6 +347,24 @@ describe('M28 HTML action sessions', () => {
     } finally { await rm(folder, { recursive: true, force: true }) }
   })
 
+  it('keeps untouched controls usable in one turn, consumes the acted handle and can return state without pixels', async () => {
+    const f = fixture()
+    const document = { documentId: 'doc', epoch: 'epoch', revision: 2 }
+    await f.service.beginDocumentRun('run', document)
+    const first = await f.service.observe('run', { detail: 'state' })
+    const [button, field] = first.elements
+    const clicked = await f.service.executeDocumentAction('run', document, { name: 'html.click', operationId: 'press',
+      input: { handle: button!.handle, detail: 'state' } })
+    expect(clicked).not.toHaveProperty('image')
+    expect(clicked).toMatchObject({ generation: 2, elements: [{ handle: expect.not.stringMatching(button!.handle) }, { handle: field!.handle }] })
+    const typed = await f.service.executeDocumentAction('run', document, { name: 'html.input', operationId: 'answer',
+      input: { handle: field!.handle, value: '第二步', detail: 'state' } })
+    expect(typed).toMatchObject({ generation: 3, structure: ['clicked 1; input 第二步'] })
+    expect(typed).not.toHaveProperty('image')
+    expect(() => f.service.input('run', { operationId: 'again', handle: field!.handle, value: '旧值' })).toThrow('句柄已过期')
+    f.service.stopRun('run')
+  })
+
   it('observes current state after click/input, requires new handles, retains action receipts and revokes on Stop', async () => {
     const f = fixture()
     await f.service.beginDocumentRun('run', { documentId: 'doc', epoch: 'epoch', revision: 2 })
@@ -548,8 +566,11 @@ describe('M28 HTML action sessions', () => {
     expect(evaluate<{ applied: boolean; reason: string }>({ type: 'input', path: input.path, fingerprint: input.fingerprint, value: '光合作用',
       expectedIdentity: prepared.identityFingerprint, requireFocus: true })).toMatchObject({ applied: false, reason: 'input-focus-changed' })
     expect(evaluate<HtmlPageState>({ type: 'observe' }).structure.join('\n')).toContain('初始')
-    window.document.querySelector('button')!.replaceWith(window.document.createElement('button'))
-    expect(evaluate<{ applied: boolean }>({ type: 'click', path: button.path, fingerprint: button.fingerprint }).applied).toBe(false)
+    const oldButton = window.document.querySelector('button')!
+    hit = oldButton.cloneNode(true) as Element
+    oldButton.replaceWith(hit)
+    expect(evaluate<{ applied: boolean; reason: string }>({ type: 'click', path: button.path, fingerprint: button.fingerprint }))
+      .toMatchObject({ applied: false, reason: 'stale-element' })
     dom.window.close()
   })
 })

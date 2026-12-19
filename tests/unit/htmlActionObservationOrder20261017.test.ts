@@ -94,7 +94,7 @@ it('reads sibling owner geometry concurrently while retaining tree order and hid
     frameToken: name, url: `courseware-editor://app/${name}.html`, detached: false, isDestroyed: () => false,
     parent, frames: [], framesInSubtree: [], async executeJavaScript(script: string) {
       if (script === '({width:innerWidth,height:innerHeight})') return { width: 640, height: 480 }
-      const posted = /parent\.postMessage\(("[^"]+")/.exec(script)
+      const posted = /\.postMessage\(("[^"]+")/.exec(script)
       if (posted) { owners.set(JSON.parse(posted[1]!), name); requested.push(name); return undefined }
       const read = /^window\[("[^"]+")\]$/.exec(script)
       if (read) {

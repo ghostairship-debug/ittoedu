@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { webContents, type WebContents, type WebFrameMain } from 'electron'
+import { BrowserWindow, webContents, type WebContents, type WebFrameMain } from 'electron'
 import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
 import type { FrozenCandidateObservationBinding, ViewObservationIdentity } from '../../../shared/workbench/viewObservation'
 import { htmlActionScript, htmlCourseNavigateScript, sameHtmlPreviewDocumentUrl,
@@ -279,28 +279,37 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
   constructor(private readonly observationTimeoutMs = OBSERVATION_TIMEOUT_MS) {}
   async frameToken(context: PageActionAutomationContext): Promise<string> { return frameFor(context).frame.frameToken }
 
-  async observeAndCapture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }> {
-    const contents = isPublishedActionContext(context) ? frameFor(context, frameToken).contents : undefined
-    // Keep the hidden Published window compositing while collecting this observation.
-    // Without a capturer Chromium can deliver its pending animation frames at 1 Hz.
-    contents?.beginFrameSubscription(true, () => {})
+  // Background HTML uses the same paint barrier as Published, even for a
+  // DOM-only observation. Without a capturer each frame can take a second.
+  private async whilePainting<T>(context: PageActionAutomationContext, frameToken: string, signal: AbortSignal | undefined, capture: boolean,
+    sample: (deadline: ObservationDeadline) => Promise<T>): Promise<T> {
+    const { contents } = frameFor(context, frameToken)
+    // A background workbench can report a visible frame even while the
+    // owning window is hidden. The window owns the compositor.
+    const hidden = isPublishedActionContext(context) ? capture
+      : context.source === 'isolated' || BrowserWindow.fromWebContents(contents)?.isVisible() === false
+    if (hidden) contents.beginFrameSubscription(true, () => {})
     const deadline = new ObservationDeadline(signal, this.observationTimeoutMs)
     try {
+      return await sample(deadline)
+    } finally {
+      deadline.dispose()
+      if (hidden && !contents.isDestroyed()) contents.endFrameSubscription()
+    }
+  }
+
+  async observeAndCapture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }> {
+    return this.whilePainting(context, frameToken, signal, true, async deadline => {
       const state = await this.readObservation(context, frameToken, deadline)
       // The immediately preceding DOM sample already completed frame paint.
       const capture = await this.captureReady(context, frameToken, deadline)
       deadline.check('complete')
       return { state, capture }
-    } finally {
-      deadline.dispose()
-      if (contents && !contents.isDestroyed()) contents.endFrameSubscription()
-    }
+    })
   }
 
   async observe(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlPageState> {
-    const deadline = new ObservationDeadline(signal, this.observationTimeoutMs)
-    try { return await this.readObservation(context, frameToken, deadline) }
-    finally { deadline.dispose() }
+    return this.whilePainting(context, frameToken, signal, false, deadline => this.readObservation(context, frameToken, deadline))
   }
 
   private async readObservation(context: PageActionAutomationContext, frameToken: string, deadline: ObservationDeadline): Promise<HtmlPageState> {

@@ -55,11 +55,11 @@ interface WorkingObservation {
   result: Record<string, unknown>
   data: Record<string, unknown>
   identity: Record<string, unknown>
-  resourceId: string
+  resourceId?: string
 }
 
-/** Retire only host observations with a confirmed successor. Originals, source
- * indexes, native assistant records and the unconsumed tool round stay intact. */
+/** Retire only host observations with a confirmed successor. Preserve the
+ * original journal, feedback, action receipts and unconsumed pixels. */
 export function retireSupersededObservationMessages(runId: string, messages: readonly ModelChatMessage[],
   protectedStart = messages.length): ModelChatMessage[] {
   const calls = new Map<string, string>(), observations = new Map<number, WorkingObservation>(), byCall = new Map<string, WorkingObservation>()
@@ -76,9 +76,11 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
       const data = result.data, identity = data.identity, image = data.image
       if (data.status !== undefined || !record(identity) || typeof identity.documentId !== 'string' || typeof identity.epoch !== 'string'
         || !Number.isSafeInteger(identity.revision) || !Array.isArray(data.structure) || !Array.isArray(data.diagnostics)
-        || !record(image) || image.mimeType !== 'image/png' || typeof image.resourceId !== 'string'
         || !['live', 'isolated-published', 'live-html-preview', 'isolated-html-preview'].includes(String(data.source))) return
-      const observation = { index, callId: message.tool_call_id, result, data, identity, resourceId: image.resourceId }
+      const resourceId = record(image) && image.mimeType === 'image/png' && typeof image.resourceId === 'string' ? image.resourceId : undefined
+      if (!resourceId && (image !== undefined || !String(data.source).endsWith('-html-preview')
+        || typeof identity.loadId !== 'string' || !Number.isSafeInteger(data.generation))) return
+      const observation = { index, callId: message.tool_call_id, result, data, identity, resourceId }
       observations.set(index, observation); byCall.set(observation.callId, observation)
     } catch { /* An error, unknown receipt or ordinary authored read cannot retire evidence. */ }
   })
@@ -113,8 +115,10 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
   }
   const sourceId = (index: number) => `run:${runId}:${index}`
   return messages.map((message, index) => {
-    if (index >= protectedStart) return message
     const observation = observations.get(index)
+    // Several actions can share one model turn. The next action already
+    // superseded the earlier control list, even in the unconsumed round.
+    if (index >= protectedStart && (!observation || observation.resourceId)) return message
     if (observation && !sameCapture(observation, latest)) {
       const successor = firstSuccessor.get(observation) ?? observation
       const retiredRevision = observation.identity.documentId === successor.identity.documentId && observation !== successor && (observation.identity.epoch !== successor.identity.epoch
