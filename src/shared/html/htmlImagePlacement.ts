@@ -1,11 +1,12 @@
 import { applyHtmlSourceEdit } from './htmlSourceEdits'
 import { htmlInlineImageStyle } from './htmlInlineImageStyle'
+import { HTML_AUTHORING_CONSUMER_ID, updateHtmlParagraphLayout } from './htmlAuthoringRecords'
 import { escapeHtmlAttribute } from './htmlSourceEscaping'
 import { parseHtmlStartTag } from './htmlSourceScanner'
 import type { HtmlSourceNode } from './htmlSourceStructure'
 
 type Analysis = { source: string; nodes: readonly HtmlSourceNode[] }
-export type HtmlImagePlacement = { paragraph: HtmlSourceNode; side: 'left' | 'right' } | { x: number; y: number; width?: number }
+export type HtmlImagePlacement = { paragraph: HtmlSourceNode; side: 'left' | 'right' | 'both' } | { x: number; y: number; width?: number }
 type NewImage = { src: string; alt: string; width: number; height: number }
 
 function styleTag(tag: string, patch: Record<string, string | null>) {
@@ -36,7 +37,9 @@ export function placeHtmlImage({ source, nodes }: Analysis, image: NewImage | Ht
     const last = body?.children.at(-1)
     // Omitted body tags have no stable outer span. An unclosed final p
     // would absorb a trailing img, so place it before that paragraph.
-    at = last?.name === 'p' && !last.contentSpan && last.address ? last.address.from
+    const consumer = body?.children.find(child => child.name === 'script' && child.attributes.id === HTML_AUTHORING_CONSUMER_ID)
+    at = consumer?.address ? consumer.address.from
+      : last?.name === 'p' && !last.contentSpan && last.address ? last.address.from
       : body?.contentSpan?.to ?? last?.address?.to ?? nodes.find(node => node.name === 'html')?.contentSpan?.to ?? source.length
   }
   if ('name' in image) {
@@ -49,12 +52,16 @@ export function placeHtmlImage({ source, nodes }: Analysis, image: NewImage | Ht
     const src = escapeHtmlAttribute(image.src, '"'), alt = escapeHtmlAttribute(image.alt, '"')
     tag = `<img src="${src}" alt="${alt}" width="${image.width}" height="${image.height}" style="height: auto;">`
   }
+  const reset: Record<string, null> = tag.includes('--flow-bilateral') ? { '--flow-bilateral': null, display: null } : {}
   tag = styleTag(tag, wrap ? {
+    ...reset,
     ...htmlInlineImageStyle(placement.side), left: null, top: null, translate: null,
   } : {
+    ...reset,
     position: 'absolute', left: placement.x + 'px', top: placement.y + 'px',
     translate: null, float: null, 'max-width': '100%', margin: '0',
     ...(placement.width ? { width: placement.width + 'px' } : {}),
   })
-  return { source: source.slice(0, at) + opening + tag + source.slice(at + replaced), from: at + opening.length }
+  const changed = source.slice(0, at) + opening + tag + source.slice(at + replaced)
+  return { source: updateHtmlParagraphLayout(changed), from: at + opening.length }
 }

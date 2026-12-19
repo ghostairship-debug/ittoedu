@@ -5,6 +5,9 @@ import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDo
 import { createAuthoringFrameGeometry } from '../../components/web/authoringFrame'
 import { decorateHtmlFrameAuthoring, htmlFrameAuthoringBootstrapSource, type HtmlFrameSources } from './htmlFrameAuthoring'
 import { indexHtmlElements, scanHtmlSource, type HtmlSourceToken } from './htmlSourceScanner'
+import { createFlowBilateralDom } from '../flowBilateralLayout'
+import { FLOW_TEXT_LANE_WITH_GAP_PX } from '../flowMediaLayout'
+import { layoutHtmlParagraphImage } from './htmlInlineImageStyle'
 
 export const HTML_AUTHORING_DATA_ID = 'cw-html-authoring-records'
 export const HTML_AUTHORING_CONSUMER_ID = 'cw-html-authoring-consumer'
@@ -94,6 +97,28 @@ function authoringConsumerSource(shared: boolean): string {
     .replace(/<\/script/gi, '<\\/script')
 }
 
+function paragraphLayoutSource(tokens: readonly HtmlSourceToken[]): string {
+  if (!tokens.some(token => token.kind === 'start-tag' && token.name === 'img' &&
+    token.attributes?.some(a => a.name === 'style' && a.decodedValue?.includes('--flow-bilateral')))) return ''
+  return `(()=>{const dom=(${createFlowBilateralDom.toString()})();for(const img of document.querySelectorAll('p>img[style*="--flow-bilateral"]'))(${layoutHtmlParagraphImage.toString()})(img,dom,${FLOW_TEXT_LANE_WITH_GAP_PX})})();`
+    .replace(/<\/script/gi, '<\\/script')
+}
+
+/** Static image placement needs only layout, not a new authoring record or an
+ * extra frame bridge. Use the same removable consumer as other HTML edits. */
+export function updateHtmlParagraphLayout(source: string) {
+  if (!source.includes('--flow-bilateral')) return source
+  const tokens = scanHtmlSource(source).tokens
+  const regions = softwareRegions(source, () => tokens)
+  if (regions.some(r => r.id === HTML_AUTHORING_DATA_ID)) return refreshHtmlAuthoringConsumer(source, () => tokens)
+  const existing = regions.find(r => r.id === HTML_AUTHORING_CONSUMER_ID)
+  const script = paragraphLayoutSource(tokens)
+  const wrapper = script ? `<script id="${HTML_AUTHORING_CONSUMER_ID}">${script}</script>` : ''
+  const end = tokens.findLast(token => token.kind === 'end-tag' && token.name === 'body')
+  const at = existing?.full.start ?? end?.span.start ?? source.length
+  return source.slice(0, at) + wrapper + source.slice(existing?.full.end ?? at)
+}
+
 /** A saved consumer can expose today's API but still replay older binding rules.
  * Refresh its body in the served copy, keeping the source session and records intact. */
 export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => readonly HtmlSourceToken[]): string {
@@ -105,6 +130,7 @@ export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => read
   const bootstrap = regions.find(region => region.id === 'cw-html-frame-bootstrap' && region.full.end <= consumer.full.start)
   const current = authoringConsumerSource(!!bootstrap &&
     source.slice(bootstrap.content.start, bootstrap.content.end) === htmlFrameAuthoringBootstrapSource())
+    + (source.includes('--flow-bilateral') ? paragraphLayoutSource(tokens?.() ?? scanHtmlSource(source).tokens) : '')
   return source.slice(start, end) === current ? source : source.slice(0, start) + current + source.slice(end)
 }
 
@@ -130,7 +156,7 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
   const bodyClose = decoratedTokens.filter(token => token.kind === 'end-tag' && token.name === 'body').at(-1)
   decorated = decorated.slice(0, bootstrap.full.start) + data + decorated.slice(bootstrap.full.start)
   changes?.push({ from: bootstrap.full.start, to: bootstrap.full.start, inserted: data.length })
-  const wrapper = `<script id="${HTML_AUTHORING_CONSUMER_ID}">${authoringConsumerSource(true)}</script>`
+  const wrapper = `<script id="${HTML_AUTHORING_CONSUMER_ID}">${authoringConsumerSource(true)}${paragraphLayoutSource(decoratedTokens)}</script>`
   const at = bodyClose ? bodyClose.span.start + (bodyClose.span.start >= bootstrap.full.start ? data.length : 0) : decorated.length
   changes?.push({ from: at, to: at, inserted: wrapper.length })
   return decorated.slice(0, at) + wrapper + decorated.slice(at)

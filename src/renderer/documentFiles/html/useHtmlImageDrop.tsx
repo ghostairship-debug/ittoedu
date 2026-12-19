@@ -5,6 +5,7 @@ import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlElementProbe, PlacedImagePatch } from '../../../shared/workbench/htmlPreview'
 import { WORKSPACE_IMAGE_DRAG_TYPE } from '../../lessonWorkspace/workspaceMediaDrag'
 import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSourceContext'
+import { flowImageDropLayout } from '../../media/flowImageDrop'
 import { commitHtmlSource } from './commitHtmlSource'
 import { readDroppedImage } from './htmlDroppedImage'
 import { htmlNodePath } from './htmlEditingTarget'
@@ -15,8 +16,8 @@ import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 type Point = { x: number; y: number }
 type Move = { rect: HtmlElementProbe['rect']; grab: Point; start: Point }
   & ({ node: HtmlSourceNode; inlineKey?: undefined } | { node?: undefined; inlineKey: string })
-type ParagraphDrop = { rect: HtmlElementProbe['rect']; side: 'left' | 'right' }
-  & ({ paragraph: HtmlSourceNode } | { target: HtmlTargetReport })
+type ParagraphDrop = { rect: HtmlElementProbe['rect'] }
+  & ({ paragraph: HtmlSourceNode; side: 'left' | 'right' | 'both' } | { target: HtmlTargetReport; side: 'left' | 'right' })
 type Guide = { point: Point; move?: Move; pending?: boolean; blocked?: boolean; paragraph?: ParagraphDrop }
 export type ImageChange = { beforeSource: string; afterSource: string; image: { forward: PlacedImagePatch; reverse: PlacedImagePatch } }
 
@@ -25,7 +26,7 @@ function movingImage(node: HtmlSourceNode | undefined, rect: Move['rect'], start
     || node.attributes['data-cw-author-key'] || node.attributes.srcset) return
   const style = document.createElement('span').style
   style.cssText = node.attributes.style ?? ''
-  if (style.position !== 'absolute' && !['left', 'right'].includes(style.cssFloat)) return
+  if (style.position !== 'absolute' && !['left', 'right'].includes(style.cssFloat) && !style.getPropertyValue('--flow-bilateral')) return
   return { node, rect, start, grab: { x: start.x - rect.x, y: start.y - rect.y } }
 }
 
@@ -105,7 +106,11 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
     if (!probe) return
     const paragraph = resolveHtmlProbe(analysis, probe)
     const side = point.x < probe.rect.x + probe.rect.width / 2 ? 'left' : 'right'
-    if (paragraph) return { paragraph, rect: probe.rect, side }
+    if (paragraph) {
+      const laneWidth = probe.rect.width
+      const { wrap } = flowImageDropLayout({ laneWidth, xRatio: (point.x - probe.rect.x) / laneWidth }, move?.rect.width)
+      return { paragraph, rect: probe.rect, side: wrap === 'both' ? 'both' : side }
+    }
     // A generated paragraph can be recreated on each step. Bind a new image
     // to the text under the drop, never to the current position of that step.
     const target = probe.textTarget
@@ -213,7 +218,7 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
     }
   }
   const p = guide?.paragraph, move = guide?.move
-  const x = p ? p.rect.x + (p.side === 'right' ? p.rect.width : 0) : (guide?.point.x ?? 0) - (move?.grab.x ?? 0)
+  const x = p ? p.rect.x + (p.side === 'right' ? p.rect.width : p.side === 'both' ? p.rect.width / 2 : 0) : (guide?.point.x ?? 0) - (move?.grab.x ?? 0)
   const y = p ? p.rect.y : (guide?.point.y ?? 0) - (move?.grab.y ?? 0)
   return { gesture, fromPreview, fileDrag, overlay: enabled && <>
     {drag && <div className="html-image-drop" style={{ left: view.left, top: view.top, width: view.width * view.scale, height: view.height * view.scale }}
@@ -233,7 +238,7 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
       onDragOver={receive} onDrop={receive} onDragLeave={() => { serial.current++; setGuide(undefined) }} />}
     {guide && <div className="html-image-drop-guide" style={{ left: view.left + x * view.scale, top: view.top + y * view.scale,
       width: p ? 3 : move ? move.rect.width * view.scale : 10, height: p ? p.rect.height * view.scale : move ? move.rect.height * view.scale : 10 }}>
-      {!guide.pending && <span>{guide.blocked ? '此处无法随文插入' : p ? p.side === 'left' ? '随文靠左' : '随文靠右' : '自由放置'}</span>}
+      {!guide.pending && <span>{guide.blocked ? '此处无法随文插入' : p ? p.side === 'both' ? '双侧绕排' : p.side === 'left' ? '随文靠左' : '随文靠右' : '自由放置'}</span>}
     </div>}
   </> }
 }

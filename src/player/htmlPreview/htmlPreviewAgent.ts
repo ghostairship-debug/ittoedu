@@ -5,7 +5,7 @@ import { mountPlaceholders } from './htmlPreviewPlaceholders'
 import { watchHtmlPreviewDiagnostics } from './htmlPreviewDiagnostics'
 import { vueCallSite } from './vueCallSite'
 import { HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema } from '../../shared/workbench/htmlPreview'
-import { patchPlacedImage } from './patchPlacedImage'
+import { paragraphTextRun, patchPlacedImage } from './patchPlacedImage'
 import type { z } from 'zod'
 import type { HtmlPointProbeRequest, PlacedImagePatch } from '../../shared/workbench/htmlPreview'
 import { createElementDragPreview, inlineMarkupWrites, probeHtmlElements } from './probeHtmlElements'
@@ -322,6 +322,16 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const report = (node: Text | HTMLImageElement, selectedText = false): HtmlPreviewTargetReport | null => {
     const element = isImage(node) ? node : node.parentElement
     if (!element || !element.isConnected) return null
+    const run = isText(node) && node.ownerDocument === doc && paragraphTextRun(node)
+    if (run) {
+      const rect = run.range.getBoundingClientRect()
+      if (!rect.width || !rect.height) return null
+      const { x, y, width, height } = rect
+      return { handle: handleOf(run.fragments[0]!), kind: 'text', rawText: run.text, attributeName: null,
+        domPath: pathFor(element, sourceChildren), sectionOrder: sectionOrder(element, sourceChildren),
+        scriptCreated: run.fragments.some(fragment => tracking.isRuntimeNode(fragment)),
+        rect: { x, y, width, height }, textStyle: authoring.textStyle(node) }
+    }
     const rect = authoring.rect(node)
     if (!rect.width || !rect.height) return null
     if (isImage(node)) imageObservations.set(node, {
@@ -439,7 +449,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         if (!node?.isConnected || !documents.includes(node.ownerDocument!)) return []
         const element = visibilityElement.get(node)
         if (intersection && handle !== selected && (!element || !intersecting.has(element))) return []
-        const rect = authoring.rect(node)
+        const rect = (isText(node) && paragraphTextRun(node)?.range.getBoundingClientRect()) || authoring.rect(node)
         if (!rect.width || !rect.height || rect.x + rect.width <= 0 || rect.y + rect.height <= 0
           || rect.x >= win.innerWidth || rect.y >= win.innerHeight) return []
         if (!authoring.painted(node)) return []
@@ -519,6 +529,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         const observation = report(node)
         if (!observation || observation.rect.x + observation.rect.width <= 0 || observation.rect.y + observation.rect.height <= 0
           || observation.rect.x >= win.innerWidth || observation.rect.y >= win.innerHeight) continue
+        if (candidates.has(observation.handle)) continue
         candidates.add(observation.handle)
         if (!confirmed.has(observation.handle)) reports.push(observation)
       }
@@ -602,16 +613,25 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       for (const animation of document.getAnimations?.() ?? []) if (animation.playState === 'running') { pausedAnimations.add(animation); animation.pause() }
     }
   }
+  let paragraphInput: { node: Text; resume(): void } | undefined
+  const suppressInputText = (node?: Text) => {
+    if (paragraphInput?.node !== node) {
+      paragraphInput?.resume()
+      const run = node && paragraphTextRun(node)
+      paragraphInput = node && run ? { node, resume: run.layout.pauseForInput() } : undefined
+    }
+    authoring.suppressText(node)
+  }
   const setVisible = (value: boolean) => {
     if (visible === value) return
     visible = value
     diagnostics.setActive(value)
     authoring.setActive?.(value)
     frameBridge.setVisibility(value)
-    if (!visible) { hovered = null; authoring.suppressText(); resetCursors(); drawMarkers() }
+    if (!visible) { hovered = null; suppressInputText(); resetCursors(); drawMarkers() }
     else {
       const node = editingHandle && nodes.get(editingHandle)
-      authoring.suppressText(isText(node) ? node : undefined)
+      suppressInputText(isText(node) ? node : undefined)
       scheduleDiscovery()
     }
     if (!visible) pauseControlledActivity()
@@ -639,7 +659,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (isImage(target)) return report(target)
     const text = isText(target) ? target : null
     const value = text && report(text, true)
-    const offset = text && authoringCaretOffset(text.ownerDocument, text, event.clientX, event.clientY)
+    const local = text && authoringCaretOffset(text.ownerDocument, text, event.clientX, event.clientY)
+    const run = text && paragraphTextRun(text)
+    // The editor resolves a word boundary to the preceding word. At the
+    // beginning of a right-hand fragment the pointer is already in the next.
+    const next = event.type === 'dblclick' && local === 0 && run?.offset ? 1 : 0
+    const offset = local != null ? local + (run?.offset ?? 0) + next : local
     if (value && offset !== null && offset !== undefined) value.selection = { anchor: offset, focus: offset, ...(event.type === 'dblclick' ? { word: true } : {}) }
     if (value && text) selectingText = { node: text, handle: value.handle, anchor: offset ?? 0 }
     return value
@@ -704,7 +729,11 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   inputOptions.contentEditing = contentEditing
   const extendSelection = (point: { x: number; y: number }) => {
     if (!selectingText || !editMode || !visible) return
-    const focus = authoringCaretOffset(selectingText.node.ownerDocument, selectingText.node, point.x, point.y)
+    const origin = selectingText.node
+    const hit = origin.ownerDocument.caretRangeFromPoint?.(point.x, point.y)?.startContainer
+    const node = hit && isText(hit) && paragraphTextRun(origin)?.fragments.includes(hit) ? hit : origin
+    const local = authoringCaretOffset(node.ownerDocument, node, point.x, point.y)
+    const focus = local === undefined ? undefined : local + (paragraphTextRun(node)?.offset ?? 0)
     if (focus !== undefined) send({ event: 'selection', handle: selectingText.handle, anchor: selectingText.anchor, focus })
   }
   inputOptions.extend = extendSelection
@@ -794,7 +823,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (!editMode || !visible) return
     const document = isNode(event.target) ? event.target.ownerDocument : null
     const target = pickTarget(event)
-    const handle = target ? handles.get(target) ?? null : null
+    const handle = target ? handles.get(isText(target) ? paragraphTextRun(target)?.fragments[0] ?? target : target) ?? null : null
     if (document) setCursor(document, target && handle !== editingHandle && authoring.geometry(target) ? 'move' : handle === editingHandle ? 'text' : 'default')
     const next = handle && confirmed.has(handle) ? handle : null
     if (hovered !== next) { hovered = next; drawMarkers() }
@@ -969,7 +998,11 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         }
       }
       else if (message.kind === 'text' && typeof message.expectedText === 'string') {
-        const matching = [...element.childNodes].filter((node): node is Text => isText(node) && node.data === message.expectedText && editableText(node))
+        const matching = [...element.childNodes].filter((node): node is Text => {
+          if (!isText(node) || !editableText(node)) return false
+          const run = paragraphTextRun(node)
+          return run ? run.fragments[0] === node && run.text === message.expectedText : node.data === message.expectedText
+        })
         if (matching.length === 1) node = matching[0]
       }
       const value = node && report(node, true)
@@ -1023,7 +1056,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         finishPreviewDrag()
         editMode = message.enabled
         if (!editMode) resetCursors()
-        authoring.suppressText()
+        suppressInputText()
         selected = null; editingHandle = null; hovered = null; confirmed.clear()
         if (editMode) discoverTargets()
         else { scanId = ''; if (discoveryFrame) win.cancelAnimationFrame(discoveryFrame); discoveryFrame = 0; drawMarkers() }
@@ -1054,7 +1087,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       else if (selected) confirmed.add(selected)
       const selectedNode = selected && message.editable && message.editing === true ? nodes.get(selected) : undefined
       if (!editMode && isText(selectedNode)) selectedNode.ownerDocument.getSelection()?.removeAllRanges()
-      tracking.withoutTracking(() => authoring.suppressText(isText(selectedNode) ? selectedNode : undefined))
+      tracking.withoutTracking(() => suppressInputText(isText(selectedNode) ? selectedNode : undefined))
       drawMarkers()
     }
     if (message.type === 'html-preview.navigate' && Number.isSafeInteger(message.index)) pagination.navigate(message.index)
@@ -1079,7 +1112,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         authoring.refresh(); scheduleDiscovery()
         return
       }
-      const current = node?.nodeType === Node.TEXT_NODE ? (node as Text).data
+      const textRun = isText(node) ? paragraphTextRun(node) : undefined
+      const current = node?.nodeType === Node.TEXT_NODE ? textRun?.text ?? (node as Text).data
         : isImage(node) ? node.getAttribute('src') ?? '' : null
       // Canonical author records can arrive before the edit receipt and have
       // already projected this exact text. Accept that idempotent completion;
@@ -1120,7 +1154,11 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node as Element
         if (element && element.getAttribute('data-cw-author-key') !== message.authoringAnchor) element.setAttribute('data-cw-author-key', message.authoringAnchor)
       }
-      if (message.kind === 'text' && node.nodeType === Node.TEXT_NODE && !textAlreadyApplied) (node as Text).data = message.value
+      if (message.kind === 'text' && isText(node) && !textAlreadyApplied) {
+        // One source edit. The layout observer recomputes the display gaps.
+        for (const part of textRun?.fragments.slice(1) ?? []) part.remove()
+        node.data = message.value
+      }
       if (message.kind === 'image' && isImage(node)) {
         let original = imageOriginals.get(node)
         if (!original) {
@@ -1203,6 +1241,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       authoring.dispose()
       if (authorWindow.__cwHtmlAuthoringConsumer === authoring) delete authorWindow.__cwHtmlAuthoringConsumer
     }
+    paragraphInput?.resume()
     tracking.destroy()
   }
 }
