@@ -12,6 +12,7 @@ import { decorateHtmlFrameAuthoring, type HtmlFrameSources } from '../../../shar
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { DocumentBinding, DocumentSnapshot } from '../../../shared/workbench/document'
+import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import { htmlPreviewBindingVersion } from '../../../shared/workbench/htmlPreview'
 import type { ComponentBootstrapInput, ComponentBootstrapLease } from '../../../shared/ipcTypes'
 import type {
@@ -63,6 +64,7 @@ export interface HtmlPreviewAutomationContext {
   webContentsId: number
   bindingPath: string
   source?: 'isolated'
+  resourcesChanged?(): boolean
 }
 
 export class HtmlPreviewUnavailableError extends Error {
@@ -118,6 +120,8 @@ interface ActiveLease {
   readDraftResource?(snapshot: DocumentSnapshot, relativePath: string): Uint8Array | undefined
   missingDraftResource?: boolean
   openedSources?: ReadonlyMap<string, Uint8Array>
+  loadedFiles: Set<string>
+  resourcesChanged?: boolean
   frameSources: HtmlFrameSources
   snapshot: DocumentSnapshot
   snapshotRead?: { identity: string; promise: Promise<DocumentSnapshot> }
@@ -410,7 +414,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       jsxMaps: lease.development?.running ? new Map() : undefined,
       styles: lease.development?.currentDraft ? new Set() : undefined,
       owner: current.owner, rootRealPath, entryRealPath, binding, entryName,
-      resourceSources, collectResources, readDraftResource, openedSources, frameSources: {}, snapshot: snapshotNow, embeddedAssets: new Map(), unregisterFrame }
+      resourceSources, collectResources, readDraftResource, openedSources, loadedFiles: new Set(), frameSources: {}, snapshot: snapshotNow, embeddedAssets: new Map(), unregisterFrame }
     for (const old of this.leases.values()) {
       if (old.tabId === request.tabId && old.webContentsId === current.frame.webContentsId) {
         if (old.development === development) delete old.development
@@ -476,6 +480,12 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     for (const lease of this.leases.values()) if (lease.public.documentId === documentId) this.removeLease(lease)
   }
 
+  /** Only automation needs a fresh frame. Keep the user's live tab and its inputs intact. */
+  sourceChanged(filename: string): void {
+    const key = normalizeWorkspacePath(filename)
+    for (const lease of this.leases.values()) if (lease.loadedFiles.has(key)) lease.resourcesChanged = true
+  }
+
   /** Document events may arrive for ordinary edits too; only a binding change revokes access. */
   releaseChangedBinding(snapshot: Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'binding'>
     & ({ model: Pick<DocumentSnapshot['model'], 'kind'> } | { kind: DocumentSnapshot['model']['kind'] })): void {
@@ -520,7 +530,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (!snapshot) { this.removeLease(lease); throw new Error('HTML 预览来源已失效，请重新打开预览') }
     if (lease.public.revision !== revision || snapshot.revision !== revision)
       throw new Error('HTML 源码版本已变化，请重新打开预览并观察')
-    return { lease: lease.public, tabId: lease.tabId, webContentsId: lease.webContentsId,
+    return { lease: lease.public, tabId: lease.tabId, webContentsId: lease.webContentsId, resourcesChanged: () => !!lease.resourcesChanged,
       bindingPath: lease.binding.kind === 'file' ? lease.binding.path : '' }
   }
 
@@ -705,6 +715,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       const current = await this.snapshotFor(lease)
       if (!current || (lease.readDraftResource && current.revision !== snapshot.revision)) return notFound(method)
       if (!lease.readDraftResource && await resolveHtmlPreviewResource(lease.rootRealPath, target.relativePath) !== filename) return notFound(method)
+      if (bytes && !lease.readDraftResource) lease.loadedFiles.add(normalizeWorkspacePath(filename))
       return htmlPreviewResponse(bytes, { contentType, method, resourceSources: lease.resourceSources })
     } catch { return notFound(method) }
   }

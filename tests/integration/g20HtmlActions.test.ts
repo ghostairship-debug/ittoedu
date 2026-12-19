@@ -24,7 +24,7 @@ function fixture(options: { images?: ObservationImageStore; observationTimeoutMs
   const lease = { leaseId: 'lease', documentId: 'doc', epoch: 'epoch', revision: 2, bindingVersion: 1,
     loadId: 'load', url: 'courseware-preview://preview.app/file/demo.html' }
   const context: HtmlPreviewAutomationContext = { lease, tabId: 'tab', webContentsId: 7, bindingPath: 'D:\\lesson\\demo.html' }
-  let activeContext = context
+  let activeContext = { ...context }
   const preview = { automationContext: async (leaseId: string, loadId: string, expected: number) => {
     if (leaseId !== activeContext.lease.leaseId || loadId !== activeContext.lease.loadId
       || expected !== revision || revision !== activeContext.lease.revision)
@@ -64,6 +64,7 @@ function fixture(options: { images?: ObservationImageStore; observationTimeoutMs
   const service = new HtmlActionService({ preview, frames, images: options.images ?? new ObservationImageStore(),
     observationTimeoutMs: options.observationTimeoutMs, published: options.published })
   return { service, frames, setRevision: (next: number) => { revision = next },
+    changeDependency: () => { activeContext.resourcesChanged = () => true },
     freshPreviewRevision: (next: number) => {
       revision = next
       activeContext = { ...context, lease: { ...lease, leaseId: `lease-${next}`, loadId: `load-${next}`, revision: next } }
@@ -298,6 +299,24 @@ describe('M28 HTML action sessions', () => {
     f.service.stopRun('switch-doc')
     await expect(f.service.executeDocumentAction('switch-doc', otherDoc, { name: 'html.observe', input: {} })).rejects.toThrow('已停止')
   })
+  it('retires stale input and reloads at the same entry revision after a dependency edit', async () => {
+    const f = fixture(), doc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
+    const observe = () => f.service.executeDocumentAction('resource', doc, { name: 'html.observe', input: {} })
+    try {
+      const initial = await observe()
+      const clicked = await f.service.click('resource', { operationId: 'spent', handle: initial.elements[0]!.handle })
+      f.changeDependency()
+      await expect(f.service.click('resource', { operationId: 'stale', handle: clicked.elements[0]!.handle }))
+        .rejects.toMatchObject({ actionReceipt: { dispatch: 'not_dispatched' } })
+      f.freshPreviewRevision(doc.revision)
+      const refreshed = await observe()
+      expect(refreshed.identity.loadId).not.toBe(initial.identity.loadId)
+      expect(refreshed.generation).toBe(clicked.generation + 1)
+      expect(() => f.service.click('resource', { operationId: 'spent', handle: refreshed.elements[0]!.handle })).toThrow('不能重发')
+      expect(f.clicks()).toBe(1)
+    } finally { f.service.stopRun('resource') }
+  })
+
   it('selects only the exact current document preview and revokes source changes', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'g20-html-actions-'))
     try {

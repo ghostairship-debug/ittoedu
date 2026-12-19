@@ -40,8 +40,30 @@ async function fixture() {
     const capture = () => host.captureHtmlExport({ type: 'html-document', documentId, epoch, revision, bindingVersion: binding.bindingVersion })
     return { get, capture, lease }
   }
-  return { file, open, edit, host, policy }
+  return { file, open, edit, host, policy, preview }
 }
+
+it('invalidates only automation of a loaded local dependency after a successful file patch', async () => {
+  const { file, open, host, preview } = await fixture()
+  const stop = host.fileCoordinator.subscribeSourceWrites(filename => preview.sourceChanged(filename))
+  onTestFinished(stop)
+  await fs.writeFile(file('index.html'), '<script src="main.js?v=1"></script>')
+  for (const name of ['main.js', 'other.js']) await fs.writeFile(file(name), 'let amount = 1')
+  const { get, lease } = await open()
+  const current = () => preview.automationContext(lease.leaseId, lease.loadId, lease.revision)
+  const context = await current()
+  expect(await (await get('main.js?v=1')).text()).toContain('amount = 1')
+  const patch = (name: string) => host.agentFiles.execute({ runId: 'task', permission: 'workspace',
+    workspaceRoot: path.dirname(file(name)), conversationHome: { kind: 'file', path: 'index.html' } },
+    'file.patch', { path: file(name), oldText: 'amount = 1', newText: 'amount = 7' }, 'patch-' + name)
+  await patch('other.js')
+  expect(context.resourcesChanged?.()).toBe(false)
+  await patch('main.js')
+  expect(context.resourcesChanged?.()).toBe(true)
+  expect((await current()).lease.loadId).toBe(lease.loadId)
+  const fresh = await open()
+  expect(await (await fresh.get('main.js?v=1')).text()).toContain('amount = 7')
+})
 
 it('refreshes a real multi-file document and exports the same unsaved CSS and iframe script without saving either', async () => {
   const { file, open, edit, host } = await fixture()

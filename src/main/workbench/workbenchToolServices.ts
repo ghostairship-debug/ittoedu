@@ -215,6 +215,16 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
   if (installed) return
   const host = documentHost(), directory = path.join(app.getPath('userData'), 'workbench-v2')
   htmlActionOptions = { readDocument: documentId => host.registry.get(documentId).drain(),
+    readOpenedSource: filename => host.readOpenedSource(filename),
+    subscribeSourceChanges: changed => {
+      const stopWrites = host.fileCoordinator.subscribeSourceWrites(changed)
+      const stopEdits = host.subscribeEvents(event => {
+        if (event.type !== 'changed') return
+        const { binding } = event.head ?? event.snapshot
+        if (binding.kind === 'file') changed(binding.path)
+      })
+      return () => { stopWrites(); stopEdits() }
+    },
     taskTargetContext: runId => delegationService?.targetContextForRun(runId) ?? Promise.resolve(null),
     agentBundlePath: path.join(app.getAppPath(), 'dist-renderer', 'html-preview-agent.iife.js') }
   const observationImages = new ObservationImageStore()

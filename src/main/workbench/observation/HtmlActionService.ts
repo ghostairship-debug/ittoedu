@@ -204,8 +204,8 @@ export class HtmlActionService {
       const viewport = input.viewport ?? (!changedDocument ? session?.previewViewport : undefined)
       const request = { ...document, ...(viewport ? { viewport } : {}) }
       if (!session) await this.beginDocumentRun(runId, request)
-      else if (changedDocument || session.identity.revision !== document.revision
-        || !sameViewport(viewport, session.previewViewport)) await this.restartDocumentRun(runId, request)
+      else if (changedDocument || session.identity.revision !== document.revision || !sameViewport(viewport, session.previewViewport)
+        || session.kind === 'html' && session.context.resourcesChanged?.()) await this.restartDocumentRun(runId, request)
       const result = await this.observe(runId, input)
       assertViewport(viewport, result.viewport ?? result.observationScope?.viewport)
       return result
@@ -242,13 +242,13 @@ export class HtmlActionService {
     const old = this.requireHtml(runId)
     if (old.busy || this.opening.has(runId)) throw new Error('HTML 操作尚未完成，不能重开观察')
     const sameDocument = input.documentId === old.identity.documentId && input.epoch === old.identity.epoch
-    const viewportChanged = !sameViewport(input.viewport, old.previewViewport)
+    const invalidateHandles = !sameViewport(input.viewport, old.previewViewport) || old.context.resourcesChanged?.()
     if (!input.documentId || !input.epoch || !Number.isSafeInteger(input.revision) || input.revision < 0
-      || sameDocument && input.revision === old.identity.revision && !viewportChanged) throw new Error('HTML 重开需要当前文档的新观察')
+      || sameDocument && input.revision === old.identity.revision && !invalidateHandles) throw new Error('HTML 重开需要当前文档的新观察')
     this.opening.add(runId)
-    // Resize can change geometry before acknowledgement. Retire old input
+    // Geometry or local resources may already have changed. Retire old input
     // handles even if the new observation later fails; action IDs remain spent.
-    if (viewportChanged) { old.handles.clear(); old.cursors.clear(); old.lastObservation = undefined }
+    if (invalidateHandles) { old.handles.clear(); old.cursors.clear(); old.lastObservation = undefined }
     try {
       const context = await this.waitForRun(runId, () => this.options.preview.automationContextForDocument({ ...input, runId }),
         () => this.options.preview.releaseRun?.(runId))
@@ -264,7 +264,7 @@ export class HtmlActionService {
       const identity = this.attach(runId, context, frameToken, previous)
       this.requireHtml(runId).previewViewport = input.viewport
       return identity
-    } catch (error) { if (viewportChanged && this.runs.get(runId) === old) this.retire(old, true); throw error }
+    } catch (error) { if (invalidateHandles && this.runs.get(runId) === old) this.retire(old, true); throw error }
     finally { this.opening.delete(runId) }
   }
 
@@ -348,6 +348,7 @@ export class HtmlActionService {
     if (current.webContentsId !== session.context.webContentsId || current.bindingPath !== session.context.bindingPath
       || await wait(() => this.options.frames.frameToken(current)) !== session.frameToken)
       throw new Error('HTML 预览页面已切换，请重新开始观察')
+    if (current.resourcesChanged?.()) throw new Error('HTML 引用文件已变化，请用 html.observe 重新观察')
     if (session.stopped || this.runs.get(session.runId) !== session) throw new Error('HTML 观察已停止')
   }
 
@@ -572,7 +573,8 @@ export class HtmlActionService {
         facts.dispatch = 'dispatched'; facts.application = 'unknown'
         const result = await this.waitForRun(runId, signal => this.options.frames.act(session.context, session.frameToken,
           { ...input, path: target.path, fingerprint: target.fingerprint, ...(target.frameToken ? { frameToken: target.frameToken, frameProcessId: target.frameProcessId } : {}) },
-          () => !session.stopped && this.runs.get(runId) === session, { signal, ...(session.kind === 'published' ? {
+          () => !session.stopped && this.runs.get(runId) === session && (session.kind !== 'html' || !session.context.resourcesChanged?.()),
+          { signal, ...(session.kind === 'published' ? {
             observedTarget: { locationId: session.identity.locationId, stateId: session.identity.stateId } } : {}) }))
         facts.application = result.applied ? 'applied' : 'not_applied'
         if (result.trustedInputDispatched !== undefined) facts.trustedInputDispatched = result.trustedInputDispatched

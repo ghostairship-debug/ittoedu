@@ -33,6 +33,7 @@ export class DocumentFileCoordinator {
   private readonly relocationChecks = new Set<(action: WorkspaceMutationAction) => Promise<void>>()
   /** Acknowledged disk-write versions, not source bytes or another document authority. */
   private readonly sourceWrites = new Map<string, { bases: Set<string>; version: string }>()
+  private readonly sourceWriteListeners = new Set<(filename: string) => void>()
   private needsRepair = true
   private readonly unresolved = new Map<string, { paths: string[]; documentIds: string[]; message: string }>()
   get recoveryIssues(): string[] { return [...this.unresolved.values()].map(value => value.message) }
@@ -54,6 +55,11 @@ export class DocumentFileCoordinator {
     return () => { this.relocationChecks.delete(check) }
   }
 
+  subscribeSourceWrites(listener: (filename: string) => void): () => void {
+    this.sourceWriteListeners.add(listener)
+    return () => { this.sourceWriteListeners.delete(listener) }
+  }
+
   /** Called inside the successful source writer's file-operation lease. */
   acknowledgeSourceWrite(filename: string, beforeVersion: string, afterVersion: string): void {
     const normalize = (value: string) => value.replace(/^sha256:/, '')
@@ -63,6 +69,9 @@ export class DocumentFileCoordinator {
     const bases = previous?.version === before ? new Set(previous.bases) : new Set<string>()
     bases.add(before)
     this.sourceWrites.set(filenameKey, { bases, version: after })
+    if (before !== after) for (const listener of this.sourceWriteListeners) {
+      try { listener(filename) } catch { /* Observation cannot veto a completed write. */ }
+    }
   }
 
   /** Save/copy already holds the file-access lease. Unknown external edits never replace held bytes. */

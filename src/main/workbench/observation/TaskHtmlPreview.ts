@@ -33,10 +33,18 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
   private readonly owned = new Map<string, OwnedPreview>()
   private readonly byLease = new Map<string, OwnedPreview>()
   private readonly stopped = new Set<string>()
+  private readonly unsubscribe?: () => void
   private disposed = false
   constructor(private readonly options: { live?: HtmlPreviewService;
     readDocument(documentId: string): Promise<DocumentSnapshot>; agentBundlePath: string;
-    taskTargetContext?(runId: string): Promise<unknown | null> }) {}
+    readOpenedSource?(filename: string): Promise<DocumentSnapshot | undefined>
+    subscribeSourceChanges?(listener: (filename: string) => void): () => void
+    taskTargetContext?(runId: string): Promise<unknown | null> }) {
+    this.unsubscribe = options.subscribeSourceChanges?.(filename => {
+      options.live?.sourceChanged(filename)
+      for (const owner of this.owned.values()) owner.preview.sourceChanged(filename)
+    })
+  }
 
   async automationContext(leaseId: string, loadId: string, revision: number): Promise<HtmlPreviewAutomationContext> {
     if (this.disposed) throw new Error('HTML 观察已停止')
@@ -59,8 +67,8 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
     const viewport = input.viewport ?? (existing?.documentId === input.documentId && existing.epoch === input.epoch
       ? existing.viewport : undefined) ?? targetViewport
     // Preserve this task's interaction state even if a live tab opens in the meantime.
-    if (existing?.key === key && !existing.closed) {
-      const context = await existing.context
+    const current = existing?.key === key && !existing.closed ? await existing.context : undefined
+    if (existing && current && !current.resourcesChanged?.()) {
       if (viewport && (existing.viewport?.width !== viewport.width || existing.viewport?.height !== viewport.height)) {
         try {
           existing.window.setContentSize(viewport.width, viewport.height)
@@ -72,19 +80,24 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
           existing.viewport = viewport
         } catch (error) { this.close(existing); throw error }
       }
-      return context
+      return current
     }
-    try {
-      // A live editor tab may have a different viewport. Candidate geometry is
-      // frozen by the task owner, so render that candidate at its actual size.
-      if (!this.options.live || viewport) throw new HtmlPreviewUnavailableError('missing')
-      const context = await this.options.live.automationContextForDocument(input)
-      if (this.disposed || input.runId && this.stopped.has(input.runId)) throw new Error('HTML 观察已停止')
-      if (existing) this.close(existing)
-      return context
-    } catch (error) {
-      if (!(error instanceof HtmlPreviewUnavailableError) || error.reason !== 'missing' || input.tabId && !viewport || !input.runId) throw error
+    // Keep an existing task frame isolated and render requested sizes independently.
+    if (!current && !viewport) {
+      try {
+        if (!this.options.live) throw new HtmlPreviewUnavailableError('missing')
+        const context = await this.options.live.automationContextForDocument(input)
+        if (this.disposed || input.runId && this.stopped.has(input.runId)) throw new Error('HTML 观察已停止')
+        // A changed local dependency must never trigger a reload in the user's tab.
+        if (!context.resourcesChanged?.()) {
+          if (existing) this.close(existing)
+          return context
+        }
+      } catch (error) {
+        if (!(error instanceof HtmlPreviewUnavailableError) || error.reason !== 'missing' || input.tabId) throw error
+      }
     }
+    if (!input.runId) throw new HtmlPreviewUnavailableError('missing')
     if (this.disposed || this.stopped.has(input.runId)) throw new Error('HTML 观察已停止')
     if (existing) this.close(existing)
     const partition = sessions.fromPartition(`html-task-${randomUUID()}`, { cache: false })
@@ -98,7 +111,7 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
     hardenWebContents(window.webContents, url => url === shell,
       (url, frame) => isAllowedHtmlPreviewFrameUrl(url, window.webContents.id)
         || isAllowedHtmlPreviewChildFrameUrl(url, window.webContents.id, frame))
-    const preview = new HtmlPreviewService({ readDocument: this.options.readDocument,
+    const preview = new HtmlPreviewService({ readDocument: this.options.readDocument, readOpenedSource: this.options.readOpenedSource,
       networkOwner: () => policy.currentDocumentOwner(), networkPolicy: policy,
       currentMainFrame: () => {
         if (window.isDestroyed() || window.webContents.mainFrame.detached) return null
@@ -152,7 +165,7 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
   }
   releaseRun(runId: string): void { this.stopped.add(runId); const owner = this.owned.get(runId); if (owner) this.close(owner) }
   releaseDocument(documentId: string): void { for (const owner of this.owned.values()) if (owner.documentId === documentId) this.close(owner) }
-  dispose(): void { this.disposed = true; for (const owner of this.owned.values()) this.close(owner) }
+  dispose(): void { this.disposed = true; this.unsubscribe?.(); for (const owner of this.owned.values()) this.close(owner) }
 }
 
 /** GUI and headless composition consume the same actions and canonical source
