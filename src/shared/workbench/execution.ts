@@ -132,7 +132,7 @@ export interface ExecutionToolRecord {
   /** Host applications share canonical receipts without inventing provider tool calls. */
   origin?: 'host'
   /** Host receipt: this old call was cancelled at a safe boundary before dispatch. */
-  notInvokedReason?: 'steering' | 'workflow'
+  notInvokedReason?: 'steering' | 'workflow' | 'kept-current'
   callId: string
   providerCallId: string
   requestId: string

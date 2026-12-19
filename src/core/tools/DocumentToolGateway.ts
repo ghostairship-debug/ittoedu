@@ -1334,14 +1334,28 @@ export class DocumentToolGateway implements ToolGateway {
     return structuredClone({ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, target, model: snapshot.model })
   }
 
-  private async resolveEditSnapshot(runId: string, handleId: string) {
+  /** Match a local patch on the manuscript the author saw. Only the derived
+   * range, never the whole document, can then be resolved for writing. */
+  async draftPatchBasis(runId: string, handleId: string, documentId: string | undefined) {
+    const handle = this.handle(runId, handleId)
+    if (handle.documentId !== documentId || handle.target.kind !== 'document' || handle.readOnly
+      || handle.lease !== this.run(runId).documentLeases.get(documentId))
+      throw new ToolError('invalid-target', '请使用当前网页的文档 target')
+    const { snapshot } = await this.resolveEditSnapshot(runId, handleId, false)
+    const basis = handle.revision === snapshot.revision ? snapshot : this.registry.get(documentId).readRevision(handle.revision)
+    if (!basis || basis.epoch !== snapshot.epoch || basis.model.kind !== 'text' || snapshot.model.kind !== 'text')
+      throw new ToolError('target-conflict', '网页原稿已不可用，请重新读取')
+    return { basis, source: basis.model.source }
+  }
+
+  private async resolveEditSnapshot(runId: string, handleId: string, verifyFootprint = true) {
     const run = this.run(runId)
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
     const handle = this.handle(runId, handleId)
     await this.options.prepareInput?.(handle.documentId)
     const snapshot = await this.registry.get(handle.documentId).drain()
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
-    const target = this.resolve(handle, snapshot, true)
+    const target = this.resolve(handle, snapshot, true, verifyFootprint)
     return { snapshot, target }
   }
 

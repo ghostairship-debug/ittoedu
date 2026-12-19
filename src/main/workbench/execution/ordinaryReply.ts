@@ -10,20 +10,24 @@ import { committedFact, currentSave, saveFact, serviceToolOutcome } from '../../
 const inQuotation = (prefix: string) => /(?:“[^”\n]*|‘[^’\n]*|「[^」\n]*|『[^』\n]*)$/u.test(prefix)
   || (prefix.match(/"/g)?.length ?? 0) % 2 === 1
 
-// A selected text has a narrower scope than a whole draft.
-const editRestriction = /(?:^|[，。；！,;!\s])(?:请)?(?:不要|别|先不|不用|不必)(?:直接)?(?:改动?|修改|替换|写回|应用)(?:原文|原稿|选区)?(?=$|[，。；！,;!\s])/
 const quotedCopy = /“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"\n]*"|(?<!\w)'[^'\n]*'(?!\w)/gu
 
-// An explicit approval prerequisite applies to tool calls as well as
-// automatic adoption. A prerequisite for saving alone is not an edit veto.
-export function editAwaitsApproval(instruction: string) {
-  return /(?:之?前\s*先问我|等我确认(?:后)?\s*再\s*(?:改|修|应用|写回))/.test(instruction.replace(quotedCopy, '""'))
+// Only an explicit hold on editing applies to every local tool. A constraint
+// on a field, an example in quotes or a hold on saving alone does not.
+export function withholdDraftEdits(instruction: string, bound = true) {
+  const copy = instruction.replace(quotedCopy, '""')
+  if (/等我确认(?:后)?\s*再\s*(?:改|修|应用|写回)/.test(copy)) return true
+  return copy.split(/[，。；！？,;!?\n]/u).some(part => {
+    const step = part.trim().replace(/^请\s*/, '')
+    return /之?前\s*先问我/.test(step) && !persistence.test(step)
+      || bound && draftRestriction(step, 'local')
+  })
 }
 
 /** A discussion can withhold an edit, never grant one. Both the inline
  * button and the ordinary composer use the user's unmodified instruction. */
 export function textDiscussion(instruction: string) {
-  return instruction.search(editRestriction) >= 0
+  return withholdDraftEdits(instruction)
     || /(?:^|[，。；！,;!\s])(?:请)?(?:只|仅)(?:需|要|想)?(?:讨论|解释|讲解|举例|给(?:我)?建议)|\b(?:only|just) (?:discuss|explain)\b/i.test(instruction)
 }
 
@@ -44,9 +48,11 @@ const persistence = /^(?:保存|另存|存盘|写盘|落盘|(?:写入?|写回|�
 /** A whole-source edit reaches every part of the draft. Keep a negative
  * action even if its object is fronted, qualified or implicit. Only a
  * clear constraint on the rest of the work can accompany a local edit. */
-function draftRestriction(step: string) {
-  if (/只读(?!取)|\b(?:do not|don't|never) (?:edit|change|modify|update|replace|touch|overwrite)\b/i.test(step)) return true
-  if (/^(?:保持|保留).*(?:原样|不变)|(?:当前|原稿|原文|现有).*保持原样/.test(step) && !/其[他它]|其余/.test(step)) return true
+function draftRestriction(step: string, edit: 'whole' | 'local' = 'whole') {
+  if (edit === 'whole') {
+    if (/只读(?!取)|\b(?:do not|don't|never) (?:edit|change|modify|update|replace|touch|overwrite)\b/i.test(step)) return true
+    if (/^(?:保持|保留).*(?:原样|不变)|(?:当前|原稿|原文|现有).*保持原样/.test(step) && !/其[他它]|其余/.test(step)) return true
+  }
   for (const veto of step.matchAll(/(?:不要|不需要|不能|不许|不准|不得|不用|不必|无需|禁止|勿|别(?!的)|不)\s*(?:再|直接|自动|帮我|给我|对)?\s*/g)) {
     const before = step.slice(0, veto.index)
     const action = step.slice(veto.index + veto[0].length)
@@ -54,6 +60,14 @@ function draftRestriction(step: string) {
     // handler. The object of a veto can itself describe a page interaction.
     if (pageEvent.test(before) || persistence.test(action) && !/[或和及、与并]/.test(action)) continue
     if (/^(?:其[他它]|其余|剩下|别的)/.test(before) || /^(?:改动?|修改|更改|调整|替换|动)(?:其[他它]|其余|剩下|别的)/.test(action)) continue
+    if (edit === 'local') {
+      // A negated list can include both saving and editing. Withhold local
+      // tools only when the prohibition covers the draft itself.
+      if (veto[0] === '不' && before && !before.endsWith('先')) continue
+      if (action.split(/[或和及、与并]/).some(part =>
+        /^(?:改动?|修改|替换|写回|应用)(?:原文|原稿|选区|当前(?:网页|页面|文档|稿)(?:的?内容)?)?$/.test(part.trim()))) return true
+      continue
+    }
     if (/^(?:不要|禁止|勿|别|不许|不准|不得)/.test(veto[0])
       || /改|替换|调整|更新|编辑|覆盖|写回|写入|应用|动|变|操作|碰|影响/.test(action)) return true
   }
@@ -223,7 +237,7 @@ function requestedOutput(instruction: string, names: readonly string[], bound = 
 /** The same commission authorizes both the implicit whole-page tool target
  * and adoption of a plain answer. Neither can be granted by a later read. */
 export function requestsDraftEdit(instruction: string) {
-  return !editAwaitsApproval(instruction) && !workspaceDestinations(instruction).length && requestedOutput(instruction, [], true) === 'replace'
+  return !withholdDraftEdits(instruction) && !workspaceDestinations(instruction).length && requestedOutput(instruction, [], true) === 'replace'
 }
 
 /** A read-shaped result is not enough: file writes have that shape too. */
@@ -249,7 +263,7 @@ export async function ordinaryDelivery(record: ExecutionRunRecord, reply: string
   // The host recorded the draft it actually supplied. Recovery must never
   // derive the destination from a reopened tab or from the reply itself.
   const bound = input.documents.length === 1 ? input.documents[0] : undefined
-  if (input.documents.length && !(bound && !bound.selection?.length && bound.writable.some(scope => scope.kind === 'document')
+  if (input.documents.length && !(bound && !bound.selection?.length
     && record.initialPayload?.automaticContext.some(({ provenance: p }) => p.kind === 'document' && p.id === FROZEN_HTML_DRAFT
       && p.documentId === bound.documentId && p.revision === bound.revision))) return
   const paths: string[] = [], names: string[] = []
@@ -278,7 +292,8 @@ export async function ordinaryDelivery(record: ExecutionRunRecord, reply: string
   if (!reply || recordedPermissionMode(input.permission) === 'read-only' || hasTextAlternatives(reply)) return chat
   if (bound) {
     const { documentId, epoch, revision } = bound
-    const source = requestsDraftEdit(input.instruction) && primaryHtmlReply(reply, 'replace')
+    const source = bound.writable.some(scope => scope.kind === 'document')
+      && requestsDraftEdit(input.instruction) && primaryHtmlReply(reply, 'replace')
     return source && epoch && revision !== undefined ? { kind: 'replace', source, document: { documentId, epoch, revision } } : chat
   }
   if (workspaceDestinations(input.instruction).length) return chat

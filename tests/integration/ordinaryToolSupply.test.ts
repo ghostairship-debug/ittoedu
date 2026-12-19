@@ -3,11 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ordinaryDelivery } from '../../src/main/workbench/execution/ordinaryReply'
+import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
 import { resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
@@ -30,7 +31,7 @@ const scheduleText = '开放日报名 9 席。首次点击报名后禁用按钮�
 const scheduleAnswer = '第一次点击时会把按钮的 disabled 设为 true，此后浏览器不再处理点击。完整代码如下。\n\n~~~html\n' + page + '\n~~~'
 
 // Capture the provider's serialized body. Responses are local SSE, including real wire aliases.
-async function desktop(reply: (body: Body, index: number) => Reply) {
+async function desktop(reply: (body: Body, index: number) => Reply | Promise<Reply>) {
   const root = await mkdtemp(join(tmpdir(), 'ordinary-supply-'))
   const documents = new DocumentHostService(join(root, 'docs'))
   const settings = new ExecutionSettingsStore({ directory: join(root, 'settings'), encryption: {
@@ -49,7 +50,7 @@ async function desktop(reply: (body: Body, index: number) => Reply) {
     authorizeWorkspaceRoot: async resolvedPath => ({ resolvedPath }),
     fetch: async (_, init) => {
       const body: Body = JSON.parse(String(init?.body))
-      const answer = reply(body, bodies.push(body) - 1)
+      const answer = await reply(body, bodies.push(body) - 1)
       const delta = typeof answer === 'string' ? { content: answer } : { tool_calls: [{ index: 0, id: randomUUID(), type: 'function',
         function: { name: wire(answer.name), arguments: JSON.stringify(answer.input) } }] }
       const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', ...delta },
@@ -81,10 +82,10 @@ async function desktop(reply: (body: Body, index: number) => Reply) {
       extra: JSON.stringify(body).match(/工具族|机械装配|project\.read|office\.edit|asset\.save|delegate\.agent|image\.generate/g) ?? [],
     })), results: run.tools.map(t => [t.call.name, t.result?.kind]), received: !!receipt,
     documents: documents.registry.list().map(doc => ({ binding: doc.binding.kind, dirty: doc.dirty })) }))
-    expect(run.status, run.failure?.message ?? JSON.stringify(run.tools.map(t => t.result?.kind === 'error' && t.result))).toBe(expectedStatus)
+    expect(run.status, run.failure?.message ?? JSON.stringify(executionCompletionIssues(run))).toBe(expectedStatus)
     return run
   }
-  return { documents, workspace, bodies, send, service, root }
+  return { documents, workspace, bodies, send, service, root, conversationId }
 }
 
 it('keeps a located source and one draft when the model asks to inspect an already supplied read', async () => {
@@ -344,7 +345,7 @@ it('patches an untitled page from its current handle without resending the whole
   await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
     mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
   const session = documents.registry.get(documentId), before = session.read()
-  const run = await send('把标题改为蓝色并加下划线。', {
+  const run = await send('把标题改为蓝色并加下划线，保存前先问我。', {
     documents: [{ documentId, epoch, revision: before.revision, writable: [{ kind: 'document' }] }],
   })
   expect(names(bodies[1])).toContain(wire('file.patch'))
@@ -353,6 +354,49 @@ it('patches an untitled page from its current handle without resending the whole
   expect(session.read()).toMatchObject({ revision: before.revision + 1, undoDepth: before.undoDepth + 1,
     model: { source: human.replace('<h1>', '<h1 style="color:blue;text-decoration:underline">') } })
   expect(await readdir(workspace.rootPath)).toEqual([])
+})
+
+it.each(['unrelated', 'keep', 'apply'] as const)('binds a pending patch to the original span while editing (%s)', async mode => {
+  const title = '<h1>开放日</h1>', proposed = '<h1>晚间开放日</h1>'
+  const edit = mode === 'unrelated' ? { oldText: '9 席', newText: '12 席' } : { oldText: title, newText: proposed }
+  const human = page.replace(title, '<h1>周五手改</h1>')
+  const { documents, send, service, conversationId, bodies } = await desktop(async (body, i) => {
+    if (!i) return page
+    if (i === 1) {
+      const [draft] = documents.registry.list()
+      await documents.internalAPI.dispatch({ documentId: draft.documentId, epoch: draft.epoch, baseRevision: draft.revision,
+        operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+      return { name: 'file.patch', input: { target: frozenPage(body).target, ...edit } }
+    }
+    return mode === 'keep' ? '按你的选择保留标题。' : '修改完成。'
+  })
+  await send('做一页开放日网页。')
+  const [{ documentId, epoch, revision, undoDepth }] = documents.registry.list()
+  const pending = send(mode === 'unrelated' ? '把名额改为 12 席。' : '帮我润色标题。', {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+  })
+  const session = documents.registry.get(documentId)
+  if (mode !== 'unrelated') {
+    const question = await vi.waitFor(async () => {
+      const event = (await service.events.readPage({ conversationId })).events.find(item => item.data.question?.compareText)
+      expect(event?.data.question).toMatchObject({ text: '原句\n开放日', options: [
+        { description: '周五手改' }, { description: '晚间开放日' },
+      ] })
+      return event!
+    }, { timeout: 4000 })
+    expect(session.read().undoDepth).toBe(undoDepth + 1)
+    await service.engine.answer({ runId: question.runId!, callId: question.itemId, answer: { choices: [mode === 'keep' ? 0 : 1] } })
+  }
+  const run = await pending
+  expect(bodies).toHaveLength(3)
+  const expected = mode === 'unrelated' ? human.replace('9 席', '12 席') : mode === 'keep' ? human : page.replace(title, proposed)
+  expect(session.read()).toMatchObject({ model: { source: expected }, undoDepth: undoDepth + (mode === 'keep' ? 1 : 2) })
+  if (mode === 'keep') expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { applied: false, current: '<h1>周五手改</h1>' } })
+  else {
+    await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: session.read().revision, operationId: randomUUID(),
+      actor: 'human', mutation: { type: 'undo' } })
+    expect(session.read()).toMatchObject({ model: { source: human } })
+  }
 })
 
 it('shows the author draft and the human change while patching the actual untitled source', async () => {
@@ -406,7 +450,9 @@ it('keeps the draft target after discovery and does not insert the same prefix t
     model: { source: page.replace('<h1', '<h1 style="color:blue"') } })
 })
 
-it('holds the actual page write grant when application requires prior confirmation', async () => {
+it.each(['请把实报改为 18 等我确认再改。', '请把名额改为 12 席，完整 HTML 发我，不要修改当前网页的内容。',
+  '请把名额改为 12 席，不要保存或修改当前稿。', '请把名额改为 12 席，不保存也不要写回。'])(
+  'holds the actual page write grant when application requires prior confirmation or is forbidden (%s)', async instruction => {
   const { documents, send, bodies } = await desktop((body, i) => {
     if (!i) return page
     if (i === 1) return { name: 'tools.load', input: { names: ['file.patch', 'text.replace'] } }
@@ -415,7 +461,7 @@ it('holds the actual page write grant when application requires prior confirmati
   })
   await send('做一页开放日网页。')
   const [{ documentId, epoch, revision, undoDepth }] = documents.registry.list()
-  const run = await send('请把实报改为 18 等我确认再改。', {
+  const run = await send(instruction, {
     documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
   })
   expect(run.input.permission).toBe('read-only')
@@ -580,7 +626,8 @@ it('uses the named material before drafting and keeps a requested copy off the h
     if (veto.endsWith('内容')) {
       // Check each reason independently. A channel or a veto can govern a
       // local change even if the other clause is entirely absent.
-      const decision = (instruction: string) => ordinaryDelivery({ ...run, input: { ...run.input, instruction } }, reply, async () => undefined)
+      const decision = (instruction: string, answer = reply) => ordinaryDelivery(
+        { ...run, input: { ...run.input, ...target, permission: 'workspace', instruction } }, answer, async () => undefined)
       for (const instruction of [edit + '，先预览，等我确认再应用。', '把报名按钮改成绿色，会不会更醒目？先给个建议。', '把标题改为蓝色前先问我',
         '请把实报改为 18 等我确认再改。', '把实报改成18会有什么影响', '把实报改成 18 需要改哪几处',
         edit + '，完整 HTML 发我。', '请在回复中给出结果。' + edit, edit + '，附完整源码。',
@@ -591,8 +638,7 @@ it('uses the named material before drafting and keeps a requested copy off the h
       expect(await decision(edit + '，点击后不要修改页面，其他都不要改，不写盘。')).toMatchObject({ kind: 'replace', source: changed })
       expect(await decision('把标题改为“等我确认再改”。')).toMatchObject({ kind: 'replace' })
       const partial = '只需替换按钮这一段。\n~~~html\n<style>button{background:green}</style><button onclick="this.disabled=true">报名 9 席</button>\n~~~'
-      expect(await ordinaryDelivery({ ...run, input: { ...run.input, instruction: '把报名按钮改成绿色，其他都不要动。' } },
-        partial, async () => undefined)).toEqual({ kind: 'chat' })
+      expect(await decision('把报名按钮改成绿色，其他都不要动。', partial)).toEqual({ kind: 'chat' })
       await service.runs.save({ ...run, status: 'running', version: run.version + 1 })
       expect((await service.engine.recover(run.runId))[0].status).toBe('completed')
     }
@@ -659,7 +705,8 @@ it('routes identical source to chat, the bound draft and one discovered save wit
   expect(htmlReplyCandidates(reply)).toMatchObject([{ source: changed }])
   // Neither the requested object nor a veto should depend on the other.
   for (const instruction of [listing, [edit, veto].join('，')]) {
-    expect(await ordinaryDelivery({ ...chat, input: { ...chat.input, instruction } }, reply, async () => undefined)).toEqual({ kind: 'chat' })
+    expect(await ordinaryDelivery({ ...chat, input: { ...chat.input, ...target(before.revision), permission: 'workspace', instruction } },
+      reply, async () => undefined)).toEqual({ kind: 'chat' })
   }
   await service.runs.save({ ...chat, status: 'running', version: chat.version + 1 })
   expect((await service.engine.recover(chat.runId))[0].status).toBe('completed')

@@ -126,6 +126,10 @@
 .execution-question > header strong { color: var(--accent); font-size: 13px; }
 .execution-question > header small, .execution-question__note { color: var(--text-secondary); font-size: 12px; margin: 0; }
 .execution-question__text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; }
+.execution-question--compare { grid-template-rows: auto minmax(0, 1fr) auto; gap: 5px; }
+.execution-question__comparison { overflow: auto; }
+.execution-question__comparison .execution-question__text { display: grid; grid-template-columns: 3em minmax(0, 1fr); }
+.execution-question__comparison .execution-question__text:first-child { color: var(--text-secondary); }
 .execution-question__options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 6px; }
 .execution-question__option { display: grid; gap: 2px; min-width: 0; text-align: left; padding: 7px 9px; border: 1px solid var(--accent-edge); border-radius: 8px; background: var(--panel-bg); color: inherit; cursor: pointer; }
 .execution-question__option > span { font-weight: 600; overflow-wrap: anywhere; }

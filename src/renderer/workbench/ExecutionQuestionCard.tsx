@@ -32,10 +32,12 @@ export function ExecutionQuestionCard({ pending, onAnswer }: ExecutionQuestionCa
   const note = other.trim()
   if (question.compareText) return <section className="execution-question execution-question--compare" aria-label="核对文字修改">
     <header><strong>等待回复时，这句话改过了</strong></header>
-    <p className="execution-question__text">{readableExecutionData(question.text)}</p>
-    {question.options.map((option, index) => <p key={index} className="execution-question__text">
-      <strong>{index === 0 ? '现句' : '建议'}</strong>{'\n'}{readableExecutionData(option.description ?? '') || '（空）'}
-    </p>)}
+    <div className="execution-question__comparison">
+      <p className="execution-question__text"><strong>原句</strong>{readableExecutionData(question.text.replace(/^原句\n/, ''))}</p>
+      {question.options.map((option, index) => <p key={index} className="execution-question__text">
+        <strong>{index === 0 ? '现句' : '建议'}</strong>{readableExecutionData(option.description ?? '') || '（空）'}
+      </p>)}
+    </div>
     <div className="execution-question__confirm">
       {question.options.map((option, index) => <button type="button" key={index} disabled={locked}
         className="execution-question__option" onClick={() => void send({ choices: [index] })}>{option.label}</button>)}

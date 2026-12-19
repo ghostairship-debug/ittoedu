@@ -1,7 +1,7 @@
 import { executionFileContextSchema, formatExecutionFileContext, type OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { programWritingContext } from './programWritingContext'
-import { FROZEN_HTML_DRAFT, editAwaitsApproval, hasTextAlternatives, isOrdinaryReply, manuscriptLookup, mentionedWorkspaceEntries, ordinaryDelivery, ordinaryInput, ordinarySelectedText, requestsDraftEdit, textDiscussion, type WorkspaceReferences } from './ordinaryReply'
+import { FROZEN_HTML_DRAFT, withholdDraftEdits, hasTextAlternatives, isOrdinaryReply, manuscriptLookup, mentionedWorkspaceEntries, ordinaryDelivery, ordinaryInput, ordinarySelectedText, requestsDraftEdit, textDiscussion, type WorkspaceReferences } from './ordinaryReply'
 import { programSelectionContext } from './programSelectionContext'
 import { matchTextPatch } from './textPatchMatch'
 import { compileProgramRouteEdit, routeApply, type ProgramRouteBase } from './programRouteEdit'
@@ -2772,7 +2772,7 @@ export class ExecutionEngine {
         && projectEntryDirectory(this.options.registry.get(single.documentId).read().model, single.selection))
       // Keep the selected source for review. Withhold the actual grant before
       // opening the run, even if the message waited in the queue or has pins.
-      if (composer && editAwaitsApproval(frozen.instruction)) {
+      if (composer && withholdDraftEdits(frozen.instruction, frozen.documents.length > 0)) {
         frozen.permission = 'read-only'
         for (const document of frozen.documents) document.writable = []
       }
@@ -3401,14 +3401,18 @@ export class ExecutionEngine {
     await this.checkpoint(record)
   }
   private async cancelUnstartedForSteering(active: ActiveRun, tool: ExecutionToolRecord, reason: 'steering' | 'workflow' = 'steering'): Promise<void> {
-    tool.notInvokedReason = reason; tool.state = 'returned'; tool.receiptTime = this.now()
-    tool.result = { kind: 'read', data: { status: 'not-started', reason: reason === 'workflow'
+    await this.skipUnstarted(active, tool, reason, '已调整当前任务，旧操作未发起。', { reason: reason === 'workflow'
       ? '工作流阶段或计划已调整；旧回合的后续调用未发起，请读取当前阶段再继续。'
-      : '用户调整当前任务；这项旧调用尚未发起，没有执行或重放。' } }
-    this.options.edits?.abort(tool.callId, '已调整当前任务，旧调用未发起')
+      : '用户调整当前任务；这项旧调用尚未发起，没有执行或重放。' })
+  }
+  private async skipUnstarted(active: ActiveRun, tool: ExecutionToolRecord, reason: NonNullable<ExecutionToolRecord['notInvokedReason']>,
+    text: string, data: object): Promise<void> {
+    tool.notInvokedReason = reason; tool.state = 'returned'; tool.receiptTime = this.now()
+    tool.result = { kind: 'read', data: { status: 'not-started', ...data } }
+    this.options.edits?.abort(tool.callId, text)
     if (tool.origin !== 'host') active.record.messages.push({ role: 'tool', tool_call_id: tool.providerCallId, content: JSON.stringify(tool.result) })
     await this.checkpoint(active.record)
-    await this.event(active.record, tool.callId, 'tool', { toolName: tool.call.name, label: toolLabel(tool.call.name), status: 'not-started', text: '已调整当前任务，旧操作未发起。', output: safeDetailJson(tool.result) })
+    await this.event(active.record, tool.callId, 'tool', { toolName: tool.call.name, label: toolLabel(tool.call.name), status: 'not-started', text, output: safeDetailJson(tool.result) })
   }
   async stop(runId: string): Promise<ExecutionRunRecord | null> {
     const active = this.active.get(runId)
@@ -3619,7 +3623,7 @@ export class ExecutionEngine {
     const { record } = active, label = toolLabel(USER_QUESTION_TOOL)
     const parsed = userQuestionInputSchema.safeParse(tool.call.input)
     let view = parsed.success ? userQuestionView(parsed.data) : undefined
-    if (view && tool.origin === 'host' && record.input.directOutput === 'text') view.compareText = true
+    if (view && tool.origin === 'host' && (record.input.directOutput === 'text' || active.htmlCatalog === 'draft')) view.compareText = true
     const draftHandles: Array<{ handle: string; documentId: string }> = []
     let draftFailure: ToolResult | undefined
     if (tool.state !== 'returned' && !active.stopped && parsed.success && parsed.data.currentDraft) {
@@ -4464,7 +4468,7 @@ export class ExecutionEngine {
     if (event.argumentsDelta && !active.stopped && !stream.invalid) {
       stream.progressCount += 1
       await this.display(active.record, stream.callId, 'tool', { toolName: stream.name,
-        label: stream.name ? `正在准备${toolLabel(stream.name)}` : '准备操作', status: 'running',
+        label: stream.name ? `准备${toolLabel(stream.name)}` : '准备操作', status: 'running',
         text: stream.name ? `正在准备${toolLabel(stream.name)}…` : '正在生成内容…' }, 'snapshot')
     }
     if (stream.name !== 'text.replace' || stream.invalid) return
@@ -5368,6 +5372,66 @@ export class ExecutionEngine {
     return false
   }
 
+  private async compareText(active: ActiveRun, requestId: string, callId: string, original: string, current: string, proposed: string) {
+    // Omit unchanged markup surrounding a single text node only for display.
+    // Changes to markup itself must remain visible in the comparison.
+    if (active.htmlCatalog === 'draft') {
+      const rows = [original, current, proposed].map(value => /^(<[^<>]+>)([^<>]+)(<\/[^<>]+>)$/u.exec(value))
+      const [base, human, suggestion] = rows
+      if (base && human && suggestion && rows.every(row => row?.[1] === base[1] && row[3] === base[3])) {
+        original = base[2]!
+        current = human[2]!
+        proposed = suggestion[2]!
+      }
+    }
+    const choice = await this.executeHost(active, callId, requestId, {
+      name: USER_QUESTION_TOOL, input: { question: '原句\n' + original, options: [
+        { label: '保留现句', description: current }, { label: '采用建议', description: proposed },
+      ] },
+    })
+    const answer = choice.result?.kind === 'read' ? choice.result.data as ReturnType<typeof answerForModel> : undefined
+    if (answer?.status === 'answered') return answer.selected[0]?.index === 1 ? 'apply' : 'keep'
+  }
+
+  /** Bind the literal to the sent revision first. A later occurrence at a
+   * different address must never become the target of a stale suggestion. */
+  private async prepareDraftPatch(active: ActiveRun, tool: ExecutionToolRecord, patch: z.infer<typeof draftPatch>) {
+    const { record } = active, { runId } = record, { gateway } = this.options
+    const { basis, source } = await gateway.draftPatchBasis(runId, patch.target, record.input.documents[0]?.documentId)
+    const { from, to, text } = matchTextPatch(source, patch.oldText, patch.newText, patch.range)
+    let target = await gateway.issueTarget(runId, basis.documentId, { kind: 'markdown-range', from, to }, { observed: basis })
+    const original = source.slice(from, to)
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const resolved = await gateway.resolveEditTarget(runId, target)
+        if (resolved.target.kind !== 'markdown-range' || resolved.model.kind !== 'text') throw new Error('请重新读取当前网页')
+        // A repeated prefix may remain part of its own replacement.
+        if (text.length > original.length && resolved.model.source.startsWith(text, resolved.target.from) && record.tools.some(previous => {
+          if (previous.call.name !== 'text.replace' || (previous.call.input as { content?: string } | null)?.content !== text) return false
+          const receipt = committedFact(previous.call.name, previous.result)
+          return receipt?.status === 'applied' && receipt.documentId === resolved.documentId && receipt.revision === resolved.revision
+        })) throw new Error('上次修改已在此位置生效，未重复插入。')
+        return { target, text }
+      } catch (error) {
+        if (!(error instanceof ToolError) || error.code !== 'target-conflict') throw error
+        const draft = await gateway.prepareQuestionDraft(runId, target).catch(() => undefined)
+        if (!draft || !draft.content || draft.content === original) throw error
+        if (draft.content === text) return { kept: draft.content, alreadyPresent: true }
+        const choice = await this.compareText(active, tool.requestId, `${tool.callId}:compare-text-${attempt}`, original, draft.content, text)
+        if (!choice || active.stopped) throw new Error('未确认修改，当前稿已保留。')
+        if (choice === 'keep') return { kept: draft.content, alreadyPresent: false }
+        try {
+          // An intervening edit invalidates this choice. Compare the new
+          // draft before applying, then let the normal writer check it again.
+          target = (await gateway.prepareQuestionDraft(runId, target, draft)).handle
+        } catch (changed) {
+          if (changed instanceof ToolError && changed.code === 'target-conflict') continue
+          throw changed
+        }
+      }
+    }
+  }
+
   /** The destination is determined by the host. Unbound replies can only
    * create a new, unsaved document, never change any open file or selection. */
   private async acceptDirectOutput(active: ActiveRun, requestId: string, reply: string): Promise<void> {
@@ -5407,15 +5471,10 @@ export class ExecutionEngine {
           break
         }
         if (draft.content === reply) { kept = true; break }
-        const choice = await this.executeHost(active, `${requestId}:compare-text-${++attempt}`, requestId, {
-          name: USER_QUESTION_TOOL, input: { question: '原句\n' + originalText, options: [
-            { label: '保留现句', description: draft.content }, { label: '采用建议', description: reply },
-          ] },
-        })
+        const choice = await this.compareText(active, requestId, `${requestId}:compare-text-${++attempt}`, originalText, draft.content, reply)
         if (!isCurrent()) return
-        const answer = choice.result?.kind === 'read' ? choice.result.data as ReturnType<typeof answerForModel> : undefined
-        if (answer?.status !== 'answered') { issue = '未能确认修改，当前稿已保留。'; break }
-        if (answer.selected[0]?.index !== 1) { kept = true; break }
+        if (!choice) { issue = '未能确认修改，当前稿已保留。'; break }
+        if (choice === 'keep') { kept = true; break }
         const latest = await gateway.prepareQuestionDraft(runId, handle).catch(() => undefined)
         if (!latest) { issue = '原文字已无法定位，当前稿已保留。'; break }
         if (latest.content !== draft.content) continue
@@ -6247,24 +6306,14 @@ export class ExecutionEngine {
             const input = tool.call.input
             if (active.htmlCatalog === 'draft' && tool.call.name === 'file.patch' && input && typeof input === 'object' && 'target' in input) {
               try {
-                const patch = draftPatch.parse(input)
-                const resolved = await this.options.gateway.resolveEditTarget(record.runId, patch.target)
-                if (resolved.target.kind !== 'document' || resolved.documentId !== record.input.documents[0]?.documentId
-                  || resolved.model.kind !== 'text') throw new Error('请使用当前网页的文档 target')
-                const snapshot = this.options.registry.get(resolved.documentId).read()
-                if (snapshot.epoch !== resolved.epoch || snapshot.revision !== resolved.revision)
-                  throw new Error('当前稿已变化，请重新读取')
-                const { from, to, text } = matchTextPatch(resolved.model.source, patch.oldText, patch.newText, patch.range)
-                // A new call can repeat a prefix that remains in its own
-                // replacement. Only reuse a confirmed edit of this revision.
-                if (text.length > to - from && resolved.model.source.startsWith(text, from) && record.tools.some(previous => {
-                  if (previous.call.name !== 'text.replace' || (previous.call.input as { content?: string } | null)?.content !== text) return false
-                  const receipt = committedFact(previous.call.name, previous.result)
-                  return receipt?.status === 'applied' && receipt.documentId === resolved.documentId && receipt.revision === resolved.revision
-                })) throw new Error('上次修改已在此位置生效，未重复插入。')
-                const target = await this.options.gateway.issueTarget(record.runId, resolved.documentId,
-                  { kind: 'markdown-range', from, to }, { observed: snapshot })
-                tool.call = { name: 'text.replace', input: { target, content: text } }
+                const patch = await this.prepareDraftPatch(active, tool, draftPatch.parse(input))
+                if (userSteeringCount(record) > steeringAtDispatch) { await this.cancelUnstartedForSteering(active, tool); return }
+                if (patch.kept !== undefined) {
+                  const notice = patch.alreadyPresent ? '当前稿已是建议内容。' : '用户选择保留现句，请勿重复修改。'
+                  await this.skipUnstarted(active, tool, 'kept-current', notice, { applied: false, current: patch.kept, notice })
+                  return
+                }
+                tool.call = { name: 'text.replace', input: { target: patch.target, content: patch.text } }
               } catch (error) {
                 return this.execute(active, tool, { kind: 'error', code: 'target-conflict',
                   message: error instanceof Error ? error.message : '无法定位当前稿，请重新读取。' }).then(() => undefined)
