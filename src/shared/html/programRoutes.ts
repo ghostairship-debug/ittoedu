@@ -44,6 +44,7 @@ function insidePage(page: Page, node: AnyNode, ast: Syntax) {
 type Condition = ProgramRoutes['conditions'][number] & { node: AnyNode; fields?: (GuardField & { node: AnyNode })[] }
 export interface RoutePlan {
   pageReads?: AnyNode[]
+  ordinalUses?: Extract<AnyNode, { type: 'MemberExpression' }>[]
   name: string
   pages: Page[]
   fixed: FixedAction[]
@@ -243,6 +244,40 @@ function edgeComparison(test: Extract<AnyNode, { type: 'BinaryExpression' }>, in
   return false
 }
 
+/** Keep the row order of a table distinct from its binding. An alias and
+ * a projection of the same rows already follow a permutation of the table.
+ * A captured index, in contrast, still denotes the same position. */
+function routeOrigins(ast: Syntax) {
+  const initializers = new Map<string, AnyNode>()
+  for (const node of ast.nodes) {
+    if (node.type !== 'VariableDeclarator' || !node.init) continue
+    const binding = ast.ref(node.id)
+    if (binding) initializers.set(binding, node.init)
+  }
+  for (const node of ast.nodes) {
+    if (node.type !== 'AssignmentExpression' && node.type !== 'UpdateExpression') continue
+    const binding = ast.ref(node.type === 'AssignmentExpression' ? node.left : node.argument)
+    if (binding) initializers.delete(binding)
+  }
+  function origin(node: AnyNode, rows: boolean): string | undefined {
+    const seen = new Set<string>()
+    for (;;) {
+      if (rows && node.type === 'CallExpression' && node.callee.type === 'MemberExpression'
+        && property(node.callee.property, node.callee.computed) === 'map') {
+        node = node.callee.object
+        continue
+      }
+      const binding = ast.ref(node)
+      if (!binding || seen.has(binding)) return
+      const init = initializers.get(binding)
+      if (!init || !ast.ref(init) && !(rows && init.type === 'CallExpression')) return binding
+      seen.add(binding)
+      node = init
+    }
+  }
+  return { table: (node: AnyNode) => origin(node, true), position: (node: AnyNode) => origin(node, false) }
+}
+
 /** Follow the concrete page read, its cursor writes and any direct setter
  * parameters. Reordering is a source permutation plus a translation of fixed
  * indices. The program still owns all guards, listeners and rendering. */
@@ -251,11 +286,12 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
   const { inputs, labels } = scripts(html, kind)
   const ast = syntax(inputs)
   const { nodes, ref, parent, enclosing, key, source } = ast
+  const { table, position } = routeOrigins(ast)
   const arrays = nodes.filter((n): n is VariableDeclarator => n.type === 'VariableDeclarator'
     && n.id.type === 'Identifier' && n.init?.type === 'ArrayExpression')
   const accesses = new Map<string, Extract<AnyNode, { type: 'MemberExpression' }>[]>()
   for (const node of nodes) if (node.type === 'MemberExpression') {
-    const owner = ref(node.object)
+    const owner = table(node.object)
     if (owner) {
       const items = accesses.get(owner) ?? []
       items.push(node)
@@ -288,7 +324,7 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
     if (lookupKeys.size > 1) continue
     const records = pagesOf(list, ast, [...lookupKeys][0])
     if (!records) continue
-    const cursors = new Set(reads.filter(m => m.computed).map(m => ref(m.property)).filter(Boolean))
+    const cursors = new Set(reads.filter(m => m.computed).map(m => position(m.property)).filter(Boolean))
     for (const cursor of cursors) {
       if (!cursor) continue
       const writes = assignments.filter(a => ref(a.type === 'AssignmentExpression' ? a.left : a.argument) === cursor)
@@ -310,6 +346,7 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
       }
       const movements = new Map<AnyNode, number>()
       const destinations = new Set([cursor])
+      const parameters = new Set<string>()
       const length = (node: AnyNode) => node.type === 'MemberExpression' && ref(node.object) === identity
         && property(node.property, node.computed) === 'length'
       const link = (action: AnyNode, target: AnyNode, numeric: boolean) => {
@@ -356,8 +393,11 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
           const name = scope.type === 'FunctionDeclaration' ? scope.id
             : declaration?.type === 'VariableDeclarator' ? declaration.id : undefined
           const binding = name && ref(name)
-          if (index >= 0 && binding && ref(expr) && !destinations.has(ref(expr)!)) {
-            destinations.add(ref(expr)!)
+          const parameter = ref(expr)
+          if (index >= 0 && binding && parameter && !parameters.has(parameter) && parameter !== cursor) {
+            parameters.add(parameter)
+            // A key passed to indexOf/findIndex is not a position.
+            if (indexed) destinations.add(parameter)
             // Calls through a stored function escape the direct call sites below.
             // Keep editing the known fields without stranding an aliased link.
             const alias = nodes.find(n => n.type === 'VariableDeclarator' && n.init && ref(n.init) === binding
@@ -388,7 +428,7 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
       }
       if (!relative && !fixed.length) continue
       for (const node of reads) {
-        if (node.computed && !destinations.has(ref(node.property) ?? '')) {
+        if (node.computed && !destinations.has(position(node.property) ?? '')) {
           const index = node.property
           if (indexOf(index) !== undefined) pin(index)
           else if (index.type !== 'BinaryExpression' || !['+', '-'].includes(index.operator)
@@ -405,7 +445,7 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
         issue = '页面内容在运行时创建或替换'
       const guards = directGuards(ast, writes)
       for (const node of nodes) {
-        if (node.type === 'SwitchStatement' && destinations.has(ref(node.discriminant) ?? '')) {
+        if (node.type === 'SwitchStatement' && destinations.has(position(node.discriminant) ?? '')) {
           for (const branch of node.cases) if (branch.test) pin(branch.test)
         }
         if (node.type !== 'BinaryExpression') continue
@@ -413,7 +453,7 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
         if (right === undefined && left === undefined) continue
         const value = right === undefined ? node.left : node.right
         const compared = right === undefined ? node.right : node.left
-        const comparedRef = ref(compared)
+        const comparedRef = position(compared)
         if (comparedRef && destinations.has(comparedRef)) {
           if (['===', '!==', '==', '!='].includes(node.operator)) {
             const edge = comparedRef === cursor && edgeComparison(node, indexOf(value)!, pages.length, movements, ast)
@@ -439,15 +479,19 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
           description: conditionDescription(node, owner, ast) })
       }
       if (!relative) issue = '未找到相对前进或后退'
+      // The cursor will denote a new position. Keep every use of that position
+      // outside the moved list addressing its original slot. No assumption
+      // about the ownership, length or other readers of the indexed object.
+      const ordinalUses = nodes.filter((node): node is Extract<AnyNode, { type: 'MemberExpression' }> =>
+        node.type === 'MemberExpression' && node.computed && destinations.has(position(node.property) ?? '')
+        && table(node.object) !== identity)
       // Inserting a row changes the array length. It is only independent if
       // the page owns its data and no parallel table relies on that ordinal.
       if (!issue && !structureIssue) {
-        const other = nodes.find(node => node.type === 'MemberExpression' && node.computed
-          && destinations.has(ref(node.property) ?? '') && ref(node.object) !== identity)
         const alias = nodes.find(n => n.type === 'VariableDeclarator' && n.init && ref(n.init) === identity
           || n.type === 'AssignmentExpression' && ref(n.right) === identity)
         const initial = nodes.find(n => n.type === 'VariableDeclarator' && ref(n.id) === cursor)
-        const shared = other ?? alias
+        const shared = ordinalUses[0] ?? alias
         if (shared) structureIssue = '页面还与 ' + source(shared) + ' 共用位置，请在源码中调整页数。'
         else if (initial?.type !== 'VariableDeclarator' || !initial.init || indexOf(initial.init) === undefined)
           structureIssue = '初始页由程序计算，请在源码中调整页数。'
@@ -467,7 +511,8 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
           }
         }
       }
-      candidates.push({ name: source(list.id), pageReads: reads.filter(m => m.computed && ref(m.property) === cursor), fixed, conditions, pinned, pages, orderIssue: issue, structureIssue, lastIndex })
+      candidates.push({ name: source(list.id), pageReads: reads.filter(m => m.computed && ref(m.object) === identity && position(m.property) === cursor),
+        ordinalUses, fixed, conditions, pinned, pages, orderIssue: issue, structureIssue, lastIndex })
     }
   }
   candidates.push(...dispatchRoutes(ast))
@@ -612,6 +657,19 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
       const index = ids.indexOf(id)
       if (index < 0) return
       if (index !== pages.findIndex(page => page.id === id)) replace(node, String(index))
+    }
+  }
+  if (orders.length && plan.ordinalUses?.length) {
+    const positions = ids.map(id => pages.findIndex(page => page.id === id))
+    for (const access of plan.ordinalUses) {
+      const { object, property } = access
+      // Compose consecutive permutations in ordinary JS. Returning to the
+      // original order removes the indirection, including after reopening.
+      const offsets = object.type === 'ArrayExpression' && object.elements.map(number)
+      const mapped = offsets && offsets.length === pages.length && positions.every(index => offsets.includes(index))
+      const order = mapped ? positions.map(index => offsets[index]) : positions
+      const key = ast.source(property)
+      replace(mapped ? access : property, order.every((index, i) => index === i) ? key : JSON.stringify(order) + '[' + key + ']')
     }
   }
   // A copied handler keeps the same destinations as the original. Translate

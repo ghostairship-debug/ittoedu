@@ -35,6 +35,27 @@ it('changes the running program, keeping fixed links, guards, shadowed names and
   expect([ui.view().key, ui.visits()]).toEqual(['b', 4])
 })
 
+it('translates separate lookups once, even when the page or cursor is captured and reordered again', () => {
+  const program = `<script>
+    const rows=[{id:"a",x:1},{id:"b",x:2},{id:"c",x:3}]
+    const alias=rows, projected=rows.map(row=>row.x), data=[1,2,3]
+    let index=0
+    function next(){index++}
+    function view(){
+      const here=index
+      return [rows[index].x,alias[index].x,projected[index],data[here],data[1]]
+    }
+  </script>`
+  let result=program
+  for (const [ids, expected] of [[['a','c','b'],3], [['c','a','b'],1], [['a','b','c'],2]] as const) {
+    result = applyProgramRouteEdit(result, { kind: 'order', ids: [...ids] })!
+    const ui = Function(result.split('<script>')[1].split('</script>')[0] + '\nreturn {view,next}')()
+    ui.next()
+    expect(ui.view()).toEqual([expected, expected, expected, expected, 2])
+  }
+  expect(result).toContain('data[here]')
+})
+
 it('keeps endpoints positional and translates only the page uses of a constant', () => {
   const html = '<script>' + [
     "const steps=['A','B','C']; let i=0; const b=1;",

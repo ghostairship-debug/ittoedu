@@ -105,6 +105,26 @@ it('distinguishes namesakes by their actual data keys after a source reorder', a
   expect(source().list!.rows[0].id).toBe('id:"east"')
 })
 
+it('keeps values read together on the same page through directory reorder, fixed navigation and undo', async () => {
+  const input = `<script>
+    const cards=[{id:'a', title:'1+1'}, {id:'b', title:'2+2'}, {id:'c', title:'3+3'}]
+    const values=[2,4,6], prices=[10,20,30]
+    let at=0
+    function read(){return [cards[at].title,values[at],prices[1]]}
+    function next(){at++;return read()}
+    function second(){at=1;return read()}
+  </script>`
+  const { host, source, id } = await setup(input)
+  expect(screen.getAllByLabelText(/^拖动页面/)).toHaveLength(3)
+  await act(async () => { await changeProgramRoute(store().courseView, source(), { kind: 'order', ids: ['a', 'c', 'b'] }) })
+  const saved = host.model().project.instances[id].data as { html: string }
+  const play = Function(saved.html.split('<script>')[1].split('</script>')[0] + '\nreturn {next,second}')()
+  expect([play.next(), play.second()]).toEqual([['3+3', 6, 20], ['2+2', 4, 20]])
+  expect(host.first.read().undoDepth).toBe(1)
+  await act(async () => { await store().courseBridge.undo(host.first.documentId) })
+  expect(source().html).toBe(input)
+})
+
 it('edits the actual module entry once, preserving its src, unused files and fixed targets', async () => {
   const entry = '<main></main><script type="module" src="./guide.js"></script>'
   const code = html.split('<script>')[1].split('</script>')[0] + '\nexport { move }'
