@@ -6,6 +6,8 @@ import { contextMessageId } from './ExecutionContextProjection'
 import { executionFinalReply } from './executionOutcome'
 import { knownApplication, saveFact, serviceToolOutcome } from '../../../core/tools/modelToolResult'
 import { primaryHtmlReply } from '../../../shared/html/htmlReplyCandidates'
+import { replyResources } from './directHtml'
+import type { DocumentResources } from '../../../shared/workbench/document'
 
 function excerpt(text: string) {
   return text.length > 8000 ? text.slice(0, 4000) + '\n…（中间原文可回读）…\n' + text.slice(-4000) : text
@@ -13,7 +15,7 @@ function excerpt(text: string) {
 
 /** Only called for a delivery linked to the current document. Remove just
  * its manuscript, retaining any accompanying explanation, even on long pages. */
-export function deliveredReplyExcerpt(run: ExecutionRunRecord, sourceId: string, file?: string) {
+export function deliveredReplyExcerpt(run: ExecutionRunRecord, sourceId: string, file?: string, included?: DocumentResources) {
   const index = run.requests.findLast(request => !request.kind)?.assistantMessageIndex
   if (index === undefined || contextMessageId(run.runId, index) !== sourceId) return
   const reply = executionFinalReply(run)
@@ -24,10 +26,19 @@ export function deliveredReplyExcerpt(run: ExecutionRunRecord, sourceId: string,
     return tool.call.name === 'file.write' && data?.saved && data.path === file
       && (tool.call.input as { content?: string } | null)?.content === source
   })) return
-  const start = reply.indexOf(source)
-  const before = reply.slice(0, start).replace(/(?:^|\n) {0,3}(?:`{3,}|~{3,})[^\n]*\n$/, '')
-  const after = reply.slice(start + source.length).replace(/^\r?\n {0,3}(?:`{3,}|~{3,})[ \t]*(?:\r?\n|$)/, '')
-  return excerpt([before.trim(), '（已交付的网页源码可按来源回读）', after.trim()].filter(Boolean).join('\n'))
+  let text = reply
+  if (included) {
+    // Only elide the unambiguous files supplied again with this document.
+    // Keep unrelated examples, prose and any unadopted alternatives.
+    for (const [path, block] of [...replyResources(reply, source)].reverse()) {
+      if (block && Object.hasOwn(included.assets, path)) text = text.slice(0, block.start) + text.slice(block.end)
+    }
+  }
+  const start = text.indexOf(source)
+  const before = text.slice(0, start).replace(/(?:^|\n) {0,3}(?:`{3,}|~{3,})[^\n]*\n$/, '')
+  const after = text.slice(start + source.length).replace(/^\r?\n {0,3}(?:`{3,}|~{3,})[ \t]*(?:\r?\n|$)/, '')
+  return excerpt([before.trim(), included ? '（网页已交付，当前稿见下文）' : '（已交付的网页源码可按来源回读）',
+    after.trim()].filter(Boolean).join('\n'))
 }
 
 /** Provenance is constructed by Main, never parsed from user-authored history text. */

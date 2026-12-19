@@ -75,24 +75,40 @@ function collect(text: string, standalone: boolean, out: Candidate[]) {
   }
 }
 
-/** Suggestions only. Explicit creation and import do not require a recognizable page envelope. */
-export function htmlReplyCandidates(text: string): Candidate[] {
-  const out: Candidate[] = []
-  let fence = '', body = 0, html = false
+export function* replyCodeBlocks(text: string) {
+  let fence = '', body = 0, language = '', start = 0
   // Slice instead of re-rendering Markdown so the original CRLFs, indentation and scripts survive.
   for (const line of text.matchAll(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)(?:\r?\n|$)/gm)) {
     if (!fence) {
-      collect(text.slice(body, line.index), false, out)
+      start = line.index
       fence = line[1]
-      html = /^(?:html?(?:\s|$)|$)/i.test(line[2].trim())
+      language = line[2].trim()
     } else {
       if (!line[1].startsWith(fence) || line[2].trim()) continue
-      if (html) collect(text.slice(body, line.index).replace(/\r?\n$/, ''), true, out)
+      yield { start, language, source: text.slice(body, line.index).replace(/\r?\n$/, ''), end: line.index + line[0].length }
       fence = ''
     }
     body = line.index + line[0].length
   }
-  if (!fence) collect(text.slice(body), body === 0, out)
+  return fence ? start : text.length
+}
+
+/** Suggestions only. Explicit creation and import do not require a recognizable page envelope. */
+export function htmlReplyCandidates(text: string): Candidate[] {
+  const out: Candidate[] = []
+  let body = 0
+  const blocks = replyCodeBlocks(text)
+  for (;;) {
+    const block = blocks.next()
+    if (block.done) {
+      collect(text.slice(body, block.value), body === 0 && block.value === text.length, out)
+      break
+    }
+    const { start, language, source, end } = block.value
+    collect(text.slice(body, start), false, out)
+    if (/^(?:html?(?:\s|$)|$)/i.test(language)) collect(source, true, out)
+    body = end
+  }
   return out
 }
 

@@ -51,7 +51,7 @@ function unsavedProgramText(saved: DocumentModel | undefined, id: string, inputs
 /** Send the author's current files, never an extracted player or the active tab.
  * Only a proven DOM binding supplies an element address. A mention in a request,
  * stylesheet or script remains a search result even if it occurs just once. */
-export function programSelectionContext(model: DocumentModel, entry: WebEntry, selection: readonly ToolTarget[], instruction: string, saved?: DocumentModel) {
+export function programAuthorFiles(model: DocumentModel, entry: WebEntry, selection: readonly ToolTarget[]) {
   if (model.kind !== 'course-v10') return
   const { project, resources } = model
   const instance = singleProgramInstance(project, selection)
@@ -62,13 +62,21 @@ export function programSelectionContext(model: DocumentModel, entry: WebEntry, s
   const files = componentProjectFiles(project, resources, path)
   const source = files.find(file => file.path === path && file.target?.kind === 'instance' && file.target.instanceId === id)?.content
   if (!source) return
-  const html: PageTextScanInput = { path, kind: 'html', text: source }
-  const modules = files.flatMap<PageTextScanInput>(file => {
+  const modules = files.flatMap<PageTextScanInput & { name: string }>(file => {
     if (file.target?.kind !== 'instance' || file.target.instanceId !== id || file.path === path
       || !(original ? file.programMember : file.webModule)) return []
     const kind = /\.css$/i.test(file.path) ? 'css' : /\.[cm]?js$/i.test(file.path) ? 'js' : undefined
-    return kind && file.content ? [{ path: file.path, kind, text: file.content }] : []
+    const name = file.programMember?.path ?? file.webModule?.path
+    return kind && name && file.content !== undefined ? [{ name, path: file.path, kind, text: file.content }] : []
   })
+  return { instance, id, path, name: original?.entry ?? path, source, modules, files }
+}
+
+export function programSelectionContext(model: DocumentModel, entry: WebEntry, selection: readonly ToolTarget[], instruction: string, saved?: DocumentModel) {
+  const authored = programAuthorFiles(model, entry, selection)
+  if (!authored) return
+  const { instance, id, path, source, modules, files } = authored
+  const html: PageTextScanInput = { path, kind: 'html', text: source }
   const locator = createHtmlSourceLocator(source)
   const anchors: (ProgramEditAnchor | undefined)[] = Array(selection.length).fill(undefined)
   let styleIndex: ReturnType<typeof indexStyleTargets> | undefined

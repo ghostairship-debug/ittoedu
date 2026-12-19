@@ -13,6 +13,7 @@ import type { DocumentResources } from '../../../shared/workbench/document'
 import type { AttachmentService } from '../attachments/AttachmentService'
 import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
 import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
+import { replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
 
 /** The opening tool accepts the manuscript. Only the host needs to understand
  * the storage extension, workflow steps and save receipt. */
@@ -177,10 +178,41 @@ export async function prepareDirectHtml(reply: string, attachments: InputContext
   return collectPageFiles(pageSource(reply), attachments, materials, false, readImage)
 }
 
+// Resolve ordinary Markdown code alongside the page. Only the resource
+// graph can request a path. A heading never creates or overwrites a disk file.
+export function replyResources(answer: string, html: string) {
+  const blocks = new Map<string, { source: string; start: number; end: number } | null>()
+  if (!answer || answer === html) return blocks
+  const references = new Map<string, Set<string>>()
+  for (const tag of scanHtmlSource(html).tokens) {
+    if (tag.kind !== 'start-tag' || tag.name !== 'script' && tag.name !== 'link') continue
+    const attr = (name: string) => tag.attributes?.find(a => a.name === name)?.decodedValue
+    if (tag.name === 'link' && attr('rel')?.toLowerCase() !== 'stylesheet') continue
+    const link = attr(tag.name === 'script' ? 'src' : 'href')
+    if (!link || /^(?:[a-z]+:|\/)/i.test(link)) continue
+    const kind = tag.name === 'script' ? 'js' : 'css'
+    const paths = references.get(kind) ?? new Set()
+    paths.add(posix.normalize(link.split(/[?#]/)[0]))
+    references.set(kind, paths)
+  }
+  for (const { start, end, language, source } of replyCodeBlocks(answer)) {
+    if (!source || source === html) continue
+    const kind = language.toLowerCase().replace(/^javascript$/, 'js')
+    const heading = answer.slice(0, start).trimEnd().split(/\r?\n/).at(-1)?.trim()
+      .replace(/^#{1,6}\s+/, '').replace(/[：:]$/, '').replace(/^[`*]+|[`*]+$/g, '')
+    const named = [language, heading].find(value => value && /^(?:\.\/)?[^<>:"|?*\r\n]+\.(?:m?js|css|json|svg|txt|csv)$/i.test(value))
+    const paths = references.get(kind)
+    const key = named ? posix.normalize(named) : paths?.size === 1 ? [...paths][0] : undefined
+    if (key) blocks.set(key, blocks.has(key) ? null : { start, end, source })
+  }
+  return blocks
+}
+
 /** Chat and GLX resolve unambiguous original names beside the document or under assets/. */
 export async function collectPageFiles(source: string, attachments: InputContext['attachments'],
   materials: AttachmentService | undefined, fromChat: boolean, readImage?: ResultImageReader,
-  earlier?: () => Promise<InputContext['attachments']>) {
+  earlier?: () => Promise<InputContext['attachments']>, answer?: string, submitted?: DocumentResources) {
+  const companions = replyResources(answer ?? '', source)
   const names: NamedReferences = new Map()
   const assets = await selectedAssets(attachments, materials, fromChat, fromChat ? names : undefined)
   const files = new Map<string, InputAttachmentReference>()
@@ -233,6 +265,9 @@ export async function collectPageFiles(source: string, attachments: InputContext
   }
   const readRelative = async (path: string) => {
     if (results.has(path)) return results.get(path)
+    const companion = companions.get(path)
+    if (companion) return new TextEncoder().encode(companion.source)
+    if (!files.has(path) && submitted && Object.hasOwn(submitted.assets, path)) return submitted.assets[path]
     const file = files.get(path) ?? await namedFile(path)
     const selected = file ?? dataFiles.get(path)
     if (!selected || !materials) return
@@ -250,6 +285,9 @@ export async function collectPageFiles(source: string, attachments: InputContext
   const closure = await captureHtmlClosure({ html: source, extractResources: analyzeHtmlResources, readRelative,
     readRelativeDirectory: async directory => {
       const images = new Map<string, Uint8Array>()
+      for (const [path, bytes] of Object.entries(submitted?.assets ?? {})) {
+        if (posix.dirname(path) === directory) images.set(path, bytes)
+      }
       for (const [path, reference] of files) if (!isDirectHtmlPageReference(reference) && posix.dirname(path) === directory) {
         const bytes = await readRelative(path)
         if (bytes) images.set(path, bytes)

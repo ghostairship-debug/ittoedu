@@ -802,8 +802,10 @@ export class ExecutionDesktopService {
       if (duplicate) {
         if (duplicate.epoch !== reference.epoch || duplicate.revision !== reference.revision) throw executionInputError('document-session-changed')
         duplicate.writable = uniqueTargets([...duplicate.writable, ...reference.writable])
+        if (!reference.pinned) delete duplicate.pinned
         duplicate.selection = uniqueTargets([...(duplicate.selection ?? []), ...(reference.selection ?? [])])
       } else documents.push({ documentId: reference.documentId, epoch: reference.epoch, revision: reference.revision,
+        ...(reference.pinned && { pinned: true }),
         writable: reference.writable, ...(reference.selection?.length ? { selection: reference.selection } : {}) })
       preparedReferences.push(reference)
     }
@@ -825,8 +827,7 @@ export class ExecutionDesktopService {
     const pinned = field && input.documents.some(reference => reference.pinned)
     const prior = current.messages.at(-1)
     const continueText = input.directOutput === 'text'
-      ? /(?:上(?:一)?条|刚才|之前的建议|你的建议|\bprevious (?:reply|suggestion)\b)/i.test(instruction)
-      : !input.directOutput && !contentOutput && !input.materials && !attachments.length && !input.fileContext?.references.length
+      || !input.directOutput && !contentOutput && !input.materials && !attachments.length && !input.fileContext?.references.length
     const previous = !frozenContext && field && !pinned && continueText && prior?.role === 'assistant' && prior.runId
       ? await this.engine.read(prior.runId) : undefined
     const previousField = previous && !previous.initialPayload?.tools.length && selectedHtmlField(previous.input.documents)
@@ -1461,7 +1462,7 @@ export class ExecutionDesktopService {
           const received = await this.events.findEvent(input.conversationId, `${run.runId}:${HTML_DRAFT_COMMIT_ITEM_ID}`)
           const documentId = received?.data.documentId
           if (documentId && this.options.documents.registry.has(documentId)) return { documentId, missing: [] }
-          const page = await this.engine.collectReplyPage(run.input, input.source)
+          const page = await this.engine.collectReplyPage(run.input, input.source, true, executionFinalReply(run, 'text') ?? undefined)
           const draft = await this.options.documents.createHtmlDraft(page.source, page.resources, undefined,
             () => !this.closing && (timelineClient?.isCurrent() ?? true))
           return { documentId: draft.documentId, missing: page.missing }

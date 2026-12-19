@@ -23,7 +23,27 @@ export function htmlAuthorRead(source: string, draft = false) {
     style: overrides.style, geometry: overrides.geometry, ...(overrides.src && { imageReplaced: true }),
   }))
   if (!edits.length) return { source }
-  return { source: analysis.source, authoring: { edits, rawLength: source.length,
+  return { source: analysis.source, omitted: analysis.omitted, authoring: { edits, rawLength: source.length,
     note: draft ? '已省略软件回放脚本，保留手改。局改用文档 target 与唯一原文。完整原文可用 read 的 detail="object" 读取，range 以完整原文为准。'
       : '已省略回放脚本，手改见 edits。保留 data-cw-author-key。局改用 file.patch 唯一原文，range 依 view="raw" 完整原文。交付用保存或导出。' } }
+}
+
+// These are two views of one immutable revision. Use the exact skipped
+// intervals, even if the same text occurs in both the page and its records.
+type Range = { from: number; to: number }
+type View = ReturnType<typeof htmlAuthorRead>
+export function rawPageRange({ omitted }: View, { from, to }: Range): Range {
+  for (const { start, end } of omitted ?? []) {
+    if (from >= start) {
+      from += end - start
+      to += end - start
+    } else if (to > start) to += end - start
+  }
+  return { from, to }
+}
+
+export function authorPageRange({ omitted }: View, { from, to }: Range): Range {
+  const offset = (at: number) => (omitted ?? []).reduce((value, { start, end }) =>
+    value - Math.max(0, Math.min(at, end) - start), at)
+  return { from: offset(from), to: offset(to) }
 }

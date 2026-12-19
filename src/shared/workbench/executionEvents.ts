@@ -19,6 +19,7 @@ const eventData = {
   applicationStatus: z.enum(['applied', 'unchanged', 'conflict', 'denied', 'cancelled', 'failed']).optional(),
   saveStatus: z.enum(['saving', 'saved', 'failed']).optional(),
   transportDelivery: z.enum(['unknown', 'undelivered', 'delivered']).optional(),
+  origin: z.literal('host').optional(),
   toolName: id.optional(), operationId: id.optional(), documentId: id.optional(), revision: count.optional(),
   jobId: id.optional(), resourceIds: z.array(id).optional(),
   delegationChild: executionDelegationChildViewSchema.optional(),

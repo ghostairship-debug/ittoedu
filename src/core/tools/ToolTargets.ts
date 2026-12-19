@@ -817,7 +817,7 @@ export function formatCourseInstanceText(model: DocumentModel, target: CourseIns
 export function containsTarget(allowed: ToolTarget, target: ToolTarget, model?: DocumentModel): boolean {
   if (target.kind === 'text-selection') return target.fragments.length > 0 && target.fragments.every(fragment => containsTarget(allowed, fragment.target, model))
   if (allowed.kind === 'text-selection') return allowed.fragments.some(fragment => containsTarget(fragment.target, target, model))
-  const kinds = ['document', 'markdown-range', 'html-author-field', 'course-instance', 'course-surface', 'course-asset', 'spatial-graph']
+  const kinds = ['document', 'markdown-range', 'source-asset', 'html-author-field', 'course-instance', 'course-surface', 'course-asset', 'spatial-graph']
   if (!kinds.includes(allowed.kind) || !kinds.includes(target.kind)) return false
   if (allowed.kind === 'document') return true
   if (allowed.kind === 'html-author-field' && target.kind === 'html-author-field')
@@ -863,6 +863,8 @@ export function containsTarget(allowed: ToolTarget, target: ToolTarget, model?: 
 
 export function readTarget(model: DocumentModel, target: ToolTarget): unknown {
   if (target.kind === 'text-selection') return readEditableTargetContent(model, target).text
+  if (target.kind === 'source-asset' && model.kind === 'text' && Object.hasOwn(model.resources.assets, target.path))
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(model.resources.assets[target.path])
   if (target.kind === 'html-author-field') return readHtmlAuthorField(model, target).value
   if (target.kind === 'document') {
     if (isSourceDocumentModel(model)) return model.source

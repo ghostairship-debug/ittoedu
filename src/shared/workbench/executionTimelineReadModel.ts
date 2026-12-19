@@ -43,7 +43,11 @@ export function currentExecutionStatus(projection: ExecutionProjection): string 
   const active = projection.items.filter(item => !ends.has(item.runId) && (item.type === 'run.state' && !terminal.has(item.data.status ?? '')
     || activeTool(item)))
     .sort((left, right) => right.sequence - left.sequence)[0]
-  if (active?.type === 'tool') return `${active.source === 'external-mcp' ? '外部工具' : '工具'}执行中${active.data.label || active.data.toolName ? ` · ${active.data.label || active.data.toolName}` : ''}`
+  if (active?.type === 'tool') {
+    const phase = active.data.origin === 'host' ? '工作台处理中' : active.source === 'external-mcp' ? '外部工具执行中' : '工具执行中'
+    const label = active.data.label || active.data.toolName
+    return label ? `${phase} · ${label}` : phase
+  }
   const current = active ?? projection.items.filter(item => item.type === 'run.state' || item.type === 'run.end')
     .sort((left, right) => right.sequence - left.sequence)[0]
   if (!current) return null
@@ -152,16 +156,7 @@ function timelineGroupable(item: ExecutionItem, ends: ReadonlyMap<string, Execut
 }
 
 export function toolGroupSummary(items: readonly ExecutionItem[]): string {
-  const calls = items.filter(item => item.type === 'tool')
-  const commits = items.filter(item => item.type === 'document.commit' && (item.data.applicationStatus ?? item.data.status) === 'applied')
-  const callOperations = new Map(commits.filter(item => item.itemId.endsWith(':commit') && item.data.operationId)
-    .map(item => [`${item.runId}:${item.itemId.slice(0, -':commit'.length)}`, item.data.operationId!]))
-  const modifications = new Set([...commits, ...calls.filter(item => item.data.applicationStatus === 'applied')]
-    .map(item => item.data.operationId ?? callOperations.get(`${item.runId}:${item.itemId}`) ?? `${item.runId}:${item.itemId}`))
-  const active = calls.findLast(item => activeTool(item) && item.data.status !== 'stopping')
-  const failed = calls.filter(item => item.data.status === 'failed').length
-  return [calls.length ? `${calls.length} 次工具调用` : '执行记录', modifications.size ? `${modifications.size} 项修改` : '',
-    active ? `正在${active.data.label || active.data.toolName || '执行'}` : '', failed ? `${failed} 次调用有错误` : ''].filter(Boolean).join(' · ')
+  return new ToolGroupFacts(items).summary()
 }
 
 type DelegationReference = NonNullable<ExecutionItem['data']['delegationRef']>
@@ -292,7 +287,7 @@ type ReaderIndex = ReturnType<typeof buildIndex>
 type GroupState = { entry: Extract<TimelineEntry, { kind: 'tools' }>; summary: string; files: ExecutionItem[]; facts: ToolGroupFacts }
 type RunActivity = { members: number; terminal: number; waiting: Map<number, boolean> }
 function sameSummaryInput(left: ExecutionItem, right: ExecutionItem): boolean {
-  return left.type === right.type && left.data.status === right.data.status && left.data.label === right.data.label
+  return left.type === right.type && left.data.origin === right.data.origin && left.data.status === right.data.status && left.data.label === right.data.label
     && pendingJobReceipt(left) === pendingJobReceipt(right)
     && left.data.toolName === right.data.toolName && left.data.applicationStatus === right.data.applicationStatus && left.data.operationId === right.data.operationId
 }
@@ -306,6 +301,8 @@ class ToolGroupFacts {
   private activePosition = -1
   private calls = 0
   private failures = 0
+  private hostActions = 0
+  private hostFailures = 0
   constructor(items: readonly ExecutionItem[]) { items.forEach((item, position) => this.update(item, position)) }
   private key(item: ExecutionItem): string { return `${item.runId}:${item.itemId}` }
   private operation(item: ExecutionItem): string | undefined {
@@ -319,7 +316,15 @@ class ToolGroupFacts {
     const affected = new Set([key])
     for (const [value, direction] of [[previous, -1], [item, 1]] as const) {
       if (!value) continue
-      if (value.type === 'tool') { this.calls += direction; if (value.data.status === 'failed') this.failures += direction }
+      if (value.type === 'tool') {
+        if (value.data.origin === 'host') {
+          this.hostActions += direction
+          if (value.data.status === 'failed') this.hostFailures += direction
+        } else {
+          this.calls += direction
+          if (value.data.status === 'failed') this.failures += direction
+        }
+      }
       if (value.type === 'document.commit' && (value.data.applicationStatus ?? value.data.status) === 'applied'
         && value.itemId.endsWith(':commit') && value.data.operationId) {
         const call = `${value.runId}:${value.itemId.slice(0, -':commit'.length)}`
@@ -342,8 +347,15 @@ class ToolGroupFacts {
   }
   summary(): string {
     const active = this.active.get(this.activePosition)
-    return [this.calls ? `${this.calls} 次工具调用` : '执行记录', this.modifications.size ? `${this.modifications.size} 项修改` : '',
-      active ? `正在${active.data.label || active.data.toolName || '执行'}` : '', this.failures ? `${this.failures} 次调用有错误` : ''].filter(Boolean).join(' · ')
+    return [
+      this.calls ? `${this.calls} 次工具调用` : '',
+      this.hostActions ? `${this.hostActions} 次工作台操作` : '',
+      !this.calls && !this.hostActions ? '执行记录' : '',
+      this.modifications.size ? `${this.modifications.size} 项修改` : '',
+      active ? `正在${active.data.label || active.data.toolName || '执行'}` : '',
+      this.failures ? `${this.failures} 次调用有错误` : '',
+      this.hostFailures ? `${this.hostFailures} 次工作台操作失败` : '',
+    ].filter(Boolean).join(' · ')
   }
 }
 

@@ -198,6 +198,15 @@ export class AgentFileService implements AgentFilePort {
     context.assertActive?.()
     return filename
   }
+  async pageSource(context: AgentFileContext, requested: string, edit = false) {
+    const filename = await this.filename(context, requested, edit ? 'write' : 'read')
+    if (!isInsideRoot(context.workspaceRoot, filename) || path.relative(requested, filename))
+      throw new AgentFilePermissionError('网页引用的源文件位置已改变。')
+    if (edit) await this.host.open(filename)
+    const { source, version, snapshot } = await this.text.searchable(filename)
+    if (edit && !snapshot) throw new Error('源文件未在编辑器中打开，未执行修改。')
+    return { source, version }
+  }
   /** Called on explicit discovery only. No imports, code reads or global index. */
   async workspaceScripts(context: AgentFileContext): Promise<string[]> {
     try {

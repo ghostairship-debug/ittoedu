@@ -1,9 +1,43 @@
 import { expect, it } from 'vitest'
-import { applyExecutionProjectionOwned, emptyExecutionProjection, prepareExecutionEvents, type ExecutionEvent, type ExecutionItem } from '../../src/shared/workbench/executionEvents'
+import { applyExecutionProjectionOwned, emptyExecutionProjection, executionEventInputSchema, prepareExecutionEvents, type ExecutionEvent, type ExecutionItem } from '../../src/shared/workbench/executionEvents'
 import { ExecutionTimelineReadModel, currentExecutionStatus, executionActivity, toolGroupSummary } from '../../src/shared/workbench/executionTimelineReadModel'
 
 const item = (data: ExecutionItem['data']): ExecutionItem => ({ runId: 'run', taskId: 'task', itemId: 'delegate', source: 'builtin', type: 'tool', time: 1, sequence: 1, data, content: [] })
 const receipt = { toolName: 'delegate.agent', label: '执行操作', status: 'pending', output: '{"kind":"read","data":{"status":"running","jobId":"child"}}' }
+
+it('shows an ordinary host edit and its commit once without attributing a tool call to the model', () => {
+  const projection = emptyExecutionProjection('conversation')
+  const reader = new ExecutionTimelineReadModel(projection)
+  const append = (itemId: string, type: ExecutionEvent['type'], data: ExecutionEvent['data']) => {
+    const sequence = projection.cursor + 1
+    const input = executionEventInputSchema.parse({ eventId: String(sequence), conversationId: 'conversation', taskId: 'task',
+      runId: 'run', source: 'builtin', time: sequence, update: 'append', itemId, type, data })
+    const plan = prepareExecutionEvents(projection, [{ ...input, sequence }])
+    applyExecutionProjectionOwned(projection, plan)
+    reader.apply(plan)
+  }
+  append('first', 'tool', { origin: 'host', toolName: 'text.replace', label: '修改正文', status: 'running' })
+  expect(reader.currentStatus()).toBe('工作台处理中 · 修改正文')
+  append('first', 'tool', { status: 'returned', applicationStatus: 'applied' })
+  append('first:commit', 'document.commit', { status: 'applied', documentId: 'doc', operationId: 'edit', revision: 2 })
+  const summary = '1 次工作台操作 · 1 项修改'
+  expect(toolGroupSummary(projection.items)).toBe(summary)
+  expect(reader.entryPage().entries).toMatchObject([{ kind: 'tools', itemCount: 2, summary, items: [
+    { type: 'tool', data: { origin: 'host', status: 'returned', applicationStatus: 'applied' } },
+    { type: 'document.commit', data: { operationId: 'edit', documentId: 'doc', status: 'applied', revision: 2 } },
+  ] }])
+  // The same tool can also come from the model. The operation name cannot identify its caller.
+  append('second', 'tool', { toolName: 'text.replace', status: 'returned', applicationStatus: 'unchanged' })
+  expect(reader.entryPage().entries[0]).toMatchObject({ summary: '1 次工具调用 · ' + summary })
+  append('second', 'tool', { origin: 'host' })
+  expect(reader.entryPage().entries[0]).toMatchObject({ summary: '2 次工作台操作 · 1 项修改' })
+  expect(reader.entryPage()).toEqual(new ExecutionTimelineReadModel(projection).entryPage())
+})
+
+it('keeps a failed host application visible without reporting a modification or a failed model call', () => {
+  const host = item({ origin: 'host', status: 'failed', toolName: 'text.replace', applicationStatus: 'conflict' })
+  expect(toolGroupSummary([host])).toBe('1 次工作台操作 · 1 次工作台操作失败')
+})
 
 it('does not show a returned asynchronous receipt as a still-executing call, without declaring the job completed', () => {
   const call = item(receipt)

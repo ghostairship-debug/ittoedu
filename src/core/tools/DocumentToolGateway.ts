@@ -84,6 +84,7 @@ import type { ContentApplyRequest, ContentApplyResult, ContentApplySource, Conte
 import { readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { htmlAuthorRead, htmlAuthorReadHint } from './htmlAuthorRead'
 import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
+import { replacePageSource } from '../../shared/html/pageSources'
 import { htmlElementCommand, selectedHtmlElement } from '../../shared/html/htmlElementProperties'
 import { isHtmlDocument } from '../../shared/workbench/htmlDocumentExport'
 import { prepareHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
@@ -4477,6 +4478,13 @@ export class DocumentToolGateway implements ToolGateway {
       }
       if (isSourceDocumentModel(model) && mutation.name === 'text.format' && target.kind === 'html-author-field')
         throw new ToolError('unsupported-operation', 'HTML 文字字段不提供会影响父元素的范围格式；本次未应用。请使用 HTML 元素样式编辑，或在独立原生文本框中设置范围格式。')
+      if (mutation.name === 'text.replace' && target.kind === 'source-asset' && model.kind === 'text'
+        && snapshot.binding.kind === 'untitled' && expectedDocument && mutations.length === 1) {
+        model = await applyPlanned({ type: 'markdown.replace', source: model.source,
+          resources: replacePageSource(model.resources, target.path, mutation.input.content) })
+        finalTargets.push(target)
+        continue
+      }
       if (!isSourceDocumentModel(model) || mutation.name !== 'text.replace' || target.kind !== 'markdown-range')
         throw new ToolError('unsupported-operation', '此文档工具不支持当前修改')
       const before = model.source

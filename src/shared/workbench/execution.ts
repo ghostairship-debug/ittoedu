@@ -64,7 +64,7 @@ export interface ExecutionStart extends TaskCapabilitySelection {
   visionUnavailableReason?: string
   /** User-visible role/connection revisions; host role freezing rejects later changes. */
   disclosedSettings?: DisclosedExecutionSettings
-  documents: readonly { documentId: string; epoch?: string; revision?: number; writable: readonly ToolTarget[]; selection?: readonly ToolTarget[] }[]
+  documents: readonly { documentId: string; epoch?: string; revision?: number; pinned?: boolean; writable: readonly ToolTarget[]; selection?: readonly ToolTarget[] }[]
   contentOutput?: ExecutionContentOutput
   materials?: ExecutionMaterials
   webAuthorization?: WebTaskAuthorization

@@ -48,12 +48,14 @@ export interface HtmlAuthoringAnalysis {
 }
 
 /** A caller-owned pure analysis; no global cache or document/runtime state. */
-export function analyzeHtmlAuthoringRecords(source: string, tokens?: () => readonly HtmlSourceToken[]): HtmlAuthoringAnalysis {
+export function analyzeHtmlAuthoringRecords(source: string, tokens?: () => readonly HtmlSourceToken[]):
+  HtmlAuthoringAnalysis & { readonly omitted: readonly { start: number; end: number }[] } {
   const regions = softwareRegions(source, tokens)
   let parsed = false, value: ReturnType<typeof JSON.parse>, clean: string | undefined
   let records: HtmlAuthoringRecords | undefined, sources: HtmlFrameSources | undefined
   const data = () => { if (!parsed) { value = authoringData(source, regions); parsed = true }; return value }
   return {
+    get omitted() { return regions.map(region => region.full) },
     get source() {
       if (clean === undefined) {
         clean = source

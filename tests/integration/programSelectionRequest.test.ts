@@ -123,13 +123,13 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'
     runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
     initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } }, serializePayload: serializeModelPayload }) })
   try {
-    const started = await engine.start({ conversationId: mode, taskId: mode, selection, permission: 'workspace', workspaceRoot: root,
+    const started = await engine.start({ conversationId: mode, taskId: mode, selection, permission: review ? 'read-only' : 'workspace', workspaceRoot: root,
       ...(mode === 'review' && { fileContext: { references: [{ path: join(root, '说明.docx'), scope: 'file' as const, pinned: true }], openFiles: [] } }),
       instruction: mode === 'removePage' ? '删除小溪，指向小溪的按钮改到集合' : structural ? '保持我调过的页序，改成至少三人才能出发' :
         mode === 'named' ? '把春日徒步改成春日郊游' : mode === 'style' ? '把这两个按钮的字换成蓝色'
           : mode === 'review' ? '把按钮改成蓝色，等我确认再改。' : mode === 'readonly' ? '只读，检查当前网页' : '把这处改成启程',
       documents: [{ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, selection: targets,
-        writable: [{ kind: 'document' }, ...targets] }] })
+        writable: mode === 'readonly' ? [] : [{ kind: 'document' }, ...targets] }] })
     const ended = await engine.wait(started.runId)
     if (review) {
       expect(ended.input.permission).toBe('read-only')

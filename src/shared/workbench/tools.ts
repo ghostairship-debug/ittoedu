@@ -11,6 +11,8 @@ import type { SpeechSelectionSnapshot } from './speechSettings'
 export type ToolTarget =
   | { kind: 'document' }
   | { kind: 'markdown-range'; from: number; to: number }
+  /** An existing text member of an untitled page, owned by the same revision. */
+  | { kind: 'source-asset'; path: string }
   /** One visible selection may span disjoint source ranges or ordered Flow text slots. */
   | { kind: 'text-selection'; fragments: { target: TextFragmentTarget; separatorBefore?: string }[] }
   | { kind: 'html-author-field'; authorKey: string; field: 'text' | 'src'; record: ComponentAuthorRecord;

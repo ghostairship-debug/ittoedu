@@ -127,6 +127,8 @@ export interface AgentFileOutcome {
   opened?: { documentId: string; kind: DocumentKind; name: string; writable: boolean }
 }
 export interface AgentFileService {
+  /** Resolve a page member through its current text owner, without publishing it. */
+  pageSource?(context: AgentFileContext, filename: string, edit?: boolean): Promise<{ source: string; version: string }>
   releaseRun?(runId: string): void
   workspaceScripts?(context: AgentFileContext): Promise<string[]>
   captureOfficeDraftTargets?(runId: string, context: ExecutionFileContext): void
