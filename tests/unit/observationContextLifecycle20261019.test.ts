@@ -66,7 +66,9 @@ it('keeps each HTML state transition and receipt but exposes only the last live 
   for (const [index, call] of calls.entries()) {
     const state = capture(1, index + 1, index ? '全部完成' : '还差一件')
     messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ kind: 'read', data: {
-      ...state, source: 'live-html-preview', identity: { ...state.identity, loadId: 'current' }, image: undefined,
+      ...state, source: 'live-html-preview', identity: { ...state.identity, loadId: 'current', url: 'preview://page' }, image: undefined,
+      currentUrl: 'preview://page', observationScope: { frames: [{ status: 'observed' }] },
+      fullObservationSource: { sourceId: 'full-' + call.id, notice: '用当前画面判断' },
       actionReceipt: { operationId: call.id, application: 'applied' },
     } }) })
   }
@@ -74,8 +76,17 @@ it('keeps each HTML state transition and receipt but exposes only the last live 
   const previous = JSON.parse(String(projected[1]!.content)).data
   expect(previous).toMatchObject({ historicalText: ['还差一件'], actionReceipt: { operationId: 'first', application: 'applied' } })
   expect(previous).not.toHaveProperty('elements')
+  expect(previous.supersededBy).toEqual({ toolCallId: 'second', generation: 2 })
+  expect(previous.fullObservationSource).toEqual({ sourceId: 'full-first' })
+  expect(previous).not.toHaveProperty('currentUrl')
+  expect(previous).not.toHaveProperty('observationScope')
   expect(projected[2]).toBe(messages[2])
   expect(String(messages[1]!.content)).toContain('handle-1-1')
+  const changed = JSON.parse(String(messages[2]!.content))
+  changed.data.observationScope.frames = []
+  const different = retireSupersededObservationMessages('run', [...messages.slice(0, 2),
+    { ...messages[2]!, content: JSON.stringify(changed) }], 0)
+  expect(JSON.parse(String(different[1]!.content)).data.observationScope.frames).toEqual([{ status: 'observed' }])
 })
 
 it('does not use failed, unknown or ordinary authored reads as a successor or rewrite explicitly reread historical images', () => {

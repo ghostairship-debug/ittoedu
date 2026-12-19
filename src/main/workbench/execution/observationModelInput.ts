@@ -124,6 +124,17 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
       const retiredRevision = observation.identity.documentId === successor.identity.documentId && observation !== successor && (observation.identity.epoch !== successor.identity.epoch
         || observation.identity.revision !== successor.identity.revision)
       const { elements, structure, elementsPage: _page, ...facts } = observation.data
+      // The action, warnings and unique feedback still matter. Repeating the
+      // same preview lease, frame coverage and live instructions on every
+      // spent click obscures them. Keep original sources available for replay.
+      const samePreview = successor !== observation && typeof observation.identity.loadId === 'string'
+        && JSON.stringify(observation.identity) === JSON.stringify(successor.identity)
+      if (samePreview) {
+        if (facts.currentUrl === observation.identity.url) delete facts.currentUrl
+        if (JSON.stringify(facts.observationScope) === JSON.stringify(successor.data.observationScope)) delete facts.observationScope
+      }
+      if (record(facts.fullObservationSource) && typeof facts.fullObservationSource.sourceId === 'string')
+        facts.fullObservationSource = { sourceId: facts.fullObservationSource.sourceId }
       // Unique earlier feedback is still task evidence, but its old geometry and
       // handles cannot describe the current actionable page.
       const samePage = observation !== successor && observation.identity.documentId === successor.identity.documentId
@@ -141,8 +152,9 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
       return { ...message, content: JSON.stringify({ ...observation.result, data: { ...facts,
         observationStatus: 'historical', archivedContext: sourceId(index),
         ...(historicalText.length ? { historicalText } : {}), ...(historicalElements.length ? { historicalElements } : {}),
-        ...(successor !== observation ? { supersededBy: { toolCallId: successor.callId, identity: successor.identity, generation: successor.data.generation } } : {}),
-        notice: '历史观察的结构和元素句柄已退役；保留的文字仅为当时独有反馈。完整原回执可用 context.read 按 archivedContext 回读，当前操作使用最新观察。' } }) }
+        ...(successor !== observation ? { supersededBy: { toolCallId: successor.callId,
+          ...(!samePreview && { identity: successor.identity }), generation: successor.data.generation } } : {}),
+        notice: '仅供回顾。用 context.read 按 archivedContext 回读原回执，操作用最新观察。' } }) }
     }
     if (message.role !== 'user' || !Array.isArray(message.content)) return message
     let changed = false, active: WorkingObservation | undefined, imageIndex = -1
