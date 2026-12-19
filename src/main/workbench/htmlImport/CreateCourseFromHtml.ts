@@ -84,7 +84,11 @@ export async function createCourseFromHtml(
   const sourceTarget = await ports.documentTarget(source.documentId, 'read')
   let sourceHtml = '', cursor: string | undefined, part = 0
   do {
-    const captured = await child(`capture-source-${part++}`, 'read', () => ({ target: sourceTarget, limit: 640, ...(cursor ? { cursor } : {}) }))
+    // The semantic view omits persisted edits and image bytes. Import needs
+    // the complete current source, including author records, on every page.
+    const captured = await child(`capture-source-${part++}`, 'read', () => ({
+      target: sourceTarget, detail: 'object', limit: 640, ...(cursor ? { cursor } : {}),
+    }))
     if (captured.kind === 'error') return captured
     const value = data(captured)
     if (typeof value?.text !== 'string') return failure('invalid-html-source', '当前 HTML 正文未捕获；没有创建课件')
