@@ -8,6 +8,10 @@ import 'grapesjs/dist/css/grapes.min.css'
 import { htmlNodePath, htmlTargetNode, type HtmlEditingTarget } from './htmlEditingTarget'
 import type { HtmlTargetReport } from './htmlPreviewController'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
+import { ProgramStructureEditors, type ProgramSection } from '../../ui/ProgramStructureEditors'
+import { editProgramStructure, type ProgramStructureEdit } from '../../../shared/html/programStructure'
+import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
+import { commitHtmlSource } from './commitHtmlSource'
 
 export interface HtmlStructureEditorProps {
   committed: DocumentSnapshot
@@ -76,7 +80,7 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
   const selected = nodes.find(node => node.key === selectedKey)
   const parent = nodes.find(node => node.children.some(child => child.key === selectedKey))
   const rule = structure.rules[ruleIndex], data = structure.data[dataIndex]
-  const editable = active && !pendingDraft && !busy && !loading
+  const editable = active && !pendingDraft && !busy && !loading && !committed.humanEditingBlocked
   useEffect(() => { setIssue(null) }, [committed.documentId, committed.epoch, committed.revision])
   useEffect(() => {
     if (tab === 'structure') setValue(selected?.value ?? '')
@@ -121,6 +125,29 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
   }, [committed.documentId, committed.epoch])
   useEffect(() => { if (active) grapes.current?.project(source, lease.url, structure) }, [active, source, committed.documentId, committed.epoch, committed.revision, lease.url, structure])
   useEffect(() => { if (active) grapes.current?.select(selectedKey) }, [active, selectedKey])
+  const programs: ProgramSection[] = []
+  if (tab === 'data') {
+    const { authoring: { source: html }, program: { routes, lists } } = displayedAnalysis.current
+    const change = async (edit: ProgramStructureEdit) => {
+      if (!editable || edit.kind === 'cell') return false
+      setBusy(true)
+      setIssue(null)
+      try {
+        if (beforeSourceEdit && !await beforeSourceEdit()) throw new Error('请先保留正在编辑的文字。')
+        const next = editProgramStructure(html, edit)
+        if (next === undefined) throw new Error('这处改动无法定位到当前网页，原稿已保留。')
+        const rewrite = reconcileHtmlRewrite(source, next)
+        await commitHtmlSource(committed, rewrite.source)
+        if (rewrite.notice) setIssue(rewrite.notice)
+        return true
+      } catch (error) {
+        setIssue(error instanceof Error ? error.message : String(error))
+        return false
+      } finally { setBusy(false) }
+    }
+    if (routes) programs.push({ key: 'pages', html, routes, change })
+    for (const list of lists) programs.push({ key: 'data:' + list.key, html, list, change })
+  }
   const applyJson = () => {
     if (!data) return
     try { void apply({ type: 'data', target: data.address, path: [], value: JSON.parse(value) }) }
@@ -151,7 +178,7 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
 
   return <aside hidden={!active} className="html-structure-editor" aria-label="HTML 结构与样式">
     {active && target?.authorKey && !selected && <p role="status">当前内容由程序生成，尚无可对应的静态结构节点；可保留当前作者字段编辑，或在源码视图修改实现。</p>}
-    <div ref={grapesContainer} aria-label="HTML 可视结构编辑" style={{ minHeight: 280, pointerEvents: editable ? undefined : 'none' }} />
+    <div ref={grapesContainer} hidden={tab === 'data'} aria-label="HTML 可视结构编辑" style={{ minHeight: 280, pointerEvents: editable ? undefined : 'none' }} />
     <div role="group" aria-label="HTML 编辑内容" className="html-structure-editor__tabs">
       <button type="button" aria-pressed={tab === 'structure'} onClick={() => setTab('structure')}>结构</button>
       <button type="button" aria-pressed={tab === 'styles'} onClick={() => setTab('styles')}>共享样式</button>
@@ -211,14 +238,17 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
       {rule ? <><p>修改 {rule.selector} 会影响所有匹配元素；保留其原有作用域。</p>
         <pre>{rule.declarations}</pre>{styleForm(true)}</> : <p>没有可定位的内联样式规则。外部 CSS 请在其源码文件中编辑。</p>}
     </>}
+    <div hidden={tab !== 'data'}>
+      <ProgramStructureEditors sources={programs} blocked={!editable} onIssue={setIssue} />
+    </div>
     {tab === 'data' && <>
-      <label>JSON 数据源<select aria-label="程序 JSON 数据源" value={dataIndex} onChange={event => setDataIndex(Number(event.target.value))}>
+      {structure.data.length > 0 && <label>JSON 数据源<select aria-label="程序 JSON 数据源" value={dataIndex} onChange={event => setDataIndex(Number(event.target.value))}>
         {structure.data.map((data, index) => <option key={data.address.from} value={index}>{data.name}</option>)}
-      </select></label>
+      </select></label>}
       {data ? <><p>修改原始 JSON 后重新运行预览。程序代码和互动仍由原源码负责。</p>
         <textarea aria-label="HTML 程序 JSON 数据" value={value} onChange={event => setValue(event.target.value)} disabled={!editable} />
         <button type="button" disabled={!editable} onClick={applyJson}>应用数据</button></>
-        : <p>未找到可可靠定位的 JSON 数据。动态表达式请使用源码视图编辑。</p>}
+        : !programs.length && <p>此页未找到可直接编辑的程序页序、列表或 JSON 数据。</p>}
     </>}
     {issue && <p role="alert">{issue}</p>}
   </aside>

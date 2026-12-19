@@ -30,7 +30,7 @@ export function reconcileHtmlRewrite(before: string, next: string, edit?: Source
   if (before === next || !before.includes(HTML_AUTHORING_DATA_ID)) return untouched
   const previous = analyzeHtmlAuthoringRecords(before)
   const prior = Object.entries(previous.authoringRecords)
-  if (!prior.length) return untouched
+  if (!prior.length && !Object.keys(previous.frameSources).length) return untouched
 
   const incoming = analyzeHtmlAuthoringRecords(next)
   const records = { ...incoming.authoringRecords, ...previous.authoringRecords }

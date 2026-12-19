@@ -2,6 +2,7 @@ import { analyzeHtmlAuthoringRecords, type HtmlAuthoringAnalysis } from '../../.
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { inspectHtmlSource, flattenHtmlSourceNodes, type HtmlSourceStructure, type HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
 import { syntax, type Syntax } from '../../../shared/html/programRouteSyntax'
+import { inspectProgramStructure } from '../../../shared/html/programStructure'
 import { parse } from 'acorn'
 
 /** One committed source value belongs to its HTML document's views. Results are
@@ -12,11 +13,13 @@ export class HtmlSourceAnalysis {
   private structureValue?: HtmlSourceStructure
   private nodesValue?: HtmlSourceNode[]
   private scripts = new Map<number, Syntax>()
+  private programValue?: ReturnType<typeof inspectProgramStructure>
   constructor(readonly source: string) {}
   get scan() { return this.scanned ??= scanHtmlSource(this.source) }
   get authoring() { return this.authoringValue ??= analyzeHtmlAuthoringRecords(this.source, () => this.scan.tokens) }
   get structure() { return this.structureValue ??= inspectHtmlSource(this.source) }
   get nodes() { return this.nodesValue ??= flattenHtmlSourceNodes(this.structure.roots) }
+  get program() { return this.programValue ??= inspectProgramStructure(this.authoring.source) }
   /** Only inspect the inline script that actually populated the picked DOM. */
   inlineProgram(index: number) {
     const cached = this.scripts.get(index)

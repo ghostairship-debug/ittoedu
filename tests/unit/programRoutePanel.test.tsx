@@ -5,6 +5,10 @@ import { loadBuiltinComponentSource } from '../../src/core/components/source/bui
 import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 import { componentContainerBuiltinKey, createComponentContainerInstance } from '../../src/shared/contracts/component-platform/project'
 import { changeProgramRoute, programRouteSources } from '../../src/renderer/course/programRouteCommands'
+import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { reconcileHtmlRewrite } from '../../src/shared/html/htmlRewrite'
+import { editProgramStructure } from '../../src/shared/html/programStructure'
 import { reorderProgramChapter } from '../../src/renderer/course/programRouteChapters'
 import { programSections } from '../../src/renderer/course/programSections'
 import { useEditorStore } from '../../src/renderer/store/editorStore'
@@ -36,6 +40,19 @@ function move(i) {
 function forward(){ move(active+1) }
 function tickets(){ move(1) }
 </script>`
+
+it('edits a standalone page and its original program without projecting the software runtime or losing frame sources', () => {
+  const sources = { 'entry.html': { html: '<p>午场</p>', base: './' } }
+  const source = patchHtmlAuthoringRecords(html, {}, { sources })
+  const original = new HtmlSourceAnalysis(source)
+  expect(original.program.routes?.pages.map(p => p.title)).toEqual(['入口', '售票处', '展厅'])
+  expect(original.program.lists).toEqual([])
+  const next = editProgramStructure(original.authoring.source, { kind: 'order', ids: ['a', 'c', 'b'] })!
+  const reopened = new HtmlSourceAnalysis(reconcileHtmlRewrite(source, next).source)
+  expect(reopened.program.routes?.pages.map(p => p.title)).toEqual(['入口', '展厅', '售票处'])
+  expect(reopened.authoring.frameSources).toEqual(sources)
+  expect(reopened.authoring.source).toBe(next)
+})
 
 async function setup(input = html, modules?: Record<string, string>) {
   const project = createBlankProgramProject('售票处'), id = project.rootIds[0]

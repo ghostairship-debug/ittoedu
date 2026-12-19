@@ -5,8 +5,9 @@ import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import { programCellReadings, selectedProgramCell } from './programCellReadings'
 import { captureProgramTarget, pagePrograms, programDirectoryEntry } from './currentPageProgram'
 import { componentIsLocked } from '../../shared/contracts/component-platform/project'
-import { applyProgramRouteEdit, inspectProgramRoutes, type ProgramRouteEdit, type ProgramRoutes } from '../../shared/html/programRoutes'
-import { applyProgramDataEdit, inspectProgramDataRows, type ProgramDataRows, type ProgramDataEdit } from '../../shared/html/programDataRows'
+import type { ProgramRoutes } from '../../shared/html/programRoutes'
+import type { ProgramDataRows } from '../../shared/html/programDataRows'
+import { editProgramStructure, inspectProgramStructure, type ProgramStructureEdit } from '../../shared/html/programStructure'
 import type { CourseV10ViewState } from '../documents/CourseV10DocumentBridge'
 import { useEditorStore } from '../store/editorStore'
 
@@ -29,14 +30,13 @@ function routeModules(data: WebData): RouteModule[] {
   for (const path of paths) {
     const text = data.modules[path]
     if (typeof text !== 'string') continue
-    const routes = inspectProgramRoutes(text, 'module')
-    const lists = inspectProgramDataRows(text, routes?.name, 'module')
+    const { routes, lists } = inspectProgramStructure(text, 'module')
     if (routes || lists.length) modules.push({ path, text, routes, lists })
   }
   return modules
 }
 
-export type ProgramStructureEdit = ProgramRouteEdit | ProgramDataEdit
+export type { ProgramStructureEdit }
 export type ProgramRouteSource = {
   instanceId: string
   surfaceId: string | null
@@ -60,8 +60,7 @@ export function programRouteSources(view: CourseV10ViewState): ProgramRouteSourc
       const html = data.html
       let read = inspected.get(data)
       if (read?.html !== html) {
-        const routes = inspectProgramRoutes(html)
-        read = { html, routes, modules: routeModules(data as WebData), lists: inspectProgramDataRows(html, routes?.name) }
+        read = { html, ...inspectProgramStructure(html), modules: routeModules(data as WebData) }
         inspected.set(data, read)
       }
       const { name, surfaceId } = programDirectoryEntry(project, owner, id)
@@ -117,8 +116,8 @@ export function changeProgramRoute(view: CourseV10ViewState, source: ProgramRout
       if (!cell || !before || before.assetId !== cell.assetId || before.address !== cell.address || cell.value !== edit.value ||
         edit.reading && !cell.assetId) throw new Error('单元格或读数已变化，请重新选择。')
     }
-    const value = 'group' in edit ? edit.group === current.list?.key ? applyProgramDataEdit(text, edit, kind) : undefined
-      : current.routes ? applyProgramRouteEdit(text, edit, kind) : undefined
+    const applicable = 'group' in edit ? edit.group === current.list?.key : !!current.routes
+    const value = applicable ? editProgramStructure(text, edit, kind) : undefined
     if (value === undefined) throw new Error('无法确认这处修改的范围，已保留原程序。请在源码中核对。')
     if (value === text) return
     if (edit.kind === 'cell' && item.authoring?.programOriginal && !current.linked && !target.activeStateId) {
