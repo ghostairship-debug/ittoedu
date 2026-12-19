@@ -695,6 +695,13 @@ const imageTimingStages = new Set<ImageJobTimingMark['stage']>([
 const toolLabel = (name: string) => ({ read: '读取内容', inspect: '检查对象', listChildren: '查看文档结构', 'content.targets': '发现动态图文', 'content.update': '修改动态图文', 'text.replace': '修改正文', 'object.update': '修改对象', 'object.compose': '围绕对象编辑', batch: '批量修改', 'media.apply': '替换图片', 'media.insert': '插入图片', 'file.versions': '查找本地版本', 'file.archive': '打包历史文件', 'file.list': '列出文件', 'file.search': '搜索文件', 'file.grep': '搜索文件正文', 'file.open': '打开文件', 'file.create': '新建文件', 'file.write': '写入文件', 'file.read': '读取文件', 'file.patch': '修改文件', 'html.import': '导入 HTML', 'project.list': '列出工程文件', 'project.read': '读取工程文件', 'project.write': '写入工程文件', 'project.edit': '修改工程文件', 'project.move': '移动工程文件', 'project.delete': '删除工程文件', 'project.save': '保存课件', 'file.save': '保存文件', 'document.export': '导出文档', 'web.search': '搜索网页', 'web.open': '读取网页', 'image.search': '检索图片', 'image.preview': '查看候选图片', 'image.fetch': '取用开放图片', 'asset.search': '检索资产库', 'asset.use': '使用资产库组件', 'asset.save': '存入资产库', 'local.run': '运行本地工具', 'delegate.readonly': '只读子任务', [LOAD_TOOLS]: '展开工具', [TASK_NOTE]: '更新任务笔记', [TASK_FINISH]: '完成任务', [USER_QUESTION_TOOL]: '向你提问' }[name] ?? '执行操作')
 const secretField = /^(?:api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|authorization|credential(?:ref)?|bytes|base64|b64[_-]?json|image[_-]?data|data[-_]?url|binary|buffer)$/i
 const MAX_TOOL_INPUT_BYTES = 1024 * 1024
+// Display only. The operation search above also uses toolLabel for model discovery.
+function timelineToolLabel(name: string) {
+  if (name === 'compute.run') return '提交计算任务'
+  if (name === 'job.wait') return '等待任务结果'
+  if (name === 'project.apply') return '应用工程修改'
+  return toolLabel(name)
+}
 function safeDetailString(value: string): string {
   if (/^[A-Za-z0-9+/]{4096,}={0,2}$/.test(value)) return '[二进制内容已隐藏]'
   return value.replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [已隐藏]')
@@ -721,6 +728,27 @@ function safeDetailJson(value: unknown, maxBytes?: number): string {
   const text = JSON.stringify(safeDetail(value)) ?? 'null'
   return maxBytes && Buffer.byteLength(text, 'utf8') > maxBytes
     ? JSON.stringify({ preview: text.slice(0, Math.floor(maxBytes / 4)), truncated: true }) : text
+}
+
+function failedComputeDisplay(result: ToolResult | undefined, reason: string) {
+  if (result?.kind !== 'read') return
+  const data = result.data as { kind?: string; snapshot?: { artifacts?: unknown[] }
+    output?: ReturnType<typeof import('../../../core/tools/shortJobOutput').shortJobOutput> }
+  if (data?.kind !== 'compute') return
+  // An incomplete job.wait page is a prefix, so its last line may still be setup.
+  const entries = data.output?.complete ? data.output.entries : undefined
+  const lastLine = (stream: string) => {
+    const line = entries?.findLast(entry => entry.stream === stream && entry.message.trim())?.message.trim()
+    return line && safeDetailString(line).slice(0, 240)
+  }
+  const error = lastLine('stderr'), progress = lastLine('stdout')
+  const empty = data.snapshot?.artifacts?.length === 0
+  return {
+    label: empty ? '计算未生成可用文件' : '计算结果',
+    text: error ?? safeDetailString(reason),
+    error: [error, safeDetailString(reason)].filter(Boolean).join('\n'),
+    output: progress ? `过程输出（不代表已应用到工程）\n${progress}` : undefined,
+  }
 }
 
 interface ExecutionRunPreparation {
@@ -3543,7 +3571,7 @@ export class ExecutionEngine {
     this.options.edits?.abort(tool.callId, text)
     if (tool.origin !== 'host') active.record.messages.push({ role: 'tool', tool_call_id: tool.providerCallId, content: JSON.stringify(tool.result) })
     await this.checkpoint(active.record)
-    await this.event(active.record, tool.callId, 'tool', { toolName: tool.call.name, label: toolLabel(tool.call.name), status: 'not-started', text, output: safeDetailJson(tool.result) })
+    await this.event(active.record, tool.callId, 'tool', { toolName: tool.call.name, label: timelineToolLabel(tool.call.name), status: 'not-started', text, output: safeDetailJson(tool.result) })
   }
   async stop(runId: string): Promise<ExecutionRunRecord | null> {
     const active = this.active.get(runId)
@@ -4611,8 +4639,8 @@ export class ExecutionEngine {
     if (event.argumentsDelta && !active.stopped && !stream.invalid) {
       stream.progressCount += 1
       await this.display(active.record, stream.callId, 'tool', { toolName: stream.name,
-        label: stream.name ? `准备${toolLabel(stream.name)}` : '准备操作', status: 'running',
-        text: stream.name ? `正在准备${toolLabel(stream.name)}…` : '正在生成内容…' }, 'snapshot')
+        label: stream.name ? `准备${timelineToolLabel(stream.name)}` : '准备操作', status: 'running',
+        text: stream.name ? `正在准备${timelineToolLabel(stream.name)}…` : '正在生成内容…' }, 'snapshot')
     }
     if (stream.name !== 'text.replace' || stream.invalid) return
     try {
@@ -4770,8 +4798,8 @@ export class ExecutionEngine {
     }
     if (precomputed === undefined) {
       this.timing(record, `${record.runId}:${tool.callId}:start`, 'tool.started', { requestId: tool.requestId, toolCallId: tool.callId })
-      await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'tool', requestId: tool.requestId, label: toolLabel(tool.call.name) })
-      await this.event(record, tool.callId, 'tool', { toolName: tool.call.name, label: toolLabel(tool.call.name), status: 'running' }, 'append')
+      await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'tool', requestId: tool.requestId, label: timelineToolLabel(tool.call.name) })
+      await this.event(record, tool.callId, 'tool', { toolName: tool.call.name, label: timelineToolLabel(tool.call.name), status: 'running' }, 'append')
     }
     if (tool.state !== 'returned') {
       const known = precomputed ?? (tool.call.name === 'artifact.save' && this.options.artifacts
@@ -5320,7 +5348,7 @@ export class ExecutionEngine {
     const visibleToolName = tool.call.name === 'task.delivery'
       ? formalSave ? 'file.save' : formalExport ? 'document.export' : tool.call.name : tool.call.name
     const saved = tool.call.name === 'file.write' && fileReceipt?.saved === true || !!formalSave
-    await this.event(record, tool.callId, 'tool', { toolName: visibleToolName, label: toolLabel(visibleToolName), status: serviceOutcome?.status
+    await this.event(record, tool.callId, 'tool', { toolName: visibleToolName, label: timelineToolLabel(visibleToolName), status: serviceOutcome?.status
       ?? (tool.result?.kind === 'document-operation' ? 'returned' : imageReady ? 'ready' : success ? 'completed' : 'failed'),
       text: safeDetailString(publicResult?.kind === 'error' ? publicResult.message : serviceOutcome?.message
         ?? (imageReady ? knownApplication(tool.call.name, tool.result) ? '图片已生成并正式应用到文档' : '图片已生成，尚未应用到文档'
@@ -5334,6 +5362,8 @@ export class ExecutionEngine {
       ...(saved ? { saveStatus: formalSave && !currentSave(formalSave) && !savedSelection(tool) ? 'failed' : 'saved', ...(formalSave ? { documentId: formalSave.documentId, revision: formalSave.savedRevision } : {}), ...(typeof fileReceipt?.path === 'string'
         ? { documentName: fileReceipt.path.replace(/\\/g, '/').split('/').at(-1) } : {}) } : {}),
       ...(publicResult?.kind === 'error' ? { error: safeDetailString(publicResult.message) } : serviceOutcome ? { error: safeDetailString(serviceOutcome.message) } : {}),
+      ...(visibleToolName === 'compute.run' && serviceOutcome?.status === 'pending' ? { label: '计算任务已提交', error: undefined } : {}),
+      ...(visibleToolName === 'job.wait' && serviceOutcome?.status === 'failed' ? failedComputeDisplay(publicResult, serviceOutcome.message) : {}),
       ...applicationEventFacts(tool.call.name, tool.result) })
     if (tool.origin !== 'host') {
       const projected = projectCurrentToolResult({ callId: tool.callId, call: tool.call, result: publicResult },
@@ -6511,10 +6541,10 @@ export class ExecutionEngine {
               return { kind: 'error' as const, code: 'run-stopped', message: '运行已停止' }
             // Parallel reads need the same durable invocation and receipt boundary as serial tools.
             tool.state = 'executing'
-            await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'tool', requestId: tool.requestId, label: toolLabel(tool.call.name) })
+            await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'tool', requestId: tool.requestId, label: timelineToolLabel(tool.call.name) })
             this.timing(record, `${record.runId}:${tool.callId}:start`, 'tool.started', { requestId: tool.requestId, toolCallId: tool.callId })
             await this.checkpoint(record)
-            await this.event(record, tool.callId, 'tool', { toolName: tool.call.name, label: toolLabel(tool.call.name), status: 'running' }, 'append')
+            await this.event(record, tool.callId, 'tool', { toolName: tool.call.name, label: timelineToolLabel(tool.call.name), status: 'running' }, 'append')
             let result: ToolResult
             try { result = await this.options.gateway.execute(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, tool.hostTaskTargets) }
             catch {

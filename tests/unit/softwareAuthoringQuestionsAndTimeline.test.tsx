@@ -48,11 +48,11 @@ it('keeps streamed updates on their original side of a message and collapses too
   expect(screen.getAllByRole('article', { name: '工具执行' })).toHaveLength(2)
 })
 
-it('does not merge across prose, user decisions, or a terminal error', () => {
+it.each(['partial', 'stopped'])('does not merge across prose, decisions, or a failed tool when the run ends as %s', status => {
   const projection = { conversationId: 'c', cursor: 7, items: [
     item('one', 'tool', 1), { ...item('prose', 'text', 2), content: [{ kind: 'text' as const, text: '当前稿已形成。' }] },
     item('two', 'tool', 3), item('question', 'tool', 4, { question: { text: '继续吗？', multiple: false, options: [{ label: '继续' }] }, status: 'waiting' }),
-    item('usage', 'usage', 5), item('failure', 'tool', 6, { status: 'failed', error: '必须修正目标' }), item('end', 'run.end', 7, { status: 'partial' }),
+    item('usage', 'usage', 5), item('failure', 'tool', 6, { status: 'failed', error: '必须修正目标' }), item('end', 'run.end', 7, { status }),
   ] }
   const entries = executionTimelineEntries(projection, [])
   expect(entries.map(entry => entry.kind)).toEqual(['tools', 'item', 'tools', 'item', 'tools', 'item', 'tools'])

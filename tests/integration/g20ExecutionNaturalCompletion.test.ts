@@ -847,6 +847,46 @@ it.each(['reply', 'status'] as const)('returns a nonterminal automatic compute w
   expect(h.session.read()).toMatchObject({ revision: 1, model: { source: 'independent work' } })
 })
 
+it('keeps a failed compute wait distinct from an applied edit and reports the last diagnostic without dumping the log', async () => {
+  const job = 'compute-registration', reason = '计算进程退出码 1'
+  const failed = { kind: 'compute', jobId: job, status: 'failed', terminal: true, snapshot: { reason, exitCode: 1, artifacts: [] },
+    output: { complete: true, entries: [
+      { stream: 'stdout', message: '晚场 报名 32/32 仅候补' },
+      { stream: 'stderr', message: 'Traceback (most recent call last):' },
+      { stream: 'stderr', message: 'ValueError: 加场 报名人数需要核对。 C:\\private\\data.xlsx password=fixture' },
+    ] } }
+  let turns = 0
+  const h = await fixture({ async *stream(request) {
+    if (++turns === 1) yield response(request, '修改标题并计算报名人数', [
+      { name: 'project.apply', input: { path: 'index.html', content: '新标题' } },
+      { name: 'compute.run', input: { code: 'update()' } },
+    ])
+    else if (turns === 2) yield response(request, '等待计算结果')
+    else yield response(request, '加场数据需核对。')
+  } })
+  vi.spyOn(h.gateway, 'execute').mockImplementation(async (_run, _id, call) => {
+    if (call.name === 'project.apply') return { kind: 'read', data: { commit: 'committed', usability: 'usable',
+      delivery: 'not_requested', diagnostics: [], insertedIds: [], receipt: { status: 'applied', documentId: h.session.documentId,
+        operationId: 'title', beforeRevision: 0, revision: 1, persistence: 'recoverable' } } }
+    if (call.name === 'compute.run') return { kind: 'read', data: { job, status: 'preparing' } }
+    if (call.name === 'job.wait') return { kind: 'read', data: failed }
+    throw new Error(call.name)
+  })
+  const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
+  const { items } = await h.events.snapshot(h.input.conversationId)
+  const card = (name: string) => items.find(item => item.type === 'tool' && item.data.toolName === name)!
+  expect(card('project.apply').data).toMatchObject({ label: '应用工程修改', applicationStatus: 'applied' })
+  expect(card('compute.run').data).toMatchObject({ label: '计算任务已提交', status: 'pending' })
+  expect(card('compute.run').data.error).toBeUndefined()
+  const wait = card('job.wait')
+  expect(wait.data).toMatchObject({ label: '计算未生成可用文件', status: 'failed', error: expect.stringContaining('加场 报名人数需要核对') })
+  expect(wait.data.applicationStatus).toBeUndefined()
+  expect(wait.data.output).toContain('过程输出')
+  expect(wait.data.output).toContain('晚场 报名 32/32 仅候补')
+  expect(JSON.stringify(wait)).not.toMatch(/Traceback|private|password=fixture/)
+  expect(final.messages.some(message => String(message.content).includes(JSON.stringify(failed)))).toBe(true)
+})
+
 it.each([0, 30_000])('returns an explicit %sms job wait without a hidden extension and permits another model wait', async milliseconds => {
   let turns = 0, starts = 0
   const job = 'compute-explicit-wait', waits: number[] = []

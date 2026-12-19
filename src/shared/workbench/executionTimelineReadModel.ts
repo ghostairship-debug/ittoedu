@@ -140,10 +140,14 @@ export function isHtmlDraftNotice(item: Pick<ExecutionItem, 'itemId' | 'data'>):
   return item.itemId === HTML_DRAFT_COMMIT_ITEM_ID && item.data.status === 'partial'
 }
 
+// A user can stop after a tool fails, before the assistant explains what was applied.
+function exposeFailures(status?: string): boolean {
+  return ['partial', 'failed', 'interrupted', 'stopped'].includes(status ?? '')
+}
+
 function timelineGroupable(item: ExecutionItem, ends: ReadonlyMap<string, ExecutionItem>): boolean {
-  const failedEnd = ['partial', 'failed', 'interrupted'].includes(ends.get(item.runId)?.data.status ?? '')
   return !isExecutionDelegationItem(item) && !htmlDraftDocumentId(item) && !isHtmlDraftNotice(item)
-    && !item.data.question && !item.data.approval && !(failedEnd && item.data.status === 'failed')
+    && !item.data.question && !item.data.approval && !(item.data.status === 'failed' && exposeFailures(ends.get(item.runId)?.data.status))
     && ['tool', 'edit', 'build', 'usage', 'document.commit', 'document.save', 'run.state', 'run.end'].includes(item.type)
 }
 
@@ -436,8 +440,7 @@ export class ExecutionTimelineReadModel {
         || Boolean(htmlDraftDocumentId(previous)) !== Boolean(htmlDraftDocumentId(item))
         || isHtmlDraftNotice(previous) !== isHtmlDraftNotice(item)
         || (previous.data.status === 'failed') !== (item.data.status === 'failed'))
-      const failedEnd = (status?: string) => ['partial', 'failed', 'interrupted'].includes(status ?? '')
-      if (retryShape || groupShape || item.type === 'run.end' && failedEnd(previous?.data.status) !== failedEnd(item.data.status)
+      if (retryShape || groupShape || item.type === 'run.end' && exposeFailures(previous?.data.status) !== exposeFailures(item.data.status)
         || previous && (previous.firstTime ?? previous.time) !== (item.firstTime ?? item.time)) rebuild = true
       else if (!previous) { if (!this.appendItem(item, index)) rebuild = true }
       else if (place?.entry.kind === 'item') place.entry.item = item
