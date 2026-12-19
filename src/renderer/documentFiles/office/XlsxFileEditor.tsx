@@ -721,17 +721,6 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     </div>
     {changedOutside && <p className="office-leaf-message" role="alert">文件已被其他操作更新。当前输入已保留；保存会检查原版本。</p>}
     {error && <p className="office-leaf-message" role="alert">{error}</p>}
-    <div className="office-xlsx-notices">
-      {toolsOpen && toolTab === '数据' && (selectedValidation || selectedCondition) && <p className="office-xlsx-rule-summary">{selectedValidation && `数据验证 ${selectedValidation.ranges.join('、')}：${selectedValidation.message} `}{selectedCondition && `条件格式 ${selectedCondition.ranges.join('、')}：${selectedCondition.message}`}</p>}
-    {selectedFeedback && <p className="office-xlsx-validation-feedback" data-state={selectedFeedback.state} role="status">{selectedCell} · {selectedFeedback.state === 'invalid' ? '输入不符合规则：' : selectedFeedback.state === 'unsupported' ? '验证提示：' : '数据验证：'}{selectedFeedback.message}</p>}
-    {invalidCells.length > 0 && <p className="office-xlsx-rule-summary">已存单元格中有 {invalidCells.length} 个值不符合数据验证，原值已保留。<button type="button" disabled={busy} onClick={() => jump(invalidCells[0].cell)}>查看首个：{invalidCells[0].cell}</button></p>}
-    {unknownRules.length > 0 && <p className="office-xlsx-rule-summary">保留 {unknownRules.length} 条复杂原件规则；与其重叠的规则设置需在原软件中完成。</p>}
-    {clipboardStatus && <p className="office-xlsx-rule-summary" role="status">{clipboardStatus}</p>}
-    {multipleRanges && <p className="office-xlsx-rule-summary office-xlsx-multi-selection" role="status">多区域模式：格式修改同时应用于各区；复制、剪切、粘贴、填充、合并、排序、筛选、规则和结构调整暂不支持。</p>}
-    {gestureStatus && <p className="office-xlsx-rule-summary" role="status">{gestureStatus}</p>}
-    {snapshot.diagnostics?.length ? <p className="office-leaf-message" role="status">{snapshot.diagnostics.map(value => value.message).filter((value, index, all) => all.indexOf(value) === index).join(' ')}</p> : null}
-    {mergedRanges.length > 0 && <p className="office-leaf-message">合并单元格请在左上角主单元格编辑。</p>}
-    </div>
     <div className="office-xlsx-workarea"><XlsxCellGrid key={sheet?.part ?? sheet?.name ?? ''} ref={grid} sheetName={sheet?.name ?? ''} selectedCell={selectedCell} rowCount={rowCount} columnCount={columnCount} busy={busy} gestureVersion={`${JSON.stringify(snapshot.binding)}:${editVersion.current}`}
       mergedRanges={sheet?.mergedRanges} cutRange={cutMarker?.sheet === sheet?.name ? cutMarker?.range : undefined} columnWidth={columnWidth} onColumnWidth={setColumnWidth} hiddenRows={sheet?.hiddenRows} hiddenColumns={sheet?.hiddenColumns}
       rowHeight={index.rowHeight}
@@ -742,6 +731,18 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     </XlsxChartPanel>}
     {panel === 'summary' && sheet && <XlsxSummaryPanel key={JSON.stringify([sheet.part ?? sheet.name, rangeRef])} sheet={sheet} sheets={sheets} cells={cells} area={selectedBounds} disabled={singleRangeDisabled || dirty}
       commit={commit} onCreated={name => { setPanel(null); showCell(name, 'A1') }} onClose={() => setPanel(null)} />}
+    </div>
+    {/* Selection feedback must not move the rows under a pointer between clicks. */}
+    <div className="office-xlsx-notices">
+      {toolsOpen && toolTab === '数据' && (selectedValidation || selectedCondition) && <p className="office-xlsx-rule-summary">{selectedValidation && `数据验证 ${selectedValidation.ranges.join('、')}：${selectedValidation.message} `}{selectedCondition && `条件格式 ${selectedCondition.ranges.join('、')}：${selectedCondition.message}`}</p>}
+    {selectedFeedback && <p className="office-xlsx-validation-feedback" data-state={selectedFeedback.state} role="status">{selectedCell} · {selectedFeedback.state === 'invalid' ? '输入不符合规则：' : selectedFeedback.state === 'unsupported' ? '验证提示：' : '数据验证：'}{selectedFeedback.message}</p>}
+    {invalidCells.length > 0 && <p className="office-xlsx-rule-summary">已存单元格中有 {invalidCells.length} 个值不符合数据验证，原值已保留。<button type="button" disabled={busy} onClick={() => jump(invalidCells[0].cell)}>查看首个：{invalidCells[0].cell}</button></p>}
+    {unknownRules.length > 0 && <p className="office-xlsx-rule-summary">保留 {unknownRules.length} 条复杂原件规则；与其重叠的规则设置需在原软件中完成。</p>}
+    {clipboardStatus && <p className="office-xlsx-rule-summary" role="status">{clipboardStatus}</p>}
+    {multipleRanges && <p className="office-xlsx-rule-summary office-xlsx-multi-selection" role="status">多区域模式：格式修改同时应用于各区；复制、剪切、粘贴、填充、合并、排序、筛选、规则和结构调整暂不支持。</p>}
+    {gestureStatus && <p className="office-xlsx-rule-summary" role="status">{gestureStatus}</p>}
+    {snapshot.diagnostics?.length ? <p className="office-leaf-message" role="status">{snapshot.diagnostics.map(value => value.message).filter((value, index, all) => all.indexOf(value) === index).join(' ')}</p> : null}
+    {mergedRanges.length > 0 && <p className="office-leaf-message">合并单元格请在左上角主单元格编辑。</p>}
     </div>
     <nav className="office-sheet-tabs" aria-label="工作表">
       <FitRow className="office-xlsx-tablist">{sheets.map(value => <button type="button" key={value.part ?? value.name} aria-pressed={value.name === sheet?.name} disabled={busy} onClick={() => void chooseSheet(value.name)}>{value.name}</button>)}</FitRow>
