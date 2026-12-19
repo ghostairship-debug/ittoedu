@@ -22,6 +22,8 @@ W3 已合。目录首问换说法、先查工具再读文件均能接续。开�
 
 [开放日工程](../../output/ai-native-ultra/one-return/README.md)从第 47 版直接选两个 ZIP 合回地图，再更换关联接表。只给[第 49 版](../../output/ai-native-ultra/direct-table/updated.glx)冷开，海报、[Word、工作簿及地图包](../../output/ai-native-ultra/direct-office/README.md)一致。[家庭单页实点](../../output/ai-native-ultra/direct-family/read.jsonl)东门容量 21，已报 17，三人若登记余一，四人须分批咨询。1280×720 初进地图时控制条盖住候补说明。第 50 版只拖动控制条，[首屏](../../output/ai-native-ultra/family-read/03-map-entry.png)已露全，[同件取出的表和地图](../../output/ai-native-ultra/family-source/README.md)按入口核对 1–20 人相符。另版未存表格 600、磁盘 500，网页改价到 625，换人另存七班后实算 589.41。
 
+开放日[地图源码交回后](../../output/ai-native-ultra/return-next/README.md)，运营者双击海报进入原表改一格，与独立 Calc 改同格结果一致。手动关联后台核对失败只在对应来源说明，单交网页可按页名选。仅交第 52 版 GLX 后，接手者从调序后的原表和网页查到东门三人须候补的依据。[第 54 版](../../output/ai-native-ultra/return-clarify/README.md)已在讲演和家庭试算中解释两门差别。单选仅含一个独立程序的页面，首问带网页、原表和地址映射。跨页修改不再用起始页的检查结论。此稿是东门严格小于的改编支线。
+
 [深蓝之下](../../output/ai-native-ultra/blue-assist/README.md)由 20 页增编至 21 页，插页后底栏提示没有跟着更新。现在能同读页名、身份和路径，按画面选区改实际生效的导航配置，从第 18 页直接试玩到第 20 页。独立收取第 133 版教师工程与离线网页，第 18 页仍讲环境测量，第 19 页改问温度探头的比较点。
 
 旧课另改六人规则和调序，固定与顺序跳转可区分。PPT 改字、拖移、调序、冷开保住图表和备注，Word 分页取消后可重试。上述独验使用真实桌面自动化、原答或本地代答。I15 历史实发八次请求共 125533 tokens，漏掉乙箱超重，原稿回放已验双箱、禁配与整组撤销。未新增实发。自主完成、净收益和环境缺口见[执行入口](NEXT_EXECUTION.md)。以下为历史记录。
