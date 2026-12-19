@@ -6,6 +6,8 @@ import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
 import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
 import { createDomAuthoring } from '../../src/components/web/authoringDom'
+import { equalComponentValue } from '../../src/shared/componentValue'
+import { jsonValueSchema } from '../../src/shared/contracts/component-platform/schema'
 import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
 import { HTML_AUTHORING_CONSUMER_ID, extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
@@ -285,6 +287,12 @@ it('applies the first static anchor ACK to the same live handle without rerunnin
       bindingVersion: 1, leaseId: 'lease', loadId: 'load', target: report.handle, change: { kind: 'geometry', geometry: { translateX: 25 } } }, context)
     expect(result.status).toBe('applied')
     if (result.status !== 'applied') throw new Error('geometry')
+    const stored = session.read().model
+    if (stored.kind !== 'text') throw new Error('expected HTML source')
+    const savedBinding = readHtmlAuthoringRecords(stored.source)[report.authoring.authorKey].binding
+    const liveBinding = result.patch.authoringRecords?.[report.authoring.authorKey]?.binding
+    expect(equalComponentValue(liveBinding, savedBinding)).toBe(true)
+    expect(jsonValueSchema.safeParse(liveBinding).success).toBe(true)
     message({ type: 'html-preview.patch', loadId: 'load', ...result.patch, expected: report.rawText })
     message({ type: 'html-preview.authoring-records', loadId: 'load', records: result.patch.authoringRecords })
     expect(target.getAttribute('data-cw-author-key')).toBe(report.authoring.authorKey)

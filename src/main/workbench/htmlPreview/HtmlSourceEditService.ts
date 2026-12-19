@@ -195,15 +195,17 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         let anchoredBinding = false
         const changes: Array<{ from: number; to: number; inserted: number }> = []
         if ((request.change.kind === 'geometry' || emptyText) && !resolvedRecord.locator.authoring) {
-          const path = authoring.record.binding.path.map(step => ({ tag: step.tag, index: step.index, attributes: undefined as Record<string, string> | undefined }))
-          const last = path.at(-1)
-          if (!last) return { status: 'rejected', reason: 'not-editable' }
+          const steps = authoring.record.binding.path
+          if (!steps.length) return { status: 'rejected', reason: 'not-editable' }
           const locator = resolvedRecord.locator
           const element = sourceTokens().find(token => token.kind === 'start-tag' && token.span.start === locator.elementSpan.start)
           // Several text leaves can share one source element. Its existing
           // software anchor belongs to that element, not the last edited leaf.
           const anchor = element?.attributes?.find(attribute => attribute.name === 'data-cw-author-key')?.decodedValue || authoring.authorKey
-          last.attributes = { 'data-cw-author-key': anchor }
+          // The live binding and the persisted draft must describe the same
+          // address. Only the anchored leaf has attributes.
+          const path = steps.map(({ tag, index }, i) => i === steps.length - 1
+            ? { tag, index, attributes: { 'data-cw-author-key': anchor } } : { tag, index })
           if (anchor === authoring.authorKey && !element?.attributes?.some(attribute => attribute.name === 'data-cw-author-key' && attribute.decodedValue === anchor)) {
             const patch = applyHtmlSourceEdit(source, { type: 'attributes', target: { kind: 'element', from: locator.elementSpan.start,
               to: locator.elementSpan.end }, patch: { 'data-cw-author-key': anchor } })
