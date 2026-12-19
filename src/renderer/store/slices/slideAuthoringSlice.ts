@@ -249,7 +249,7 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
           ? { implementation: JSON.stringify(operation.implementation) === JSON.stringify(originalImplementation) ? undefined : operation.implementation } : {}) })
   }
   const updateSlideSpotDraft = (value: string, composing?: boolean) => updateSlideSpotValue(value, composing)
-  const pendingCommits = new WeakMap<SlideContentEdit, Promise<void>>()
+  const pendingCommits = new WeakMap<SlideContentEdit | CapturedCourseTarget, Promise<void>>()
   const draftIssue = (edit: SlideContentEdit): string | undefined => edit.recoveryBlocked
     ?? (edit.resumeRequired ? '恢复的文字输入尚未完成，请继续编辑后再保存'
       : edit.composing ? '请先完成正在输入的文字' : undefined)
@@ -323,7 +323,11 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
     const edit = ports.read().slideContentEdit
     if (!edit) return Promise.resolve()
     const session = contentSession
-    const existing = pendingCommits.get(edit)
+    // A canvas click and the resulting blur can publish two draft objects for
+    // the same source range. Only the first writer may use that baseline.
+    // The commit loop picks up later input after advanceContentDraft rebases it.
+    const key = edit.authorSpot?.sourceRegion ? edit.target : edit
+    const existing = pendingCommits.get(key)
     if (existing) return existing
     const issue = draftIssue(edit)
     if (issue) return Promise.reject(new Error(issue))
@@ -420,8 +424,8 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
       }
       if (!keepOpen && ports.read().slideContentEdit === edit) ports.patch({ slideContentEdit: null })
     })()
-    pendingCommits.set(edit, pending)
-    const clear = () => { pendingCommits.delete(edit) }
+    pendingCommits.set(key, pending)
+    const clear = () => { pendingCommits.delete(key) }
     void pending.then(clear, clear)
     return pending
   }

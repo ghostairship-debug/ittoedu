@@ -124,7 +124,7 @@ it('keeps a real external native content conflict after original A is confirmed 
   expect(textComponentDataSchema.parse(h.owned().slideContentEdit?.data).content.inlines).toMatchObject([{ text: 'new B' }])
 })
 
-it('advances source-region offsets through original A before completing newer source B', async () => {
+async function editSourceTitle() {
   const project = createTestProjectFromLegacy({ schemaVersion: 10, id: 'source-late-ack', revision: 0, title: '源码输入',
     definitions: { custom: { id: 'custom', role: 'content', implementation: { kind: 'source', language: 'javascript', source: 'export default {mount(){}}' } } },
     instances: { field: { id: 'field', definitionId: 'custom', data: { html: '<p>old</p>' } } },
@@ -134,6 +134,26 @@ it('advances source-region offsets through original A before completing newer so
   const slice = createSlideAuthoringSlice(h.kernel, { read: () => owned, patch: patch => { owned = { ...owned, ...patch } } })
   await slice.beginSlideSpotEdit({ id: 'source', instanceId: 'field', kind: 'text', mountGeneration: 1, initialValue: 'old',
     sourceRegion: { kind: 'data', path: ['html'], start: 3, end: 6, encoding: 'html-text' }, localBounds: { width: 200, height: 100, transform: [1, 0, 0, 1, 0, 0] } })
+  return { h, slice, current: () => owned.slideContentEdit }
+}
+
+it.each(['社区决赛', '社区决赛第二场'])('shares a source commit across canvas pointer down and blur with final input %s', async final => {
+  const { h, slice, current } = await editSourceTitle()
+  const ack = deferred()
+  h.controls.before = () => ack.promise
+  slice.updateSlideSpotDraft('社区决赛')
+  const outside = slice.commitSlideContentEdit()
+  slice.updateSlideSpotDraft(final, false)
+  const blur = slice.commitSlideContentEdit()
+  ack.resolve()
+  await Promise.all([outside, blur])
+  expect(h.operations).toHaveLength(final === '社区决赛' ? 1 : 2)
+  expect(h.model().project.instances.field.data).toEqual({ html: `<p>${final}</p>` })
+  expect(current()).toBeNull()
+})
+
+it('advances source-region offsets through original A before completing newer source B', async () => {
+  const { h, slice, current } = await editSourceTitle()
   slice.updateSlideSpotDraft('A')
   const reveal = lostSuccessfulAck(h)
   expect(await slice.commitSlideContentEdit().catch(error => error)).toHaveProperty('operationId')
@@ -141,7 +161,7 @@ it('advances source-region offsets through original A before completing newer so
   reveal(); await slice.commitSlideContentEdit()
   expect(h.model().project.instances.field.data).toEqual({ html: '<p>new B</p>' })
   expect(h.operations).toHaveLength(2)
-  expect(owned.slideContentEdit).toBeNull()
+  expect(current()).toBeNull()
 })
 
 it('retains a true overlapping input without taking the active editor from the current target', async () => {
