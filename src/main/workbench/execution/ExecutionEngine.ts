@@ -399,14 +399,27 @@ function bindWorkspaceCall({ source, destination }: WorkspaceReferences, call: M
   if (source && call.name === 'file.read' && !('path' in call.input))
     call.input = { ...call.input, path: source }
   else if (currentPage && source && destination && /\.html?$/i.test(destination) && call.name === 'file.copy' && !Object.keys(call.input).length)
-    call.input = { sources: [source], destination: path.dirname(destination), name: path.basename(destination),
-      sourceVersion: 'current', resourcePolicy: 'copy' }
+    call.input = { sources: [source], destination: path.dirname(destination), name: path.basename(destination), sourceVersion: 'current' }
   else if (attachmentId && call.name === 'material.read' && !('path' in call.input) && !('attachmentId' in call.input))
     call.input = { ...call.input, attachmentId }
   else if (destination && call.name === 'file.write' && (!('mode' in call.input) || call.input.mode === 'create')
     && (!('path' in call.input) || typeof call.input.path === 'string'
       && path.relative(path.resolve(root, destination), path.resolve(root, call.input.path)) === ''))
     call.input = { ...call.input, path: destination, mode: 'create' }
+}
+// Loading the general copy tool changes its schema, not the user's delivery.
+// Only a current-version copy of the bound page to that exact file is a Save As.
+function currentPageCopy(active: ActiveRun, call: ModelToolCall) {
+  const root = active.record.input.workspaceRoot
+  const { source, destination } = active.workspaceInput ?? {}
+  if (call.name !== 'file.copy' || !active.copySource || !root || !source || !destination || !/\.html?$/i.test(destination)
+    || active.record.steering?.length || active.record.workflow) return
+  const copy = agentFileSchemas['file.copy'].safeParse(call.input).data
+  if (!copy || copy.sources.length !== 1 || copy.resourcePolicy === 'cancel' || copy.sourceVersion === 'disk') return
+  const original = path.resolve(root, source)
+  const target = path.resolve(root, copy.destination, copy.name ?? path.basename(source))
+  if (!path.relative(original, path.resolve(root, copy.sources[0]!)) && !path.relative(path.resolve(root, destination), target))
+    return original
 }
 // The page supplies the handles that make a click or input possible.
 // Other operations remain available by name or purpose.
@@ -526,8 +539,10 @@ function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file
   return tools.filter(({ name }) => quick.has(name)
     || (name === 'material.read' && attachments?.length)
     || active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? ''))
-    .map(tool => tool.name === 'file.copy' && quick.has(tool.name) && !active?.loadedHostNames?.has(tool.name)
-      ? { ...tool, description: '按指定文件名另存当前网页，保留未存人改。成功后可用 file.patch 只改副本。', inputSchema: { type: 'object', properties: {}, additionalProperties: false } }
+    .map(tool => tool.name === 'file.copy' && quick.has(tool.name)
+      ? active?.loadedHostNames?.has(tool.name)
+        ? { ...tool, description: '把 sources 复制到 destination，单个文件可用 name 改名，不覆盖。按本次要求另存当前网页时默认取现稿，补齐目录和本地依赖。其他复制默认磁盘版，目标需为已有目录。sourceVersion 可选 current 或 disk。' }
+        : { ...tool, description: '按指定文件名另存当前网页，保留未存人改。成功后可用 file.patch 只改副本。', inputSchema: { type: 'object', properties: {}, additionalProperties: false } }
       : tool.name === 'file.write' && workspace?.destination && !active?.loadedHostNames?.has(tool.name)
       ? destinationWrite(tool)
       : binding === 'draft' && tool.name === 'file.patch' && quick.has(tool.name)
@@ -4615,12 +4630,14 @@ export class ExecutionEngine {
     const newFile = tool.call.name === 'file.write' && active.workspaceInput?.destination
       ? agentFileSchemas['file.write'].options[0].safeParse(tool.call.input).data : undefined
     const saveAs = newFile && newFile.path === active.workspaceInput?.destination ? newFile : undefined
+    const htmlCopyFrom = saveAs && active.copySource && active.workspaceInput?.source
+      ? path.resolve(record.input.workspaceRoot!, active.workspaceInput.source) : currentPageCopy(active, tool.call)
     // A create-only delivery can live in a pre-existing input folder.
     // The file service still refuses to replace anything there.
     const readOnlyRoots = saveAs && active.workspaceInput?.existingInputs ? active.assemblyReadRoots : active.readOnlyRoots
     if (precomputed === undefined && !filePreflightError && tool.state !== 'returned' && fileMutationNames.has(tool.call.name) && this.options.files && record.input.workspaceRoot) try {
       filePreflight = await this.options.files.preflightMutation({ runId: record.runId, workspaceRoot: record.input.workspaceRoot,
-        assemblyRoot: active.assemblyRoot, readOnlyRoots,
+        assemblyRoot: active.assemblyRoot, readOnlyRoots, htmlCopyFrom,
         conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
         permission: active.permission, boundPaths: active.boundPaths }, tool.call.name as typeof agentFileMutationNames[number], tool.call.input)
       tool.effectPaths = filePreflight.paths
@@ -4989,8 +5006,7 @@ export class ExecutionEngine {
               tool.result = await agentFileRegistration(tool.call.name)!.handler({ execute: async (name, input) => {
                 const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!,
                   assemblyRoot: active.assemblyRoot, readOnlyRoots,
-                  ...(saveAs && active.copySource && { htmlCopySource: active.copySource,
-                    htmlCopyFrom: active.workspaceInput?.source && path.resolve(record.input.workspaceRoot!, active.workspaceInput.source) }),
+                  htmlCopyFrom, ...(saveAs && active.copySource && { htmlCopySource: active.copySource }),
                   conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
                   permission: active.permission, boundPaths: active.boundPaths,
                   ...(filePreflight?.outside && (reason || active.approveAll) && (decision === 'allow' || decision === 'allow-all')
@@ -6335,7 +6351,7 @@ export class ExecutionEngine {
             else if (active.workspaceInput && !record.steering?.length && !record.workflow) {
               const attachments = record.input.inputContext?.attachments
               bindWorkspaceCall(active.workspaceInput, tool.call, record.input.workspaceRoot, attachments?.length === 1 ? attachments[0].attachmentId : undefined,
-                active.htmlCatalog === 'file' && !active.loadedHostNames?.has('file.copy'))
+                active.htmlCatalog === 'file')
             }
           }
         }

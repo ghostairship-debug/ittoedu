@@ -272,9 +272,16 @@ export class AgentFileService implements AgentFilePort {
     } else {
       const input = agentFileSchemas[name].parse(raw)
       const sources = await Promise.all(input.sources.map(value => this.filenameOrDirectory(context, value, name === 'file.move')))
-      const destination = (await this.directory(context, input.destination, true)).directory
       const copyName = 'name' in input && typeof input.name === 'string' ? input.name : undefined
+      const pageCopy = name === 'file.copy' && context.htmlCopyFrom
+      const destination = pageCopy
+        ? await scopedArtifactParent(context.workspaceRoot, path.resolve(context.workspaceRoot, input.destination))
+        : (await this.directory(context, input.destination, true)).directory
       paths = [...sources, ...sources.map(source => path.join(destination, transferEntryName(source, sources.length, copyName)))]
+      if (pageCopy) {
+        await this.requireMutationScope(context, paths, sources.length)
+        return { paths, outside: false, prepareParent: true }
+      }
     }
     return { paths, outside: paths.some(value => !this.inWriteRoot(context, value)) }
   }
@@ -796,6 +803,8 @@ export class AgentFileService implements AgentFilePort {
       const destructiveSources = name === 'file.rename' ? 1 : name === 'file.trash' ? scope.paths.length
         : name === 'file.move' ? agentFileSchemas[name].parse(raw).sources.length : 0
       await this.requireMutationScope(context, scope.paths, sourceCount, destructiveSources)
+      if (scope.prepareParent)
+        await scopedArtifactParent(context.workspaceRoot, path.dirname(scope.paths[sourceCount]!), () => context.assertActive?.())
       return this.organize(context, name, raw, operationId, scope.paths, sourceCount)
     }
     const input = creationInput(raw)
@@ -915,11 +924,12 @@ export class AgentFileService implements AgentFilePort {
     const targetRoot = library ? await this.host.files.registerRoot(context.workspaceRoot) : root
     const destination = name === 'file.trash' ? undefined : await this.entryId(targetRoot, path.dirname(scoped[sources.length]!))
     const copy = name === 'file.copy' ? agentFileSchemas[name].parse(raw) : undefined
-    const sourceVersion = copy?.sourceVersion ?? (copy?.flushFirst ? 'current' : 'disk')
+    const sourceVersion = copy?.sourceVersion ?? (context.htmlCopyFrom || copy?.flushFirst ? 'current' : 'disk')
     const items: Array<{ status: 'success' | 'partial' | 'failed' | 'cancelled'; sourcePath?: string; targetPath?: string;
       affectedPaths: string[]; copied?: 'disk-version' | 'current-draft'; error?: { code: string; message: string } }> = []
     const entries: string[] = []
-    const resourcePolicy = name === 'file.copy' || name === 'file.move' ? agentFileSchemas[name].parse(raw).resourcePolicy : undefined
+    const resourcePolicy = name === 'file.move' ? agentFileSchemas[name].parse(raw).resourcePolicy
+      : copy?.resourcePolicy ?? (context.htmlCopyFrom ? 'copy' : undefined)
     for (const source of sources) {
       try {
         entries.push(await this.entryId(root, source))

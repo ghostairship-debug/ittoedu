@@ -457,12 +457,15 @@ it('copies a pinned page from the dirty document and offers a local patch on the
   ])
 })
 
-it.each(['file.copy', 'file.write'])('carries the current linked script when %s delivers to another directory', async name => {
+it.each(['file.copy', 'explicit current', 'implicit current', 'file.write'])('carries the current linked script when %s delivers to another directory', async name => {
   const source = page.replace('</body>', '<script src="js/step.js"></script></body>')
-  const { documents, workspace, send } = await desktop((_, i) => i ? '完成。'
-    : { name, input: name === 'file.copy' ? {} : { content: source.replace('开放日', '家庭版') } })
+  const replies: Reply[] = name.endsWith(' current') ? [
+    { name: 'tools.load', input: { names: ['file.copy', 'file.patch'] } },
+    { name: 'file.copy', input: { sources: ['./通知.html'], destination: './交付', name: '家庭版.html',
+      ...(name === 'explicit current' && { sourceVersion: 'current' }) } },
+  ] : [{ name, input: name === 'file.copy' ? {} : { content: source.replace('开放日', '家庭版') } }]
+  const { documents, workspace, send } = await desktop((_, i) => replies[i] ?? '完成。')
   const root = workspace.rootPath, original = join(root, '通知.html'), linked = join(root, 'js/step.js')
-  if (name === 'file.copy') await mkdir(join(root, '交付'))
   await mkdir(join(root, 'js'))
   await writeFile(linked, 'const step = 1')
   await writeFile(original, source)
@@ -474,10 +477,10 @@ it.each(['file.copy', 'file.write'])('carries the current linked script when %s 
   const run = await send('请根据当前网页制作一份家庭版，不要修改原稿，另存为「交付/家庭版.html」。', {
     documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
   })
-  expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { operation: {
+  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'read', data: { operation: {
     affectedPaths: expect.arrayContaining([join(root, '交付/js/step.js')]),
   } } })
-  expect(await readFile(join(root, '交付/家庭版.html'), 'utf8')).toContain(name === 'file.copy' ? '<h1>开放日</h1>' : '<h1>家庭版</h1>')
+  expect(await readFile(join(root, '交付/家庭版.html'), 'utf8')).toContain(name === 'file.write' ? '<h1>家庭版</h1>' : '<h1>开放日</h1>')
   expect(await readFile(join(root, '交付/js/step.js'), 'utf8')).toBe('const step = 7')
   expect(await readFile(linked, 'utf8')).toBe('const step = 1')
   expect(documents.registry.get(script.documentId).read().dirty).toBe(true)
