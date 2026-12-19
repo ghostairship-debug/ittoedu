@@ -27,7 +27,7 @@ import { operateOfficeDocument, prepareXlsxTrialSeries } from './workbench/offic
 import { xlsxTrialSeriesRequest } from '../shared/workbench/xlsxTrialSeries'
 import { embeddedWorkbook } from './workbench/office/embeddedWorkbook'
 import { embeddedWorkbookRequestSchema } from '../shared/workbench/embeddedWorkbook'
-import { embeddedProgramFilesSchema } from '../shared/workbench/embeddedProgramFiles'
+import { embeddedProgramInputSchema } from '../shared/workbench/embeddedProgramFiles'
 import { embeddedOffice } from './workbench/office/embeddedOffice'
 import { embeddedOfficeRequestSchema, extractOfficeRequestSchema } from '../shared/workbench/embeddedOffice'
 import { extractOfficeFile, extractWorkbookFile } from './fileDialogs'
@@ -757,8 +757,15 @@ export function registerIpcHandlers(context: IpcContext): void {
     code: 'COMPONENT_COMPILE_FAILED', title: '网页源码未能应用',
     message: '工程中的网页未变化。', suggestion: '请检查入口和引用的文件。',
   }, async (_event, args) => {
-    const { prepareEmbeddedProgramFiles } = await import('./workbench/htmlImport/embeddedProgramFiles.js')
-    return prepareEmbeddedProgramFiles(embeddedProgramFilesSchema.parse(requireSingleArgument(args)))
+    const input = embeddedProgramInputSchema.parse(requireSingleArgument(args))
+    const { prepareEmbeddedProgramFiles, prepareUntitledProgram } = await import('./workbench/htmlImport/embeddedProgramFiles.js')
+    if (!('documentId' in input)) return prepareEmbeddedProgramFiles(input)
+    const active = documents.registry.get(input.documentId)
+    const epoch = active.read().epoch
+    await documents.prepareDocumentInput(input.documentId)
+    const snapshot = await documents.registry.get(input.documentId).drain()
+    if (snapshot.epoch !== epoch) throw new Error('网页已重新打开，请重新选择当前稿。')
+    return prepareUntitledProgram(input.instance, snapshot)
   })
   registerSafeHandler(IPC_CHANNELS.embeddedWorkbook, context, {
     code: 'OFFICE_EDIT_FAILED', title: '内嵌工作簿编辑未完成',

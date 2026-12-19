@@ -4,6 +4,7 @@ import { placeCourseRegion } from './insertCourseRegion'
 import { boundAssets, planProgramAdoption, planProgramLink, type ProgramLinkChoice } from '../../core/course/embeddedProgram'
 import { componentSurface, type ComponentInstance } from '../../shared/contracts/component-platform/project'
 import type { WorkspaceFilesAPI } from '../../shared/workbench/workspaceFiles'
+import type { WorkspaceProgramSource } from '../../shared/workbench/workspaceLinks'
 import { priorProgramFiles } from '../../shared/workbench/workspaceLinks'
 import { checkLinkTarget } from './workspaceLinkTarget'
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
@@ -41,21 +42,30 @@ export function workspaceProgramPlacement(target: CapturedCourseTarget): CourseI
 
 export async function insertWorkspaceProgram(kernel: EditorStoreKernel, target: CapturedCourseTarget,
   input: { workspaceId: string; directory: string; path: string; mode: 'live' | 'manual' | 'embed'; placement?: CourseInsertionOptions;
-    includeDrafts?: boolean }) {
-  const files = window.desktopAPI?.workspaceFiles
-  if (!files || (!target.surfaceId && !target.rootInstanceId) || target.activeStateId) throw new Error('请打开工作空间并选择画布母版。')
+    includeDrafts?: boolean } | { documentId: string; name: string; mode: 'embed'; placement?: CourseInsertionOptions }) {
+  if ((!target.surfaceId && !target.rootInstanceId) || target.activeStateId) throw new Error('请选择画布母版。')
   const placement = input.placement ?? workspaceProgramPlacement(target)
-  const { directory, workspaceId, path } = input
-  const root = await files({ type: 'root', directory })
-  if (input.mode === 'embed') {
-    if (root.workspaceId !== workspaceId) throw new Error('工作空间已切换，请重新选择。')
-  } else await checkLinkTarget(kernel, target, files, root, workspaceId)
   const id = 'program_' + nanoid()
-  const initial: ComponentInstance = { id, definitionId: HTML_PROGRAM_DEFINITION.id, name: path.split('/').at(-1), data: { html: '' } }
-  const source = await readProgram(files, workspaceId, path, initial, {},
-    input.mode === 'embed' && input.includeDrafts ? { includeDrafts: true } : {})
+  const name = 'documentId' in input ? input.name : input.path.split('/').at(-1)
+  const initial: ComponentInstance = { id, definitionId: HTML_PROGRAM_DEFINITION.id, name, data: { html: '' } }
+  let source: WorkspaceProgramSource
+  if ('documentId' in input) {
+    const prepare = window.desktopAPI?.embeddedProgram
+    if (!prepare) throw new Error('请在果铃桌面端插入当前稿。')
+    source = await prepare({ documentId: input.documentId, instance: initial })
+  } else {
+    const files = window.desktopAPI?.workspaceFiles
+    if (!files) throw new Error('请先打开工作空间。')
+    const { directory, workspaceId, path } = input
+    const root = await files({ type: 'root', directory })
+    if (input.mode === 'embed') {
+      if (root.workspaceId !== workspaceId) throw new Error('工作空间已切换，请重新选择。')
+    } else await checkLinkTarget(kernel, target, files, root, workspaceId)
+    source = await readProgram(files, workspaceId, path, initial, {},
+      input.mode === 'embed' && input.includeDrafts ? { includeDrafts: true } : {})
+  }
   const { instance, edits } = planProgramAdoption(target, initial, {
-    input: input.mode === 'embed' ? undefined : { path, mode: input.mode }, source,
+    input: input.mode === 'embed' ? undefined : { path: input.path, mode: input.mode }, source,
   })
   const additions = edits.filter(edit => edit.type === 'asset.add')
   const surface = target.surfaceId ? componentSurface(target.project, target.surfaceId) : undefined

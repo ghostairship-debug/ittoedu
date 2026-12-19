@@ -2,11 +2,20 @@
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { strFromU8, unzipSync } from 'fflate'
 import { expect, it } from 'vitest'
+import { HTML_PROGRAM_DEFINITION } from '../../src/components/web/data'
+import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { planProgramAdoption } from '../../src/core/course/embeddedProgram'
+import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
+import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
 import { operateWorkspaceVersions } from '../../src/main/workbench/workspaceVersions'
+import { prepareUntitledProgram } from '../../src/main/workbench/htmlImport/embeddedProgramFiles'
 import { readWorkspaceProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
 import { readWorkspaceProgramSource } from '../../src/main/workbench/workspaceLinks'
+import { packProgramOriginal } from '../../src/renderer/composition/programOriginal'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 
 async function scene(home: string, sources: Record<string, string>) {
   const root = join(home, '方案'), store = join(home, '历史')
@@ -34,6 +43,38 @@ async function scene(home: string, sources: Record<string, string>) {
     request: { action: 'restore', commit } }, store)
   return { root, files, workspaceId, put, capture, save, restore }
 }
+
+it('embeds an untitled HTML draft with its manual edit and extracts the original files without a disk source', async () => {
+  const records = { title: { kind: 'text' as const, binding: { kind: 'dom' as const,
+    path: [{ tag: 'body', index: 1 }, { tag: 'h1', index: 0 }], baseline: '今天' }, overrides: { text: '本周' } } }
+  const html = patchHtmlAuthoringRecords('<html><body><h1>今天</h1><img src="图.svg">' +
+    '<script type="module" src="card/start.js"></script></body></html>', records)
+  const script = 'document.querySelector("h1").onclick = () => document.body.classList.toggle("active")'
+  const image = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle r="8"/></svg>'
+  const project = createBlankCourseProjectV10()
+  project.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
+  const instance = project.instances.page = { id: 'page', definitionId: HTML_PROGRAM_DEFINITION.id, data: { html: '' } }
+  project.instances[project.rootIds[0]].childIds = [instance.id]
+  const source = await prepareUntitledProgram(instance, {
+    documentId: 'draft', epoch: 'epoch', revision: 2, binding: { kind: 'untitled', suggestedName: '未命名.html' },
+    dirty: true, saving: false, recoverable: true, undoDepth: 2, redoDepth: 0,
+    model: { kind: 'text', source: html, resources: { assets: { '图.svg': Buffer.from(image) },
+      components: { card: { 'start.js': Buffer.from(script) } } } },
+  })
+  const target = { project, resources: { assets: {}, components: {} } }
+  const { edits } = planProgramAdoption(target, instance, { source })
+  const driver = new CourseV10Driver()
+  const applied = driver.apply({ kind: 'course-v10', ...target }, captureComponentOperation(project, edits))
+  const reopened = driver.load(driver.serialize(applied))
+  if (reopened.kind !== 'course-v10') throw new Error('重开工程类型错误')
+  const page = reopened.project.instances.page
+  expect(page.authoring?.records).toEqual(records)
+  expect(page.data).toMatchObject({ html: expect.stringContaining('cw-resource:'), modules: { 'card/start.js': script } })
+  const originals = unzipSync((await packProgramOriginal(reopened, page.id)).bytes)
+  expect(strFromU8(originals['未命名.html'])).toBe(html)
+  expect(strFromU8(originals['card/start.js'])).toBe(script)
+  expect(strFromU8(originals['图.svg'])).toBe(image)
+})
 
 it('embeds the open entry and its newly referenced draft script together without changing the saved version', async ({ onTestFinished }) => {
   const home = await mkdtemp(join(tmpdir(), 'program-open-copy-'))

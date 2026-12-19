@@ -204,8 +204,8 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
             <button type="button" aria-label="插入空间区" onClick={() => insert(() => props.onAddRegion!('spatial'))}>
               <span>空间区</span><small>可平移、缩放和设置镜头</small>
             </button>
-            {directory && <button type="button" aria-label="插入局部网页" onClick={() => insert(program.open)}>
-              <span>局部网页…</span><small>从工作空间选择 HTML 程序</small>
+            {(directory || program.hasDrafts) && <button type="button" aria-label="插入局部网页" onClick={() => insert(program.open)}>
+              <span>局部网页…</span><small>{program.hasDrafts ? '选择已打开的网页或工作空间文件' : '从工作空间选择 HTML 程序'}</small>
             </button>}
           </>}
           {flowInsertMenu ? <FlowInsertMenu disabled={Boolean(flowInsertMenu.disabledReason)} onInsert={command => insert(() => flowInsertMenu.onInsert(command))} /> : <>

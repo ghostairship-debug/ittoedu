@@ -144,7 +144,8 @@ export interface DesktopAPI {
   xlsxTrialSeries?(input: import('./workbench/xlsxTrialSeries').XlsxTrialRequest): Promise<import('./workbench/xlsxTrialSeries').XlsxTrialSeries>
   getPathForFile?(file: File): string
   embeddedWorkbook?(input: import('./workbench/embeddedWorkbook').EmbeddedWorkbookRequest): Promise<import('./workbench/embeddedWorkbook').EmbeddedWorkbookResult>
-  embeddedProgram?: import('./workbench/embeddedProgramFiles').EmbeddedProgramRunner
+  embeddedProgram?: (input: import('./workbench/embeddedProgramFiles').EmbeddedProgramInput) =>
+    ReturnType<import('./workbench/embeddedProgramFiles').EmbeddedProgramRunner>
   extractWorkbook?(input: { name: string; bytes: Uint8Array }): Promise<boolean>
   embeddedOffice?(input: import('./workbench/embeddedOffice').EmbeddedOfficeRequest): Promise<import('./workbench/embeddedOffice').EmbeddedOfficeSnapshot>
   extractOffice?(input: import('./workbench/embeddedOffice').ExtractOfficeRequest): Promise<boolean>

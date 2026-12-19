@@ -4,6 +4,11 @@ import type { EmbeddedProgramRunner } from '../../../shared/workbench/embeddedPr
 import { prepareWorkspaceProgram } from '../contentApply/workspaceProgram'
 import type { ImportDiagnostic } from './types'
 import { readVersionProgramFiles } from './workspaceProgramFiles'
+import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import type { WorkspaceProgramSource } from '../../../shared/workbench/workspaceLinks'
+import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
+import { sourceResourceFiles } from '../documentSourceResources'
+import { captureProgramOriginal } from './programOriginal'
 
 function readStoredProgram(entry: string, files: Map<string, Uint8Array>) {
   return readVersionProgramFiles({ paths: [...files.keys()], async read(name) {
@@ -11,6 +16,21 @@ function readStoredProgram(entry: string, files: Map<string, Uint8Array>) {
     if (!bytes) throw new Error('缺少原文件 ' + name)
     return bytes
   } }, entry)
+}
+
+/** An untitled tab owns its source directory. Its suggested name is never a disk path. */
+export async function prepareUntitledProgram(instance: ComponentInstance, snapshot: DocumentSnapshot): Promise<WorkspaceProgramSource> {
+  const { binding, model } = snapshot
+  if (binding.kind !== 'untitled' || model.kind !== 'text' || !isHtmlDocument(snapshot))
+    throw new Error('请重新选择尚未另存的网页。')
+  const files = sourceResourceFiles(model.resources)
+  let entry = binding.suggestedName
+  for (let index = 1; files.has(entry); index++) entry = '网页-' + index + '.html'
+  files.set(entry, new TextEncoder().encode(model.source))
+  const source = await readStoredProgram(entry, files)
+  const result = await prepareWorkspaceProgram({ instance, html: source.html, siblingFiles: source.siblingFiles, assetVersions: {} })
+  return { version: source.version, paths: source.paths, original: captureProgramOriginal(entry, source.entryBytes, source.siblingFiles),
+    data: result.data, edits: result.edits, notices: [...new Set([...source.notices ?? [], ...result.notices])] }
 }
 
 /** A legacy archive contains all source bytes but may predate the record
