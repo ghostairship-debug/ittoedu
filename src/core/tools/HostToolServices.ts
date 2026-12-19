@@ -148,7 +148,7 @@ export interface HostToolServices {
   /** Open-license image libraries; candidates and previews belong to one run. */
   openImages?: {
     search(input: { runId: string; query?: string; source?: string; limit?: number; page?: number; allowShareAlike?: boolean; signal?: AbortSignal }): Promise<unknown>
-    preview(input: { runId: string; images: readonly string[]; signal?: AbortSignal }): Promise<unknown>
+    preview(input: { runId: string; images: readonly string[]; representation?: 'model' | 'original'; signal?: AbortSignal }): Promise<unknown>
     readPreview(runId: string, resourceId: string): { mimeType: string; bytes: Uint8Array }
     fetch(input: { runId: string; image: string; format?: 'jpeg' | 'png' | 'webp'; signal?: AbortSignal }): Promise<
       | { status: 'ready'; file: HostImageInput; width: number; height: number; source: AssetSource }
@@ -1299,7 +1299,7 @@ export class HostToolCoordinator {
     if (candidates.length) {
       if (!this.services.openImages) failures.push(...candidates.map(image => ({ image, reason: '图片资源不属于本任务，且开放图库服务尚未配置' })))
       else {
-        const result = await this.services.openImages.preview({ runId, images: candidates, signal })
+        const result = await this.services.openImages.preview({ runId, images: candidates, representation: input.representation, signal })
         // Preserve the existing library receipt, including its partial-result diagnostics.
         if (!previews.length && !failures.length) return this.previewImageResult(result, input.representation)
         const library = result as { previews?: typeof previews; failures?: typeof failures; reason?: string }
@@ -1312,11 +1312,13 @@ export class HostToolCoordinator {
       : { status: 'failed', reason: '没有取得可查看的图片', failures }, input.representation)
   }
   private previewImageResult(data: unknown, representation?: 'model' | 'original'): ToolResult {
-    const prepared = data as { status?: string; previews?: { image: string; resourceId: string; mimeType: string; byteLength: number }[] }
+    const prepared = data as { status?: string; previews?: { image: string; resourceId: string; mimeType: string; byteLength: number
+      representation?: 'model' | 'original'; width?: number; height?: number }[] }
     const images: ToolResultImage[] = prepared?.status === 'prepared' ? (prepared.previews ?? []).map(image => ({
       kind: 'image', source: 'preview', resourceId: image.resourceId, mimeType: image.mimeType,
-      byteLength: image.byteLength, label: `图片 ${image.image}：`,
-      ...(representation === 'original' ? { detail: 'high' as const } : {}),
+      byteLength: image.byteLength, label: representation === 'original' && image.representation === 'model'
+        ? `图片 ${image.image}（观察图 ${image.width} × ${image.height}，未取得原图）` : `图片 ${image.image}：`,
+      ...(representation === 'original' && image.representation !== 'model' ? { detail: 'high' as const } : {}),
     })) : []
     return { kind: 'read', data, ...(images.length ? { images } : {}) }
   }

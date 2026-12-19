@@ -1,5 +1,6 @@
 import { getImageDecoder } from '../imageDecoder'
 import { imageThumbnail, PREVIEW_MAX_BYTES, PREVIEW_SIZE } from '../imageThumbnail'
+import { SUPPORTED_IMAGE_MIME_TYPES } from '../../../shared/constants'
 import type { AssetSource } from '../../../shared/contracts/media-v1'
 import type { HostImageInput } from '../../../core/tools/imageResource'
 import { LibraryUnavailableError, type AssetHttpPort, type ImageSearchInput, type ImageSearchPage, type OpenImageCandidate, type OpenLibrary } from './assetSourceTypes'
@@ -37,7 +38,10 @@ export type OpenImageSearchResult =
       nextPage?: number; failures?: readonly Failure[]; unavailable?: readonly Failure[]; notice?: string; hint?: string;
       excludedCandidates?: readonly { title: string; pageUrl: string; source: string; license: string; reason: string }[] }
   | { status: 'failed' | 'rejected' | 'not-configured'; reason: string; failures?: readonly Failure[]; unavailable?: readonly Failure[] }
-export interface OpenImagePreview { image: string; resourceId: string; mimeType: string; byteLength: number; width: number; height: number }
+export interface OpenImagePreview {
+  image: string; resourceId: string; mimeType: string; byteLength: number; width: number; height: number
+  representation: 'model' | 'original'; reason?: string
+}
 export type OpenImagePreviewResult =
   | { status: 'prepared'; previews: readonly OpenImagePreview[]; failures?: readonly { image: string; reason: string }[] }
   | { status: 'failed' | 'rejected'; reason: string; failures?: readonly { image: string; reason: string }[] }
@@ -89,6 +93,37 @@ export async function normalizeImage(bytes: Uint8Array, maxWidth: number, format
 function filenameFor(title: string, mimeType: string): string {
   const base = title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/^[.\s_]+|[.\s]+$/g, '').slice(0, 80) || 'open-image'
   return `${base}.${mimeType === 'image/jpeg' ? 'jpg' : mimeType.slice('image/'.length)}`
+}
+
+// Unlike a fetched course asset, an original preview must retain the source
+// bytes. Some libraries expose only a rendition, even at the larger URL.
+async function candidatePreview(http: AssetHttpPort, candidate: OpenImageCandidate, original: boolean, signal: AbortSignal) {
+  const headers = { Accept: IMAGE_ACCEPT }
+  let unavailable: string | undefined
+  if (original) {
+    try {
+      const { bytes, url } = await http.getBytes(candidate.fileUrl, { signal, headers })
+      const { format, autoOrient: { width, height } } = await getImageDecoder()(bytes, { failOn: 'error' }).metadata()
+      const mimeType = format === 'svg' ? 'image/svg+xml' : 'image/' + format
+      if (!SUPPORTED_IMAGE_MIME_TYPES.some(type => type === mimeType)) return { ...await imageThumbnail(bytes),
+        representation: 'model' as const, reason: `当前视觉输入不能直接使用 ${format} 原文件，已提供观察图` }
+      // The Pixabay adapter receives largeImageURL/webformatURL, not an original.
+      if (candidate.library === 'pixabay' || url === candidate.previewUrl) unavailable = '图库只提供了展示版本，未取得原文件'
+      else if (candidate.width && candidate.height && (Math.max(width, height) < Math.max(candidate.width, candidate.height)
+        || Math.min(width, height) < Math.min(candidate.width, candidate.height))) {
+        unavailable = `取得的图片小于图库标注的 ${candidate.width} × ${candidate.height} 原图`
+      }
+      return { bytes, mimeType, width, height, representation: unavailable ? 'model' as const : 'original' as const, reason: unavailable }
+    } catch (cause) {
+      signal.throwIfAborted()
+      unavailable = '无法取得原图，' + reasonOf(cause, '下载或识别失败')
+    }
+  }
+  const url = candidate.previewUrl ?? (candidate.commonsTitle
+    ? await commonsRendition(http, candidate.commonsTitle, PREVIEW_SIZE, signal) : candidate.fileUrl)
+  if (unavailable && url === candidate.fileUrl) throw new Error(unavailable)
+  const { bytes } = await http.getBytes(url, { signal, headers, maxBytes: PREVIEW_MAX_BYTES })
+  return { ...await imageThumbnail(bytes), representation: 'model' as const, reason: unavailable }
 }
 
 /** 开放图库：检索、预览、取图。候选与预览只属于本次任务，任务停止即清除。 */
@@ -220,7 +255,7 @@ export class OpenImageService {
     } catch (error) { return { status: run.stopped || input.signal?.aborted ? 'rejected' : 'failed', reason: reasonOf(error, '网页图片候选读取失败') } }
   }
 
-  async preview(input: { runId: string; images: readonly string[]; signal?: AbortSignal }): Promise<OpenImagePreviewResult> {
+  async preview(input: { runId: string; images: readonly string[]; representation?: 'model' | 'original'; signal?: AbortSignal }): Promise<OpenImagePreviewResult> {
     const run = this.run(input.runId)
     if (run.stopped) return { status: 'rejected', reason: '任务已停止' }
     const unique = [...new Set(input.images)]
@@ -228,22 +263,19 @@ export class OpenImageService {
       const candidate = run.candidates.get(image)
       if (!candidate) return { image, reason: '候选句柄不属于本任务，请重新检索' }
       try {
-        const normalized = await this.call(run, input.signal, async signal => {
-          const url = candidate.previewUrl
-            ?? (candidate.commonsTitle ? await commonsRendition(this.options.http, candidate.commonsTitle, PREVIEW_SIZE, signal) : candidate.fileUrl)
-          const response = await this.options.http.getBytes(url, { signal, maxBytes: PREVIEW_MAX_BYTES, headers: { Accept: IMAGE_ACCEPT } })
-          return imageThumbnail(response.bytes)
-        })
+        const normalized = await this.call(run, input.signal, signal =>
+          candidatePreview(this.options.http, candidate, input.representation === 'original', signal))
         const resourceId = `preview-${run.next++}`
-        const { bytes, mimeType, width, height } = normalized
+        const { bytes, mimeType, width, height, representation, reason } = normalized
         run.previews.set(resourceId, { mimeType, bytes })
-        const preview: OpenImagePreview = { image, resourceId, mimeType, byteLength: bytes.byteLength, width, height }
+        const preview: OpenImagePreview = { image, resourceId, mimeType, byteLength: bytes.byteLength, width, height, representation,
+          ...(reason && { reason }) }
         return preview
       } catch (cause) { return { image, reason: reasonOf(cause, '预览图下载失败') } }
     }))
     if (run.stopped) return { status: 'rejected', reason: '任务已停止' }
     const previews = results.filter((item): item is OpenImagePreview => 'resourceId' in item)
-    const failures = results.filter((item): item is { image: string; reason: string } => 'reason' in item)
+    const failures = results.filter((item): item is { image: string; reason: string } => !('resourceId' in item))
     if (!previews.length) return { status: 'failed', reason: '没有取得可查看的预览图', failures }
     return { status: 'prepared', previews, ...(failures.length ? { failures } : {}) }
   }

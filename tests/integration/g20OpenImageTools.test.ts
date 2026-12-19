@@ -21,6 +21,46 @@ const photo: OpenImageCandidate = { library: 'openverse', providerId: 'flickr-1'
   sourceName: 'Flickr', pageUrl: 'https://www.flickr.com/photos/1/2', fileUrl: 'https://live.staticflickr.com/1/2_b.jpg',
   previewUrl: 'https://api.openverse.org/v1/images/flickr-1/thumb/', width: 1024, height: 768 }
 
+it('passes original gallery bytes to the vision input and identifies smaller or unavailable originals per candidate', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-original-'))
+  const candidate = { ...photo, width: 2400, height: 1350 }
+  const original = await sharp({ create: { width: 2400, height: 1350, channels: 3, background: '#c86428' } }).png().toBuffer()
+  const thumb = await sharp(original).resize(240).jpeg().toBuffer()
+  const missing = { ...candidate, providerId: 'missing', fileUrl: 'https://example.invalid/missing' }
+  const reduced = { ...candidate, providerId: 'small', fileUrl: 'https://example.invalid/small' }
+  const getBytes = vi.fn(async (url: string) => {
+    if (url === candidate.fileUrl) return { url, bytes: original, contentType: 'image/png' }
+    if (url === candidate.previewUrl || url === reduced.fileUrl) return { url, bytes: thumb, contentType: 'image/jpeg' }
+    throw new Error('原图暂不可读')
+  })
+  const openImages = new OpenImageService({ http: { getJson: async () => { throw new Error('Unexpected JSON') }, getBytes },
+    libraries: [['openverse', async () => ({ library: 'openverse', candidates: [candidate, missing, reduced], excluded: 0, hasMore: false })]] })
+  const host = new DocumentHostService(path.join(root, 'documents'))
+  host.tools.configureHostServices({ openImages, beginRun: async grant => openImages.beginRun(grant.runId),
+    stopRun: runId => openImages.stopRun(runId) })
+  await host.tools.beginRun({ runId: 'read', actor: 'agent', documents: [], fileAccess: { permission: 'read-only', workspaceRoot: root } })
+  try {
+    await host.tools.execute('read', 'search', { name: 'image.search', input: { query: 'maple' } })
+    const ordinary = await host.tools.execute('read', 'thumbnail', { name: 'image.preview', input: { images: ['img1'] } })
+    expect(data(ordinary)).toMatchObject({ previews: [{ representation: 'model', width: 240, height: 135 }] })
+    expect(getBytes.mock.calls[0]![0]).toBe(candidate.previewUrl)
+    const full = await host.tools.execute('read', 'original', { name: 'image.preview',
+      input: { images: ['img1', 'img2', 'img3'], representation: 'original' } })
+    expect(data(full)).toMatchObject({ previews: [
+      { image: 'img1', representation: 'original', width: 2400, height: 1350, mimeType: 'image/png' },
+      { image: 'img2', representation: 'model', width: 240, height: 135, reason: expect.stringContaining('原图暂不可读') },
+      { image: 'img3', representation: 'model', width: 240, height: 135, reason: expect.stringContaining('小于') },
+    ] })
+    expect(data(full)).not.toHaveProperty('failures')
+    const images = await host.tools.prepareResultImages('read', full)
+    expect(images.map(item => item.detail)).toEqual(['high', undefined, undefined])
+    expect(Buffer.from(images[0]!.bytes).equals(original)).toBe(true)
+  } finally {
+    await host.tools.stop('read')
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
 it('keeps previews run-scoped and fetched images workspace-owned, permits independent reads and inserts once with provenance through save undo and cold reopen', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-current-open-image-'))
   const jpeg = await sharp({ create: { width: 1024, height: 768, channels: 3, background: '#c86428' } }).jpeg().toBuffer()
