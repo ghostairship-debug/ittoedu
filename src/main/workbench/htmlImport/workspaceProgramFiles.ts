@@ -89,7 +89,7 @@ async function captureProgram(entry: string, source: ProgramSource) {
   const project = posix.basename(entry) === 'index.html' && /<script\b[^>]*\btype\s*=\s*["']?module\b/i.test(html)
     ? await viteInputs(base, source) : undefined
   if (project) return { vite: true, html, entryBytes, siblingFiles: project, version: programVersion(entryBytes, project),
-    paths: [...project.keys()].map(relative).sort(), notices }
+    paths: [...project.keys()].map(relative).sort(), notices, diagnostics: [] }
   const closure = await captureHtmlClosure({
     html, portableData: true, extractResources: analyzeHtmlResources,
     readRelative: ref => source.read(relative(ref)),
@@ -106,7 +106,8 @@ async function captureProgram(entry: string, source: ProgramSource) {
   for (const ref of closure.siblingFiles.keys()) paths.add(relative(ref))
   paths.delete(entry)
   const missing = new Map<string, string>()
-  for (const { code, reference, message } of validateHtmlImport(closure)) {
+  const diagnostics = validateHtmlImport(closure)
+  for (const { code, reference, message } of diagnostics) {
     if (reference && ['missing-relative-resource', 'missing-relative-directory', 'resource-read'].includes(code)) {
       let name = reference
       try { name = relative(reference); paths.add(name) } catch { /* Do not subscribe to an out-of-workspace path. */ }
@@ -117,7 +118,7 @@ async function captureProgram(entry: string, source: ProgramSource) {
     const detail = [...missing].map(([name, reason]) => `「${name}」${reason}`).join('。')
     throw Object.assign(new Error('网页依赖未齐，已保留上次采用稿。' + detail), { paths: [...paths].sort() })
   }
-  return { vite: false, html, entryBytes, siblingFiles: closure.siblingFiles, version: programVersion(entryBytes, closure.siblingFiles),
+  return { vite: false, html, entryBytes, siblingFiles: closure.siblingFiles, version: programVersion(entryBytes, closure.siblingFiles), diagnostics,
     paths: [...paths].sort(), ...(notices.length && { notices: [...new Set(notices)] }) }
 }
 

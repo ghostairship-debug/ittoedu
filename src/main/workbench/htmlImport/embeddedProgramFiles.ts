@@ -2,6 +2,7 @@ import { preparedProgramVersion } from '../../../core/course/embeddedProgram'
 import type { ComponentInstance } from '../../../shared/contracts/component-platform/project'
 import type { EmbeddedProgramRunner } from '../../../shared/workbench/embeddedProgramFiles'
 import { prepareWorkspaceProgram } from '../contentApply/workspaceProgram'
+import type { ImportDiagnostic } from './types'
 import { readVersionProgramFiles } from './workspaceProgramFiles'
 
 function readStoredProgram(entry: string, files: Map<string, Uint8Array>) {
@@ -51,9 +52,14 @@ export const prepareEmbeddedProgramFiles: EmbeddedProgramRunner = async ({ insta
     revision = await readStoredProgram(original.entry, stored)
   }
   const result = await prepareWorkspaceProgram({ instance, html: projection.html, siblingFiles: projection.siblingFiles, assetVersions, priorEntry })
+  // Capture also sees the authoring wrapper removed for playback. Keep each
+  // capture-only issue with its identity, without counting both passes.
+  const key = ({ level, code, message, reference }: ImportDiagnostic) => JSON.stringify([level, code, message, reference])
+  const extra = new Map<string, ImportDiagnostic>(next.diagnostics.map(issue => [key(issue), issue]))
+  for (const issue of result.diagnostics) extra.delete(key(issue))
   // Removing a tag must not delete the author's only copy of its file.
   const files = [...stored].map(([path, bytes]) => ({ path, bytes }))
   return { version: revision.version, paths: revision.paths, original: { entry: original.entry, files }, originalAdopted,
-    data: result.data, edits: result.edits, diagnostics: result.diagnostics,
+    data: result.data, edits: result.edits, diagnostics: [...result.diagnostics, ...extra.values()],
     notices: [...new Set([...next.notices ?? [], ...result.notices])] }
 }

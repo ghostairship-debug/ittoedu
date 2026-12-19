@@ -14,8 +14,10 @@ import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobSe
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { prepareWorkspaceProgram } from '../../src/main/workbench/contentApply/workspaceProgram'
+import { programEditNeedsReview } from '../../src/main/workbench/execution/existingDelivery'
 import { captureProgramOriginal } from '../../src/main/workbench/htmlImport/programOriginal'
 import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import type { DocumentModel } from '../../src/shared/workbench/document'
 
 const driver = new CourseV10Driver()
@@ -60,6 +62,44 @@ function display(markup: string) {
   runInNewContext(/<script[^>]*>([\s\S]*?)<\/script>/.exec(markup)![1], { document: { querySelector: () => output } })
   return output.textContent
 }
+
+it('keeps original HTML diagnostics across authoring wrapper removal and only requests review for actionable issues', async ({ onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), 'glx-program-diagnostics-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const filename = join(root, '投票.glx')
+  await writeFile(filename, await programCourse())
+  const host = new DocumentHostService(join(root, 'journal'))
+  const { documentId } = await host.open(filename)
+  await host.tools.beginRun({ runId: 'editor', actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  onTestFinished(() => host.tools.stop('editor'))
+  const listed = await host.tools.execute('editor', 'list', { name: 'project.list', input: {} })
+  if (listed.kind !== 'read') throw new Error('Expected the project directory')
+  const { files } = listed.data as { files: { name: string; path: string; type: string }[] }
+  const page = files.find(file => file.name === '路线投票' && file.type === 'html')!.path
+  const path = page.replace(/\.content\.html$/, '.program/' + entry)
+  const wrapped = patchHtmlAuthoringRecords(html + '<script>document.body.innerHTML = markup</script>', {})
+  const apply = async (callId: string, content: string, review: boolean) => {
+    await host.tools.execute('editor', 'read-' + callId, { name: 'project.read', input: { path } })
+    const call = { name: 'project.apply', input: { path, content } }
+    const result = await host.tools.execute('editor', callId, call)
+    expect(result).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
+    expect(programEditNeedsReview({ callId, providerCallId: callId, requestId: callId, state: 'returned', call, result })).toBe(review)
+    if (result.kind !== 'read') throw new Error('Expected an edit receipt')
+    return (result.data as { diagnostics: { code: string; level: string; reference?: string }[] }).diagnostics
+  }
+  const dynamic = await apply('dynamic', wrapped, false)
+  expect(dynamic).toContainEqual(expect.objectContaining({ level: 'warning', code: 'unsupported-dynamic-url-sink' }))
+  expect(dynamic.filter(item => item.code === 'dynamic-html-preserved')).toHaveLength(1)
+  for (const [level, code, reference] of [
+    ['warning', 'remote-media-preserved', 'https://example.test/logo.png'],
+    ['error', 'remote-https-required', 'http://example.test/logo.png'],
+  ]) {
+    expect(await apply(code, wrapped + '<img src="' + reference + '">', true))
+      .toContainEqual(expect.objectContaining({ level, code, reference }))
+  }
+  expect(await apply('encoding', '<meta charset="unknown-encoding">' + html, true))
+    .toContainEqual(expect.objectContaining({ level: 'warning', code: 'program-original' }))
+}, 20000)
 
 it('merges disjoint edits to the same original JS member and flags a later overlap', async ({ onTestFinished }) => {
   const root = await mkdtemp(join(tmpdir(), 'glx-js-coedit-'))
