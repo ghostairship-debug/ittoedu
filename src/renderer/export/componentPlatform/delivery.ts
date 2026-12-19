@@ -60,7 +60,10 @@ export function componentDeliveryPrograms(project: CourseProjectV10) {
     if (isProgram(project, item) && !requiresCourse(item)) programs.push({ id, name: location + ' · ' + programName(item) })
     for (const child of item.childIds ?? []) visit(child, location)
   }
-  project.rootIds.forEach((id, index) => visit(id, '第 ' + (index + 1) + ' 页'))
+  project.rootIds.forEach((id, index) => {
+    const title = componentSurface(project, id)?.title.trim()
+    visit(id, '第 ' + (index + 1) + ' 页' + (title ? ' · ' + title : ''))
+  })
   for (const id of [...project.global.underlay, ...project.global.overlay]) visit(id, '全局图层')
   return programs
 }

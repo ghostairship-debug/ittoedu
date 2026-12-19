@@ -87,12 +87,13 @@ function playback(html: string) {
 
 it('selects a single web program in export settings, keeping its author edits and image for HTML and ZIP', async () => {
   const { project, snapshot } = webDelivery(), programs = componentDeliveryPrograms(project)
-  expect(programs).toEqual([{ id: 'trial', name: '第 2 页 · 人数试算' }, { id: 'vote', name: '第 4 页 · 路线.html' }])
+  expect(programs).toEqual([{ id: 'trial', name: '第 2 页 · b · 人数试算' }, { id: 'vote', name: '第 4 页 · 路线投票 · 路线.html' }])
   const confirm = vi.fn()
   const dialog = render(createElement(CourseExportSettingsDialog, { programs, pages: [], onConfirm: confirm, onCancel: vi.fn() }))
   for (const format of ['single-html', 'web-package'] as const) {
     fireEvent.change(dialog.getByLabelText('导出格式'), { target: { value: format } })
-    fireEvent.change(dialog.getByLabelText('网页程序'), { target: { value: 'vote' } })
+    const vote = dialog.getByRole('option', { name: /路线投票/ }) as HTMLOptionElement
+    fireEvent.change(dialog.getByLabelText('网页程序'), { target: { value: vote.value } })
     fireEvent.click(dialog.getByRole('button', { name: '导出' }))
     expect(confirm).toHaveBeenLastCalledWith(format, { programId: 'vote' })
     const output = await buildComponentDelivery(courseDeliverySnapshot(snapshot, confirm.mock.calls.at(-1)![1])!, format, { compile })
