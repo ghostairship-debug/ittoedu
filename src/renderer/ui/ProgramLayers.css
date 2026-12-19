@@ -38,6 +38,27 @@
   letter-spacing: normal;
 }
 
+.program-layer-offset {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.program-layer-offset:hover:not(:disabled) { background: var(--accent-soft); }
+.program-layer-offset:disabled { color: var(--text-muted); cursor: default; }
+.program-layer-offset small { display: block; color: var(--text-secondary); }
+
 .program-layer-row,
 .program-layer-field,
 .program-layer-control > div:first-child {

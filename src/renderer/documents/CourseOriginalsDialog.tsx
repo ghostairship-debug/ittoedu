@@ -6,7 +6,7 @@ import { capturedCourseViewIsCurrent } from './CourseV10DocumentBridge'
 import { planProgramView } from '../../core/course/programView'
 import { isLinkableProgram } from '../../core/course/embeddedProgram'
 import { planProgramMemberEdit, planSharedProgramImport, programCanvasEntry, programMemberPath, programMemberText } from '../../core/course/embeddedProgramFiles'
-import { programWorkbooks } from '../../shared/contracts/component-platform/project'
+import { componentIsLocked, programWorkbooks } from '../../shared/contracts/component-platform/project'
 import { workbookDataPath } from '../../shared/workbench/workbookRuntime'
 import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
@@ -25,6 +25,7 @@ import { ProgramCopyMerge } from './ProgramCopyMerge'
 import type { CopyEdit } from './programCopyFiles'
 import { ProgramWorkbookSettings } from './ProgramWorkbookSettings'
 import { programOffsets, removeProgramOffset } from './programOffsets'
+import type { ProgramOffsetTarget } from './CourseEditorActionsContext'
 import { equalComponentValue } from '../../shared/componentValue'
 import type { JsonValue } from '../../shared/contracts/component-platform/project'
 import { originalImageExtension } from '../../shared/document/fileResourceMime'
@@ -38,8 +39,9 @@ import { OfficeBundleDialog, type OfficeBundleStart } from './OfficeBundleDialog
 type Inspect = NonNullable<DocumentHostAPI['inspectCourseSources']>
 type Inventory = Awaited<ReturnType<Inspect>>
 
-export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close }: {
+export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close, offsetTarget }: {
   documentId: string; epoch: string; inspect: Inspect; place: boolean; close(): void
+  offsetTarget?: ProgramOffsetTarget
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [inventory, setInventory] = useState<Inventory>()
@@ -302,6 +304,23 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     finally { setPending('') }
   }
 
+  function offsetControls(id: string, location: string, recordKey?: string) {
+    const offsets = programOffsets(project?.instances[id]?.authoring?.records)
+      .filter(offset => recordKey === undefined || offset.key === recordKey)
+    if (!offsets.length) return null
+    const locked = project && componentIsLocked(project, id)
+    return <fieldset key={id} disabled={!!pending || stale || !!locked}>
+      <legend>{location} · 网页手动位移</legend>
+      <span>{locked ? '程序已锁定。' : '手动位移会叠加在网页计算的位置上。改表或改源码后若位置不对，可单独取消。'}</span>
+      {offsets.map((offset, index) => <div key={offset.key + offset.axis}>
+        <span>{index + 1}. {offset.label}</span>{' '}
+        <button type="button" onClick={() => void resetOffset(id, offset)}>
+          取消{offset.axis === 'X' ? '横向' : '纵向'}位移（{offset.amount}）
+        </button>
+      </div>)}
+    </fieldset>
+  }
+
   function actions(source: WorkspaceEmbeddedSource) {
     const original = source.format !== 'html' && source.format !== 'image'
     const program = source.format === 'html' && project?.instances[source.id]
@@ -312,19 +331,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     const pages = source.format === 'xlsx' ? source.readers.filter(reader => reader.format === 'html')
       : source.format === 'html' ? source.views.map(view => ({ id: view.instanceId, location: view.location })) : []
     return <div className="workspace-links__actions">
-      {pages.map(({ id, location }) => {
-        const offsets = programOffsets(project?.instances[id]?.authoring?.records)
-        return offsets.length > 0 && <fieldset key={id} disabled={disabled}>
-          <legend>{location} · 网页手动位移</legend>
-          <span>手动位移会叠加在网页计算的位置上。改表或改源码后若位置不对，可单独取消。</span>
-          {offsets.map((offset, index) => <div key={offset.key + offset.axis}>
-            <span>{index + 1}. {offset.label}</span>{' '}
-            <button type="button" onClick={() => void resetOffset(id, offset)}>
-              取消{offset.axis === 'X' ? '横向' : '纵向'}位移（{offset.amount}）
-            </button>
-          </div>)}
-        </fieldset>
-      })}
+      {pages.map(({ id, location }) => offsetControls(id, location))}
       {source.origin && <div>
         <span>{source.origin.path}{source.origin.embedded && ' · ' + source.origin.embedded.name}
           {source.origin.commit && ' · ' + source.origin.commit.slice(0, 8)}</span>
@@ -397,14 +404,14 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       if (!pending && !workbook) close()
     }}>
     <header>
-      <Files size={18} aria-hidden="true" /><h2>工程原件与关联</h2>
-      {!!linkedDocuments.length && <button type="button" disabled={!!pending || stale} onClick={openBundle}>
+      <Files size={18} aria-hidden="true" /><h2>{offsetTarget ? '位置调整' : '工程原件与关联'}</h2>
+      {!offsetTarget && !!linkedDocuments.length && <button type="button" disabled={!!pending || stale} onClick={openBundle}>
         <FileArchive size={16} aria-hidden="true" />取出联动 Office 文件</button>}
       <button type="button" title="刷新原件列表" aria-label="刷新原件列表" disabled={!!pending} onClick={() => setReload(value => value + 1)}><RotateCw size={16} /></button>
       <button type="button" aria-label="关闭工程原件" disabled={!!pending} onClick={close}><X size={17} /></button>
     </header>
-    <p>这里按当前稿显示引用关系。展开原件可管理来源或定位使用处。</p>
-    {!!sources.length && <div className="course-originals__filter">
+    {!offsetTarget && <p>这里按当前稿显示引用关系。展开原件可管理来源或定位使用处。</p>}
+    {!offsetTarget && !!sources.length && <div className="course-originals__filter">
       <input type="search" className="form-input" aria-label="查找工程原件" placeholder="搜索名称、来源路径、页名或单元格"
         value={query} disabled={!!pending} onChange={e => setQuery(e.target.value)} />
       <select className="form-input" aria-label="筛选工程原件" value={filter} disabled={!!pending}
@@ -414,7 +421,10 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         <option value="review">待核对或有手改 · {sources.filter(status).length}</option>
       </select>
     </div>}
-    {inventory?.internal.length ? <EmbeddedSources sources={inventory.internal} actions={actions}
+    {inventory && offsetTarget ? <div className="workspace-links__actions">
+      {offsetControls(offsetTarget.instanceId, project?.instances[offsetTarget.instanceId]?.name || '当前程序', offsetTarget.recordKey)
+        ?? <p>这处内容已没有手动位移。</p>}
+    </div> : inventory?.internal.length ? <EmbeddedSources sources={inventory.internal} actions={actions}
       filtered={filtered} status={status} selected={project?.id === inventory.projectId ? selected : undefined}
       locate={pending ? undefined : instanceId => { close(); void revealCourseObject({ projectId: inventory.projectId, instanceId }) }} />
       : inventory ? <p>当前没有内嵌文稿、设计、程序或原图。可从元素面板或工作空间文件树放入。</p>
@@ -422,7 +432,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     <footer>
       {issue && <span role="alert">{issue}</span>}
       {pending || stale || notice ? <span role="status">{pending || (stale ? '当前稿已变化，请刷新原件列表。' : notice)}</span>
-        : !issue && <span>重新放置使用同一份原件。取出的文件可单独编辑。</span>}
+        : !issue && <span>{offsetTarget ? '关闭窗口可保留现有位移。' : '重新放置使用同一份原件。取出的文件可单独编辑。'}</span>}
     </footer>
     {programFiles && <ProgramFilesDialog {...programFiles} apply={editProgramFiles} close={() => setProgramFiles(undefined)} />}
     {workbook && <OfficeSession target={workbook} close={() => {

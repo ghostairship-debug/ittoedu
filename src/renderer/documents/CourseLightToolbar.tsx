@@ -1,6 +1,6 @@
 import { MoreHorizontal, Save, SaveAll, Undo2, Redo2, Plus, MonitorPlay, PanelsTopLeft } from 'lucide-react'
 import { Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { useCourseEditorActions } from './CourseEditorActionsContext'
+import { useCourseEditorActions, type ProgramOffsetTarget } from './CourseEditorActionsContext'
 import { usePropertiesContext } from '../ui/properties/PropertiesContextAdapter'
 import { useEditorStore } from '../store/editorStore'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
@@ -101,7 +101,7 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
   const saveCopy = window.desktopAPI?.documents?.saveIndependentCopy
   const previewCopy = window.desktopAPI?.documents?.previewOfficeCopy
   const inspect = window.desktopAPI?.documents?.inspectCourseSources
-  const [originals, setOriginals] = useState<{ documentId: string; epoch: string }>()
+  const [originals, setOriginals] = useState<{ documentId: string; epoch: string; offsetTarget?: ProgramOffsetTarget }>()
   const { directory } = useWorkspaceMediaSource()
   const program = useWorkspaceProgramInsertion(useEditorStore(state => state.courseKernel), 'embed')
   const originalsKind = useEditorStore(state => {
@@ -147,13 +147,13 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
     : null
   const insert = (action: () => void) => { setInsertOpen(false); invoke(action) }
   const more = (action: () => void) => { setMoreOpen(false); invoke(action) }
-  const openOriginals = () => {
+  const openOriginals = (offsetTarget?: ProgramOffsetTarget) => {
     const snapshot = useEditorStore.getState().courseView.snapshot
-    if (snapshot && snapshot.documentId === props.documentId) setOriginals({ documentId: snapshot.documentId, epoch: snapshot.epoch })
+    if (snapshot && snapshot.documentId === props.documentId) setOriginals({ documentId: snapshot.documentId, epoch: snapshot.epoch, offsetTarget })
   }
   const editorActions = useCourseEditorActions()
-  useImperativeHandle(editorActions?.originals, () => () => {
-    if (editing && inspect && !props.busy) invoke(openOriginals)
+  useImperativeHandle(editorActions?.originals, () => (offsetTarget?: ProgramOffsetTarget) => {
+    if (editing && inspect && !props.busy) invoke(() => openOriginals(offsetTarget))
   })
   const audioToDocument = props.insertSurface === 'flow'
   const flowInsertMenu = props.insertSurface === 'flow' && props.editingScope === 'scene' ? props.flowInsertMenu : undefined

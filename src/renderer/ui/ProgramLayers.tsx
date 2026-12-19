@@ -1,11 +1,13 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, ImageIcon, Lock, MousePointer2, Pencil, Search, Settings2, Type } from 'lucide-react'
+import { ChevronDown, ChevronRight, ImageIcon, Lock, MousePointer2, Move, Pencil, Search, Settings2, Type } from 'lucide-react'
 import { componentIsLocked } from '../../shared/contracts/component-platform/project'
 import { authorInlineGraphic } from '../../shared/html/inlineGraphic'
 import { authorSpotEditCapabilities } from '../componentPlatform/surfaces/slide/authorSpots'
 import { readRuntimeAuthorSpots, useRuntimeAuthorSpots } from '../composition/runtime/runtimeLightEditCommands'
 import { scrollToProgramSpot } from '../course/programLocations'
+import { useCourseEditorActions } from '../documents/CourseEditorActionsContext'
 import { authorFieldIdentity, interactionSelectionIdentity } from '../documents/interactionSelection'
+import { programOffsets } from '../documents/programOffsets'
 import { requestAuthorFieldAction } from '../editing/commands/objectContextMenu'
 import { useEditorStore } from '../store/editorStore'
 import { filterProgramLayers, programLayerTree, type ProgramLayerField } from './programLayerTree'
@@ -19,6 +21,7 @@ export function ProgramLayers({ itemId, nested }: {
 }) {
   const view = useEditorStore(state => state.courseView)
   const editing = useEditorStore(state => state.canvasMode === 'edit')
+  const originals = useCourseEditorActions()?.originals
   const { activePanel } = useProEditorRailState()
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState(nested?.defaultExpanded ?? true)
@@ -38,7 +41,23 @@ export function ProgramLayers({ itemId, nested }: {
     return { tree: programLayerTree(fields), count: fields.length }
   }, [spots, editingProject, resources])
   const regions = filterProgramLayers(tree, query)
+  // A saved drag can put the entire target outside the runtime's hit area.
+  // Keep these actions separate from live fields, keyed by the original record.
+  const records = view.project?.instances[itemId]?.authoring?.records
+  const adjustments = useMemo(() => {
+    const groups = new Map<string, { label: string; directions: string[] }>()
+    for (const { key, label, axis, amount } of programOffsets(records)) {
+      const group = groups.get(key) ?? { label, directions: [] }
+      group.directions.push((axis === 'X' ? '横向 ' : '纵向 ') + amount)
+      groups.set(key, group)
+    }
+    return [...groups]
+  }, [records])
+  const needle = query.trim().toLowerCase()
+  const matches = adjustments.filter(([, { label }]) => label.toLowerCase().includes(needle))
   const locked = Boolean(editingProject && componentIsLocked(editingProject, itemId))
+  const offsetUnavailable = locked ? '程序已锁定' : !editing ? '请切回编辑模式'
+    : !originals || !window.desktopAPI?.documents?.inspectCourseSources || view.snapshot?.humanEditingBlocked ? '当前无法调整位置' : ''
   const selectedVisible = Boolean(selectedId && regions.some(region =>
     region.blocks.some(block => block.fields.some(field => field.id === selectedId))))
 
@@ -96,15 +115,26 @@ export function ProgramLayers({ itemId, nested }: {
     </div>
   }
 
-  if (nested && !count) return null
+  if (nested && !count && !adjustments.length) return null
   const label = nested ? `“${nested.name}”的内部内容` : '程序内容'
   const content = expanded && <>
     <div className="program-layers-search">
       <label className="add-search"><Search size={15} aria-hidden="true" />
-        <input type="search" aria-label={`搜索${label}`} placeholder={nested ? '搜索内部内容' : '搜索当前画面'} value={query}
+        <input type="search" aria-label={`搜索${label}`} placeholder={adjustments.length ? '搜索内容或位置调整' : nested ? '搜索内部内容' : '搜索当前画面'} value={query}
           onChange={event => setQuery(event.currentTarget.value)} />
       </label>
     </div>
+    {!!matches.length && <section className="program-layer-region" aria-label="位置调整">
+      <h3 className="nodes-layer-group__title">位置调整</h3>
+      {matches.map(([recordKey, { label, directions }]) =>
+        <button key={recordKey} type="button" className="program-layer-offset" disabled={!!offsetUnavailable}
+          title={offsetUnavailable || '查看并按方向取消手动位移'} aria-haspopup="dialog"
+          onClick={() => originals?.current?.({ instanceId: itemId, recordKey })}>
+          {locked ? <Lock size={14} aria-hidden="true" /> : <Move size={14} aria-hidden="true" />}
+          <span>{label}<small>{directions.join(' · ')}</small></span>
+          <ChevronRight size={14} aria-hidden="true" />
+        </button>)}
+    </section>}
     {regions.map(region => <section key={region.key} className="program-layer-region" aria-label={region.title}>
       <h3 className="nodes-layer-group__title" title={region.title}>{region.title}</h3>
       {region.blocks.map(block => (block.control || block.text) && block.fields.length > 1
@@ -119,7 +149,7 @@ export function ProgramLayers({ itemId, nested }: {
           </div>
         : renderField(block.fields[0], block.control))}
     </section>)}
-    {!regions.length && <p className="property-hint" role="status">{tree.length
+    {!regions.length && !matches.length && <p className="property-hint" role="status">{tree.length || adjustments.length
       ? '当前画面没有匹配的内容。' : '当前画面没有可单独编辑的文字或图片。'}</p>}
   </>
   return <section className={nested ? 'program-layers program-layers--nested' : 'program-layers'}
@@ -127,7 +157,7 @@ export function ProgramLayers({ itemId, nested }: {
     {nested && <button type="button" className="program-layers-toggle" aria-expanded={expanded}
       aria-label={label} onClick={() => setExpanded(value => !value)}>
       {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-      内部内容（{count}）
+      内部内容（{count}）{adjustments.length > 0 && ` · 位置调整（${adjustments.length}）`}
     </button>}
     {content}
   </section>
