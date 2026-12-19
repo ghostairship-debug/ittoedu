@@ -155,14 +155,37 @@ function unifiedChange(source: string, patch: string, filename: string): SourceE
   return { from: start, to, text: next.slice(start, to + next.length - source.length) }
 }
 
-/** A local HTML answer may carry the ordinary DOM identity of its target.
- * Never use a class, neighbouring text or occurrence order to choose one. */
 type Location = Pick<SourceEdit, 'from' | 'to'>
+
+/** An unchanged pair of literal source tags can delimit a text edit on
+ * this revision. Never turn the attributes into a live selector or use
+ * the current uniqueness of a CSS class to bind the element on redraw. */
+function delimitedText(source: string, html: string) {
+  const { tokens, diagnostics } = scanHtmlSource(html)
+  const [open, body, close] = tokens
+  if (diagnostics.length || tokens.length !== 3 || !open.attributes?.length
+    || body.kind !== 'text' || close.kind !== 'end-tag') return
+  const start = html.slice(0, open.span.end), end = html.slice(close.span.start)
+  const original = scanHtmlSource(source).tokens
+  let hit = -1
+  for (const [i, token] of original.entries()) {
+    if (token.kind !== 'start-tag' || source.slice(token.span.start, token.span.end) !== start) continue
+    if (hit !== -1) return
+    hit = i
+  }
+  if (hit < 0) return
+  const before = original[hit + 1], after = original[hit + 2]
+  if (before?.kind !== 'text' || after?.kind !== 'end-tag' || source.slice(after.span.start, after.span.end) !== end) return
+  const from = before.span.start, to = before.span.end, text = html.slice(body.span.start, body.span.end)
+  if (source.slice(from, to) !== text) return { from, to, text }
+}
+
 function elementChange(source: string, html: string, selection?: Location): SourceEdit | undefined {
   const { elements, roots } = indexHtmlElements(html)
   const part = elements[roots[0]]
   if (roots.length !== 1 || !part || part.full.start !== 0 || part.full.end !== html.length
     || !(part.endTag || part.voidElement) || ['html', 'head', 'body'].includes(part.name)) return
+  if (!selection && !part.id) return delimitedText(source, html)
   const matches = indexHtmlElements(source).elements.filter(node => part.id ? node.id === part.id
     : selection && node.content.start === selection.from && node.content.end === selection.to)
   const current = matches[0]

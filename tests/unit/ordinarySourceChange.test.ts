@@ -87,6 +87,21 @@ describe('ordinary JavaScript replacement', () => {
 })
 
 describe('ordinary HTML fragments', () => {
+  it('edits just the text between two complete source tags from the submitted revision', () => {
+    const source = '<article><p class="lead">门前集合</p><p>门前集合</p></article>'
+    const answer = '<p class="lead">在灯塔前集合</p>'
+    const from = source.indexOf('门前集合')
+    expect(ordinarySourceChange(source, answer, 'map.html')).toEqual({ from, to: from + 4, text: '在灯塔前集合' })
+    expect(apply(source + source, answer)).toBeUndefined()
+    expect(apply(source.replace('门前集合', '<b>门前</b>集合'), answer)).toBeUndefined()
+    expect(apply(source.replace('class', 'lang="zh" class'), answer)).toBeUndefined()
+    expect(apply(source, '<p>集合</p>')).toBeUndefined()
+    expect(apply(source, '<p class="lead"><button>集合</button></p>')).toBeUndefined()
+    expect(apply(source, '<p class="lead">门前集合</p>')).toBeUndefined()
+    expect(apply('<script>let sample=\'' + source + '\'</script>', answer)).toBeUndefined()
+    expect(apply('<script type="module">start()</script>', '<script type="module">next()</script>')).toBeUndefined()
+  })
+
   it('edits an identified element while retaining its other native and authored attributes', () => {
     const source = '<button id="take" onclick="add()">领取</button><button>领取</button>'
     const answer = '<button id="take" style="font-size:24px">加入</button>'
