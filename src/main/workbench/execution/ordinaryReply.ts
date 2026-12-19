@@ -2,7 +2,7 @@ import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 import type { ExecutionRunRecord, ExecutionStart, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { AttachmentReader } from '../../../shared/workbench/attachments'
-import { primaryHtmlReply } from '../../../shared/html/htmlReplyCandidates'
+import { primaryHtmlReply, replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
 import { recordedPermissionMode } from '../../../shared/workbench/executionPermission'
 import { toolRegistration } from '../../../core/tools/ToolCatalog'
 import { committedFact, currentSave, saveFact, serviceToolOutcome } from '../../../core/tools/modelToolResult'
@@ -400,10 +400,17 @@ export type WorkspaceReferences = { names: string[]; directory: boolean; source?
 /** Existing, literally named entries can supply read context. Do not derive a write path, a permission,
  * a role for any file or a default save mode from the surrounding prose. */
 export async function mentionedWorkspaceEntries(input: ExecutionStart, materials?: AttachmentReader,
-  page?: SubmittedPage): Promise<WorkspaceReferences | undefined> {
+  page?: SubmittedPage, history?: ReadonlySet<string>): Promise<WorkspaceReferences | undefined> {
   if (!input.workspaceRoot) return
   const root = path.resolve(input.workspaceRoot).toLowerCase().replaceAll('\\', '/')
-  const request = input.instruction.toLowerCase().replaceAll('\\', '/').replaceAll(root + '/', './')
+  // A path used by a code sample belongs to the sample. Keep the full
+  // instruction intact in the payload, scanning only the surrounding prose.
+  let prose = '', cursor = 0
+  for (const block of replyCodeBlocks(input.instruction)) {
+    prose += input.instruction.slice(cursor, block.start) + '\n'
+    cursor = block.end
+  }
+  const request = (prose + input.instruction.slice(cursor)).toLowerCase().replaceAll('\\', '/').replaceAll(root + '/', './')
   // Omit links including their query strings. A quoted sentence can contain
   // a literal path without referencing a file in this workspace.
   const local = request.replace(/\b[a-z]+:\/\/[^\s，。、；！“”‘’「」『』]+/gu, ' ')
@@ -415,28 +422,32 @@ export async function mentionedWorkspaceEntries(input: ExecutionStart, materials
       return ' '
     })
   if (/(?:^|[\s（(])\.\/(?=$|[\s，。！；？,;!?）)])/u.test(text)) return { names: [], directory: true }
-  const inline = new Set(await Promise.all((input.inputContext?.attachments ?? []).map(async item =>
-    (await materials?.readSnapshot?.(item.attachmentId))?.name.toLowerCase())))
+  const ids = new Set(history)
+  for (const item of input.inputContext?.attachments ?? []) ids.add(item.attachmentId)
+  const inline = new Set(await Promise.all([...ids].map(async id => (await materials?.readSnapshot?.(id))?.name.toLowerCase())))
   const bound = new Set(input.boundReadPaths?.map(file => path.relative(root, file).toLowerCase().replaceAll('\\', '/')))
   const supplied = new Set(bound)
   for (const name of page?.names ?? []) supplied.add(name.toLowerCase())
   const readable = recordedPermissionMode(input.permission) === 'read-only'
   const available = input.selection.connection.capabilities.tools !== 'unsupported'
-  if (!readable || !available) for (const name of inline) if (name) supplied.add(name)
+  for (const name of inline) if (name) supplied.add(name)
   // A path inside an already supplied page need not disclose its parent
   // directory. An explicit root-relative path still addresses the workspace.
   for (const name of [...supplied].sort((a, b) => b.length - a.length)) {
     if (!name) continue
-    text = text.replaceAll(name, (value, i) => /[\w./-]/.test(text[i - 1] ?? '')
+    // A bare attachment name already identifies supplied material. Do
+    // not mask a longer path or an unsegmented name shared with a file.
+    const token = inline.has(name) && available ? /[\p{L}\p{N}_./-]/u : /[\w./-]/
+    text = text.replaceAll(name, (value, i) => token.test(text[i - 1] ?? '')
       || /[\w/-]/.test(text[i + value.length] ?? '') ? value : ' ')
   }
   const entries = await readdir(input.workspaceRoot, { withFileTypes: true }).catch(() => [])
   const explicit = quoted.filter(name => !supplied.has(name) && !entries.some(entry =>
     name !== entry.name.toLowerCase() && name.endsWith(entry.name.toLowerCase()) && !name.includes('/')))
-  text += ' ' + explicit.join(' ')
   const matches = entries.filter(entry => {
     const name = entry.name.toLowerCase()
     if (bound.has(name)) return false
+    if (explicit.includes(name) || explicit.includes('./' + name)) return true
     if (!path.extname(name) && !entry.isDirectory()) return text.includes('./' + name)
     for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + 1)) {
       if (/[\w./-]/.test(text[i - 1] ?? '') && !text.slice(0, i).endsWith('./')) continue
@@ -446,7 +457,7 @@ export async function mentionedWorkspaceEntries(input: ExecutionStart, materials
     return false
   })
   if (!matches.length && available) {
-    const standalone = !input.documents.length && !inline.size
+    const standalone = !input.documents.length && !inline.size && !cursor
     if (standalone && readable && entries.length) return { names: [], directory: true }
     if (readable) return
     const named = /(?:^|\s)\.\/[\p{L}\d_./-]+\.\w+/u.test(text)

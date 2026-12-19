@@ -2,7 +2,7 @@ import { executionFileContextSchema, formatExecutionFileContext, type OfficeCard
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
-import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, copiedPages, hasTextAlternatives, isOrdinaryReply, manuscriptLookup,
+import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, copiedPages, hasTextAlternatives, manuscriptLookup,
   mentionedWorkspaceEntries, ordinaryDelivery, ordinaryInput, ordinaryPage, type WorkspaceReferences } from './ordinaryReply'
 import { programSelectionContext } from './programSelectionContext'
 import { htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
@@ -2688,7 +2688,7 @@ export class ExecutionEngine {
     let standalone = !!page || !!ordinary
     let previousPage: WorkspaceReferences | undefined
     const deliveredReplies = new Map<string, string>()
-    const priorMessages: ModelChatMessage[] = []
+    let suppliedHistory = pageHistory
     if (standalone && !page && history.length) {
       // A completed ordinary delivery is a source for a follow-up, not a
       // request to start a new workflow or re-grant the previous writer.
@@ -2709,14 +2709,14 @@ export class ExecutionEngine {
         }
         standalone = !!previousPage || !delivery && prior.tools.every(manuscriptLookup)
       }
-      if (standalone && !previousPage && prior && isOrdinaryReply(prior.input, prior)) for (const { message, provenance } of history) {
-        if (!contextSourceIndex(provenance.id) || typeof message.content !== 'string') break
-        const item = JSON.parse(message.content)
-        if (item.truncated || item.attachmentCount || typeof item.text !== 'string') break
-        priorMessages.push({ role: message.role, content: item.text })
-      }
+      // An unused capability is not missing history. Reuse the same frozen
+      // text and budget as a page continuation, including actual attachments.
+      if (standalone && !previousPage && prior && !prior.tools.length && ordinaryInput(prior.input, true) === 'inline')
+        suppliedHistory = await this.pageHistory(frozen, '')
     }
-    const entries = (standalone && this.options.files ? await mentionedWorkspaceEntries(frozen, this.options.materials, manuscript) : undefined)
+    const priorMessages = suppliedHistory?.messages ?? []
+    const entries = (standalone && this.options.files
+      ? await mentionedWorkspaceEntries(frozen, this.options.materials, manuscript, suppliedHistory?.attachmentIds) : undefined)
       ?? previousPage
     if (entries?.source !== previousPage?.source) deliveredReplies.clear()
     const indexedHistory = standalone && !page && priorMessages.length !== history.length
@@ -3111,7 +3111,7 @@ export class ExecutionEngine {
       const modelAttachments = direct === 'html' ? attachments.filter(item => item.delivery !== 'source') : attachments
       if (direct === 'text' && typeof contentOutput?.text !== 'string') throw new Error('无法读取选中的文字，请重新选择。')
       const automatic: ModelChatMessage[] = ordinaryReply && !pageAtSend ? priorMessages : pageAtSend ? [
-        ...pageHistory!.map((message, index) => {
+        ...priorMessages.map((message, index) => {
           const excerpt = deliveredReplies.get(history[index].provenance.id)
           return excerpt ? { role: message.role, content: excerpt } : message
         }),
@@ -5466,6 +5466,7 @@ export class ExecutionEngine {
    * the existing paged read environment. */
   private async pageHistory(input: ExecutionStart, material: string) {
     const messages: ModelChatMessage[] = []
+    const attachmentIds = new Set<string>()
     for (const { provenance, message } of input.inputContext?.context ?? []) {
       const origin = contextSourceIndex(provenance.id)
       if (!origin) { messages.push(message); continue }
@@ -5489,10 +5490,11 @@ export class ExecutionEngine {
           || !sent.content.every(part => part && typeof part === 'object' && !Array.isArray(part)
             && part.type === 'text' && typeof part.text === 'string')) return
         messages.push({ role: sent.role, content: sent.content })
+        for (const item of run.input.inputContext?.attachments ?? []) attachmentIds.add(item.attachmentId)
       }
     }
     if (estimateSerializedTokens(JSON.stringify([messages, input.instruction, material])) > modelContextBudget(input.selection).inputTokens) return
-    return messages
+    return { messages, attachmentIds }
   }
   private async priorOrdinaryTurn({ conversationId, inputContext }: ExecutionStart) {
     const last = inputContext?.context.at(-1)?.provenance

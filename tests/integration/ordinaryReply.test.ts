@@ -694,6 +694,21 @@ it('can still read a requested workspace file when the same HTML sentence is sel
   expect(JSON.stringify(requests[1].messages)).toContain('09:00')
 })
 
+it.each(['第二处呢？', '「集合说明.txt」里的第二处呢？'])('retains the submitted text attachment when the same selected field is discussed again (%s)', async question => {
+  const { send, requests, service, documents, workspace } = await fixture(['第一处是西门。', '第二处在二号楼。'])
+  const { references } = await selectedNotice(documents)
+  const file = await service.attachments.receiveBytes({ name: '集合说明.txt', bytes: Buffer.from('第一处西门，第二处二号楼。'), source: { kind: 'paste' } })
+  await send('参考附件，说说第一处。', { documents: references,
+    attachments: [{ attachmentId: file.id, representationId: 'original-text', delivery: 'inline', role: 'reference' }] })
+  await writeFile(join(workspace.rootPath, '集合说明.txt'), '集合地点已换成三号楼。')
+  await send(question, { documents: references })
+  expect(requests).toHaveLength(2)
+  expect(requests[1].tools).toBeUndefined()
+  expect(requests[1].messages).toContainEqual({ role: 'assistant', content: '第一处是西门。' })
+  expect(JSON.stringify(requests[1].messages)).toContain('第一处西门，第二处二号楼。')
+  expect(JSON.stringify(requests[1].messages)).not.toContain('三号楼')
+})
+
 it('continues selected HTML discussion in plain text and applies an authorized follow-up once across duplicate receipts', async () => {
   const advice = '请把到校时间写具体。', suggestion = '可以改成“周六上午九点”。', replacement = '请家长周六上午九点送孩子到校。'
   const { send, requests, documents } = await fixture([advice, suggestion, replacement])
@@ -729,18 +744,37 @@ it.each([['只举例，不要改原文。', '示例：请家长送孩子到校�
     expect(session.read()).toMatchObject({ model: { source }, undoDepth: 0 })
   })
 
-it('keeps inline materials on a tool-free connection despite a namesake on disk and unrelated open tabs', async () => {
-  const { service, send, requests, workspace } = await fixture(['报名人数是 23。'], 'unsupported')
+it.each(['unsupported', 'supported'] as const)('keeps inline materials on a tool-free request despite a namesake on disk and unrelated open tabs (%s)', async tools => {
+  const { service, send, requests, workspace } = await fixture(['报名人数是 23。'], tools)
   const text = '按附件 人数.txt 回答人数。'
   await writeFile(join(workspace.rootPath, '人数.txt'), '另一份材料')
   const file = await service.attachments.receiveBytes({ name: '人数.txt', bytes: Buffer.from('报名人数为23'), source: { kind: 'paste' } })
-  await send(text, { attachments: [{ attachmentId: file.id, representationId: 'original-text', delivery: 'inline', role: 'reference' }],
+  await send(text, { permission: 'read-only', attachments: [{ attachmentId: file.id, representationId: 'original-text', delivery: 'inline', role: 'reference' }],
     fileContext: { references: [], openFiles: [{ active: false, path: 'other.txt', format: 'txt' }] } })
   expect(requests).toHaveLength(1)
   expect(requests[0].tools).toBeUndefined()
   expect(requests[0].messages).toEqual([{ role: 'user', content: [{ type: 'text', text },
     { type: 'text', text: expect.stringContaining('报名人数为23') }] }])
   expect(JSON.stringify(requests)).not.toMatch(/other\.txt|attachmentId|material\.read|workspaceRoot/)
+})
+
+it.each(['workspace', 'read-only'] as const)('does not bind a path inside submitted code to a workspace file (%s)', async permission => {
+  const { send, requests, workspace } = await fixture(['这是一个选项。'])
+  await writeFile(join(workspace.rootPath, '次序.csv'), '无关数据')
+  const text = '解释下方的效果。\n~~~html\n<option value="次序.csv">今天</option>\n~~~'
+  await send(text, { permission })
+  expect(requests[0].tools).toBeUndefined()
+  expect(requests[0].messages).toEqual([{ role: 'user', content: [{ type: 'text', text }] }])
+})
+
+it('leaves a tool-free history usable after an unused workspace lookup was offered', async () => {
+  const { send, workspace, requests } = await fixture(['春天的第一片叶子', 'The First Leaf of Spring'])
+  await writeFile(join(workspace.rootPath, '标题.txt'), '未读取')
+  await send('我会另给你 标题.txt。先给这个故事起名。')
+  expect(requests[0].tools).toBeDefined()
+  await send('把你给的题目译成英语。')
+  expect(requests[1].tools).toBeUndefined()
+  expect(requests[1].messages).toContainEqual({ role: 'assistant', content: '春天的第一片叶子' })
 })
 
 it.each(['查一下工作区里的排期，告诉我哪天开场。', '请读 ./排期.txt 再回答。'])('reads an identified root file at first submission (%s)', async text => {

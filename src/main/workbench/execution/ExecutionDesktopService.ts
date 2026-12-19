@@ -821,14 +821,13 @@ export class ExecutionDesktopService {
     const selectedMaterials = !frozenContext && input.materials ? await snapshotSelectedLessonMaterials(input.materials,
       { workspaceRoot: space.rootPath, boundPaths: boundReadPaths, permission,
         onBoundPath: filename => { if (!boundReadPaths.includes(filename)) boundReadPaths.push(filename) } }) : []
-    // Continue a discussion on the same field with the actual preceding
-    // response. There is no context.read tool in a plain text exchange.
-    const field = selectedHtmlField(documents)
+    // The dedicated text replacement uses the immediately preceding
+    // suggestion. Ordinary discussion keeps the submitted conversation,
+    // including earlier user material, even on the same selection.
+    const field = input.directOutput === 'text' && selectedHtmlField(documents)
     const pinned = field && input.documents.some(reference => reference.pinned)
     const prior = current.messages.at(-1)
-    const continueText = input.directOutput === 'text'
-      || !input.directOutput && !contentOutput && !input.materials && !attachments.length && !input.fileContext?.references.length
-    const previous = !frozenContext && field && !pinned && continueText && prior?.role === 'assistant' && prior.runId
+    const previous = !frozenContext && field && !pinned && prior?.role === 'assistant' && prior.runId
       ? await this.engine.read(prior.runId) : undefined
     const previousField = previous && !previous.initialPayload?.tools.length && selectedHtmlField(previous.input.documents)
     const context: InputContext['context'] = frozenContext ? structuredClone(frozenContext)
