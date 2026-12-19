@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -15,7 +15,7 @@ import { resolveSaveDestination, workbenchExportWriter } from '../../src/main/wo
 import { readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { modelToolWireName as wire } from '../../src/main/workbench/providers/OpenAIChatProvider'
-import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionSendInput, ExecutionSendResult, ExecutionWorkspace } from '../../src/shared/workbench/executionDesktop'
 import { HTML_DRAFT_COMMIT_ITEM_ID } from '../../src/shared/workbench/executionEvents'
@@ -297,6 +297,22 @@ it.each([
   expect(documents.registry.list()).toMatchObject(separateDraft ? [{ binding: { kind: 'untitled' }, model: { source: page } }] : [])
 })
 
+it('protects the original discovered by listing and delivers the new file in the same run', async () => {
+  const replies: Reply[] = [{ name: 'file.list', input: {} }, { name: 'file.read', input: { path: '排期.txt' } },
+    { name: 'tools.load', input: { names: ['file.patch'] } },
+    { name: 'file.patch', input: { path: '排期.txt', oldText: '9 席', newText: '18 席' } },
+    { name: 'file.write', input: { content: page } }]
+  const { workspace, send } = await desktop((_, i) => replies[i] ?? '已交付。')
+  const original = join(workspace.rootPath, '排期.txt')
+  await writeFile(original, scheduleText)
+  await mkdir(join(workspace.rootPath, '交付'))
+  const run = await send('根据当前目录里的唯一一份资料做一页预约网页，不要修改原稿，另存为「交付/预约.html」。')
+  expect(run.tools[1]?.result).toMatchObject({ kind: 'read', data: { text: scheduleText } })
+  expect(await readFile(original, 'utf8')).toBe(scheduleText)
+  expect(run.tools[3]).toMatchObject({ notInvokedReason: 'kept-current' })
+  expect(await readFile(join(workspace.rootPath, '交付/预约.html'), 'utf8')).toBe(page)
+})
+
 const buttonExample = {
   target: 'chat' as const, filename: '排期.txt', source: '开放日报名 9 席。点击报名后禁用按钮。',
   reply: '按钮第一次点击后会被禁用，因此不能再点。完整代码如下。\n\n~~~html\n' + page + '\n~~~',
@@ -376,6 +392,41 @@ it('patches an untitled page from its current handle without resending the whole
   expect(session.read()).toMatchObject({ revision: before.revision + 1, undoDepth: before.undoDepth + 1,
     model: { source: human.replace('<h1>', '<h1 style="color:blue;text-decoration:underline">') } })
   expect(await readdir(workspace.rootPath)).toEqual([])
+})
+
+it.each([true, false])('keeps the pinned human draft and receives a distinct family page (save=%s)', async save => {
+  const authored = page.replace('开放日', '校园开放日')
+  const human = patchHtmlAuthoringRecords(authored, {
+    heading: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 },
+      { tag: 'h1', index: 0 }], textIndex: 0, baseline: '校园开放日' }, overrides: { geometry: { translateX: 55 } } },
+  })
+  const copy = authored.replace('9 席', '6 席')
+  const { documents, workspace, send, bodies, service } = await desktop((_, i) => {
+    if (!i) return page
+    if (i === 1) return save ? { name: 'file.write', input: { content: copy } } : copy
+    return '完成。'
+  })
+  await send('做一页开放日网页。')
+  const [{ documentId, epoch, revision }] = documents.registry.list()
+  await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+  const before = documents.registry.get(documentId).read()
+  const run = await send('请根据当前网页另建一份家长版网页草稿，不要修改原稿。' + (save ? '另存为「家长版.html」。' : ''), {
+    documents: [{ documentId, epoch, revision: before.revision, writable: [{ kind: 'document' }] }],
+  })
+  expect(frozenPage(bodies[1])).toMatchObject({ draftSource: { text: authored }, writable: [] })
+  expect(names(bodies[1])).not.toContain(wire('file.patch'))
+  if (save) expect(parameters(bodies[1], 'file.write')).toMatchObject({ required: ['content'] })
+  expect(await readdir(workspace.rootPath)).toEqual(save ? ['家长版.html'] : [])
+  const receipt = await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)
+  expect(documents.registry.list()).toMatchObject([
+    { documentId, epoch, revision: before.revision, undoDepth: before.undoDepth, dirty: true, model: { source: human } },
+    { documentId: htmlDraftDocumentId(receipt!), binding: { kind: save ? 'file' : 'untitled' }, dirty: !save },
+  ])
+  const received = documents.registry.get(htmlDraftDocumentId(receipt!)!).read().model
+  if (received.kind !== 'text') throw new Error('missing HTML copy')
+  expect(received.source).toContain('报名 6 席')
+  expect(readHtmlAuthoringRecords(received.source).heading.overrides.geometry).toEqual({ translateX: 55 })
 })
 
 it('undoes consecutive patches from one reply together, separate from the human edit and next reply', async () => {

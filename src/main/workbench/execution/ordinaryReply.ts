@@ -259,6 +259,7 @@ export function manuscriptLookup({ call, result, notInvokedReason }: ExecutionTo
 }
 
 export const FROZEN_HTML_DRAFT = 'frozen-html-draft'
+export const FROZEN_HTML_INPUT = 'frozen-html-input'
 export type OrdinaryDelivery = { kind: 'chat' | 'applied' } | { kind: 'draft'; source: string } | { kind: 'file'; paths: string[] }
   | { kind: 'replace'; source: string; document: NonNullable<ExecutionToolRecord['hostExpectedDocument']> }
 
@@ -272,9 +273,11 @@ export async function ordinaryDelivery(record: ExecutionRunRecord, reply: string
   // The host recorded the draft it actually supplied. Recovery must never
   // derive the destination from a reopened tab or from the reply itself.
   const bound = input.documents.length === 1 ? input.documents[0] : undefined
-  if (input.documents.length && !(bound && !bound.selection?.length
-    && record.initialPayload?.automaticContext.some(({ provenance: p }) => p.kind === 'document' && p.id === FROZEN_HTML_DRAFT
-      && p.documentId === bound.documentId && p.revision === bound.revision))) return
+  const binding = bound && record.initialPayload?.automaticContext.find(({ provenance: p }) =>
+    p.kind === 'document' && p.documentId === bound.documentId && p.revision === bound.revision
+    && (p.id === FROZEN_HTML_DRAFT || p.id === FROZEN_HTML_INPUT))?.provenance.id
+  if (input.documents.length && (!binding || bound?.selection?.length && binding !== FROZEN_HTML_INPUT)) return
+  const separate = binding === FROZEN_HTML_INPUT
   const paths: string[] = [], names: string[] = []
   let lookupOnly = true, applied = false
   for (const tool of tools) {
@@ -294,12 +297,12 @@ export async function ordinaryDelivery(record: ExecutionRunRecord, reply: string
       && serviceToolOutcome(tool.call.name, tool.result)?.status === 'written' && /\.html?$/i.test(data.path)) paths.push(data.path)
   }
   if (applied) return { kind: 'applied' }
-  if (!bound && paths.length) return { kind: 'file', paths }
+  if ((!bound || separate) && paths.length) return { kind: 'file', paths }
   if (!lookupOnly || !bound && !ordinaryInput(input, true) || !record.initialPayload
     || record.initialPayload.tools.some(tool => tool.name === 'workflow')) return
   const chat = { kind: 'chat' } as const
   if (!reply || recordedPermissionMode(input.permission) === 'read-only' || hasTextAlternatives(reply)) return chat
-  if (bound) {
+  if (bound && !separate) {
     const { documentId, epoch, revision } = bound
     const source = bound.writable.some(scope => scope.kind === 'document')
       && requestsDraftEdit(input.instruction) && primaryHtmlReply(reply, 'replace')
@@ -335,6 +338,7 @@ export function ordinarySelectedText(input: ExecutionStart) {
     || input.inputContext?.context.some(({ provenance }) =>
       provenance.kind !== 'history' || provenance.documentId !== field.documentId)) return false
   if (discussionOnly.test(input.instruction)) return true
+  if (editRestriction(input.instruction) === 'source' && independentPage(input.instruction)) return false
   // Only a source-backed text selection can stand alone. A runtime value
   // or a label on a control points into the page even for a question.
   // Access to that context is independent of permission to replace it.
@@ -369,6 +373,22 @@ function namesEntry(text: string, name: string, directory = false) {
 export type WorkspaceReferences = {
   names: string[]; directory: boolean; hasDestination?: boolean
   source?: string; destination?: string
+  /** Host only. Listing a directory later must not grant edits to its originals. */
+  existingInputs?: string[]
+}
+
+function localDestination(destinations: ReturnType<typeof workspaceDestinations>) {
+  const destination = destinations.length === 1 ? destinations[0].name : undefined
+  return destination && !path.isAbsolute(destination) && !destination.split('/').includes('..') ? destination : undefined
+}
+
+/** A page supplied for reference is neither the output nor a workspace-wide veto. */
+export function independentPage(instruction: string): WorkspaceReferences | undefined {
+  const destinations = workspaceDestinations(instruction.replaceAll('\\', '/'))
+  const destination = localDestination(destinations)
+  if (destination) return { names: [], directory: false, hasDestination: true, destination }
+  if (!destinations.length && requestedOutput(instruction, []) === 'work')
+    return { names: [], directory: false }
 }
 
 const endQuote: Record<string, string> = { '“': '”', '‘': '’', '「': '」', '『': '』', '"': '"', "'": "'" }
@@ -421,7 +441,6 @@ export async function mentionedWorkspaceEntries(input: ExecutionStart, materials
   const original = input.instruction.trim().replaceAll('\\', '/')
     .replace(/((?:翻译|翻译?[成为]|译[成为])(?:\p{L}{1,8}文|\p{L}{1,8}语)?\s*[：:])[^。！？；\n]*/gu, '$1')
   const destinations = workspaceDestinations(original)
-  const destination = destinations.length === 1 ? destinations[0].name : undefined
   // Keep input references on either side of a destination. Its filename
   // cannot supply an input reference, even when it contains a source verb.
   const text = destinations.reduceRight((value, { index, end }) =>
@@ -465,9 +484,10 @@ export async function mentionedWorkspaceEntries(input: ExecutionStart, materials
   const directory = !matches.length && locations.length > 0 || matches.some(entry => entry.isDirectory())
   const files = matches.filter(entry => entry.isFile() && !destinations.some(match => match.name?.toLowerCase() === entry.name.toLowerCase()))
   return { names: matches.map(entry => entry.name), directory, hasDestination: destinations.length > 0,
+    ...(!matches.length && directory && editRestriction(input.instruction) === 'source'
+      && { existingInputs: entries.map(entry => entry.name) }),
     source: !directory && files.length === 1 ? files[0].name : undefined,
-    destination: destination && !path.isAbsolute(destination) && !destination.split('/').includes('..')
-      ? destination : undefined }
+    destination: localDestination(destinations) }
 }
 
 /** A first desktop message that the selected API can receive in full.

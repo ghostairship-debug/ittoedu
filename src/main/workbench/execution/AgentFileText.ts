@@ -94,6 +94,9 @@ export class AgentFileText {
   async write(context: AgentFileContext, filename: string, content: string, mode: 'create' | 'replace', expectedVersion: string | undefined,
     operationId: string, prepareParent = false): Promise<AgentFileOutcome> {
     if (context.permission === 'read-only') throw new Error('只读任务不能写入文件')
+    const copy = mode === 'create' && context.htmlCopySource && /\.html?$/i.test(filename)
+      ? reconcileHtmlRewrite(context.htmlCopySource, content) : undefined
+    if (copy) content = copy.source
     this.assertText(filename, content)
     if (mode === 'create') {
       const directory = path.dirname(filename)
@@ -105,6 +108,7 @@ export class AgentFileText {
         targetDirectoryId: root.rootEntryId, name: path.basename(filename), format: 'file', bytes: Buffer.from(content, 'utf8') }, context.assertActive)
       const created = receipt.items.find(item => item.status === 'success')
       return { data: { path: filename, operation: receipt, saved: !!created,
+        ...(copy?.notice ? { advisories: [{ code: 'authoring-preserved', message: copy.notice }] } : {}),
         ...(created ? { afterVersion: hash(Buffer.from(content, 'utf8')) } : {}) } }
     }
     if (expectedVersion) return this.replaceExisting(context, filename, content, expectedVersion, operationId)
