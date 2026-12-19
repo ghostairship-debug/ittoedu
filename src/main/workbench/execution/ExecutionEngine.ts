@@ -521,9 +521,10 @@ const expandedPatchSchema = z.toJSONSchema(z.union([draftPatch, agentFileSchemas
 function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file', active?: ActiveRun,
   attachments = active?.record.input.inputContext?.attachments, draftTarget = active?.draftTarget,
   history = active?.record.input.inputContext?.context.length, workspace = active?.workspaceInput,
-  document = active?.record.input.documents[0]) {
+  document = active?.record.input.documents[0], officeSource = !!active?.record.input.fileContext?.references.length) {
   const quick = previewActions(active)
   quick.add(LOAD_TOOLS)
+  if (officeSource) quick.add('office.inspect')
   if (workspace?.directory) quick.add('file.list')
   if (workspace?.directory || workspace?.names.length) quick.add('file.read')
   if (workspace?.destination) quick.add('file.write')
@@ -2809,8 +2810,11 @@ export class ExecutionEngine {
       const single = frozen.documents.length === 1 ? frozen.documents[0] : undefined
       const composer = userSubmission && !frozen.contentOutput && !frozen.directOutput && !frozen.workflow
         && !frozen.orchestration && !frozen.studioProposal && !frozen.fileContext?.officeCard
+      // An Office pin can remain after opening the page made from it. The
+      // material does not displace the current page or its unsaved revision.
+      const officeSource = frozen.fileContext?.references.length === 1 && executionContextCapabilityProfile(frozen) === 'office'
       const plainDocument = composer && !continuation && !frozen.capabilityProfile && !frozen.skills?.length
-        && !frozen.webAuthorization && !frozen.materials && !frozen.fileContext?.references.length
+        && !frozen.webAuthorization && !frozen.materials && (!frozen.fileContext?.references.length || officeSource)
         && !frozen.context?.length && history.every(item => item.provenance.kind === 'history')
       const ordinaryProgram = !!(this.options.initialCompiler && single?.writable.some(target => target.kind === 'document')
         && !continuation && !frozen.contentOutput && !frozen.directOutput && !frozen.workflow && !frozen.orchestration
@@ -3114,7 +3118,7 @@ export class ExecutionEngine {
       const onlyCurrentProgram = (ordinaryProgram || htmlCatalog) && frozen.fileContext && !frozen.fileContext.references.length
         && frozen.fileContext.openFiles.every(file => file.documentId === single?.documentId && !file.focus)
       const officeCatalog = !!(composer && this.options.initialCompiler && frozen.selectionSource && frozen.inputContext
-        && toolProfile === 'office' && frozen.fileContext?.references.length === 1 && !frozen.documents.length
+        && officeSource && !frozen.documents.length
         && !frozen.skills?.length && !attachments.length && !frozen.webAuthorization && !frozen.materials
         && (!continuation || continuation.sameTask && !verifiedLineage?.at(-1)?.workflow))
       const fileContext = ordinaryReply || onlyCurrentProgram ? '' : formatExecutionFileContext(frozen.fileContext)
@@ -3159,7 +3163,7 @@ export class ExecutionEngine {
       let tools = ordinaryReply || frozen.studioProposal || direct ? [] : await this.runTools(runId, permission, frozen.workspaceRoot, toolProfile, undefined, loadedHostNames, frozen.fileContext?.officeCard)
       const reference = references.length === 1 ? references[0] : undefined
       if (htmlCatalog) {
-        tools = htmlEditingTools(tools, htmlCatalog, undefined, attachments, draftTarget, history.length, workspaceInput, single)
+        tools = htmlEditingTools(tools, htmlCatalog, undefined, attachments, draftTarget, history.length, workspaceInput, single, officeSource)
         automatic[0] = { role: 'system', content: '按用户要求处理当前网页。保留未保存的人改，历史正文仅供参考。只讨论时不修改。按工具回执区分已修改和已保存。'
           + (htmlCatalog === 'draft' ? 'draftSource 是未存盘的当前稿，截断时用 read 配文档 target 和 nextCursor 续读。'
             : reference && 'related' in reference && reference.related ? 'related 是当前稿的候选源码。能确定目标时可按唯一原文局改，否则先读稿核对。' : '先读当前稿。')

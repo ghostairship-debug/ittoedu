@@ -173,7 +173,7 @@ it('offers the selected record from the current script for a direct edit without
 })
 
 it.each([
-  { suffix: '给我一个未保存的草稿。', permission: 'workspace' as const, receive: true },
+  { suffix: '给我一个未保存的草稿。', permission: 'workspace' as const, receive: true, followUp: true },
   { suffix: '只在回复中给我源码。', permission: 'workspace' as const, receive: false },
   { suffix: '先给我方案，等我确认后再生成网页。', permission: 'workspace' as const, receive: false },
   { suffix: '等我确认后\n再改。', permission: 'workspace' as const, receive: false },
@@ -181,12 +181,19 @@ it.each([
   { suffix: '等我确认后再保存。', permission: 'workspace' as const, receive: true },
   { suffix: '给我一个未保存的草稿。', permission: 'read-only' as const, receive: false },
 ])('receives a page from a referenced Office sheet within the requested destination and permission ($permission $suffix)',
-  async ({ suffix, permission, receive }) => {
+  async ({ suffix, permission, receive, followUp }) => {
   const page = '<!doctype html><html><body><input value="475" type="number" oninput="total.value=this.value"><output id="total">475</output></body></html>'
   const name = '清单.xlsx'
+  const patch = { target: '', oldText: 'value="475"', newText: 'value="500"' }
   const { send, requests, documents, workspace } = await fixture([
     { name: 'office.inspect', input: { path: name } }, '可以在页面里直接修改。\n```html\n' + page + '\n```',
-  ])
+    { name: 'file.patch', input: patch }, '已改网页。'
+  ], 'supported', async turn => {
+    if (turn !== 3) return
+    const message = String(requests[2].messages[1].content)
+    const [doc] = JSON.parse(message.slice(message.indexOf('[')))
+    patch.target = doc.target
+  })
   const path = join(workspace.rootPath, name), office = new OfficeFileService(documents)
   documents.tools.configureHostServices({ office: { execute: async ({ grant, name, input, operationId, assertActive }) => {
     const access = grant.fileAccess!
@@ -199,14 +206,21 @@ it.each([
   await office.edit(await office.bindWorking(path, true), { operation: 'edit', format: 'xlsx',
     edits: [{ sheet: '费用', cell: 'A1', value: 475 }] }, { actor: 'human' })
   const draft = await office.bindWorking(path), focus = { sheet: '费用', range: 'A1' }
-  await send('请根据这份表格做一页能修改费用、自动计算合计的互动网页，' + suffix, {
-    permission,
-    fileContext: { openFiles: [{ ...draft, format: 'xlsx', active: true, focus }],
-      references: [{ ...draft, scope: 'range', focus, pinned: true }] } })
+  const fileContext = { openFiles: [{ ...draft, format: 'xlsx', active: true, focus }],
+    references: [{ ...draft, scope: 'range' as const, focus, pinned: true }] }
+  await send('请根据这份表格做一页能修改费用、自动计算合计的互动网页，' + suffix, { permission, fileContext })
   expect(requests).toHaveLength(2)
   expect(String(requests[1].messages.find(m => m.role === 'tool')?.content)).toContain('475')
   expect(await office.bindWorking(path)).toEqual(draft)
   expect(documents.registry.list()).toMatchObject(receive ? [{ dirty: true, model: { source: page } }] : [])
+  if (!followUp) return
+  const [{ documentId, epoch, revision }] = documents.registry.list()
+  await send('只把网页里的默认金额改为500元，原表不动。', { fileContext,
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  expect(requests[2].tools?.map(t => t.function.name)).toEqual(expect.arrayContaining(
+    ['office.inspect', 'file.patch'].map(name => modelToolWireName(name))))
+  expect(documents.registry.get(documentId).read().model).toMatchObject({ source: page.replace(patch.oldText, patch.newText) })
+  expect(await office.bindWorking(path)).toEqual(draft)
 })
 
 it('keeps the full current page and its history available without a workflow during local changes', async () => {
