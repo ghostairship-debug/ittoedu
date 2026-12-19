@@ -2,6 +2,8 @@ import type { ModelFailure, ModelSelection } from '../../shared/workbench/modelP
 import { effectiveModelProtocol } from '../../shared/workbench/modelRouting'
 import { modelOutputParameter } from '../../shared/workbench/modelOutputParameters'
 
+export const ESTIMATED_IMAGE_TOKENS = 2048
+
 /** Host-side estimate, not an exact tokenizer or a claim about an unknown provider. */
 export function estimateSerializedTokens(serialized: string): number {
   let images = 0
@@ -25,7 +27,7 @@ export function estimateSerializedTokens(serialized: string): number {
   const text = typedImages.replace(/data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+/g, () => { images++; return '[host-image]' })
   let nonAscii = 0
   for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 127) nonAscii++
-  return Math.ceil((text.length - nonAscii) / 3 + nonAscii * 1.5) + images * 2048
+  return Math.ceil((text.length - nonAscii) / 3 + nonAscii * 1.5) + images * ESTIMATED_IMAGE_TOKENS
 }
 
 interface JsonTokenMeasure { ascii: number; nonAscii: number; images: number }
@@ -98,7 +100,7 @@ export class PreparedPayloadTokenEstimator {
       }
     }
     visit(value)
-    return Math.ceil(total.ascii / 3 + total.nonAscii * 1.5) + total.images * 2048
+    return Math.ceil(total.ascii / 3 + total.nonAscii * 1.5) + total.images * ESTIMATED_IMAGE_TOKENS
   }
 }
 

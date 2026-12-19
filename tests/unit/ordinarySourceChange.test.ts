@@ -12,6 +12,15 @@ function apply(source: string, answer: string) {
 }
 
 describe('ordinary JavaScript replacement', () => {
+  it('locates data leaves by declaration and property, preserving hand edits and unrelated equal values', () => {
+    const source = '<script>const offer={name:"手改的书名", fee:{base:12 /*单价*/,extra:12}}, units=2;</script>'
+    expect(apply(source, 'const offer={fee:{base:17}}, units=3'))
+      .toBe(source.replace('base:12', 'base:17').replace('units=2', 'units=3'))
+    expect(apply(source, 'const offer={fee:{base:17,unknown:1}}')).toBeUndefined()
+    expect(apply(source + '<script>function init(){let units=3}</script>', 'const units=4')).toBeUndefined()
+    expect(apply(source, 'const offer={fee:{base:"17"}}')).toBeUndefined()
+  })
+
   it('maps multiple declarations without demanding a fence or a file label', () => {
     const member = { path: 'src/fee.js', text: 'export function fee(){return 15}', script: true }
     const page = '<script>function unit(){return "元"}\n// 手改\nlet n=2; function seats(){return n}</script>'

@@ -182,6 +182,12 @@ it('preserves successful same-name snapshots across a retry and cancelled late r
   const reference = await screen.findByRole('button', { name: '引用：reference.md' }); await waitFor(() => expect(reference).not.toBeDisabled()); fireEvent.click(reference)
   await waitFor(() => expect(refs).toHaveLength(4))
   const snapshot = await f.store.readSnapshot(refs[3].attachmentId); expect(snapshot.source.kind).toBe('workspace')
+  expect(refs[3]).toMatchObject({ role: 'reference', representationId: 'original-text' })
+  expect(refs[3]?.delivery).toBeUndefined()
+  const control = screen.getAllByLabelText('直接发送所选表示到本轮')[3] as HTMLInputElement
+  expect(control.checked).toBe(true)
+  fireEvent.click(control)
+  expect(refs[3]?.delivery).toBe('source')
   await fs.writeFile(path.join(f.root, 'reference.md'), 'changed original')
   expect(new TextDecoder().decode((await f.store.readRepresentation(snapshot.id, refs[3].representationId)).bytes)).toBe('frozen reference')
   const root = await f.files.operate({ type: 'root', directory: f.root }), listing = await f.files.operate({ type: 'list', workspaceId: root.workspaceId, directoryEntryId: root.rootEntryId })

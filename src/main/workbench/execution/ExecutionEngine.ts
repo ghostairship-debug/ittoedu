@@ -15,7 +15,7 @@ import { compileProgramSelection, prepareProgramEdit, refreshProgramSelection, s
 import { verifyProgramEdit, programVerificationSummary, programLayoutIssues, type ProgramLayoutCheck } from './programEditVerification'
 import { componentContainers, componentRootInstance } from '../../../shared/contracts/component-platform/project'
 import { isNativeProjectFilename } from '../../../shared/nativeProjectFile'
-import { estimateSerializedTokens, isContextLengthFailure, modelContextBudget, PreparedPayloadTokenEstimator } from '../../../core/execution/modelContextBudget'
+import { ESTIMATED_IMAGE_TOKENS, estimateSerializedTokens, isContextLengthFailure, modelContextBudget, PreparedPayloadTokenEstimator } from '../../../core/execution/modelContextBudget'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { z } from 'zod'
@@ -2715,12 +2715,17 @@ export class ExecutionEngine {
         suppliedHistory = await this.pageHistory(frozen, '')
     }
     const priorMessages = suppliedHistory?.messages ?? []
+    // Newly picked text can travel with the current page just like pasted
+    // text. Only implicit delivery may switch to paged reads. Respect both
+    // an explicit read-on-demand choice and an explicit inline selection.
+    const paged = desktop && await this.fitReferenceTexts(frozen, priorMessages, manuscript?.material)
+    if (paged && page) standalone = false
     const entries = (standalone && this.options.files
       ? await mentionedWorkspaceEntries(frozen, this.options.materials, manuscript, suppliedHistory?.attachmentIds) : undefined)
       ?? previousPage
     if (entries?.source !== previousPage?.source) deliveredReplies.clear()
     const indexedHistory = standalone && !page && priorMessages.length !== history.length
-    const sourceReference = standalone && ordinary === 'source'
+    const sourceReference = standalone && (ordinary === 'source' || paged)
     const workspaceInput = entries ?? (indexedHistory || sourceReference ? { names: [], directory: false } : undefined)
     const ordinaryReply = standalone && !workspaceInput
     if (!ordinaryReply && !frozen.studioProposal && !frozen.directOutput && frozen.selection.connection.capabilities.tools === 'unsupported') throw new Error('所选模型不支持文档工具，请在设置中选择支持工具的模型')
@@ -5460,6 +5465,26 @@ export class ExecutionEngine {
       applicationStatus: 'applied', status: 'applied',
       text: [record.remainingGoal?.[0] ?? '可继续编辑，尚未保存。', pageReceipt].filter(Boolean).join(' '),
     }, 'snapshot', `${record.runId}:${HTML_DRAFT_COMMIT_ITEM_ID}`)
+  }
+  private async fitReferenceTexts(input: ExecutionStart, history: ModelChatMessage[], page?: string) {
+    const refs = input.inputContext?.attachments ?? []
+    const automatic = refs.filter(ref => !ref.delivery && ref.representationId === 'original-text' && ref.role === 'reference')
+    if (!automatic.length || !this.options.materials) return false
+    const { inputTokens } = modelContextBudget(input.selection)
+    let used = Number.isFinite(inputTokens) ? estimateSerializedTokens(JSON.stringify([history, page, input.instruction])) : 0
+    if (Number.isFinite(inputTokens)) for (const ref of refs) {
+      if (ref.delivery === 'source') continue
+      const snapshot = await this.options.materials.readSnapshot(ref.attachmentId)
+      const rep = snapshot.representations.find(item => item.id === ref.representationId)
+      if (rep?.kind === 'text') {
+        const { bytes } = await this.options.materials.readRepresentation(ref.attachmentId, ref.representationId, snapshot)
+        used += estimateSerializedTokens(JSON.stringify([snapshot.name, new TextDecoder().decode(bytes)]))
+      } else if (rep?.kind === 'image') used += ESTIMATED_IMAGE_TOKENS
+      if (used > inputTokens) break
+    }
+    const paged = used > inputTokens
+    for (const ref of automatic) ref.delivery = paged ? 'source' : 'inline'
+    return paged
   }
   /** Use the submitted representation of prior text materials, not a new
    * read of a potentially changed file. Missing or non-text inputs retain

@@ -30,7 +30,14 @@ export interface AttachmentActions {
   canReference: boolean
 }
 type ComposerJob = IntakeJob & { draft?: { onReady(name: string): void; resolve(): void; reject(reason: unknown): void } }
-const references = (snapshot: AttachmentSnapshot): InputAttachmentReference[] => snapshot.representations.map(representation => ({ attachmentId: snapshot.id, representationId: representation.id, role: 'reference', delivery: !snapshot.derivedFrom && representation.kind === 'image' ? 'inline' : 'source' }))
+const references = (snapshot: AttachmentSnapshot): InputAttachmentReference[] => snapshot.representations.map(representation => {
+  // A picked UTF-8 file already is the user's material. Leave delivery
+  // implicit until the host knows the model window. A linked page remains
+  // a resource in its own right, and extracted selections keep their scope.
+  const text = !snapshot.derivedFrom && representation.id === 'original-text' && !/\.html?$/i.test(snapshot.name)
+  return { attachmentId: snapshot.id, representationId: representation.id, role: 'reference',
+    delivery: text ? undefined : !snapshot.derivedFrom && representation.kind === 'image' ? 'inline' : 'source' }
+})
 const htmlImage = /<img\b[^>]*\bsrc\s*=\s*(["'])(data:image\/(png|jpeg|webp|gif);base64,([^"']+))\1/gi
 
 function embeddedClipboardImages(html: string) {
@@ -341,7 +348,9 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       const sourceOnly = selected.every(ref => ref.delivery === 'source')
       const region = selected[0]?.region
       const preview = !region && selected[0]?.role !== 'target' && isOfficeReference(snapshot)
-      const deliveryLabel = preview ? '普通助手开场可附文字预览，其余按需读取' : sourceOnly ? '供助手按需读取' : pending ? '原件目录' : `本轮直接发送 · ${selected.length} 个表示`
+      const automaticText = selected.some(ref => !ref.delivery && ref.representationId === 'original-text')
+      const deliveryLabel = preview ? '普通助手开场可附文字预览，其余按需读取' : sourceOnly ? '供助手按需读取'
+        : automaticText ? '随本轮发送，超出上下文时按需读取' : pending ? '原件目录' : `本轮直接发送 · ${selected.length} 个表示`
       return <details key={sourceId} className="attachment-composer__reference">
         <summary title={`${snapshot.source.pathHint ?? snapshot.name} · ${snapshot.source.kind === 'workspace' ? '工作空间文件' : '附件'} · ${deliveryLabel}`}>
           <AttachmentThumbnail api={api} snapshot={snapshot} /><strong>{snapshot.name}</strong>

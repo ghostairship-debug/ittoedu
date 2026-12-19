@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import type { HtmlAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
 import { singleHtmlTextReference, splitComposerReferences } from '../../src/renderer/workbench/composerReferences'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -75,8 +75,61 @@ async function fixture(replies: Parameters<typeof respond>[0][], tools: 'support
     expect(run.status, run.failure?.message ?? JSON.stringify(run.remainingGoal)).toBe(status)
     return run
   }
-  return { requests, service, workspace, send, documents }
+  return { requests, service, workspace, send, documents, settings }
 }
+
+function configureTextMaterials(documents: DocumentHostService, service: ExecutionDesktopService) {
+  const ids = new Set<string>()
+  const unexpected = async (): Promise<never> => { throw new Error('Only text snapshots are expected') }
+  documents.tools.configureHostServices({
+    beginRun: async grant => { for (const id of grant.materialIds ?? []) ids.add(id) },
+    materials: { readResource: unexpected,
+      admit: async (_, sources) => { for (const id of sources) { await service.attachments.readSnapshot(id); ids.add(id) } },
+      read: (runId, name, raw) => readRunMaterial(service.attachments, ids, runId, name, raw, unexpected) },
+  })
+}
+
+it.each(['fits', 'paged'] as const)('delivers picked text against the current manuscript and model window (%s)', async size => {
+  const reply = 'const rates={price:17,delivery:4}'
+  const { documents, service, send, requests, settings, workspace } = await fixture([reply], 'supported', async () => {
+    if (size !== 'fits') return
+    await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: local } } })
+  })
+  configureTextMaterials(documents, service)
+  const snapshot = settings.snapshot.bind(settings)
+  vi.spyOn(settings, 'snapshot').mockImplementation(async role => ({ ...await snapshot(role), contextWindow: 32_000 }))
+  const path = join(workspace.rootPath, 'page.html')
+  const source = '<!doctype html><html><body><output></output><script>const rates={price:12,label:"原名",delivery:12}\n'
+    + 'document.querySelector("output").textContent=rates.price</script></body></html>'
+  const local = source.replace('原名', '手改')
+  await writeFile(path, source)
+  const { documentId, epoch, revision } = await documents.open(path)
+  const text = '当日单价 17 元，配送 4 元。' + (size === 'paged' ? '长说明'.repeat(8000) : '')
+  const note = await service.attachments.receiveBytes({ name: '通知.md', bytes: Buffer.from(text), source: { kind: 'workspace' } })
+  const run = await send('照附上的通知调整单价。', {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+    attachments: [{ attachmentId: note.id, representationId: 'original-text', role: 'reference' }],
+  })
+  expect(requests).toHaveLength(1)
+  const body = JSON.stringify(requests[0].messages)
+  if (size === 'paged') {
+    expect(body).not.toContain('长说明')
+    expect(run.initialPayload?.explicitAttachments[0]?.delivery).toBe('source')
+    expect(requests[0].tools?.map(tool => tool.function.name)).toContain(modelToolWireName('material.read'))
+    return
+  }
+  expect(requests[0].tools).toBeUndefined()
+  expect(requests[0].messages.every(m => m.role === 'user')).toBe(true)
+  expect(body).toContain(text)
+  expect(body).toContain('price:12')
+  const session = documents.registry.get(documentId)
+  expect(session.read().model).toMatchObject({ source: local.replace('price:12', 'price:17').replace('delivery:12', 'delivery:4') })
+  await session.execute({ documentId, epoch, baseRevision: session.read().revision, actor: 'human',
+    operationId: randomUUID(), mutation: { type: 'undo' } })
+  expect(session.read().model).toMatchObject({ source: local })
+  expect(await readFile(path, 'utf8')).toBe(source)
+})
 
 async function selectedNotice(documents: DocumentHostService) {
   const original = '请按原定时间到校。'
@@ -618,14 +671,7 @@ it.each(['x'.repeat(9500), '落叶'.repeat(11000)])('keeps one requested author 
 it('keeps same-name attachment reads directly available while comparing with the current HTML page', async () => {
   const replies: Parameters<typeof respond>[0][] = [{ name: 'file.read', input: { path: 'night.html' } }]
   const { send, requests, workspace, documents, service } = await fixture(replies)
-  const ids = new Set<string>()
-  const unexpected = async (): Promise<never> => { throw new Error('Only text snapshots are expected') }
-  documents.tools.configureHostServices({
-    beginRun: async grant => { for (const id of grant.materialIds ?? []) ids.add(id) },
-    materials: { readResource: unexpected,
-      admit: async (_, sources) => { for (const id of sources) { await service.attachments.readSnapshot(id); ids.add(id) } },
-      read: (runId, name, raw) => readRunMaterial(service.attachments, ids, runId, name, raw, unexpected) },
-  })
+  configureTextMaterials(documents, service)
   const path = join(workspace.rootPath, 'night.html')
   const disk = '<!doctype html><html><body><button>出发</button><button>候补</button></body></html>'
   const source = disk.replace('候补', '夜游预约确认')

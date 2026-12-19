@@ -228,16 +228,22 @@ function sourceChanges(source: string, reply: string, name: string, files: PageS
 }
 
 function projectChange(current: string, path: string, edit: PageEdit): ProgramChange {
-  // If a literal repeats, retain the unique source of its property or
-  // record, so an unrelated manual edit can still merge on that revision.
-  for (const { from, to } of [edit, ...(edit.context ?? [])]) {
-    const old = current.slice(from, to)
-    if (old && current.indexOf(old) === from && current.lastIndexOf(old) === from) {
-      const text = current.slice(from, edit.from) + edit.text + current.slice(edit.to, to)
-      return { path, edits: [{ old, new: text }] }
-    }
+  // Project edits apply in sequence. Work backwards so the next position
+  // is still on the original revision and never include a gap as an edit.
+  let stage = current, end = current.length
+  const edits: { old: string; new: string }[] = []
+  for (const part of [...edit.parts ?? [edit]].reverse()) {
+    const span = [part, ...(part.context ?? [])].find(({ from, to }) => {
+      const old = current.slice(from, to)
+      return to <= end && old && stage.indexOf(old) === from && stage.lastIndexOf(old) === from
+    })
+    if (!span) return { path, content: current.slice(0, edit.from) + edit.text + current.slice(edit.to) }
+    const { from, to } = span
+    edits.push({ old: current.slice(from, to), new: current.slice(from, part.from) + part.text + current.slice(part.to, to) })
+    stage = stage.slice(0, part.from) + part.text + stage.slice(part.to)
+    end = from
   }
-  return { path, content: current.slice(0, edit.from) + edit.text + current.slice(edit.to) }
+  return { path, edits }
 }
 
 function unwrappedPage(reply: string) {
@@ -286,7 +292,7 @@ function pageEdit(input: ExecutionStart, snapshot: DocumentSnapshot, reply: stri
     caption !== undefined && selected?.kind === 'html-author-field' ? { origin: caption, binding: selected.record.binding } : undefined)
   if (changes?.length) {
     const replacements: PageReplacement[] = []
-    for (const change of changes) {
+    for (const change of changes.flatMap(edit => !edit.member && edit.parts || [edit])) {
       const { from, to, text, member } = change
       const target: ToolTarget = member ? { kind: 'source-asset', path: member.path }
         : { kind: 'markdown-range', ...rawPageRange(view, change) }

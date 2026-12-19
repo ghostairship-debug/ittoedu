@@ -1,20 +1,55 @@
 import { parse, type AnyNode } from 'acorn'
 import { documentSourceReplacement, type SourceEdit } from '../../../shared/document/sourceMerge'
 import { replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
-import { scripts, syntax } from '../../../shared/html/programRouteSyntax'
+import { scalar } from '../../../shared/html/programDataRows'
+import { property, scripts, syntax } from '../../../shared/html/programRouteSyntax'
 import { indexHtmlElements, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import type { PageSource } from '../../../shared/html/pageSources'
 
-function namedFunction(node: AnyNode) {
+function namedDeclaration(node: AnyNode) {
   if (node.type === 'FunctionDeclaration' && node.id) return { name: node.id.name, expression: node }
-  if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier'
-    && (node.init?.type === 'ArrowFunctionExpression' || node.init?.type === 'FunctionExpression'))
+  if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init)
     return { name: node.id.name, expression: node.init }
 }
 
-export type PageEdit = SourceEdit & { member?: PageSource; context?: Location[] }
+type PagePart = SourceEdit & { member?: PageSource; context?: Location[] }
+export type PageEdit = PagePart & { parts?: PagePart[] }
 
-function functionChanges(source: string, code: string, files: PageSource[]): PageEdit[] | undefined {
+// A declaration in an answer can show only the changed properties. Resolve
+// those leaves on the manuscript, preserving its other fields and comments.
+type Replacement = { original: AnyNode; incoming: AnyNode }
+function declarationParts(original: AnyNode, incoming: AnyNode): Replacement[] | undefined {
+  if (incoming.type === 'FunctionDeclaration' || incoming.type === 'ArrowFunctionExpression' || incoming.type === 'FunctionExpression')
+    return original.type === incoming.type ? [{ original, incoming }] : undefined
+  const next = scalar(incoming)
+  if (next !== undefined) {
+    const previous = scalar(original)
+    if (typeof previous !== typeof next) return
+    return previous === next ? [] : [{ original, incoming }]
+  }
+  function fields(node: AnyNode) {
+    if (node.type !== 'ObjectExpression') return
+    const values = new Map<string, AnyNode>()
+    for (const entry of node.properties) {
+      if (entry.type !== 'Property' || entry.kind !== 'init') return
+      const key = property(entry.key, entry.computed)
+      if (key == null || values.has(key)) return
+      values.set(key, entry.value)
+    }
+    return values
+  }
+  const before = fields(original), after = fields(incoming)
+  if (!before || !after?.size) return
+  const changes: Replacement[] = []
+  for (const [key, value] of after) {
+    const old = before.get(key), edits = old && declarationParts(old, value)
+    if (!edits) return
+    changes.push(...edits)
+  }
+  return changes
+}
+
+function declarationChanges(source: string, code: string, files: PageSource[]): PageEdit[] | undefined {
   if (/<\/script[\s/>]/i.test(code)) return
   const body = parse(code, { ecmaVersion: 'latest', sourceType: 'module' }).body
   const related = new Map(files.filter(file => file.script).flatMap(file =>
@@ -26,26 +61,36 @@ function functionChanges(source: string, code: string, files: PageSource[]): Pag
     const declaration = statement.type === 'ExportNamedDeclaration' || statement.type === 'ExportDefaultDeclaration'
       ? statement.declaration : statement
     if (!declaration) return
-    const incoming = declaration.type === 'VariableDeclaration'
-      ? declaration.declarations.length === 1 && namedFunction(declaration.declarations[0]) : namedFunction(declaration)
-    if (!incoming) return
-    const matches = tree.nodes.flatMap(node => {
-      const fn = namedFunction(node)
-      return fn?.name === incoming.name ? [fn.expression] : []
-    })
-    const original = matches[0]
-    if (matches.length !== 1 || original.type !== incoming.expression.type) return
-    const script = tree.script(original)
-    const member = related.get(script)
-    const before = tree.source(original)
-    const newline = /\r\n?|\n/.exec(before)?.[0] ?? /\r\n?|\n/.exec(member?.text ?? source)?.[0] ?? '\n'
-    const text = code.slice(incoming.expression.start, incoming.expression.end).replace(/\n/g, newline)
-    if (before === text) continue
-    // Recheck in the actual lexical context, keeping export, the declarator,
-    // sibling variables and surrounding comments in their original source.
-    parse(script.code.slice(0, original.start) + text + script.code.slice(original.end),
-      { ecmaVersion: 'latest', sourceType: script.module ? 'module' : 'script' })
-    changes.push({ from: script.offset + original.start, to: script.offset + original.end, text, member })
+    for (const item of declaration.type === 'VariableDeclaration' ? declaration.declarations : [declaration]) {
+      const incoming = namedDeclaration(item)
+      if (!incoming) return
+      const matches = tree.nodes.flatMap(node => {
+        const current = namedDeclaration(node)
+        return current?.name === incoming.name ? [current.expression] : []
+      })
+      if (matches.length !== 1) return
+      const parts = declarationParts(matches[0], incoming.expression)
+      if (!parts) return
+      for (const { original, incoming: part } of parts) {
+        const script = tree.script(original)
+        const member = related.get(script)
+        const before = tree.source(original)
+        const newline = /\r\n?|\n/.exec(before)?.[0] ?? /\r\n?|\n/.exec(member?.text ?? source)?.[0] ?? '\n'
+        const text = code.slice(part.start, part.end).replace(/\n/g, newline)
+        if (before === text) continue
+        // Recheck in the actual lexical context, keeping export, the declarator,
+        // sibling variables and surrounding comments in their original source.
+        parse(script.code.slice(0, original.start) + text + script.code.slice(original.end),
+          { ecmaVersion: 'latest', sourceType: script.module ? 'module' : 'script' })
+        const context: Location[] = []
+        for (let owner = tree.parent(original); owner; owner = tree.parent(owner)) {
+          if (owner.type !== 'Property' && owner.type !== 'VariableDeclarator') continue
+          context.push({ from: script.offset + owner.start, to: script.offset + owner.end })
+          if (owner.type === 'VariableDeclarator') break
+        }
+        changes.push({ from: script.offset + original.start, to: script.offset + original.end, text, member, context })
+      }
+    }
   }
   if (changes.length) return changes
 }
@@ -216,7 +261,7 @@ export function ordinarySourceChanges(source: string, answer: string, filename: 
       changes.push(change)
     } else {
       try {
-        const edits = functionChanges(member ? '' : source, code, candidates)
+        const edits = declarationChanges(member ? '' : source, code, candidates)
         if (!edits) return
         changes.push(...edits)
       } catch { return }
@@ -232,8 +277,8 @@ export function ordinarySourceChanges(source: string, answer: string, filename: 
     parts.push(change)
     grouped.set(path, parts)
   }
-  // One change per file. Preserve every intervening character from the
-  // manuscript even when two functions in that file were returned apart.
+  // Keep the exact spans for rebasing. A source asset also needs a complete
+  // single-file replacement for its document transaction.
   return [...grouped.values()].map(parts => {
     parts.sort((a, b) => a.from - b.from)
     const first = parts[0]
@@ -244,6 +289,6 @@ export function ordinarySourceChanges(source: string, answer: string, filename: 
       text += before.slice(to, next.from) + next.text
       to = next.to
     }
-    return { from: first.from, member: first.member, to, text }
+    return { from: first.from, member: first.member, to, text, parts }
   })
 }
