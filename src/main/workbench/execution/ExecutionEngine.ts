@@ -2,7 +2,7 @@ import { executionFileContextSchema, formatExecutionFileContext, type OfficeCard
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
-import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, editRestriction, hasTextAlternatives, independentPage, isOrdinaryReply, manuscriptLookup, mentionedWorkspaceEntries, ordinaryDelivery, ordinaryInput, ordinarySelectedText, requestsDraftEdit, textDiscussion, type WorkspaceReferences } from './ordinaryReply'
+import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, copiedPages, editRestriction, hasTextAlternatives, independentPage, isOrdinaryReply, manuscriptLookup, mentionedWorkspaceEntries, ordinaryDelivery, ordinaryInput, ordinarySelectedText, requestsDraftEdit, textDiscussion, type WorkspaceReferences } from './ordinaryReply'
 import { programSelectionContext } from './programSelectionContext'
 import { matchTextPatch } from './textPatchMatch'
 import { compileProgramRouteEdit, routeApply, type ProgramRouteBase } from './programRouteEdit'
@@ -394,10 +394,12 @@ const sourceReadSchema = z.toJSONSchema(agentFileSchemas['file.read'].partial({ 
 const destinationWriteSchema = z.toJSONSchema(agentFileSchemas['file.write'].options[0].partial({ path: true, mode: true })) as ModelJsonObject
 const destinationWrite = (tool: ModelToolDefinition) => ({ ...tool, inputSchema: destinationWriteSchema,
   description: '用 content 在指定位置新建并保存完整文件，省略 path 使用本次指定的另存位置，不覆盖原件。其他写法按名称展开。' })
-function bindWorkspaceCall({ source, destination }: WorkspaceReferences, call: ModelToolCall, attachmentId?: string) {
+function bindWorkspaceCall({ source, destination }: WorkspaceReferences, call: ModelToolCall, attachmentId?: string, currentPage = false) {
   if (!call.input || typeof call.input !== 'object' || Array.isArray(call.input)) return
   if (source && call.name === 'file.read' && !('path' in call.input))
     call.input = { ...call.input, path: source }
+  else if (currentPage && source && destination && /\.html?$/i.test(destination) && call.name === 'file.copy' && !Object.keys(call.input).length)
+    call.input = { sources: [source], destination: path.dirname(destination), name: path.basename(destination), sourceVersion: 'current' }
   else if (attachmentId && call.name === 'material.read' && !('path' in call.input) && !('attachmentId' in call.input))
     call.input = { ...call.input, attachmentId }
   else if (destination && call.name === 'file.write' && (!('mode' in call.input) || call.input.mode === 'create')
@@ -510,7 +512,10 @@ function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file
   if (history || active?.record.tools.length) quick.add('context.read')
   if (binding === 'file') {
     quick.add('file.read')
-    if (document?.writable.some(scope => scope.kind === 'document')) quick.add('file.patch')
+    if (workspace?.source && workspace.destination && /\.html?$/i.test(workspace.destination)) {
+      if (active?.record.tools.some(tool => copiedPages(tool).length)) quick.add('file.patch')
+      else quick.add('file.copy')
+    } else if (document?.writable.some(scope => scope.kind === 'document')) quick.add('file.patch')
   } else {
     quick.add('read')
     if (document?.writable.some(scope => scope.kind === 'document')) quick.add('file.patch')
@@ -519,7 +524,9 @@ function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file
   return tools.filter(({ name }) => quick.has(name)
     || (name === 'material.read' && attachments?.length)
     || active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? ''))
-    .map(tool => tool.name === 'file.write' && workspace?.destination && !active?.loadedHostNames?.has(tool.name)
+    .map(tool => tool.name === 'file.copy' && quick.has(tool.name) && !active?.loadedHostNames?.has(tool.name)
+      ? { ...tool, description: '按指定文件名另存当前网页，保留未存人改。成功后可用 file.patch 只改副本。', inputSchema: { type: 'object', properties: {}, additionalProperties: false } }
+      : tool.name === 'file.write' && workspace?.destination && !active?.loadedHostNames?.has(tool.name)
       ? destinationWrite(tool)
       : binding === 'draft' && tool.name === 'file.patch' && quick.has(tool.name)
       ? { ...tool, description: '用当前文档 target 和唯一 oldText、newText 局部修改未存网页，不写盘。'
@@ -2786,7 +2793,12 @@ export class ExecutionEngine {
         && recordedPermissionMode(frozen.permission) !== 'read-only' && isHtmlDocument(this.options.registry.get(single.documentId).read())
         ? independentPage(frozen.instruction) : undefined
       if (restriction === 'run' || restriction === 'source' && frozen.documents.length > 0) {
-        if (separate) workspaceInput = separate
+        if (separate) {
+          const original = single && boundPaths[single.documentId]
+          if (original && frozen.workspaceRoot && isInsideRoot(frozen.workspaceRoot, original))
+            separate.source = path.relative(frozen.workspaceRoot, original)
+          workspaceInput = separate
+        }
         else frozen.permission = 'read-only'
         for (const document of frozen.documents) document.writable = []
       }
@@ -6317,9 +6329,11 @@ export class ExecutionEngine {
         if ((active.openingCatalog || active.htmlCatalog && active.workspaceInput) && record.input.workspaceRoot) {
           for (const tool of calls) if (tool.state === 'pending') {
             if (active.openingCatalog && tool.call.name === 'workflow') tool.call.input = await prepareWebManuscript(tool.call.input, record.input.workspaceRoot)
-            else if (active.workspaceInput && !record.steering?.length && !record.workflow)
-              bindWorkspaceCall(active.workspaceInput, tool.call, record.input.inputContext?.attachments.length === 1
-                ? record.input.inputContext.attachments[0].attachmentId : undefined)
+            else if (active.workspaceInput && !record.steering?.length && !record.workflow) {
+              const attachments = record.input.inputContext?.attachments
+              bindWorkspaceCall(active.workspaceInput, tool.call, attachments?.length === 1 ? attachments[0].attachmentId : undefined,
+                active.htmlCatalog === 'file' && !active.loadedHostNames?.has('file.copy'))
+            }
           }
         }
         record.tools.push(...calls); await this.checkpoint(record)

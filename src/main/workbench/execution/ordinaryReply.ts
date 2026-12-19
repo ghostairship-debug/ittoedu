@@ -260,6 +260,14 @@ export function manuscriptLookup({ call, result, notInvokedReason }: ExecutionTo
 
 export const FROZEN_HTML_DRAFT = 'frozen-html-draft'
 export const FROZEN_HTML_INPUT = 'frozen-html-input'
+
+export function copiedPages(tool: ExecutionToolRecord): string[] {
+  if (tool.call.name !== 'file.copy' || tool.result?.kind !== 'read'
+    || serviceToolOutcome(tool.call.name, tool.result)?.status !== 'written') return []
+  const data = tool.result.data as { operation: { items?: { targetPath?: string; status: string }[] } }
+  return data.operation.items?.flatMap(item => item.status === 'success' && item.targetPath && /\.html?$/i.test(item.targetPath)
+    ? [item.targetPath] : []) ?? []
+}
 export type OrdinaryDelivery = { kind: 'chat' | 'applied' } | { kind: 'draft'; source: string } | { kind: 'file'; paths: string[] }
   | { kind: 'replace'; source: string; document: NonNullable<ExecutionToolRecord['hostExpectedDocument']> }
 
@@ -290,6 +298,7 @@ export async function ordinaryDelivery(record: ExecutionRunRecord, reply: string
         || save && currentSave(save) && save.documentId === bound.documentId && save.epoch === bound.epoch
           && save.savedRevision === bound.revision) applied = true
     }
+    if (separate) paths.push(...copiedPages(tool))
     const data = tool.result.kind === 'read' ? tool.result.data as { path?: string; saved?: boolean } | null : null
     if (typeof data?.path !== 'string') continue
     names.push(path.basename(data.path))
@@ -297,7 +306,7 @@ export async function ordinaryDelivery(record: ExecutionRunRecord, reply: string
       && serviceToolOutcome(tool.call.name, tool.result)?.status === 'written' && /\.html?$/i.test(data.path)) paths.push(data.path)
   }
   if (applied) return { kind: 'applied' }
-  if ((!bound || separate) && paths.length) return { kind: 'file', paths }
+  if ((!bound || separate) && paths.length) return { kind: 'file', paths: [...new Set(paths)] }
   if (!lookupOnly || !bound && !ordinaryInput(input, true) || !record.initialPayload
     || record.initialPayload.tools.some(tool => tool.name === 'workflow')) return
   const chat = { kind: 'chat' } as const

@@ -429,6 +429,34 @@ it.each([true, false])('keeps the pinned human draft and receives a distinct fam
   expect(readHtmlAuthoringRecords(received.source).heading.overrides.geometry).toEqual({ translateX: 55 })
 })
 
+it('copies a pinned page from the dirty document and offers a local patch on the copy', async () => {
+  const { documents, workspace, send, bodies, service } = await desktop((_, i) => {
+    if (!i) return { name: 'file.copy', input: {} }
+    if (i === 1) return { name: 'file.patch', input: { path: '家长版.html', oldText: '9 席', newText: '6 席' } }
+    return '已另存。'
+  })
+  const original = join(workspace.rootPath, '通知.html'), target = join(workspace.rootPath, '家长版.html')
+  await writeFile(original, page)
+  const { documentId, epoch, revision } = await documents.internalAPI.open(original)
+  const human = page.replace('开放日', '校园开放日')
+  await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+  const before = documents.registry.get(documentId).read()
+  const run = await send('根据当前网页改一份六席家长版，不要修改原稿，另存为「家长版.html」。', {
+    documents: [{ documentId, epoch, revision: before.revision, writable: [{ kind: 'document' }] }],
+  })
+  expect(names(bodies[0])).toContain(wire('file.copy'))
+  expect(names(bodies[1])).toContain(wire('file.patch'))
+  expect(run.tools[0].call.input).toMatchObject({ sources: ['通知.html'], name: '家长版.html', sourceVersion: 'current' })
+  expect(await readFile(original, 'utf8')).toBe(page)
+  expect(await readFile(target, 'utf8')).toBe(human.replace('9 席', '6 席'))
+  const receipt = await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)
+  expect(documents.registry.list()).toMatchObject([
+    { documentId, revision: before.revision, undoDepth: before.undoDepth, dirty: true, model: { source: human } },
+    { documentId: htmlDraftDocumentId(receipt!), binding: { kind: 'file', path: target }, dirty: false },
+  ])
+})
+
 it('undoes consecutive patches from one reply together, separate from the human edit and next reply', async () => {
   const { documents, send } = await desktop((body, i) => {
     if (!i) return page
