@@ -122,6 +122,26 @@ it('answers a question about the selected HTML sentence without editing the noti
   expect(session.read()).toMatchObject({ model: { source }, undoDepth: 0 })
 })
 
+it.each(['请只将选中场次的实际容量改到 19，保留其他内容。', '选中场次的实际容量改为19，其他不动。', '能把选中场次的容量改为19吗？'])(
+  'keeps the sending control behind a repeated script-generated label and edits its current source (%s)', async instruction => {
+  const { send, requests, workspace, documents } = await fixture([{ name: 'file.read', input: { path: 'map.html' } },
+    { name: 'file.patch', input: { path: 'map.html', oldText: 'a:20', newText: 'a:19' } }, '已改。'])
+  const path = join(workspace.rootPath, 'map.html')
+  const source = '<body><button data-location="a"></button><button data-location="b"></button>'
+    + '<script>const limits={a:20,b:20};for(const el of document.querySelectorAll("button"))el.textContent="工坊"</script></body>'
+  await writeFile(path, source)
+  const { documentId, epoch, revision } = await documents.open(path)
+  const target: HtmlAuthorFieldTarget = { kind: 'html-author-field', field: 'text', authorKey: 'local',
+    record: { kind: 'text', overrides: {}, binding: { kind: 'dom', baseline: '工坊', textIndex: 0,
+      path: [{ tag: 'body', index: 0 }, { tag: 'button', index: 0, attributes: { 'data-location': 'a' } }] } } }
+  await send(instruction, {
+    documents: splitComposerReferences([{ documentId, epoch, revision, writable: [{ kind: 'document' }], selection: [target] }]),
+  })
+  expect(String(requests[0].messages[1].content)).toContain('"data-location":"a"')
+  expect(requests[0].tools?.map(t => t.function.name)).toContain(modelToolWireName('file.patch'))
+  expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true, model: { source: source.replace('a:20', 'a:19') } })
+})
+
 it('keeps the full current page and its history available without a workflow during local changes', async () => {
   const page = '<!doctype html><html><body><button>溪边线 9 席</button></body></html>'
   const { send, requests, workspace, documents } = await fixture(['可以。', { name: 'file.read', input: { path: 'index.html' } },
@@ -335,7 +355,8 @@ it.each(['./排期.txt', '工作区的排期.txt', '排期.txt'])('uses %s along
   expect(documents.registry.list()).toMatchObject([{ model: { source: page } }])
 })
 
-it.each(['列出工作区中的全部文件。', '当前目录里有哪些文件？', '你看下当前目录里都有哪些文件，列个清单。', '把工作区的文件列出来。', 'What files are in the current directory?'])(
+it.each(['请你在当前文件夹里自行试用计数页。', '请试用当前文件夹里的计数页。', '列出工作区中的全部文件。', '当前目录里有哪些文件？', '当前目录里有啥文件？',
+  '你看下当前目录里都有哪些文件，列个清单。', '把工作区的文件列出来。', 'What files are in the current directory?'])(
   'lists a workspace only through the authorized file operation (%s)', async instruction => {
   const { send, workspace, requests } = await fixture([{ name: 'file.list', input: {} }, '有一份记录。'])
   await writeFile(join(workspace.rootPath, '记录.txt'), '不应被读取')

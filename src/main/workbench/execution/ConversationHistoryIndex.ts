@@ -5,6 +5,30 @@ import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import { contextMessageId } from './ExecutionContextProjection'
 import { executionFinalReply } from './executionOutcome'
 import { knownApplication, saveFact, serviceToolOutcome } from '../../../core/tools/modelToolResult'
+import { primaryHtmlReply } from '../../../shared/html/htmlReplyCandidates'
+
+function excerpt(text: string) {
+  return text.length > 8000 ? text.slice(0, 4000) + '\n…（中间原文可回读）…\n' + text.slice(-4000) : text
+}
+
+/** Only called for a delivery linked to the current document. Remove just
+ * its manuscript, retaining any accompanying explanation, even on long pages. */
+export function deliveredReplyExcerpt(run: ExecutionRunRecord, sourceId: string, file?: string) {
+  const index = run.requests.findLast(request => !request.kind)?.assistantMessageIndex
+  if (index === undefined || contextMessageId(run.runId, index) !== sourceId) return
+  const reply = executionFinalReply(run)
+  const source = reply && primaryHtmlReply(reply)
+  if (!reply || !source) return
+  if (file && !run.tools.some(tool => {
+    const data = tool.result?.kind === 'read' ? tool.result.data as { path?: string; saved?: boolean } | null : null
+    return tool.call.name === 'file.write' && data?.saved && data.path === file
+      && (tool.call.input as { content?: string } | null)?.content === source
+  })) return
+  const start = reply.indexOf(source)
+  const before = reply.slice(0, start).replace(/(?:^|\n) {0,3}(?:`{3,}|~{3,})[^\n]*\n$/, '')
+  const after = reply.slice(start + source.length).replace(/^\r?\n {0,3}(?:`{3,}|~{3,})[ \t]*(?:\r?\n|$)/, '')
+  return excerpt([before.trim(), '（已交付的网页源码可按来源回读）', after.trim()].filter(Boolean).join('\n'))
+}
 
 /** Provenance is constructed by Main, never parsed from user-authored history text. */
 export function isFrozenHistorySource(context: InputContext['context'] | undefined, sourceId: string): boolean {
@@ -51,7 +75,7 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
     // A later turn never makes an earlier user constraint less authoritative.
     const sourceId = contextMessageId(run.runId, index), maxChars = message.role === 'user' ? message.text.length : 8000
     const attachments = message.role === 'user' ? run.initialPayload?.explicitAttachments ?? [] : []
-    const text = message.text.length > maxChars ? message.text.slice(0, maxChars / 2) + '\n…（中间原文可回读）…\n' + message.text.slice(-maxChars / 2) : message.text
+    const text = message.role === 'user' ? message.text : excerpt(message.text)
     const continuity = lastRunEntry.get(run.runId) === position ? {
       workingNote: run.workingNote, contentSummary: run.compacted?.summary,
       summaryThroughMessage: run.compacted?.summaryThroughMessage,

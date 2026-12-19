@@ -391,7 +391,8 @@ function workingProgramReads(messages: readonly ModelChatMessage[], tools: Reado
 
 /** A disposable model working view. Original messages and native tool pairing remain owned by RunStore. */
 export function projectExecutionContext(runId: string, messages: readonly ModelChatMessage[], initialCount: number, retainToolTurns = 2, textLimit?: number, historicalMessageIndexes: ReadonlySet<number> = new Set(), hostMessageIndexes: ReadonlySet<number> = new Set(), metadata?: ContextProjectionMetadata,
-  journal: readonly ProgrammaticJournalEntry[] = [], archiveHtmlFrames = false) {
+  journal: readonly ProgrammaticJournalEntry[] = [], archiveHtmlFrames = false,
+  ordinary?: { tools: readonly { name: string }[]; delivered?: ReadonlyMap<string, string> }) {
   // A newly requested observation batch must reach the next model turn intact.
   // Older working images are cached by individual image, not by a message that may contain six pages.
   const lastAssistant = messages.map(message => message.role).lastIndexOf('assistant')
@@ -457,6 +458,24 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
       try {
         const wrapper = JSON.parse(message.content), continuity = wrapper?.continuity
         const source = typeof wrapper?.sourceId === 'string' ? contextSourceIndex(wrapper.sourceId) : null
+        if (ordinary && source && wrapper.notice?.startsWith('历史索引') && ordinary.tools.some(t => t.name === 'context.read')) {
+          const delivered = message.role === 'assistant' && ordinary.delivered?.get(wrapper.sourceId)
+          const { workingNote, completedOperations, contentSummary } = continuity ?? {}
+          // An initial note just mirrors the user's instruction. Preserve real
+          // decisions, constraints and unresolved items, plus receipt sources.
+          const note = workingNote && Object.entries(workingNote).some(([key, value]) =>
+            key !== 'goal' && Array.isArray(value) && value.length) ? workingNote : undefined
+          const content = JSON.stringify({ ...wrapper, ...(delivered && { text: delivered, truncated: true }),
+            ...(contentSummary && { archivedContext: contextMessageId(runId, index) }),
+            continuity: note || completedOperations?.length || contentSummary ? {
+              sourceRunId: source.runId, workingNote: note, operationSources: completedOperations,
+              summaryThroughMessage: continuity.summaryThroughMessage,
+            } : undefined,
+            notice: '历史索引，原消息可用 context.read 按 sourceId 回读。'
+              + (wrapper.attachmentCount && ordinary.tools.some(t => t.name === 'material.list') ? '原附件来源可用 material.list 查看。' : '') })
+          toolBytesRemoved += Math.max(0, (metadata ? metadata.contentBytes(message) : Buffer.byteLength(message.content)) - Buffer.byteLength(content))
+          return { ...message, content }
+        }
         if (source && continuity && typeof continuity === 'object' && wrapper.notice?.startsWith('历史索引')) {
           const content = JSON.stringify({ ...wrapper, archivedContext: contextMessageId(runId, index), continuity: { sourceRunId: source.runId,
             ...(continuity.workingNote ? { workingNoteSource: { continuationRunId: source.runId,

@@ -77,7 +77,7 @@ it('keeps the unsaved position and style through an open-file rewrite, undo and 
   const author = (await host.agentFiles.execute(context, 'file.read', { path, view: 'author', limit: 32 }, randomUUID())).data as {
     text: string; version: string; nextCursor: string }
   expect(author).toMatchObject({ dirty: true, version: snapshot.version,
-    authoring: { edits: [{ key: 'heading', text: '老师的标题', geometry, style }], rawLength: authored.length } })
+    authoring: { edits: [{ key: 'heading', baseline: '旧标题', text: '老师的标题', geometry, style }], rawLength: authored.length } })
   const next = (await host.agentFiles.execute(context, 'file.read', { path, cursor: author.nextCursor }, randomUUID())).data as {
     text: string; truncated: boolean }
   expect(next.truncated).toBe(false)

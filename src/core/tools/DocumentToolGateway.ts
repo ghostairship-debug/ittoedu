@@ -127,7 +127,7 @@ interface Run {
   contentTarget?: string
   contentReads: Map<string, { epoch: string; expected: Map<string, ComponentExpectation>; pending?: ComponentExpectation[];
     ranges?:Map<string,{target:Extract<ToolTarget,{kind:'course-instance'}>;footprint:string;conflicted?:boolean;historyConflict?:boolean}>;pendingRanges?:string[] }>
-  advertised?: { definitions: ToolDefinition[]; names: Set<string>; allowed: Set<string>; batchSchema?: z.ZodType;
+  advertised?: { definitions: ToolDefinition[]; names: Set<string>; allowed: Set<string>; discoverable: string[]; batchSchema?: z.ZodType;
     availableFamilies: { family: ToolFamily; description: string; count: number }[] }
   epochs: Map<string, string>
   documentLeases: Map<string, string>
@@ -878,7 +878,7 @@ export class DocumentToolGateway implements ToolGateway {
         description: '观察此冻结候选的真实画面与可操作元素。使用任务给定的 scope path；只有一个范围时可省略。viewport 或 clip 可用于定向观察，不切换用户的活动页面。',
         schema: z.toJSONSchema(z.object({ path: z.string().min(1).optional(), viewport: observationViewportSchema.optional(),
           clip: z.object({ x: z.number().finite(), y: z.number().finite(), width: z.number().finite().positive(), height: z.number().finite().positive() }).strict().optional() }).strict()),
-      } : tool), names: new Set(names), allowed: new Set(names), availableFamilies: [] }
+      } : tool), names: new Set(names), allowed: new Set(names), discoverable: names, availableFamilies: [] }
     }
     const scopes: RunToolScope[] = []
     let htmlExport = false
@@ -906,7 +906,8 @@ export class DocumentToolGateway implements ToolGateway {
     run.toolScopes = scopes
     const profile = run.initialToolProfile ?? (scopes.some(scope => scope.kind === 'course-v10') ? 'glx' : 'general')
     const planning = !!run.taskCapabilities && !!coursewarePlanningStage(run.taskCapabilities)
-    const initial = new Set(visibleRunToolNames(selectRunToolNames(scopes, { standaloneImage, projectFiles }, support),
+    const discoverable = selectRunToolNames(scopes, { standaloneImage, projectFiles }, support)
+    const initial = new Set(visibleRunToolNames(discoverable,
       new Set(), profile).filter(name => !planning || !deferredPlanningTool(name)))
     // The general catalog hides GLX build tools. An open HTML document has
     // its own offline export through the same document writer.
@@ -928,6 +929,7 @@ export class DocumentToolGateway implements ToolGateway {
         ? { ...tool, description: skillReadTool(skillCatalog).description }
         : projectTaskToolDefinition(tool, taskCapabilities.capabilityProfile, run.loadedNames.has(tool.name)
           || !!familyOfTool(tool.name) && run.loadedFamilies.has(familyOfTool(tool.name)!), profile)), names: new Set(names), allowed: new Set(allowed),
+      discoverable,
       availableFamilies: toolFamilies.map(family => ({ family, description: describeToolFamily(family, allowed, scopes) + this.toolFamilyConfiguration(runId, family),
         count: allowed.filter(name => familyOfTool(name) === family).length })).filter(item => item.count > 0),
       ...(names.includes('batch') ? { batchSchema: batchInputSchemaFor(batchMutationNames) } : {}),
@@ -970,6 +972,13 @@ export class DocumentToolGateway implements ToolGateway {
       const count = names.filter(name => familyOfTool(name) === family).length
       return count ? [{ family, description: describeToolFamily(family, names, run.toolScopes) + this.toolFamilyConfiguration(runId, family), count }] : []
     })
+  }
+
+  /** Names suitable for the current targets, including deferred tools. No schema load or new grant. */
+  async discoverRunToolNames(runId: string): Promise<string[]> {
+    const run = this.run(runId)
+    if (!run.advertised) await this.describeRun(runId)
+    return [...run.advertised!.discoverable]
   }
 
   async availableToolFamilies(runId: string): Promise<readonly { family: ToolFamily; description: string; count: number }[]> {
@@ -2500,7 +2509,7 @@ export class DocumentToolGateway implements ToolGateway {
     const assembly = call.name === 'project.apply' && (input?.intent === 'program.set'
       || input?.intent === 'surface.add' && Array.isArray(input.pages)
         && input.pages.every(page => page?.kind === 'slide' && typeof page.content === 'string' && page.from === undefined))
-    if ((!assembly && !['file.save', 'document.export', 'batch'].includes(call.name)) || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
+    if ((!assembly && !['file.save', 'document.export', 'batch', 'text.replace'].includes(call.name)) || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
       || !Number.isSafeInteger(expectedDocument.revision) || expectedDocument.revision < 0)
       throw new ToolError('invalid-save-expectation', '宿主保存版本约束无效')
     return documentDigest({ call, hostExpectedDocument: expectedDocument })
@@ -3519,7 +3528,7 @@ export class DocumentToolGateway implements ToolGateway {
       batch: mutations => this.dispatchCanonicalMutations(runId, operationId, requestDigest, mutations, originalCall.input, expectedDocument),
     }, call.input)
     if (isHostToolName(call.name)) return this.invokeImageTool(runId, operationId, requestDigest, call)
-    return this.dispatchCanonicalMutations(runId, operationId, requestDigest, [mutationCallSchema.parse(call)], originalCall.input)
+    return this.dispatchCanonicalMutations(runId, operationId, requestDigest, [mutationCallSchema.parse(call)], originalCall.input, expectedDocument)
   }
 
   /** Compose one existing image job with one existing canonical application. */

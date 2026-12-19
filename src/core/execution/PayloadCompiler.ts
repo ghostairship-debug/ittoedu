@@ -101,6 +101,8 @@ export class PayloadCompiler {
     linkedPages?: ReadonlyMap<string, string>
     /** Opening chat may include a compact excerpt of an explicit Office reference. */
     officePreview?: boolean
+    /** Ordinary lookup and editing only advertise the material tools actually supplied. */
+    ordinaryMaterials?: boolean
     /** How dynamic images reach a text-only conversation model: inline base64 or host-held source reference. */
     imageDelivery?: 'inline' | 'source' }, options: { signal?: AbortSignal } = {}): Promise<CompiledPayload> {
     const { input, selection, tools } = structuredClone(request)
@@ -122,6 +124,8 @@ export class PayloadCompiler {
     const metadata = new Map<string, AttachmentSnapshot>()
     const previews = new Map<AttachmentSnapshot, (folder?: string) => Promise<void>>()
     const previewCharacters = new Map<string, number>()
+    const materialTools = ['material.list', 'material.extract', 'material.find', 'material.read']
+      .filter(name => !request.ordinaryMaterials || tools.some(tool => tool.name === name))
     const addSource = (reference: InputAttachmentReference, snapshot: AttachmentSnapshot, representation: AttachmentRepresentation) => {
       let contentIndex = sourceMessages.get(snapshot.id)
       if (contentIndex === undefined) {
@@ -131,7 +135,7 @@ export class PayloadCompiler {
           mediaType: snapshot.mediaType, originalDigest: snapshot.digest, byteLength: snapshot.byteLength,
           source: snapshot.source, role: reference.role ?? 'reference', ...(reference.region ? { visualRegion: reference.region } : {}),
           representations: snapshot.representations.length, coverage: snapshot.coverage, gaps: snapshot.gaps,
-          readStatus: 'index-only', next: 'material.list / material.extract / material.find / material.read' })}`
+          readStatus: 'index-only', next: materialTools.join(' / ') || undefined })}`
         const part = { type: 'text', text: label }
         content.push(part); totals.textCharacters += label.length
         if (request.officePreview && reference.role !== 'target' && !reference.region && isOfficeReference(snapshot)

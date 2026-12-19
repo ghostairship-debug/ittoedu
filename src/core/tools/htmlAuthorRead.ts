@@ -12,7 +12,13 @@ export function htmlAuthorRead(source: string) {
   const analysis = analyzeHtmlAuthoringRecords(source)
   const edits = Object.entries(analysis.authoringRecords).map(([key, { kind, overrides, scope, binding }]) => ({
     key, kind, scope, element: binding.path.at(-1)?.attributes,
-    text: overrides.text, style: overrides.style, geometry: overrides.geometry, ...(overrides.src && { imageReplaced: true }),
+    // Generated captions can have an anonymous leaf. Keep the control
+    // that owns a moved block identifiable in the compact author view.
+    ...(overrides.geometry && { path: binding.path }),
+    // Dynamic text can differ from both the initial markup and its current
+    // display. The captured value identifies what the human actually edited.
+    ...(overrides.text !== undefined && { baseline: binding.baseline, text: overrides.text }),
+    style: overrides.style, geometry: overrides.geometry, ...(overrides.src && { imageReplaced: true }),
   }))
   if (!edits.length) return { source }
   return { source: analysis.source, authoring: { edits, rawLength: source.length,
