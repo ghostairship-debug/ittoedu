@@ -1,7 +1,7 @@
 import type { AnyNode } from 'acorn'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
-import { analyzeProgramRoutes } from './programRoutes'
-import { property, string } from './programRouteSyntax'
+import { analyzeRouteSyntax } from './programRoutes'
+import { property, scripts, string, syntax } from './programRouteSyntax'
 
 type AuthorScenePart = { tag: string; id: string; path: number[] }
 type Element = DefaultTreeAdapterTypes.Element
@@ -9,9 +9,10 @@ type Element = DefaultTreeAdapterTypes.Element
 // Use the same cursor and literals as page reordering. Project direct text
 // writes only. No program creation, event dispatch or call to the renderer.
 export function routeTextBindings(html: string, module?: string) {
-  const plan = analyzeProgramRoutes(module ?? html, module === undefined ? 'html' : 'module')
-  if (!plan?.pageReads?.length) return
-  const { ast, pages, pageReads } = plan
+  const { inputs, labels } = scripts(module ?? html, module === undefined ? 'html' : 'module')
+  if (!inputs.length) return
+  const ast = syntax(inputs)
+  const plan = analyzeRouteSyntax(ast, labels)
   const constants = new Map<string, AnyNode>()
   for (const node of ast.nodes) {
     if (node.type !== 'VariableDeclarator' || !node.init) continue
@@ -34,22 +35,30 @@ export function routeTextBindings(html: string, module?: string) {
   if (!body) return
   visit(body, [], [])
   const writes = new Map<AuthorScenePart, { key: string; elementPath: number[] }>()
+  const destinations = new Map<AuthorScenePart, number[]>()
   for (const node of ast.nodes) {
-    if (node.type !== 'AssignmentExpression' || node.operator !== '=' || ast.parent(node)?.type !== 'ExpressionStatement') continue
-    const { left, right } = node
-    if (left.type !== 'MemberExpression' || property(left.property, left.computed) !== 'textContent'
-      || right.type !== 'MemberExpression' || !pageReads.includes(resolve(right.object))) continue
-    const key = property(right.property, right.computed), lookup = resolve(left.object)
-    if (!key || lookup.type !== 'CallExpression' || lookup.callee.type !== 'MemberExpression') continue
+    const left = node.type === 'AssignmentExpression' ? node.left : node.type === 'CallExpression' ? node.callee : undefined
+    if (left?.type !== 'MemberExpression') continue
+    const prop = property(left.property, left.computed)
+    if (!prop || !(node.type === 'CallExpression' ? ['replaceChildren', 'append', 'prepend'] : ['textContent', 'innerText', 'innerHTML']).includes(prop)) continue
+    const lookup = resolve(left.object)
+    if (lookup.type !== 'CallExpression' || lookup.callee.type !== 'MemberExpression') continue
     const { object, property: method, computed } = lookup.callee
     if (object.type !== 'Identifier' || object.name !== 'document' || ast.ref(object)) continue
     const arg = string(lookup.arguments[0]), fn = property(method, computed)
     const target = arg && targets.get(fn === 'getElementById' ? '#' + arg : fn === 'querySelector' ? arg : '')
     if (!target || !/^(?:h[1-6]|p|output|span|strong|div|main|small)$/.test(target.part.tag)) continue
-    if (writes.has(target.part)) return
+    // A computed or conditional second write can replace an earlier direct
+    // value, even when its result happens to equal a different row's text.
+    if (destinations.has(target.part)) { writes.delete(target.part); continue }
+    destinations.set(target.part, target.elementPath)
+    if (node.type !== 'AssignmentExpression' || node.operator !== '=' || ast.parent(node)?.type !== 'ExpressionStatement'
+      || prop !== 'textContent' || node.right.type !== 'MemberExpression' || !plan?.pageReads?.includes(resolve(node.right.object))) continue
+    const key = property(node.right.property, node.right.computed)
+    if (!key) continue
     writes.set(target.part, { key, elementPath: target.elementPath })
   }
-  return { ast, pages, writes }
+  return { ast, pages: plan?.pages ?? [], name: plan?.name, writes, destinations }
 }
 
 /** A rendered string alone cannot locate program data. Resolve the real DOM
@@ -61,8 +70,8 @@ export function programTextLookup(html: string, modules: readonly Script[]) {
   const writers = [{ path: '', text: html }, ...modules].flatMap(file => {
     const bindings = routeTextBindings(html, file.path ? file.text : undefined)
     if (!bindings) return []
-    return [...bindings.writes].map(([part, { key, elementPath }]) => ({
-      file, tag: part.tag, key, elementPath, pages: bindings.pages,
+    return [...bindings.destinations].map(([part, elementPath]) => ({
+      file, tag: part.tag, key: bindings.writes.get(part)?.key, elementPath, bindings,
     }))
   })
   return ({ domPath, rawText }: ProgramHit) => {
@@ -72,13 +81,26 @@ export function programTextLookup(html: string, modules: readonly Script[]) {
     const matches = writers.filter(({ tag, elementPath }) =>
       tag === path.at(-1)?.name && elementPath.length === path.length
       && elementPath.every((index, i) => index === path[i].index))
-    if (matches.length !== 1) return
-    const { file, key, pages } = matches[0]
+    // No assignment and an ambiguous assignment are different: a generic
+    // overlay on the latter would change every row that reuses this element.
+    if (!matches.length) return
+    if (matches.length !== 1) return null
+    const { file, key, bindings: { pages, ast, name } } = matches[0]
+    if (!key) return null
     const rows = pages.filter(page => page.fields.some(field => field.key === key && field.value === rawText))
-    if (rows.length === 1) return { file, id: rows[0].id, key }
+    if (rows.length !== 1) return null
+    const node = rows[0].fields.find(field => field.key === key)!.node
+    const script = ast.script(node)
+    const range = script.attribute ? undefined : { from: script.offset + node.start, to: script.offset + node.end }
+    const property = ast.parent(node)
+    const owner = property?.type === 'Property' ? property : node
+    const context = script.attribute ? [] : [owner, rows[0].node].map(part =>
+      ({ from: script.offset + part.start, to: script.offset + part.end }))
+    const identity = rows[0].identityNode ? { file: file.path, name, row: rows[0].id, field: key } : undefined
+    return { file, id: rows[0].id, key, value: rawText, range, context, identity }
   }
 }
 
 export function programTextField(html: string, modules: readonly Script[], report: ProgramHit) {
-  return programTextLookup(html, modules)(report)
+  return programTextLookup(html, modules)(report) ?? undefined
 }

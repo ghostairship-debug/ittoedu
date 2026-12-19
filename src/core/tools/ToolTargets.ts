@@ -4,6 +4,7 @@ import type { ToolTarget, TextFragmentTarget } from '../../shared/workbench/tool
 import type { DocumentSelection, DocumentSlot } from '../../shared/document/ports'
 import type { ExecutionContentOutput } from '../../shared/workbench/execution'
 import { documentDigest } from '../documents/documentDigest'
+import { programTextOrigin } from '../course/programTextSource'
 import { componentDefinitionBuiltinKey, componentIsLocked, owningContainer, resolveComponentPresentation, type ComponentSurface, type CourseProjectV10, type JsonValue } from '../../shared/contracts/component-platform/project'
 import { tableCellTextField, tableCellRichTextEdit } from '../../components/table/data'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
@@ -962,8 +963,13 @@ export function targetFootprint(model: DocumentModel, target: ToolTarget): strin
             threshold: trial.threshold, result: feedback.result, values: feedback.values,
             points: trial.chart?.series.flatMap(s => s.points.map(p => [p.id, p.value])),
           }) }
-        } else sourceIdentity = htmlAuthorFieldSourceIdentity(html, { kind: 'html-author-field', authorKey: field.authorKey!,
-          field: field.kind === 'text' ? 'text' : 'src', record: { kind: field.kind, scope: field.scope, binding: field.binding, overrides: {} } })
+        } else {
+          // A uniquely bound record survives source formatting. If its
+          // value moves to another row or writer the identity changes too.
+          const origin = field.kind === 'text' ? programTextOrigin(context.instance, field) : undefined
+          sourceIdentity = origin?.identity ?? htmlAuthorFieldSourceIdentity(html, { kind: 'html-author-field', authorKey: field.authorKey!,
+            field: field.kind === 'text' ? 'text' : 'src', record: { kind: field.kind, scope: field.scope, binding: field.binding, overrides: {} } })
+        }
       }
       return documentDigest({ definitionId: context.instance.definitionId, owner: context.owner, stateId: target.stateId ?? null,
         identity: authorFieldIdentity(field), sourceIdentity, value: context.value,

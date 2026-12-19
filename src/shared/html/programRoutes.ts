@@ -286,7 +286,10 @@ function routeOrigins(ast: Syntax) {
 export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'html') {
   if (kind === 'html' && !/<script\b/i.test(html)) return
   const { inputs, labels } = scripts(html, kind)
-  const ast = syntax(inputs)
+  return analyzeRouteSyntax(syntax(inputs), labels)
+}
+
+export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
   const { nodes, ref, parent, enclosing, key, source } = ast
   const { table, position } = routeOrigins(ast)
   const arrays = nodes.filter((n): n is VariableDeclarator => n.type === 'VariableDeclarator'

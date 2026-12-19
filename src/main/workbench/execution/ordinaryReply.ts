@@ -15,10 +15,14 @@ import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import { pageSources, referencedSources, type PageSource } from '../../../shared/html/pageSources'
 import { createHtmlSourceLocator } from '../../../shared/html/htmlSourceLocator'
+import { programTextLookup } from '../../../shared/html/programTextBindings'
+import { authorTextHit, programTextOrigin, replaceProgramText } from '../../../core/course/programTextSource'
+import type { ComponentAuthorField } from '../../../shared/contracts/component-platform'
 import { webAuthorChanges } from '../../../core/course/webAuthorContent'
 import { projectEntryDirectory } from '../../../core/projectFiles/componentPlatform'
 import { programAuthorFiles } from './programSelectionContext'
 import { continuesPage, ordinarySourceChange } from './ordinarySourceChange'
+import { reportedTextChange } from './reportedTextChange'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 
 /** A read-shaped result is not enough: file writes have that shape too. */
@@ -73,15 +77,36 @@ function programPage(snapshot: DocumentSnapshot, selection: readonly ToolTarget[
     const overrides = (authorKey && instance.authoring?.records?.[authorKey]?.overrides) || {}
     const hit = authorKey && binding && !scope?.['document:path'] && !scope?.['html:frame']
       ? locator.locateAuthorRecord({ kind: field.kind, binding, scope, overrides }, authorKey) : undefined
-    return [{ value: overrides.text ?? field.initialValue, element: hit && source.slice(hit.elementSpan.start, hit.elementSpan.end),
-      range: hit?.valueSpan ? { from: hit.valueSpan.start, to: hit.valueSpan.end } : undefined }]
+    const resolved = field.kind === 'text' && !field.sourceRegion ? programTextOrigin(instance, field) : undefined
+    const origin = resolved && (resolved.file.path ? byName.get(resolved.file.path)?.text : source) !== resolved.file.text ? null : resolved
+    return [{ target, caption: origin !== undefined && binding ? { origin, binding } : undefined, material: {
+      value: overrides.text ?? field.initialValue, element: hit ? source.slice(hit.elementSpan.start, hit.elementSpan.end) : binding?.path.at(-1)?.tag,
+      ...(origin && { source: captionSource(origin, name) }),
+      range: hit?.valueSpan ? { from: hit.valueSpan.start, to: hit.valueSpan.end } : undefined,
+    } }]
   })
   const edits = webAuthorChanges(instance)
   const material = ['当前网页 ' + JSON.stringify(name),
-    ...(picked.length ? ['选区 ' + JSON.stringify(picked)] : []),
+    ...(picked.length ? ['选区 ' + JSON.stringify(picked.map(item => item.material))] : []),
     ...(edits ? ['手动修改 ' + JSON.stringify(edits)] : []), source,
     ...files.map(file => JSON.stringify(file.path) + '\n' + file.text)].join('\n')
-  return { material, paths, source, name, files, location: picked.length === 1 ? picked[0].range : undefined }
+  const selected = picked.length === 1 ? picked[0] : undefined
+  return { material, paths, source, name, files, location: selected?.material.range, caption: selected?.caption,
+    selected: selected?.target }
+}
+
+type CaptionOrigin = NonNullable<ReturnType<typeof programTextOrigin>>
+
+function captionSource(origin: CaptionOrigin, entry: string) {
+  return { file: origin.file.path || entry, field: origin.key, range: origin.range }
+}
+
+function htmlCaption(source: string, files: PageSource[], target: ToolTarget) {
+  if (target.kind !== 'html-author-field' || target.field !== 'text' || target.source) return
+  const { scope, binding, overrides } = target.record
+  if (overrides.text !== undefined || binding.textSlot || (binding.textIndex ?? 0) !== 0
+    || scope?.['document:path'] || scope?.['html:frame']) return
+  return programTextLookup(source, files.filter(file => file.script))(authorTextHit(binding))
 }
 
 type SubmittedPage = {
@@ -100,7 +125,8 @@ function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAu
       const range = authorPageRange(view, item)
       return { ...range, value: source.slice(range.from, range.to) }
     }
-    return { value: readTarget(snapshot.model, item),
+    const caption = htmlCaption(source, files, item)
+    return { value: readTarget(snapshot.model, item), ...(caption && { source: captionSource(caption, pageName(snapshot)) }),
       ...(item.kind === 'html-author-field' && { path: item.record.binding.path, textIndex: item.record.binding.textIndex }) }
   })
   const material = ['当前网页 ' + JSON.stringify(pageName(snapshot)),
@@ -156,22 +182,36 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
 // A selection fixes the location, not the meaning of an arbitrary sentence. Plain prose is
 // replacement text only with an explicit edit operation. Otherwise use an actual replacement
 // (the corresponding HTML element, or an isolated plain-text block), never the request's words.
-function selectedCopy(answer: string, target: ToolTarget, explicit: boolean) {
+function selectedCopy(answer: string, binding: ComponentAuthorField['binding'], explicit: boolean) {
   const value = answer.trim()
   const block = /^(`{3,}|~{3,})(text|txt|plaintext|html?)?[ \t]*\r?\n([\s\S]+?)\r?\n\1$/i.exec(value)
   if (block && /^(?:~{3,}|`{3,})/m.test(block[3])) return
   const content = block?.[3] ?? value
   const tokens = scanHtmlSource(content).tokens
   if (tokens.some(t => t.kind === 'start-tag')) {
-    if (target.kind !== 'html-author-field' || !target.source) return
+    if (!binding) return
     const [start, text, end] = tokens
     if (tokens.length !== 3 || start.kind !== 'start-tag' || text.kind !== 'text'
-      || end?.kind !== 'end-tag' || start.name !== end.name || start.name !== target.record.binding.path.at(-1)?.tag) return
-    const attrs = target.record.binding.path.at(-1)?.attributes
+      || end?.kind !== 'end-tag' || start.name !== end.name || start.name !== binding.path.at(-1)?.tag) return
+    const attrs = binding.path.at(-1)?.attributes
     if (start.attributes?.some(a => attrs?.[a.name] !== a.decodedValue)) return
     return decodeHtmlEntities(content.slice(text.span.start, text.span.end))
   }
   if (explicit || block && !/^html?$/i.test(block[2])) return content
+  if (binding && !block) return reportedTextChange(value, binding.baseline)
+}
+
+/** A rendered caption can sit in an empty tag. Replace its actual literal
+ * through the same route editor as double click, never the empty placeholder. */
+function captionEdit(value: string, origin: CaptionOrigin, files: PageSource[]) {
+  const { file, range } = origin
+  if (!range || value === origin.value) return
+  const member = file.path ? files.find(item => item.path === file.path && item.text === file.text) : undefined
+  if (file.path && !member) return
+  const next = replaceProgramText(origin, value)
+  if (next === undefined || next === file.text) return
+  const { from, to } = range
+  return { from, to, text: next.slice(from, to + next.length - file.text.length), member }
 }
 
 function unwrappedPage(reply: string) {
@@ -208,13 +248,18 @@ function pageEdit(input: ExecutionStart, snapshot: DocumentSnapshot, reply: stri
     return
   }
   const selected = page.selection?.length === 1 ? page.selection[0] : undefined
-  if (selected?.kind === 'html-author-field' && selected.field === 'text' && allowed(selected)) {
-    const replacement = selectedCopy(reply, selected, !!input.contentOutput)
+  const files = pageSources(source, model.resources).files
+  const caption = selected && htmlCaption(source, files, selected)
+  if (caption === undefined && selected?.kind === 'html-author-field' && selected.field === 'text' && allowed(selected)) {
+    const replacement = selectedCopy(reply, selected.source ? selected.record.binding : undefined, !!input.contentOutput)
     if (replacement && replacement !== readTarget(model, selected)) return { source: replacement, target: selected }
   }
   const location = selected?.kind === 'html-author-field' && selected.source
     ? authorPageRange(view, selected.source) : undefined
-  const change = ordinarySourceChange(source, reply, pageName(snapshot), location, pageSources(source, model.resources).files)
+  const label = caption !== undefined && selected?.kind === 'html-author-field'
+    ? selectedCopy(reply, selected.record.binding, false) : undefined
+  const change = label ? caption && captionEdit(label, caption, files)
+    : ordinarySourceChange(source, reply, pageName(snapshot), location, files)
   if (change) {
     const { from, to, text, member } = change
     if (member) {
@@ -241,7 +286,7 @@ function pageEdit(input: ExecutionStart, snapshot: DocumentSnapshot, reply: stri
     return
   }
   if (selected.kind !== 'markdown-range' || !input.contentOutput) return
-  const replacement = selectedCopy(reply, selected, true)
+  const replacement = selectedCopy(reply, undefined, true)
   if (replacement && replacement !== readTarget(model, selected)) return { source: replacement, target: selected }
 }
 
@@ -284,24 +329,35 @@ export function ordinaryDelivery(record: ExecutionRunRecord, reply: string | nul
     if (snapshot.model.kind === 'course-v10') {
       const program = programPage(snapshot, bound.selection)
       if (!program || !bound.writable.some(item => item.kind === 'document')) return chat
-      const { source, name, files, paths, location } = program
+      const { source, name, files, paths, location, caption } = program
       const page = primaryHtmlReply(reply, 'replace')
       if (page) {
         if (bound.pinned || !continuesPage(source, page) || source === page) return chat
         const isolated = unwrappedPage(reply)
         return isolated.trim() === page.trim() ? { kind: 'program', change: { content: page, path: paths.get(name)! } } : chat
       }
-      const edit = ordinarySourceChange(source, reply, name, location, files)
+      const label = caption && selectedCopy(reply, caption.binding, false)
+      const target = program.selected
+      if (!caption && target?.authorField?.kind === 'text' && location) {
+        const copy = reportedTextChange(reply, target.authorField.initialValue)
+        if (copy) return { kind: 'replace', source: copy, target, document: { documentId, epoch, revision } }
+      }
+      const edit = label ? caption?.origin && captionEdit(label, caption.origin, files)
+        : ordinarySourceChange(source, reply, name, location, files)
       if (!edit) return chat
       const current = edit.member?.text ?? source
       const path = paths.get(edit.member?.path ?? name)!
-      const old = current.slice(edit.from, edit.to)
-      // Retain the span for a local rebase, not an entire regenerated file.
-      // A repeated substring cannot serve as an address in the project writer.
-      const change = old && current.indexOf(old) === edit.from && current.lastIndexOf(old) === edit.from
-        ? { path, edits: [{ old, new: edit.text }] }
-        : { path, content: current.slice(0, edit.from) + edit.text + current.slice(edit.to) }
-      return { kind: 'program', change }
+      // If the literal repeats elsewhere use its own property or record to
+      // anchor the local rebase. Never substitute the first matching string.
+      const contexts = label && caption?.origin ? caption.origin.context : []
+      for (const { from, to } of [edit, ...contexts]) {
+        const old = current.slice(from, to)
+        if (old && current.indexOf(old) === from && current.lastIndexOf(old) === from) {
+          const text = current.slice(from, edit.from) + edit.text + current.slice(edit.to, to)
+          return { kind: 'program', change: { path, edits: [{ old, new: text }] } }
+        }
+      }
+      return { kind: 'program', change: { path, content: current.slice(0, edit.from) + edit.text + current.slice(edit.to) } }
     }
     const edit = pageEdit(input, snapshot, reply)
     if (edit?.target === null) return { kind: 'draft', source: edit.source }

@@ -140,6 +140,76 @@ it.each(['inline', 'module', 'review', 'concurrent', 'conflict'])('edits a GLX p
   expect(session.read().model).toMatchObject({ project: { instances: { [id]: { data: { ...data, html: before } } } } })
 })
 
+it.each(['inline', 'module', 'html', 'ambiguous', 'question', 'conflict', 'reflow', 'reported'])('follows the selected program caption through an ordinary reply (%s)', async mode => {
+  await loadBuiltinComponentSource('guoling.html-program')
+  const project = createBlankProgramProject(), id = project.rootIds[0]!
+  const name = '路口'
+  const code = `const places=[{id:"n",title:"${mode === 'ambiguous' ? name : '北街'}",note:"路口"},{id:"s",title:"路口",note:"南街"}]
+let n=0
+function draw(){document.querySelector("h2").textContent=places[n].title}
+document.getElementById("next").onclick=()=>{n=(n+1)%places.length;draw()}
+draw()`
+  const module = mode === 'module' || mode === 'reported'
+  const html = '<!doctype html><html><body><h2></h2><button id="next">走</button>' + (module
+    ? '<script type="module" src="places.js"></script>' : '<script>' + code + '</script>') + '</body></html>'
+  const data = { html, ...(module && { modules: { 'places.js': code } }) }
+  project.instances[id]!.data = data
+  const binding = { kind: 'dom' as const, baseline: name, textIndex: 0,
+    path: [{ tag: 'body', index: 1 }, { tag: 'h2', index: 0 }] }
+  const field = { kind: 'text' as const, authorKey: 'sign', binding, initialValue: name }
+  const standalone = mode === 'html' || mode === 'ambiguous'
+  const answer = mode === 'question' ? '可以考虑把地点写得再具体些。'
+    : mode === 'reported' ? '我已经把这行字换成了「南桥 & 河畔」。'
+    : mode === 'ambiguous' ? '~~~text\n南桥\n~~~' : '<h2>南桥 &amp; 河畔</h2>'
+  const rename = (text: string, value: string) => text.replace('id:"s",title:"路口"', 'id:"s",title:"' + value + '"')
+  const local = mode === 'reflow' ? html.replace('},{', '},\n  {') : html
+  const { send, documents, requests } = await fixture([answer], 'unsupported', async () => {
+    if (mode !== 'conflict' && mode !== 'reflow') return
+    const command = captureComponentOperation(project, [{ type: 'data.set', instanceId: id, path: ['html'],
+      value: mode === 'conflict' ? rename(html, '手改') : local }])
+    await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human',
+      operationId: randomUUID(), mutation: { type: 'command', command } })
+  })
+  const resources = { assets: {}, components: {} }
+  const { documentId, epoch, revision } = standalone
+    ? await documents.internalAPI.create({ kind: 'text', source: html, resources }, '街区.html')
+    : await documents.internalAPI.create({ kind: 'course-v10', project, resources }, '街区.glx')
+  await send('这处换个叫法。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }],
+    selection: standalone ? [{ kind: 'html-author-field', field: 'text', authorKey: 'sign', record: { kind: 'text', binding, overrides: {} } }]
+      : [{ kind: 'course-instance', surfaceId: id, instanceId: id, authorField: field }] }] }, mode === 'conflict' ? 'partial' : 'completed')
+  expect(requests).toHaveLength(1)
+  expect(requests[0].tools).toBeUndefined()
+  const current = documents.registry.get(documentId).read()
+  const changed = mode !== 'question' && mode !== 'ambiguous'
+  const next = (value: string) => changed ? rename(value, mode === 'conflict' ? '手改' : '南桥 & 河畔') : value
+  expect(current.model).toMatchObject(standalone ? { source: next(html) } : { project: { instances: {
+    [id]: { data: { html: next(local), ...(module && { modules: { 'places.js': next(code) } }) } },
+  } } })
+  expect(current.undoDepth).toBe(mode === 'reflow' ? 2 : changed ? 1 : 0)
+})
+
+it('commits a reported literal to a selected static field and leaves the other identical heading alone', async () => {
+  await loadBuiltinComponentSource('guoling.html-program')
+  const project = createBlankProgramProject(), id = project.rootIds[0]!
+  const html = '<html><body><h2>入口</h2><h2>入口</h2></body></html>'
+  const start = html.lastIndexOf('入口')
+  project.instances[id]!.data = { html }
+  const { send, requests, documents } = await fixture(['已将“入口”改为“北门”。'])
+  const { documentId, epoch, revision } = await documents.internalAPI.create({ kind: 'course-v10', project,
+    resources: { assets: {}, components: {} } }, '看板.glx')
+  await send('改下这个。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }],
+    selection: [{ kind: 'course-instance', surfaceId: id, instanceId: id, authorField: {
+      kind: 'text', authorKey: 'heading', initialValue: '入口',
+      binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'h2', index: 1 }], baseline: '入口', textIndex: 0 },
+      sourceRegion: { kind: 'data', path: ['html'], start, end: start + 2, encoding: 'html-text' },
+    } }] }] })
+  expect(requests).toHaveLength(1)
+  expect(requests[0].tools).toBeUndefined()
+  expect(documents.registry.get(documentId).read()).toMatchObject({ undoDepth: 1, model: { project: { instances: {
+    [id]: { data: { html: html.slice(0, start) + '北门' + html.slice(start + 2) } },
+  } } } })
+})
+
 it('sends just the ordinary first message to a tool-capable API', async () => {
   const text = '请给我做一个《雨天的十分钟》的互动网页，读者能选择不同结局。'
   const { send, requests } = await fixture(['<!doctype html><html><body><h1>雨天的十分钟</h1><button onclick="this.hidden=true">读便签</button></body></html>'])

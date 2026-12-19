@@ -21,7 +21,7 @@ export function programScriptEntries(data: WebData) {
 // A hit test, an editability probe and the actual write can share the
 // immutable component data. Never carry a record address to a new revision.
 const lookups = new WeakMap<object, ReturnType<typeof programTextLookup>>()
-export function programTextChange(instance: ComponentInstance, field: ComponentAuthorField, value: string) {
+export function programTextOrigin(instance: ComponentInstance, field: ComponentAuthorField) {
   const { data } = instance
   const { binding, scope, authorKey } = field
   if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.html !== 'string'
@@ -34,11 +34,22 @@ export function programTextChange(instance: ComponentInstance, field: ComponentA
     lookup = programTextLookup(data.html, programScriptEntries(data as WebData))
     lookups.set(data, lookup)
   }
-  const hit = lookup({ domPath: binding.path.map(({ tag, index }) => ({ name: tag, index })), rawText: binding.baseline })
+  return lookup(authorTextHit(binding))
+}
+
+export function authorTextHit(binding: NonNullable<ComponentAuthorField['binding']>) {
+  return { domPath: binding.path.map(({ tag, index }) => ({ name: tag, index })), rawText: binding.baseline }
+}
+
+export function replaceProgramText(hit: NonNullable<ReturnType<typeof programTextOrigin>>, value: string) {
+  return editProgramStructure(hit.file.text, { kind: 'field', id: hit.id, key: hit.key, value }, hit.file.path ? 'module' : 'html')
+}
+
+export function programTextChange(instance: ComponentInstance, field: ComponentAuthorField, value: string) {
+  const hit = programTextOrigin(instance, field)
   if (!hit) return
-  const { file, id, key } = hit
-  const next = value === binding.baseline ? file.text
-    : editProgramStructure(file.text, { kind: 'field', id, key, value }, file.path ? 'module' : 'html')
+  const { file } = hit
+  const next = value === field.initialValue ? file.text : replaceProgramText(hit, value)
   if (next === undefined) throw new Error('程序数据已变化，请重新点选要修改的文字。')
   return { path: file.path ? ['modules', file.path] : ['html'], value: next }
 }

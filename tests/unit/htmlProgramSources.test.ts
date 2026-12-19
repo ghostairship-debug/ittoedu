@@ -24,7 +24,8 @@ const report = (index: number) => ({ rawText: '休息', domPath: [{ name: 'html'
 it('binds a hit to the assigned field in the right file, never just the visible words', () => {
   const file = { path: 'route.js', text: source }
   const target = programTextField(html, [file], report(1))
-  expect(target).toEqual({ file, id: 's', key: 'title' })
+  expect(target).toMatchObject({ file, id: 's', key: 'title' })
+  expect(source.slice(target!.range!.from, target!.range!.to)).toBe('"休息"')
   expect(programTextField(html, [file], report(0))).toBeUndefined()
   expect(programTextField(html, [file], report(2))).toBeUndefined()
   expect(programTextField(html, [file, { ...file, path: 'other.js' }], report(1))).toBeUndefined()
@@ -49,6 +50,13 @@ it('writes the GLX entry script behind the selected caption and leaves computed 
   expect(locations.every(({ start, end }) => source.slice(start, end) === '"休息"')).toBe(true)
   item.authoring = { records: { heading: { kind: 'text', binding: field.binding!, overrides: { text: '休息' } } } }
   expect(programTextChange(item, field, '茶歇')).toBeUndefined()
+})
+
+it('does not map a conditional display override to an unrelated row with the same value', () => {
+  const overlay = 'if (item.note) document.getElementById("name").textContent = item.note.trim()'
+  const code = source.replace('= item.title', '= item.title\n    ' + overlay)
+  expect(programTextField(html, [{ path: 'main.js', text: code }], report(1))).toBeUndefined()
+  expect(programTextField(html, [{ path: 'main.js', text: source }, { path: 'later.js', text: overlay }], report(1))).toBeUndefined()
 })
 
 it('uses the same address after a reorder of an inline program', () => {
