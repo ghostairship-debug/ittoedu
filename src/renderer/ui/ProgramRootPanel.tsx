@@ -16,7 +16,7 @@ export function ProgramRootPanel({ rootInstanceId }: { rootInstanceId: string })
     <h3 className="property-title"><Code2 size={14} />当前程序</h3>
     <strong>{root.name || project.title || project.definitions[root.definitionId]?.title}</strong>
     {folder && <p className="property-hint">源码入口 {folder.entry}，共 {folder.files.length} 个文件</p>}
-    {books.map(book => book && <p className="property-hint" key={book.id}>网页正在读取 {book.filename ?? book.path}</p>)}
+    {books.map(book => book && <p className="property-hint" key={book.id}>可用读数来自 {book.filename ?? book.path}</p>)}
     {originals && window.desktopAPI?.documents?.inspectCourseSources &&
       <button type="button" className="secondary-button" disabled={!editing} onClick={() => originals.current?.()}>
         <Files size={14} />工程原件与关联

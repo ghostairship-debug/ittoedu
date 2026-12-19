@@ -48,7 +48,7 @@ it('connects a continuous HTML program to a file through the originals dialog wi
   const file = new File([], '活动.xlsx')
   file.arrayBuffer = async () => new Uint8Array(await book.xlsx.writeBuffer()).buffer
   render(<CourseOriginalsDialog documentId={host.first.documentId} epoch={host.first.read().epoch} inspect={inspect} place={false} close={vi.fn()} />)
-  const settings = await screen.findByText('网页读取 Excel')
+  const settings = await screen.findByText('向网页提供 Excel 数据')
   fireEvent.click(settings.parentElement!.parentElement!.closest('details')!.querySelector('summary')!)
   fireEvent.click(settings)
   fireEvent.change(screen.getByLabelText('选择网页读取的 XLSX'), { target: { files: [file] } })
@@ -85,7 +85,7 @@ it('picks two B2 cells independently, preserves worksheet spelling and checks hi
   const file = new File([], '场次.xlsx')
   file.arrayBuffer = async () => new Uint8Array(await book.xlsx.writeBuffer()).buffer
   render(<CourseOriginalsDialog documentId={host.first.documentId} epoch={host.first.read().epoch} inspect={inspect} place={false} close={vi.fn()} />)
-  const settings = await screen.findByText('网页读取 Excel')
+  const settings = await screen.findByText('向网页提供 Excel 数据')
   fireEvent.click(settings.parentElement!.parentElement!.closest('details')!.querySelector('summary')!)
   fireEvent.click(settings)
   fireEvent.change(screen.getByLabelText('选择网页读取的 XLSX'), { target: { files: [file] } })
@@ -102,7 +102,10 @@ it('picks two B2 cells independently, preserves worksheet spelling and checks hi
   expect(screen.getByRole('button', { name: '联动网页' })).toBeDisabled()
   fireEvent.change(input, { target: { value: "$b$2 Hall West!b2，'O''Brien, East'!$d$4、户外!B2" } })
   fireEvent.click(screen.getByRole('button', { name: '联动网页' }))
-  expect(await screen.findByText(/网页读取 Excel.*3 张表/)).toBeVisible()
+  expect(await screen.findByText(/向网页提供 Excel 数据.*3 张表/)).toBeVisible()
+  expect(screen.getByText(/已向网页提供读数 · 独立内嵌/)).toBeVisible()
+  expect(screen.getByText(/已向网页提供「场次.xlsx」的所选读数。请试运行核对页面数值/)).toBeVisible()
+  expect(screen.queryByText(/网页正在读取/)).toBeNull()
   const link = host.model().project.instances[id].authoring!.workbookProgram!
   expect(link.read).toEqual(['B2', "'Hall West'!B2", "'O''Brien, East'!D4"])
   expect(JSON.parse(link.values)).toEqual({ name: '户外', cells: { B2: 18 },

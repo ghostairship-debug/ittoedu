@@ -71,7 +71,8 @@ it('follows saved, shared views by identity and reads actual field positions in 
   expect(fields.doc).toEqual(['春游!C2 → 第 2 段（仅原件中）'])
   expect(fields.slides[0]).toContain('春游!C2 → 第 2 页')
   expect(fields.poster).toEqual(['春游!C2 → 图层「总费用」'])
-  expect(fields.program).toEqual(['读取 春游!C2', '试算 春游!C3 → H1:I4'])
+  expect(fields.program).toEqual(['已开放 春游!C2', '试算 春游!C3 → H1:I4'])
+  expect(sources.find(source => source.id === 'program')?.views[0].detail).toBe('可用读数来自 预算.xlsx')
 })
 
 it('reads the active unsaved model without repacking or opening unrelated originals', () => {

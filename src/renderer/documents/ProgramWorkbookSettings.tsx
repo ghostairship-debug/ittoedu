@@ -65,18 +65,18 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
         : planWorkbookUnbinding(target, { assetId }, id)
       await commitEmbeddedEdits(kernel, { ...target, activeStateId: null }, edits, 'assetId' in source ? [['assets', source.assetId]] : [])
       setBook(undefined)
-      await onApplied(selection ? '已向网页开放「' + book.name + '」的所选读数。可在工程原件中编辑工作簿。'
+      await onApplied(selection ? '已向网页提供「' + book.name + '」的所选读数。请试运行核对页面数值。若仍显示旧值，请检查网页如何取数。'
         : '已解除「' + book.name + '」的联动。网页保留这本工作簿的读数快照。')
     } finally { pending('') }
   }
   return <details className="controller-property-details"
     onToggle={e => { if (e.currentTarget.open && current && !book && !disabled && !locked) void choose(current.id) }}>
-    <summary>网页读取 Excel{bindings.length > 1 ? ' · ' + bindings.length + ' 本工作簿' : current && ' · ' + current.filename}
+    <summary>向网页提供 Excel 数据{bindings.length > 1 ? ' · ' + bindings.length + ' 本工作簿' : current && ' · ' + current.filename}
       {bindings.length === 1 && readSheets && readSheets.size > 1 && ' · ' + readSheets.size + ' 张表'}</summary>
     <fieldset disabled={disabled || locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <p className="property-hint">{locked ? '请先解锁这段网页程序。' :
-        '整本表保存在工程中。只有选定的读数和试算结果会交给读者。网页需在脚本中读取这些值，原有文案保持不变。'}</p>
-      {!locked && bindings.length > 0 && <p className="property-hint">选择已联动的工作簿可调整读数。另选一本后，可添加或替换联动。</p>}
+        '整本表保存在工程中。只有选定的读数和试算结果会交给读者。网页需在脚本中使用这些值才能跟随表格更新，原有文案保持不变。'}</p>
+      {!locked && bindings.length > 0 && <p className="property-hint">选中当前工作簿可调整开放范围。另选一本后，可添加或替换联动。</p>}
       {bindings.length > 0 && <p className="property-hint">{hasDataFile
         ? '源码目录已有 workbook.json。网页读取该文件时使用文件里的数据，改表不会改写它。'
         : <>网页可用 <code>fetch('./workbook.json')</code> 读取已开放的数据。另存 JSON 时使用网页里的原地址。</>}</p>}
@@ -84,7 +84,7 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
         <select className="form-input" value={assetId} onChange={e => void choose(e.target.value)}>
           <option value="">选择共享原件</option>
           {books.map((asset, i) => <option key={asset.id} value={asset.id}>
-            {i + 1} · {asset.filename}{bindings.some(link => link.assetId === asset.id) && '（已联动）'}
+            {i + 1} · {asset.filename}{bindings.some(link => link.assetId === asset.id) && '（已提供读数）'}
           </option>)}
         </select>
       </label>}

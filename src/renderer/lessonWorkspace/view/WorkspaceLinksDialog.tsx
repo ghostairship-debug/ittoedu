@@ -35,8 +35,12 @@ export function matchesSource(item: WorkspaceEmbeddedSource, keyword: string, de
 function sourceUsage(source: WorkspaceEmbeddedSource) {
   const views = source.views.length
   if (source.format === 'xlsx') {
-    const readers = [...new Set(source.readers.map(reader => formats[reader.format]))]
-    if (readers.length) return readers.join('、') + '正在读取' + (views ? ' · ' + views + ' 个视图' : '')
+    const readers = new Set(source.readers.map(reader => reader.format))
+    if (readers.size) {
+      const web = readers.delete('html')
+      return [readers.size && [...readers].map(format => formats[format]).join('、') + '正在读取',
+        web && '已向网页提供读数', views && views + ' 个视图'].filter(Boolean).join(' · ')
+    }
     if (!views) return '本工程内暂无引用'
   }
   return views > 1 ? views + ' 个视图共享' : views ? '1 个视图' : '未单独展示'

@@ -281,10 +281,10 @@ function embeddedSources(project: CourseProjectV10, read: ReadOriginals): Source
       const cells = workbookAreas(program)
       for (const ref of cells.ranges) areas?.ranges.push(ref.includes('!') ? ref : workbookAddress(cells.sheet, ref, areas.sheet))
       const fields = program.input ? ['试算 ' + program.sheet + '!' + program.input + ' → ' + program.range] : []
-      if (program.read.length) fields.unshift('读取 ' + describeWorkbookCells(program))
+      if (program.read.length) fields.unshift('已开放 ' + describeWorkbookCells(program))
       book.readers.push({ id: instanceId, name, format: 'html', location, fields, areas: cells })
     }
-    page.views.push({ instanceId, location, ...(areas && { areas }), detail: names.length ? '读取 ' + names.join('、') :
+    page.views.push({ instanceId, location, ...(areas && { areas }), detail: names.length ? '可用读数来自 ' + names.join('、') :
       authoring?.workbookSnapshot ? '保留断开时的表格读数' : 'HTML 程序' })
     const directory = authoring?.programView?.assetId
     const existing = directory && shared.get(directory)
