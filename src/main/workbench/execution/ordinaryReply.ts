@@ -20,7 +20,9 @@ const readOnlyDirective = /^(?:只读(?=$|[\s：:])|read[- ]only(?=$|[：:]))/i
 // on a field, an example in quotes or a hold on saving alone does not.
 export function editRestriction(instruction: string): 'run' | 'source' | undefined {
   const copy = instruction.replace(quotedCopy, '""')
-  if (/等我确认(?:后)?\s*再\s*(?:改|修|应用|写回)/.test(copy)) return 'run'
+  for (const [, deferred] of copy.matchAll(/等我确认(?:后)?\s*再\s*([^，。；！？,;!?\n]+)/gu)) {
+    if (/^(?:改|修|应用|写回)/.test(deferred) || !persistence.test(deferred) && requestedObject(deferred) === 'work') return 'run'
+  }
   let source = false
   for (const part of copy.split(/[，。；！？,;!?\n]/u)) {
     const step = part.trim().replace(/^请\s*/, '')
@@ -51,6 +53,7 @@ const replyBody = /完整的?\s*(?:html|源码|代码)|(?:html|源码|代码)\s*
 const sendBody = /回复|返回|贴出|发来|给我|附上|提供/
 const pageEvent = /(?:点击?|按下|提交|触发|输入|加载|刷新|访问|报名|登录).*(?:后|时)\s*$/
 const persistence = /^(?:保存|另存|存盘|写盘|落盘|(?:写入?|写回|存)(?:到|在)?(?:本地|硬盘|磁盘|文件))/
+const prohibitedAction = /(?:不要|不需要|不能|不许|不准|不得|不用|不必|无需|禁止|勿|别(?!的)|不)\s*(?:再|直接|自动|帮我|给我|对)?\s*/g
 
 /** A whole-source edit reaches every part of the draft. Keep a negative
  * action even if its object is fronted, qualified or implicit. Only a
@@ -60,7 +63,7 @@ function draftRestriction(step: string, edit: 'whole' | 'local' = 'whole') {
     if (/只读(?!取)|\b(?:do not|don't|never) (?:edit|change|modify|update|replace|touch|overwrite)\b/i.test(step)) return true
     if (/^(?:保持|保留).*(?:原样|不变)|(?:当前|原稿|原文|现有).*保持原样/.test(step) && !/其[他它]|其余/.test(step)) return true
   }
-  for (const veto of step.matchAll(/(?:不要|不需要|不能|不许|不准|不得|不用|不必|无需|禁止|勿|别(?!的)|不)\s*(?:再|直接|自动|帮我|给我|对)?\s*/g)) {
+  for (const veto of step.matchAll(prohibitedAction)) {
     const before = step.slice(0, veto.index)
     const action = step.slice(veto.index + veto[0].length)
     // Only a condition *preceding* the prohibition can make it an event
@@ -208,6 +211,13 @@ function requestedOutput(instruction: string, names: readonly string[], bound = 
       || /^(?:仅|只)(?:需|要)?(?:阅读|分析|查看|看看|说明|做(?:解释|讲解|说明|讨论|分析)$)/.test(clause)
       || /\b(?:read[- ]only|(?:just|only) (?:read|review|discuss))\b/i.test(clause)) return 'chat'
 
+    // An explicit veto on delivering a draft can follow a time modifier.
+    // Keep the same veto and event boundaries as for an existing draft.
+    for (const veto of replyStep.matchAll(prohibitedAction)) {
+      if (pageEvent.test(replyStep.slice(0, veto.index))) continue
+      const action = replyStep.slice(veto.index + veto[0].length).replace(/^[给帮替]我们?\s*(?:自动|直接|再)?\s*/, '')
+      if (targetsDraft(action) || intoEditor.test(action) || action.search(draftAction) === 0) return 'chat'
+    }
     const restriction = negated.exec(replyStep)
     if (restriction) {
       const blocked = restriction[1]
@@ -218,7 +228,6 @@ function requestedOutput(instruction: string, names: readonly string[], bound = 
       // “不要给我创建账号” must not turn into a blanket ban on creation.
       const action = afterEvent ? blocked : blocked.replace(/^[给帮替]我们?\s*(?:自动|直接|再)?\s*/, '')
       if (!afterEvent && /^(?:改动?|修改|替换|写回|应用)$/.test(action)) return 'chat'
-      if (!afterEvent && (action.search(draftAction) === 0 || intoEditor.test(action) || targetsDraft(action))) return 'chat'
       if (restriction.index === 0 && replyStep === clause) {
         if (persistence.test(blocked)) continue
         if (/^(?:创建|新建|写入|写回|生成(?:文件|网页))/.test(blocked)) return 'chat'
@@ -514,11 +523,14 @@ export function ordinaryInput(input: ExecutionStart, recovery = false) {
   // Main freezes the conversation/vision role and the submitted input together.
   // Engine callers that supply their own task and environment retain that environment.
   const context = input.inputContext
+  // A referenced file needs its own tools up front. Once the calls have
+  // settled, a source inspected for a new page is like any other attachment.
+  const referenced = !!input.fileContext?.references.length
   if (!(input.selectionSource && context && context.context.every(item => item.provenance.kind === 'history') && !input.context?.length
     && !input.directOutput && !input.studioProposal && !input.orchestration && !input.workflow
-    && (!input.capabilityProfile || recovery && input.capabilityProfile === 'general') && !input.skills?.length
-    && !input.documents.length && !input.contentOutput && !input.fileContext?.references.length && !input.fileContext?.officeCard
+    && (!input.capabilityProfile || recovery && (input.capabilityProfile === 'general' || referenced && input.capabilityProfile === 'office'))
+    && !input.skills?.length && !input.documents.length && !input.contentOutput && (!referenced || recovery) && !input.fileContext?.officeCard
     && !input.boundReadPaths?.length && !input.materials && !input.webAuthorization
     && context.attachments.every(item => item.role !== 'target' && !item.region))) return
-  return context.attachments.some(item => item.delivery === 'source' || item.representationId === 'original-file') ? 'source' : 'inline'
+  return referenced || context.attachments.some(item => item.delivery === 'source' || item.representationId === 'original-file') ? 'source' : 'inline'
 }

@@ -6344,7 +6344,7 @@ export class ExecutionEngine {
           const note = await this.goalNote(record)
           if (partial && note?.remaining.length) record.remainingGoal = [...note.remaining]
           if (completed.assistant.content) await this.event(record, `${requestId}:text.delta`, 'text', { label: '最终回答' }, 'append')
-          if (!partial && (active.htmlCatalog === 'draft' || active.workspaceInput || active.openingCatalog && active.namedDiscovery)
+          if (!partial && (active.htmlCatalog === 'draft' || active.workspaceInput || active.namedDiscovery)
             && await this.receiveOrdinaryPage(active, requestId, textDeliveryBody(completed.assistant))) break
           record.status = partial ? 'partial' : 'completed'
           break

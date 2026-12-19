@@ -7,6 +7,8 @@ import { expect, it, onTestFinished } from 'vitest'
 import type { HtmlAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
 import { singleHtmlTextReference, splitComposerReferences } from '../../src/renderer/workbench/composerReferences'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
@@ -23,7 +25,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-function respond(reply: string | { name: 'file.read' | 'file.write' | 'file.list' | 'context.read' | 'file.patch' | 'tools.load' | 'skills.list' | 'skills.read' | 'material.read'; input: object }) {
+function respond(reply: string | { name: 'file.read' | 'file.write' | 'file.list' | 'context.read' | 'file.patch' | 'tools.load' | 'skills.list' | 'skills.read' | 'material.read' | 'office.inspect'; input: object }) {
   const content = typeof reply === 'string' ? { content: reply } : { tool_calls: [{ index: 0, id: 'read', type: 'function',
     function: { name: modelToolWireName(reply.name), arguments: JSON.stringify(reply.input) } }] }
   const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', ...content },
@@ -168,6 +170,43 @@ it('offers the selected record from the current script for a direct edit without
   expect(first).toContain(JSON.stringify(oldText))
   expect(first).not.toMatch(/bass|play\(audio\)/)
   expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true, model: { source: source.replace(oldText, newText) } })
+})
+
+it.each([
+  { suffix: '给我一个未保存的草稿。', permission: 'workspace' as const, receive: true },
+  { suffix: '只在回复中给我源码。', permission: 'workspace' as const, receive: false },
+  { suffix: '先给我方案，等我确认后再生成网页。', permission: 'workspace' as const, receive: false },
+  { suffix: '等我确认后\n再改。', permission: 'workspace' as const, receive: false },
+  { suffix: '先只给我方案，暂时不要创建草稿。', permission: 'workspace' as const, receive: false },
+  { suffix: '等我确认后再保存。', permission: 'workspace' as const, receive: true },
+  { suffix: '给我一个未保存的草稿。', permission: 'read-only' as const, receive: false },
+])('receives a page from a referenced Office sheet within the requested destination and permission ($permission $suffix)',
+  async ({ suffix, permission, receive }) => {
+  const page = '<!doctype html><html><body><input value="475" type="number" oninput="total.value=this.value"><output id="total">475</output></body></html>'
+  const name = '清单.xlsx'
+  const { send, requests, documents, workspace } = await fixture([
+    { name: 'office.inspect', input: { path: name } }, '可以在页面里直接修改。\n```html\n' + page + '\n```',
+  ])
+  const path = join(workspace.rootPath, name), office = new OfficeFileService(documents)
+  documents.tools.configureHostServices({ office: { execute: async ({ grant, name, input, operationId, assertActive }) => {
+    const access = grant.fileAccess!
+    const result = await documents.agentFiles.executeOffice({ runId: grant.runId, workspaceRoot: access.workspaceRoot!,
+      permission: access.permission, assertActive }, name, input, operationId)
+    return { kind: 'read', data: result.data }
+  } } })
+  const book = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [{ name: '费用', rows: [[375]] }] })
+  await writeFile(path, book.bytes)
+  await office.edit(await office.bindWorking(path, true), { operation: 'edit', format: 'xlsx',
+    edits: [{ sheet: '费用', cell: 'A1', value: 475 }] }, { actor: 'human' })
+  const draft = await office.bindWorking(path), focus = { sheet: '费用', range: 'A1' }
+  await send('请根据这份表格做一页能修改费用、自动计算合计的互动网页，' + suffix, {
+    permission,
+    fileContext: { openFiles: [{ ...draft, format: 'xlsx', active: true, focus }],
+      references: [{ ...draft, scope: 'range', focus, pinned: true }] } })
+  expect(requests).toHaveLength(2)
+  expect(String(requests[1].messages.find(m => m.role === 'tool')?.content)).toContain('475')
+  expect(await office.bindWorking(path)).toEqual(draft)
+  expect(documents.registry.list()).toMatchObject(receive ? [{ dirty: true, model: { source: page } }] : [])
 })
 
 it('keeps the full current page and its history available without a workflow during local changes', async () => {
