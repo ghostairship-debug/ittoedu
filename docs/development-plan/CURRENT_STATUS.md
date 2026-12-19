@@ -6,9 +6,13 @@
 
 W3 已合。目录首问换说法、先查工具再读文件均能接续。开放日发送后换选区，修改仍落在东门。双击改显示，从属性核对数据可改实报。接手者独立交出 GLX 和离线页，手机尺寸实点东门 1 人满、2 人候补，西门 5 人满、6 人候补。[本机实物与验收记录](../../output/ai-native-ultra/README.md)
 
-[投篮原答](../../output/ai-native-ultra/score/README.md)零工具接稿。人改标题未存，点按钮改加分，助手试玩 0 → 2，用户画面仍为 0。撤销、重做和同卡续改后独立点击、空格、清零得 0 → 2 → 4 → 0。「等我确认」等到确认才改。灯社两轮沿用首问封面，手机尺寸离线实算一大两小 84 元。未命名稿异常退出可找回已完成的手改。
+[普通投篮答复](../../output/ai-native-ultra/score/README.md)零工具接稿。网页上同卡续改后按键、空格、清零得 0 → 2 → 4 → 0，确认后才写。另从同一原答双击改题，[网页不落盘就能插入空白 GLX](../../output/ai-native-ultra/untitled-parent/README.md)。有路径的稿也可带[未存脚本](../../output/ai-native-ultra/current-embed/README.md)插入独立副本。未命名稿异常退出可找回已完成的手改。
 
-[雨天首稿](../../output/ai-native-ultra/rain-answer/README.md)回放一次接稿，双击改题。预览拖动选字，点「编辑」可移开便签，重叠处能[选下层](../../output/ai-native-ultra/rain-layers/README.md)。[动态首段插图](../../output/ai-native-ultra/opening-accept/README.md)可撤销重做、换步隐藏、返回重现。每个已绑定段落一张，再拖入替换。
+只交 GLX，接手者改成“操场决赛”不保存，点中按钮让助手改计分。[同一次试玩](../../output/ai-native-ultra/shot-ai/README.md)和[独立离线页](../../output/ai-native-ultra/ai-score-reader/README.md)均为 0 → 3 → 6 → 0。再交 GLX 后改成“社区决赛”点空白曾重复提交，现已能[撤销、重做与另存](../../output/ai-native-ultra/ai-score-glx/README.md)。原注释仍写加 1 分，浏览器标签沿用工程名“未命名课件”。[人工改源](../../output/ai-native-ultra/shot-takeover/receipt.md)另走一支，可从选区跳到入口元素和脚本线索。
+
+空白页右键写字可[立即输入](../../output/ai-native-ultra/early-receiver/README.md)，单击空白后可粘图到落点。旧课在[整页调序](../../output/ai-native-ultra/coast-direct/README.md)后，相对跳转和指定跳转都正确，保留调序后用原有图层移到页顶、拖开拉大，[投屏实点](../../output/ai-native-ultra/coast-screen/READER.md)首字和合计 19 同屏可读。灯社两轮沿用首问封面，手机尺寸离线实算一大两小 84 元。另验[选灯身改色](../../output/ai-native-ultra/lamp-color/README.md)，冷开和断网一大一小 70 元。
+
+[雨天首稿](../../output/ai-native-ultra/rain-answer/README.md)回放一次接稿，双击改题。[结尾改题再首存](../../output/ai-native-ultra/cross-file-joint/README.md)没退回开头。预览拖动选字，点「编辑」可移开便签，重叠处能[选下层](../../output/ai-native-ultra/rain-layers/README.md)。[动态首段插图](../../output/ai-native-ultra/opening-accept/README.md)可撤销重做、换步隐藏、返回重现。每个已绑定段落一张，再拖入替换。
 
 [雨天保存后接手](../../output/ai-native-ultra/rain-agent/README.md)，当前网页默认先读作者源码和手改。首读给 64,000 字符额度，收到完整 17,055 字符源码和插图摘要，无回放脚本或 PNG。原文件共 236,602 字符，显式 raw 仍可读。离线实点 A 直达结尾一，返回开头，B 的第二步与两个结尾都在。三次本地请求共 68,229 字节，最后一轮仍含上轮正文。
 
@@ -16,9 +20,11 @@ W3 已合。目录首问换说法、先查工具再读文件均能接续。开�
 
 [React 外编](../../output/ai-native-ultra/jsx-only/README.md)只交组件，未存标题仍在。原先唯一的标题换层又留下旧文时，旧版手改错落第二行。新版暂存该手改，选第一行，在属性中[在此处恢复手改](../../output/ai-native-ultra/return-caption/README.md)。冷开、离线交付和[源码包独立构建](../../output/ai-native-ultra/caption-source/RESULT.md)都保留两行及次序。文字覆盖跟随网页，源码字面量与页签保留外编原文。
 
-[开放日工程](../../output/ai-native-ultra/one-return/README.md)从第 47 版直接选两个 ZIP 合回地图，再更换关联接表。只给[第 49 版](../../output/ai-native-ultra/direct-table/updated.glx)冷开，海报、[Word、工作簿及地图包](../../output/ai-native-ultra/direct-office/README.md)一致。[家庭单页实点](../../output/ai-native-ultra/direct-family/read.jsonl)东门容量 21，已报 17，三人若登记余一，四人须分批咨询。另版未存表格 600、磁盘 500，网页改价到 625，换人另存七班后实算 589.41。
+[开放日工程](../../output/ai-native-ultra/one-return/README.md)从第 47 版直接选两个 ZIP 合回地图，再更换关联接表。只给[第 49 版](../../output/ai-native-ultra/direct-table/updated.glx)冷开，海报、[Word、工作簿及地图包](../../output/ai-native-ultra/direct-office/README.md)一致。[家庭单页实点](../../output/ai-native-ultra/direct-family/read.jsonl)东门容量 21，已报 17，三人若登记余一，四人须分批咨询。1280×720 初进地图时控制条盖住候补说明。第 50 版只拖动控制条，[首屏](../../output/ai-native-ultra/family-read/03-map-entry.png)已露全，[同件取出的表和地图](../../output/ai-native-ultra/family-source/README.md)按入口核对 1–20 人相符。另版未存表格 600、磁盘 500，网页改价到 625，换人另存七班后实算 589.41。
 
-旧课改六人规则和调序，固定与顺序跳转可区分。20 页长课接手增编为 21 页。PPT 改字、拖移、调序、冷开保住图表和备注，Word 分页取消后可重试。上述独验使用真实桌面自动化、原答或本地代答。I15 历史实发八次请求共 125533 tokens，漏掉乙箱超重，原稿回放已验双箱、禁配与整组撤销。未新增实发。自主完成、净收益和环境缺口见[执行入口](NEXT_EXECUTION.md)。以下为历史记录。
+[深蓝之下](../../output/ai-native-ultra/blue-assist/README.md)由 20 页增编至 21 页，插页后底栏提示没有跟着更新。现在能同读页名、身份和路径，按画面选区改实际生效的导航配置，从第 18 页直接试玩到第 20 页。独立收取第 133 版教师工程与离线网页，第 18 页仍讲环境测量，第 19 页改问温度探头的比较点。
+
+旧课另改六人规则和调序，固定与顺序跳转可区分。PPT 改字、拖移、调序、冷开保住图表和备注，Word 分页取消后可重试。上述独验使用真实桌面自动化、原答或本地代答。I15 历史实发八次请求共 125533 tokens，漏掉乙箱超重，原稿回放已验双箱、禁配与整组撤销。未新增实发。自主完成、净收益和环境缺口见[执行入口](NEXT_EXECUTION.md)。以下为历史记录。
 
 ## 2026-12-19 · E3 离线试算收件
 
