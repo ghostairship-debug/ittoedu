@@ -1,8 +1,9 @@
 import { Buffer } from 'node:buffer'
 import { XMLSerializer } from '@xmldom/xmldom'
 import { strToU8 } from 'fflate'
-import { NS, OfficePackage, textOf } from './officePackage'
+import { descendants, NS, OfficePackage, textOf } from './officePackage'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
+import { applyDocxRunStyle } from './docxDirectFormatting'
 import { inspectPartRelationships, validateOfficePackageChanges } from './officeNativeDependencies'
 import { address, recalculateXlsx, sheets, updateDimension } from './xlsxContent'
 import { applyXlsxEdits } from './xlsxProductivity'
@@ -84,8 +85,7 @@ function nodeKey(node: Node): { key: string; explicit: boolean; label: string } 
   return { key: qualified(node) + (id ? `[${id}]` : ''), explicit: !!id, label: node.nodeName + (id ? `[${id}]` : '') }
 }
 
-// A Word save assigns paraId even to untouched paragraphs and can split runs.
-// Match a newly identified paragraph only to its unique, unchanged text in place.
+// Repeated text can't identify a paragraph after Word assigns new IDs.
 function paragraphAnchors(nodes: Node[]) {
   const positions = new Map<string, number>()
   nodes.forEach((node, index) => {
@@ -116,6 +116,30 @@ class XmlMerge {
     return value
   }
 
+  // Typing a single character splits an ordinary text run. Compare its format
+  // independently of those splits. Don't drop local styling, fields or objects.
+  private plainParagraphFormat(paragraph: Node) {
+    const copy = paragraph.cloneNode(true) as Element
+    const plain = !descendants(copy, NS.word, 'pStyle').length
+    let format: string | undefined
+    for (const run of childNodes(copy)) {
+      if (!element(run) || run.namespaceURI !== NS.word) return
+      if (run.localName === 'pPr') continue
+      if (run.localName !== 'r' || childNodes(run).some(child =>
+        !element(child) || child.namespaceURI !== NS.word || !['rPr', 't'].includes(child.localName))) return
+      // The editor spells out all four inactive marks on a plain insertion.
+      // Normalize only the comparison copy, never the document or named styles.
+      if (plain && !descendants(run, NS.word, 'rPr').length)
+        applyDocxRunStyle(run, { bold: false, italic: false, underline: false, strike: false })
+      for (const text of descendants(run, NS.word, 't')) text.textContent = ''
+      const key = this.signature(run)
+      if (!format) format = key
+      else if (key === format) copy.removeChild(run)
+      else return
+    }
+    return this.signature(copy)
+  }
+
   /** Match stable OOXML identifiers first, then exact siblings and positional runs. */
   private align(base: Node[], side: Node[], other: Node[], location: string) {
     const group = (nodes: Node[]) => {
@@ -129,14 +153,26 @@ class XmlMerge {
     }
     const baseGroups = group(base), sideGroups = group(side), otherGroups = group(other), identities: string[] = []
     const unkeyedParagraph = `{${NS.word}}p`
+    let agreed: Map<string, Node> | undefined
     if (baseGroups.has(unkeyedParagraph) && !sideGroups.has(unkeyedParagraph)) {
-      const original = paragraphAnchors(base), saved = paragraphAnchors(side)
+      const original = paragraphAnchors(base), saved = paragraphAnchors(side), working = paragraphAnchors(other)
       for (const [text, index] of original) {
-        if (index < 0 || saved.get(text) !== index || nodeKey(base[index]!).explicit) continue
-        const paragraph = side[index] as Element
-        if (!paragraph.getAttributeNS(word2010, 'paraId')) continue
+        if (index < 0 || nodeKey(base[index]!).explicit) continue
+        const paragraph = side[index]
+        if (!paragraph || !element(paragraph) || paragraph.namespaceURI !== NS.word || paragraph.localName !== 'p'
+          || !paragraph.getAttributeNS(word2010, 'paraId')) continue
         const { key } = nodeKey(paragraph)
-        if (!baseGroups.has(key) && sideGroups.get(key)?.length === 1) baseGroups.set(key, [index])
+        if (baseGroups.has(key) || sideGroups.get(key)?.length !== 1) continue
+        const updated = textOf(paragraph, NS.word)
+        if (saved.get(updated) !== index) continue
+        if (text !== updated) {
+          if (working.get(updated) !== index || original.has(updated)) continue
+          const format = this.plainParagraphFormat(base[index]!)
+          if (!format || format !== this.plainParagraphFormat(other[index]!)) continue
+          agreed ??= new Map()
+          agreed.set(`old:${index}`, other[index]!)
+        }
+        baseGroups.set(key, [index])
       }
     }
     // A repeated paragraph has no identity of its own. Its surrounding headings
@@ -214,7 +250,7 @@ class XmlMerge {
         }
       }
     }
-    return { order: identities, nodes: new Map(identities.map((id, index) => [id, side[index]!])) }
+    return { order: identities, nodes: new Map(identities.map((id, index) => [id, side[index]!])), agreed }
   }
 
   private order(base: string[], proposed: string[], latest: string[], location: string): string[] {
@@ -290,7 +326,9 @@ class XmlMerge {
       const edited = ai.nodes.get(id), current = human.nodes.get(id), named = before ?? edited ?? current!
       const label = nodeKey(named).label
       const occurrence = before && !nodeKey(before).explicit ? `#${Number(id.slice(4)) + 1}` : ''
-      const value = this.node(before, edited, current, target, `${location}/${label}${occurrence}`)
+      const value = current && ai.agreed?.get(id) === current && edited ? target.importNode(edited, true)
+        : edited && human.agreed?.get(id) === edited && current ? target.importNode(current, true)
+        : this.node(before, edited, current, target, `${location}/${label}${occurrence}`)
       if (value) nodes.set(id, value)
     }
     const ordered = this.order(oldOrder, ai.order, human.order, location).flatMap(id => nodes.get(id) ?? [])

@@ -86,6 +86,16 @@ describe('Office draft merge', () => {
     ] })
     const competing = await edit(0, '改至南门集合。')
     await expect(mergeOfficeContent(base, incoming, competing.bytes)).rejects.toMatchObject({ code: 'office-merge-conflict' })
+    const agreed = await applyOfficeContent(local.bytes, { operation: 'edit', format: 'docx',
+      edits: [{ type: 'replaceRange', start: { paragraph: 0, offset: 2 }, end: { paragraph: 0, offset: 3 },
+        paragraphs: [{ runs: [{ text: '东', style: { bold: false, italic: false, underline: false, strike: false } }] }] }] })
+    const refreshed = await mergeOfficeContent(base, incoming, agreed.bytes)
+    expect(inspectOfficeContent(refreshed.bytes, 'docx')).toMatchObject({ paragraphs: [
+      { text: '改至东门集合。', paraId: '1F4F8124' }, { text: '六年级组 陈老师', paraId: '481A054A' },
+    ] })
+    const styled = await applyOfficeContent(agreed.bytes, { operation: 'edit', format: 'docx',
+      edits: [{ type: 'paragraphStyle', index: 0, style: { alignment: 'right' } }] })
+    await expect(mergeOfficeContent(base, incoming, styled.bytes)).rejects.toMatchObject({ code: 'office-merge-conflict' })
   })
 
   it('does not transfer an edit to the other class when identical directions move with their headings', async () => {
