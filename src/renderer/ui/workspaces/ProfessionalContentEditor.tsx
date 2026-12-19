@@ -201,7 +201,7 @@ function PlainTextActions({ web, displayOnly, selectAll, complete }: { web: bool
   return <>
     <QuickBarLabel>{!web ? '纯文本' : displayOnly
       ? <span style={{ display: 'inline-block', verticalAlign: 'middle', lineHeight: '15px', whiteSpace: 'normal' }}>
-        这里只改显示，可能重置互动进度。<br />要改数据，可选中后请 AI 改源码，或编辑「HTML 内容」。
+        这里只改显示，可能重置互动进度。<br />改数据可在「属性」查找同值，或请 AI 改源码。
       </span>
       : '改字可能重置互动进度'}</QuickBarLabel>
     <QuickBarButton label="全选文字" text="全选" onClick={selectAll} />

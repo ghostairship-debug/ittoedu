@@ -337,6 +337,16 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     const binding = (authorKey ? instance?.authoring?.records?.[authorKey]?.binding : undefined) ?? selected.field.binding
     const graphic = authorInlineGraphic(selected.field)
     return { kind: 'author-field', draftBindingKey: key, fieldKind: graphic ? 'graphic' : selected.field.kind, trialFigure, lessonPath,
+      program: !disabledReason && !graphic && lessonHtml && selected.field.kind === 'text' && binding?.baseline.trim()
+        && !selected.field.scope?.['document:path'] && !selected.field.scope?.['html:frame'] ? {
+        html: lessonHtml, field: { ...selected.field, binding }, onStale: () => report(STALE),
+        change: html => commit(() => {
+          const target = liveTarget(), instanceId = selected.instanceId
+          if (programHtml(editingInstance(target, instanceId)) !== lessonHtml || componentIsLocked(target.editingProject, instanceId))
+            throw new Error(STALE)
+          return submit([{ type: 'data.set', instanceId, path: ['html'], value: html }], target)
+        }),
+      } : undefined,
       textChoice: webTextChoice(instance, selected.field, prepare => run(() => {
         const target = liveTarget()
         if (disabledReason || componentIsLocked(target.editingProject, selected.instanceId)) throw new Error(disabledReason ?? STALE)

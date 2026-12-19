@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { BufferedInput, PropertyDraftBoundary, RangeField, discardPropertiesDrafts, flushPropertiesDrafts,
-  preservePropertiesDrafts, restorePropertiesDrafts } from '../../src/renderer/ui/properties/PropertyControls'
+  preservePropertiesDrafts, restorePropertiesDrafts, subscribePropertiesDrafts } from '../../src/renderer/ui/properties/PropertyControls'
 import { ColorInput } from '../../src/renderer/ui/ColorInput'
 import { ComponentPropertiesEditor } from '../../src/renderer/ui/ComponentPropertiesEditor'
 import { CourseComponentUnknownError } from '../../src/renderer/documents/CourseV10DocumentBridge'
@@ -18,6 +18,31 @@ import { SharedBackgroundProperties, backgroundImportHandler } from '../../src/r
 
 const binding = (documentId: string) => JSON.stringify([documentId, 'epoch', 'slide', null, ['shape'], false])
 afterEach(() => { cleanup(); discardPropertiesDrafts('closed-a'); discardPropertiesDrafts('active-b'); discardPropertiesDrafts('retained') })
+
+it('refreshes the retained input count when the changed value removes its own search result before acknowledgement', async () => {
+  let finish!: () => void
+  const ack = new Promise<void>(resolve => { finish = resolve })
+  let count = 0
+  const unsubscribe = subscribePropertiesDrafts(() => { count = preservePropertiesDrafts('retained').length })
+  function SearchResult() {
+    const [matched, setMatched] = useState(true)
+    return matched && <PropertyDraftBoundary bindingKey={binding('retained')} onStale={() => {}}>
+      <BufferedInput label="数量" value={17} type="number" onCommit={() => { setMatched(false); return ack }} />
+    </PropertyDraftBoundary>
+  }
+  try {
+    render(<SearchResult />)
+    const field = screen.getByLabelText('数量')
+    fireEvent.focus(field)
+    fireEvent.change(field, { target: { value: '18' } })
+    await act(async () => { fireEvent.keyDown(field, { key: 'Enter' }) })
+    expect(screen.queryByLabelText('数量')).toBeNull()
+    expect(count).toBe(1)
+    await act(async () => { finish(); await ack })
+    expect(preservePropertiesDrafts('retained')).toEqual([])
+    expect(count).toBe(0)
+  } finally { unsubscribe() }
+})
 
 it('keeps unmounted recovered input without blocking a different current property', async () => {
   const record = { bindingKey: binding('retained'), label: 'X', kind: 'number' as const, raw: '-', baseline: '35', composing: false }

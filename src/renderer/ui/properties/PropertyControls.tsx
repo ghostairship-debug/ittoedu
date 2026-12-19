@@ -203,6 +203,14 @@ export function usePropertyDraftFlush(flush: PropertyDraftFlush, port?: Property
       entry.mounted = false
       // A panel disappearing is navigation, not permission to discard its input.
       if (!entry.dirty() || !bindingParts(entry.read()?.bindingKey ?? '')) pendingPropertyDrafts.delete(entry)
+      else {
+        // Committing a value can remove its own field before the next render
+        // observes the write. Keep failed or newer input, retire a settled one.
+        const settled = () => {
+          if (!entry.dirty() && pendingPropertyDrafts.delete(entry)) notifyPropertyDrafts()
+        }
+        void entry.pending?.()?.then(settled, settled)
+      }
       notifyPropertyDrafts()
     }
   }, [])

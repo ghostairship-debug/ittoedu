@@ -1,6 +1,10 @@
 import { ImageIcon, Layers3, Type } from 'lucide-react'
+import { useState } from 'react'
+import type { ComponentAuthorField } from '../../../shared/contracts/component-platform/runtime'
+import { programValueLocations } from '../../../shared/html/programDataContext'
+import { writeProgramValue } from '../../../shared/html/programDataRows'
 import { TrialFigureProperties, type TrialFigureContext } from './TrialFigureProperties'
-import { PropertyDraftBoundary } from './PropertyControls'
+import { BufferedInput, PropertyDraftBoundary, PropertyDraftFieldBoundary } from './PropertyControls'
 import { LessonPathProperties, type LessonPathContext } from './LessonPathProperties'
 
 export interface AuthorFieldPropertiesContext {
@@ -12,10 +16,38 @@ export interface AuthorFieldPropertiesContext {
   readonly disabledReason: string | null
   readonly trialFigure?: TrialFigureContext
   readonly lessonPath?: LessonPathContext
+  readonly program?: { html: string; field: ComponentAuthorField; change(html: string): Promise<void>; onStale(): void }
   readonly readout?: { allStates: boolean; change(allStates: boolean): void }
   readonly textChoice?: { source: string; local?: string; presentation?: { caption: string; label: string }
     applied: boolean; choose(local: boolean): void }
   readonly commands: { edit(): void; selectOwner(): void }
+}
+
+function ProgramValues({ program }: { program: NonNullable<AuthorFieldPropertiesContext['program']> }) {
+  const [lookup, setLookup] = useState<{ html: string; locations: ReturnType<typeof programValueLocations> }>()
+  const { html, field } = program
+  // The old caption may disappear or match a different record after the edit.
+  // Never run that search again until the person asks.
+  const changed = lookup && lookup.html !== html
+  const locations = !changed && lookup ? lookup.locations : []
+  return <>
+    <button type="button" className="secondary-button" aria-expanded={!!lookup}
+      onClick={() => setLookup(lookup ? undefined : { html, locations: programValueLocations(html, field) })}>
+      {lookup ? '收起源码数据' : '查找同值的源码数据'}
+    </button>
+    {changed ? <p className="property-hint" role="status">源码已更新。请试运行核对结果，继续修改时重新点选画面。</p>
+      : lookup && <p className="property-hint">{locations.length
+      ? '同值不一定是来源。请核对记录，再改对应的值。修改会影响程序，请试运行确认。'
+      : '未找到相同值的数据项。可选中此处让 AI 核对实际来源。'}</p>}
+    {locations.map(location => <PropertyDraftFieldBoundary key={location.start} fieldKey={['html', String(location.start), location.label]}>
+      <code style={{ display: 'block', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+        {location.before}<mark>{html.slice(location.start, location.end)}</mark>{location.after}
+      </code>
+      <BufferedInput label={location.label} value={location.value}
+        type={typeof location.value === 'number' ? 'number' : 'text'} preserveWhitespace={typeof location.value === 'string'}
+        onCommit={next => program.change(writeProgramValue(html, location, typeof location.value === 'number' ? Number(next) : next))} />
+    </PropertyDraftFieldBoundary>)}
+  </>
 }
 
 /** This is the selected field's inspector; parent layout requires an explicit selection. */
@@ -60,6 +92,9 @@ export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPr
         {context.fieldKind === 'image' ? '替换这张图片' : '在作品中编辑文字'}
       </button>}
       {!context.readout && context.fieldKind !== 'graphic' && <p className="property-hint">当前操作只影响这处内容。调整整体布局或删除整个组件，请先选择整体。</p>}
+      {context.program && <PropertyDraftBoundary bindingKey={context.draftBindingKey} onStale={context.program.onStale}>
+        <ProgramValues key={JSON.stringify([context.draftBindingKey, context.program.field.binding?.baseline])} program={context.program} />
+      </PropertyDraftBoundary>}
       <button type="button" className="secondary-button" onClick={context.commands.selectOwner}><Layers3 size={14} />选择整体：{context.ownerName}</button>
       {context.disabledReason && <p className="property-hint" role="status">{context.disabledReason}</p>}
     </section>

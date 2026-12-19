@@ -93,7 +93,7 @@ it.each(['dynamic', 'source'])('shows the actual write scope before typing in a 
       update={() => {}} updateSpot={slice.updateSlideSpotDraft} commit={slice.commitTextEdit} cancel={slice.cancelTextEdit}
       undo={() => {}} redo={() => {}} report={message => { throw new Error(message) }} />
     const ui = render(editor())
-    if (dynamic) expect(ui.getByText(/只改显示/)).toHaveTextContent(/请 AI 改源码.*HTML 内容/)
+    if (dynamic) expect(ui.getByText(/只改显示/)).toHaveTextContent(/「属性」查找同值.*请 AI 改源码/)
     else expect(ui.getByText('改字可能重置互动进度')).toBeVisible()
     expect(h.operations).toHaveLength(0)
     const input = ui.getByRole('textbox', { name: '编辑此处文字' })
