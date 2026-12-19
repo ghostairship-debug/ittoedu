@@ -1188,7 +1188,7 @@ export class DocumentToolGateway implements ToolGateway {
     this.assertWriteTasksAllowed({ ...run.grant, documents: [{ documentId, writable: targets }] }, new Map([[documentId, generation]]))
     const selectDocument = () => {
       if (currentCourse === 'select' || currentCourse === 'initialize' && !run.currentDocumentId) run.currentDocumentId = documentId
-      if (currentCourse === 'select' && isSourceDocumentModel(snapshot.model) && snapshot.binding.kind === 'file' && /\.html?$/i.test(snapshot.binding.path))
+      if (currentCourse === 'select' && isHtmlDocument(snapshot))
         run.currentHtmlDocumentId = documentId
     }
     if (run.epochs.has(documentId)) {
@@ -3350,7 +3350,7 @@ export class DocumentToolGateway implements ToolGateway {
     const htmlAction = htmlActionToolRegistration(call.name)
     if (htmlAction) return htmlAction.handler({ execute: async (name, input) => {
       const snapshots = await Promise.all(run.grant.documents.map(document => this.registry.get(document.documentId).drain()))
-      const candidates = snapshots.filter(snapshot => isSourceDocumentModel(snapshot.model) && snapshot.binding.kind === 'file' && /\.html?$/i.test(snapshot.binding.path))
+      const candidates = snapshots.filter(isHtmlDocument)
       const snapshot = candidates.find(value => value.documentId === run.currentHtmlDocumentId)
         ?? candidates.find(value => value.documentId === run.grant.contentOutput?.documentId) ?? (candidates.length === 1 ? candidates[0] : undefined)
       if (!snapshot) throw new ToolError('html-target-required', '请先通过 file.open 明确本任务要观察的 HTML 文件')
@@ -3384,8 +3384,7 @@ export class DocumentToolGateway implements ToolGateway {
         snapshot = await this.registry.get(target.documentId).drain()
       } else {
         const documents = await Promise.all(run.grant.documents.map(document => this.registry.get(document.documentId).drain()))
-        const html = documents.filter(document => isSourceDocumentModel(document.model)
-          && document.binding.kind === 'file' && /\.html?$/i.test(document.binding.path))
+        const html = documents.filter(isHtmlDocument)
         if ('path' in input && !input.project) {
           const normalized = (path: string) => path.replace(/\\/g, '/').toLowerCase()
           let wanted = input.path
@@ -3403,7 +3402,7 @@ export class DocumentToolGateway implements ToolGateway {
         } else if (!('path' in input)) snapshot = html.find(document => document.documentId === run.currentHtmlDocumentId)
           ?? (documents.length === 1 ? html[0] : undefined)
       }
-      if (snapshot && isSourceDocumentModel(snapshot.model) && snapshot.binding.kind === 'file' && /\.html?$/i.test(snapshot.binding.path)) {
+      if (snapshot && isHtmlDocument(snapshot)) {
         this.authorizeDocument(run, snapshot)
         const { query, offset, limit, cursor, purpose, detail, clip, viewport } = input
         if (clip) throw new ToolError('unsupported-clip', 'HTML 观察当前不接受 clip；省略 clip 获取实际 viewport 画面')

@@ -88,7 +88,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
           <p className="element-ai-card__request">{entry.text}</p>
           <p className="element-ai-card__state">{keptCurrentText(card, entry) ? '已保留现句，建议未应用'
             : text && entry.state === 'completed' && entry.reply && entry.change?.state === 'none' ? '已回复，未修改选区'
-            : text && entry.state === 'completed' && entry.change?.state === 'applied' ? '已修改选区'
+            : text && entry.state === 'completed' && entry.change?.state === 'applied' ? '已应用修改'
             : text && entry.state === 'completed' && entry.change?.state === 'undone' ? '已撤销修改'
             : entry.queuePausedReason === 'user' ? '排队已暂停' : STATE_LABEL[entry.state]}</p>
           {entry.reply && <div className="element-ai-card__reply">{renderProposal?.(entry) ?? <ExecutionReplyContent text={entry.reply} />}</div>}

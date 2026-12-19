@@ -65,8 +65,9 @@ async function desktop(reply: (body: Body, index: number) => Reply | Promise<Rep
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
   })
   const { workspace } = await service.operate({ type: 'workspace', root: null }) as ExecutionWorkspace
-  const { workspaceId, conversationId } = await service.operate({ type: 'create-conversation', workspaceId: workspace.workspaceId }) as ConversationRecord
+  const { workspaceId, conversationId: primaryId } = await service.operate({ type: 'create-conversation', workspaceId: workspace.workspaceId }) as ConversationRecord
   const send = async (text: string, extra: Partial<ExecutionSendInput> = {}, expectedStatus: 'completed' | 'partial' = 'completed') => {
+    const conversationId = extra.conversationId ?? primaryId
     const current = await service.operate({ type: 'conversation', workspaceId, conversationId }) as ConversationRecord
     const sent = await service.operate({ type: 'send', workspaceId, conversationId, submissionId: randomUUID(), text,
       expectedRevision: current.revision, mode: 'queue', permission: 'workspace', documents: [], attachments: [],
@@ -87,7 +88,7 @@ async function desktop(reply: (body: Body, index: number) => Reply | Promise<Rep
     expect(run.status, run.failure?.message ?? JSON.stringify(executionCompletionIssues(run))).toBe(expectedStatus)
     return run
   }
-  return { documents, workspace, bodies, send, service, root, conversationId }
+  return { documents, workspace, bodies, send, service, root, conversationId: primaryId }
 }
 
 it('keeps a located source and one draft when the model asks to inspect an already supplied read', async () => {
@@ -98,6 +99,19 @@ it('keeps a located source and one draft when the model asks to inspect an alrea
   expect(parameters(bodies[1], 'file.read')).toEqual(parameters(bodies[0], 'file.read'))
   expect(JSON.stringify(bodies[1])).not.toContain('project.read')
   expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'read', data: { text: '开放日限额 9 席。' } })
+  expect(documents.registry.list()).toMatchObject([{ binding: { kind: 'untitled' }, dirty: true, model: { source: page } }])
+})
+
+it('receives a page described by its intended use without treating the description as a read request', async () => {
+  const reply = '使用方法见下方。\n\n~~~html\n' + page + '\n~~~\n\n断网可用。'
+  const { documents, send, bodies } = await desktop(() => reply)
+  await send('请读一个断网可用的网页。')
+  await send('我有一个网页想请你看看。')
+  await send('我想要一个断网可用的网页的源码。')
+  expect(documents.registry.list()).toEqual([])
+  await send('我想要一个断网可用的 HTML 计分小网页，给亲子运动会投屏。')
+  expect(bodies).toHaveLength(4)
+  expect(bodies[3].tools).toBeUndefined()
   expect(documents.registry.list()).toMatchObject([{ binding: { kind: 'untitled' }, dirty: true, model: { source: page } }])
 })
 
@@ -640,6 +654,49 @@ function frozenPage(body: Body) {
   const [doc] = JSON.parse(content.slice(content.indexOf('[')))
   return doc
 }
+
+it.each(['selection', 'page', 'deferred'])('uses the picked button as focus with %s edits', async mode => {
+  const restricted = mode === 'selection'
+  const button = '<button onclick="next()">下一位</button>'
+  const source = '<html><body>' + button + '<script>let n=0;function next(){n++}</script></body></html>'
+  const { documents, send, bodies, service, workspace } = await desktop((body, i) => {
+    if (!i) return source
+    if (i > 1) return '已修改。'
+    return restricted ? { name: 'html.update', input: { text: '换人' } }
+      : { name: 'file.patch', input: { target: frozenPage(body).target, oldText: 'n++', newText: 'n+=2' } }
+  })
+  await send('做一个轮换网页。')
+  const [{ documentId, epoch, revision }] = documents.registry.list()
+  const from = source.indexOf(button)
+  const target = { kind: 'markdown-range' as const, from, to: from + button.length }
+  const { conversationId } = await service.operate({ type: 'create-conversation', workspaceId: workspace.workspaceId,
+    element: { kind: 'element', documentId, label: '下一位' } }) as ConversationRecord
+  const submissionId = randomUUID()
+  const instruction = mode === 'deferred' ? '每次跳两位，等我确认再改。' : restricted ? '把按钮改成换人。' : '每次跳两位。'
+  const run = await send(instruction, {
+    conversationId, submissionId,
+    documents: [{ documentId, epoch, revision, selection: [target], writable: restricted ? [target] : [{ kind: 'document' }] }],
+    contentOutput: { kind: 'content', documentId, target, htmlElement: true },
+  })
+  if (mode === 'deferred') {
+    expect(run.input.permission).toBe('read-only')
+    expect(run.input.documents[0].writable).toEqual([])
+    expect(documents.registry.get(documentId).read()).toMatchObject({ revision, model: { source } })
+    return
+  }
+  expect(frozenPage(bodies[1]).element.details).toMatchObject({ tag: 'button', text: '下一位' })
+  expect(names(bodies[1])).toEqual(expect.arrayContaining(['html.update', 'text.replace', 'read', 'tools.load'].map(wire)))
+  if (restricted) expect(names(bodies[1])).not.toContain(wire('file.patch'))
+  else expect(frozenPage(bodies[1]).draftSource.text).toBe(source)
+  expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true,
+    model: { source: restricted ? source.replace('下一位', '换人') : source.replace('n++', 'n+=2') } })
+  if (!restricted) {
+    await expect.poll(() => service.operate({ type: 'element-change', submissionId }))
+      .toMatchObject({ state: 'applied', target, content: button })
+    expect(await service.operate({ type: 'element-revert', submissionId, direction: 'undo' })).toMatchObject({ status: 'applied' })
+    expect(documents.registry.get(documentId).read().model).toMatchObject({ source })
+  }
+})
 
 it('hands the schedule page to the next turn once and undoes only the seat change', async ({ task }) => {
   const { source, filename, reply } = describeWithCode

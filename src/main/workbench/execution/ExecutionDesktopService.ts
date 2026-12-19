@@ -1391,7 +1391,11 @@ export class ExecutionDesktopService {
     try {
       const conversation = await this.conversations.readConversation({ workspaceId: record.workspaceId, conversationId: record.conversationId })
       const reference = conversation?.element && record.start.documents.find(value => value.documentId === conversation.element!.documentId)
-      const target = reference?.writable.length === 1 ? reference.writable[0] : undefined
+      // On an HTML card the picked element stays the focus even when the
+      // author also permits edits to a handler elsewhere in the same page.
+      const output = record.start.contentOutput
+      const target = output?.htmlElement && output.documentId === reference?.documentId
+        ? output.target : reference?.writable.length === 1 ? reference.writable[0] : undefined
       if (!reference || !target || target.kind === 'document') return
       const selected = executionSelectionTargetSchema.safeParse(target)
       if (!selected.success) return

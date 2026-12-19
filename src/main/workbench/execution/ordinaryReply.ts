@@ -131,9 +131,14 @@ function requestedObject(step: string): Output {
   if (draftAction.test(predicate)) return 'work'
   if (!create) {
     if (/(?:继续|接着|\bcontinue\b)/i.test(predicate)) return 'continue'
-    if (sample.test(object) || /(?:读|看|查|根据|按照|参考|用)/.test(predicate)) return 'unspecified'
-    // A noun phrase can be a complete brief, without an imperative verb.
-    return page.test(object) && /(?:一[个张份页]|需要|想要|我要|可点击|互动)/.test(object) ? 'work' : 'unspecified'
+    // A noun phrase can be the brief. Only its governing action can make it
+    // a reference: “读一个网页” vs “一个断网可用的网页”.
+    const request = /(?:需要|想要|我要)/.exec(object)
+    const item = object.search(/一[个张份页]/)
+    const action = request && item > request.index ? object.slice(0, item) : object
+    if (sample.test(object) || /(?:读|看|查|根据|按照|参考|用)/.test(action)) return 'unspecified'
+    if (listing.test(object)) return 'listing'
+    return page.test(object) && (request || item >= 0 || /(?:可点击|互动)/.test(object)) ? 'work' : 'unspecified'
   }
   const example = object.search(sample)
   const work = object.search(page)

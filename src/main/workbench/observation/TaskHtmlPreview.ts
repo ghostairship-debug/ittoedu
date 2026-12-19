@@ -1,6 +1,7 @@
 import { BrowserWindow, session as sessions } from 'electron'
 import { randomUUID } from 'node:crypto'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import { htmlPreviewBindingVersion } from '../../../shared/workbench/htmlPreview'
 import { HTML_PREVIEW_SCHEME } from '../../protocols'
 import { PreviewNetworkPolicy } from '../../previewNetworkPolicy'
 import { configureRestrictedSession, hardenWebContents, isAllowedHtmlPreviewFrameUrl, isAllowedHtmlPreviewChildFrameUrl } from '../../security'
@@ -133,10 +134,10 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
       const frame = window.webContents.mainFrame
       policy.activateDocument({ processId: frame.processId, frameToken: frame.frameToken, documentToken: randomUUID() })
       const snapshot = await this.options.readDocument(input.documentId)
-      if (snapshot.epoch !== input.epoch || snapshot.revision !== input.revision || snapshot.binding.kind !== 'file')
+      if (snapshot.epoch !== input.epoch || snapshot.revision !== input.revision)
         throw new Error('HTML 观察来源已变化，请重新读取')
       const lease = await preview.open({ type: 'html-preview.open', documentId: input.documentId, epoch: input.epoch,
-        expectedBindingVersion: snapshot.binding.bindingVersion, tabId: `task-html:${input.runId}` })
+        expectedBindingVersion: htmlPreviewBindingVersion(snapshot.binding), tabId: `task-html:${input.runId}` })
       if (owner.closed) throw new Error('HTML 观察已停止')
       owner.leaseId = lease.leaseId; this.byLease.set(lease.leaseId, owner)
       await window.webContents.mainFrame.executeJavaScript(`new Promise((resolve,reject)=>{
