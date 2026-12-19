@@ -6,6 +6,11 @@
 
 当前主窗口已按用户指令接管普通委托、无工具续改、自动解析和原生映射。接续时按[当前入口](NEXT_EXECUTION.md)先做这条主线。原生子智能体并行处理局部问题。外部 LangGraph 研发停派。工作区的执行检查点及本机实证保留。
 
+- [选入材料与变量续改](../../output/ai-native-ultra/ordinary-main/选入材料.md)先后复现了只发目录、收到声明未改稿。新选入的普通原始文字随轮发送，已配置窗口放不下时保留按需读取。明确的按需选择、链接网页及专业原件仍走原入口。桌面模拟两轮零工具，手改标题保留，单价 12→17→16，两杯 34→32。独验同一行两端改值时保留中间手改，同处冲突不写。未绑定的纯口述材料与目录访问仍有[未决反例](../../output/ai-native-ultra/ordinary-main/未决的无绑定输入.md)。
+- [画面数字回源](../../output/ai-native-ultra/ordinary-main/数字续改.md)已在单网页和 GLX 实点。软件按真实赋值反写原始数字，同值候选不因数据标识碰巧相同消失。不同选择器写同一目标时不猜来源。任意计算与动态绘制仍不能据此签收。
+- [同答多处](../../output/ai-native-ultra/ordinary-main/同答多处.md)已覆盖程序标题与另一文件中的计价函数，保存、撤销及[独立冷开](../../output/ai-native-ultra/trip-receiver/second/接收记录.md)有记录。[文件回件](../../output/ai-native-ultra/new-merge-review/file-pair/desktop/README.md)已核对外部脚本和网页一起改时保住未存人改。读者与画布的字体和纵向位置仍有小幅差异。
+- [程序局部样式](../../output/ai-native-ultra/new-event-review/program-style/README.md)、[批量替换](../../output/ai-native-ultra/card-visible/repaint/README.md)、[Vite 原稿](../../output/ai-native-ultra/reopened-receiver/vite/回接记录.md)、[图库原图](../../output/ai-native-ultra/new-event-review/gallery-original/README.md)、[正文回读](../../output/ai-native-ultra/ordinary-permissions/offset/after.json)已分项复验。图库为离线本地响应，回读复用了 I15 存档。
+
 - [普通原答和实际文件](../../output/ai-native-ultra/ordinary-main/README.md)可直接接成能运行和编辑的网页。独立 HTML 首拖、断线深改、未保存的外置脚本、[GLX 同稿接续](../../output/ai-native-ultra/ordinary-main/GLX同稿.md)已有实测。HTML 与 GLX 共享程序数据编辑和直接赋值定位，选区能带上实际文件、字段与原文范围。
 - [选区续改](../../output/ai-native-ultra/ordinary-main/选区续改.md)保留真实首败。程序先写再覆盖、同文误绑与换行误判已按反例处理。改后沿用同一回答，未补发。[单 GLX 独收](../../output/ai-native-ultra/sea-receiver/glx/收件记录.md)及产品导出单 HTML 均能离线往返。另有轻微显示位置差异待核。可写状态下整页裸答仍可能忽略口头延期，多个可能来源也不能任猜。
 - [双侧绕排](../../output/ai-native-ultra/new-event-review/r08-center/复测.md)已验开放日旧稿静态段落中线落图、两侧输入、拖出撤销、重开及离线窄宽切换。动态重建的段落仍限原单侧能力。[字段浮条](../../output/ai-native-ultra/card-visible/README.md)已恢复选中内嵌文字后的输入与换选。
@@ -14,6 +19,8 @@
 - [原答到未存稿](../../output/ai-native-ultra/untitled-parent/README.md)可手改再带入 GLX。[计分规则续改](../../output/ai-native-ultra/score/README.md#L15)曾由脚本指定工具。不能据此判普通回答已覆盖局改，更不能把接住一个程序等同于内部对象均可深编。
 
 ## 已结请求不重发
+
+J01 新的独立首创由独验负责。接续时先核 [firstwork](../../output/ai-native-ultra/firstwork) 的意向、回执和现场恢复，不并发占用登录、不重发。与 J06 独立外部对照分列。
 
 | 实际委托 | 已有证据与限制 |
 |---|---|
