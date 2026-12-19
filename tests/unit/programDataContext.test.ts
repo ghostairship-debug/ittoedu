@@ -10,6 +10,26 @@ function textTarget(baseline: string, scope: Record<string, string> = {}): Extra
     binding: { kind: 'dom', baseline, path: [{ tag: 'strong', index: 0 }] } } }
 }
 
+it('keeps the actual visible value when unrelated data happens to match an element attribute', () => {
+  const target = textTarget('12', { 'dom:1:data-key': '7' })
+  const price = 'const actual={name:"茉莉",n:12};'
+  const extra = Array.from({ length: 6 }, (_, index) => 'const extra' + index + '={code:7,count:0};').join('')
+  for (const source of [price + extra, extra + price]) {
+    const page = script('bill.html', source + 'document.querySelector("strong").textContent=actual.n')
+    const values = programValueLocations(page.file.text, target.authorField!)
+    expect(values.map(v => v.label)).toEqual(['actual.n'])
+    expect(programDataContext([page], [target])[0]?.text).toContain('n:12')
+    expect(writeProgramValue(page.file.text, values[0]!, 16)).toBe(page.file.text.replace('n:12', 'n:16'))
+  }
+})
+
+it('retains parent and nested matches after a signed number is selected again', () => {
+  const page = '<script>const actual={n:-2,backup:{code:7,n:-2}}</script>'
+  const locations = programValueLocations(page, textTarget('-2', { 'dom:1:data-key': '7' }).authorField!)
+  expect(locations.map(m => m.label)).toEqual(['actual.backup.n', 'actual.n'])
+  expect(writeProgramValue(page, locations[1]!, 5)).toBe(page.replace('n:-2', 'n:5'))
+})
+
 it('keeps equal numbers separate and edits only the source location the author picked', () => {
   const html = '<strong>12</strong><script>const stock={a:{name:"桂花",price:12,units:12},b:{name:"玫瑰",price:12}}</script>'
   const matches = programValueLocations(html, textTarget('12').authorField!)
@@ -20,11 +40,12 @@ it('keeps equal numbers separate and edits only the source location the author p
   expect(programValueLocations(html, textTarget('12', { 'html:frame': 'child' }).authorField!)).toEqual([])
 })
 
-it('uses the same keyed record as the assistant and preserves script boundaries for typed text', () => {
+it('ranks the same key first for a person and the assistant without discarding a peer', () => {
   const source = script('work.html', 'let list=[{id:1,title:"咖啡"},{id:2,title:"咖啡"}]')
   const target = textTarget('咖啡', { 'dom:0:data-key': '2' })
   const locations = programValueLocations(source.file.text, target.authorField!)
-  expect(locations).toHaveLength(1)
+  expect(locations).toHaveLength(2)
+  expect(locations[1]?.before).toContain('id:1')
   const hit = programDataContext([source], [target])[0]!, picked = locations[0]!
   expect(hit.offset + hit.text.indexOf('"咖啡"')).toBe(picked.start)
   const changed = writeProgramValue(source.file.text, picked, '午茶</script>')
@@ -42,7 +63,7 @@ it('shows the keyed row and related consuming expressions across files, in exact
   const display = script('main.html', 'for(const row of stock){card.dataset.key=row.code;t.textContent=row.caption;q.textContent=row.free-row.held;}')
   const hits = programDataContext([display, data], [textTarget('可用', { 'dom:1:data-key': '12' })])
   expect(hits[0]).toMatchObject({ place: 'stock', text: '{code:12,caption:"可用",free:50,held:7}', status: expect.stringContaining('候选') })
-  expect(hits.slice(1).map(h => h.text)).toEqual([display.text])
+  expect(hits.slice(1).map(h => h.text)).toEqual(['{code:11,caption:"可用",free:90}', display.text])
   for (const hit of hits) expect(hit.file.text.slice(hit.offset, hit.offset + hit.text.length)).toBe(hit.text)
 })
 

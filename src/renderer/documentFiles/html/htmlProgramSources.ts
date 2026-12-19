@@ -2,6 +2,7 @@ import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { pageSources } from '../../../shared/html/pageSources'
 import { editProgramStructure, type ProgramStructureEdit } from '../../../shared/html/programStructure'
+import { replaceProgramText, type ProgramTextHit } from '../../../shared/html/programTextBindings'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { commitHtmlSource } from './commitHtmlSource'
@@ -21,9 +22,10 @@ export function programModules(html: string, entry: DocumentSnapshot, lease: Htm
 
 /** The data panel and direct canvas edits write through the same source owner. */
 export async function commitProgramEdit(entry: DocumentSnapshot, lease: HtmlPreviewLease, file: Module,
-  edit: ProgramStructureEdit, inline = false) {
+  edit: ProgramStructureEdit | { field: ProgramTextHit; value: string }, inline = false) {
   if (entry.model.kind !== 'text') throw new Error('当前网页已关闭。')
-  const next = editProgramStructure(file.text, edit, file.path ? 'module' : 'html')
+  const next = 'field' in edit ? replaceProgramText(edit.field, edit.value)
+    : editProgramStructure(file.text, edit, file.path ? 'module' : 'html')
   if (next === undefined) throw new Error('这处改动无法定位到当前网页，原稿已保留。')
   if (!file.path) {
     const rewrite = reconcileHtmlRewrite(entry.model.source, next)

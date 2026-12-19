@@ -665,8 +665,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
     }
     if (value === target.report.rawText) { complete(); return Promise.resolve(true) }
     const field = target.report.handle === selected?.report.handle && programField
-    const write = field ? commitProgramEdit(committed, lease, field.file,
-      { kind: 'field', id: field.id, key: field.key, value }, true).then(result => {
+    const write = field ? commitProgramEdit(committed, lease, field.file, { field, value }, true).then(result => {
       if (result.notice) setIssue(result.notice)
       if (result.reload) setStale(true)
       return { status: 'applied' as const }

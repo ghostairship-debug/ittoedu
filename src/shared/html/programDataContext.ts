@@ -3,6 +3,7 @@ import type { ComponentAuthorField } from '../contracts/component-platform/runti
 import type { PageTextScanInput } from '../runtimeText/scanPageText'
 import type { ToolTarget } from '../workbench/tools'
 import { scanHtmlSource } from './htmlSourceScanner'
+import { number, string } from './programRouteSyntax'
 
 interface SourceBlock { file: PageTextScanInput; text: string; start: number; css: boolean }
 interface DataExcerpt { file: PageTextScanInput; offset: number; text: string; place: string; status: string }
@@ -15,8 +16,7 @@ function fieldName(node: AnyNode, computed: boolean) {
 }
 
 function literal(node: AnyNode) {
-  return node.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0]?.value.cooked?.trim()
-    : fieldName(node, true)?.trim()
+  return number(node) ?? string(node) ?? undefined
 }
 
 // Only enlarge a data row to a declaration composed of literals. In particular
@@ -72,7 +72,8 @@ function findProgramData(blocks: readonly SourceBlock[], fields: readonly FieldA
   if (!probes.length) return
 
   interface Candidate {
-    score: number
+    keyed: boolean
+    visible: boolean
     block: SourceBlock
     node: AnyNode
     hit: DataExcerpt
@@ -112,7 +113,7 @@ function findProgramData(blocks: readonly SourceBlock[], fields: readonly FieldA
         const fields = node.properties.flatMap(p => {
           if (p.type !== 'Property' || p.kind !== 'init') return []
           const name = fieldName(p.key, p.computed)
-          return name ? [{ name, value: literal(p.value), node: p }] : []
+          return name ? [{ name, value: literal(p.value)?.toString().trim(), node: p }] : []
         })
         for (const [i, { caption, keys }] of probes.entries()) {
           const identity = fields.find(f => f.value && keys.has(f.value))
@@ -120,15 +121,10 @@ function findProgramData(blocks: readonly SourceBlock[], fields: readonly FieldA
           if (visible) captionMatches[i]++
           const keyed = !!identity || !!key && keys.has(key)
           if (!visible && !keyed) continue
-          const score = (keyed ? 2 : 0) + (visible ? 1 : 0)
-          const candidates = rows[i]!
-          if (candidates.length && candidates[0]!.score > score) continue
-          if (candidates.length && candidates[0]!.score < score) candidates.length = 0
-          if (candidates.length >= 4) continue
           // Keep the distinguishing key in the patchable source even when two values are identical.
           const hit = excerpt(block, property && key && keys.has(key) ? property : node, visible?.node ?? identity?.node ?? node, owner || '对象',
             keyed ? '与选区标识同值的数据候选' : '与显示文字同值的数据候选')
-          candidates.push({ score, hit, block, node, caption, names: fields.map(f => f.name),
+          rows[i]!.push({ keyed, visible: !!visible, hit, block, node, caption, names: fields.map(f => f.name),
             matched: fields.filter(f => f === identity || f === visible).map(f => f.name) })
         }
       } else if (node.type === 'MemberExpression') {
@@ -137,7 +133,9 @@ function findProgramData(blocks: readonly SourceBlock[], fields: readonly FieldA
           receiver: text.slice(node.object.start, node.object.end) })
       }
       for (const child of Object.values(node)) {
-        if (Array.isArray(child)) { for (const part of child) if (part?.type) visit(part, statement, scope, owner, undefined, call) }
+        if (Array.isArray(child)) {
+          for (const part of child) if (part?.type) visit(part, statement, scope, owner, undefined, call)
+        }
         else if (child?.type) visit(child, statement, scope, owner,
           node.type === 'Property' && child === node.value ? node : undefined, call)
       }
@@ -154,6 +152,10 @@ function findProgramData(blocks: readonly SourceBlock[], fields: readonly FieldA
     } catch { /* Unparsed scripts remain available through ordinary project reads. */ }
   }
 
+  // Matching a DOM attribute ranks a clue. It does not establish which
+  // property supplied it, even within one array of identically priced items.
+  for (const candidates of rows) candidates.sort((a, b) =>
+    Number(b.visible) - Number(a.visible) || Number(b.keyed) - Number(a.keyed))
   return { rows, captionMatches, declarations, uses, consumers, functions, aliases }
 }
 
@@ -165,7 +167,7 @@ function inlineCandidates(html: string, field: FieldAddress) {
 }
 
 export function programRecordExcerpts(html: string, field: FieldAddress) {
-  return inlineCandidates(html, field).map(({ hit: { place, status, text } }) => ({ place, status, text }))
+  return inlineCandidates(html, field).slice(0, 4).map(({ hit: { place, status, text } }) => ({ place, status, text }))
 }
 
 /** Keep each same-value location separate. A person must inspect the surrounding
@@ -177,8 +179,8 @@ export function programValueLocations(html: string, field: ComponentAuthorField,
   return candidates.flatMap(({ node, block, caption, hit }) => {
     if (node.type !== 'ObjectExpression') return []
     return node.properties.flatMap(p => {
-      if (p.type !== 'Property' || p.kind !== 'init' || p.value.type !== 'Literal') return []
-      const key = fieldName(p.key, p.computed), value = p.value.value
+      if (p.type !== 'Property' || p.kind !== 'init') return []
+      const key = fieldName(p.key, p.computed), value = literal(p.value)
       if (!key || !caption || typeof value !== 'number' && typeof value !== 'string' || String(value) !== caption) return []
       const start = block.start + p.value.start, end = block.start + p.value.end
       return [{ start, end, value, label: hit.place + '.' + key,
@@ -199,13 +201,12 @@ export function programDataContext(blocks: readonly SourceBlock[], selection: re
     if (!result.some(r => r.file.path === hit.file.path && r.offset <= hit.offset
       && hit.offset + hit.text.length <= r.offset + r.text.length)) result.push(hit)
   }
-  const candidates = rows.flat()
-  for (const [i, row] of rows.entries()) for (const { hit, block, node, score } of row) {
+  const candidates = rows.flat().slice(0, 4)
+  for (const [i, row] of rows.entries()) for (const { hit, block, node, visible } of row) {
     if (result.length >= 4) break
     if (row.length > 1) hit.status += '（多处匹配）'
-    // Include defaults and units for a single visible occurrence. When the
-    // key distinguishes identical captions keep other rows out of the hit.
-    const root = score !== 2 && captionMatches[i] === 1 && candidates.length === 1 && declarations.find(d => d.block === block
+    // Include defaults and units for a single visible occurrence.
+    const root = visible && captionMatches[i] === 1 && candidates.length === 1 && declarations.find(d => d.block === block
       && d.node.start <= node.start && node.end <= d.node.end)
     add(root ? whole(root, hit.place, hit.status + '（完整数据声明，候选记录起点 ' + hit.offset + '）') : hit)
   }
@@ -214,7 +215,7 @@ export function programDataContext(blocks: readonly SourceBlock[], selection: re
   // a separate module. Matching member names do not prove runtime data flow.
   const names = new Set(candidates.flatMap(r => r.names))
   const matched = new Set(candidates.flatMap(r => r.matched))
-  const keysOnly = candidates.every(r => r.score === 2)
+  const keysOnly = candidates.every(r => !r.visible)
   const references = uses.filter(use => names.has(use.name))
   const receivers = new Set(references.filter(use => matched.has(use.name)).map(use => use.receiver))
   // Group adjacent calculations and writes together. Do not accidentally

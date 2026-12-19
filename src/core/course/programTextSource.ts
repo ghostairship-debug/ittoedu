@@ -1,8 +1,8 @@
 import type { ComponentAuthorField, ComponentInstance } from '../../shared/contracts/component-platform'
 import { webModuleCompilationInput } from '../../components/web/moduleGraph'
 import type { WebData } from '../../components/web/data'
-import { programTextLookup } from '../../shared/html/programTextBindings'
-import { editProgramStructure } from '../../shared/html/programStructure'
+import { programTextLookup, replaceProgramText } from '../../shared/html/programTextBindings'
+export { replaceProgramText }
 
 /** Only the top-level scripts the player actually starts. Files for another
  * document and unused package members must not compete for a canvas hit. */
@@ -41,15 +41,11 @@ export function authorTextHit(binding: NonNullable<ComponentAuthorField['binding
   return { domPath: binding.path.map(({ tag, index }) => ({ name: tag, index })), rawText: binding.baseline }
 }
 
-export function replaceProgramText(hit: NonNullable<ReturnType<typeof programTextOrigin>>, value: string) {
-  return editProgramStructure(hit.file.text, { kind: 'field', id: hit.id, key: hit.key, value }, hit.file.path ? 'module' : 'html')
-}
-
 export function programTextChange(instance: ComponentInstance, field: ComponentAuthorField, value: string) {
   const hit = programTextOrigin(instance, field)
   if (!hit) return
   const { file } = hit
   const next = value === field.initialValue ? file.text : replaceProgramText(hit, value)
-  if (next === undefined) throw new Error('程序数据已变化，请重新点选要修改的文字。')
+  if (next === undefined) throw new Error(typeof hit.literal === 'number' ? '这处文字来自程序数字，请输入数字。' : '程序数据已变化，请重新点选要修改的文字。')
   return { path: file.path ? ['modules', file.path] : ['html'], value: next }
 }

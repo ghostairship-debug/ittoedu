@@ -21,6 +21,24 @@ const html = '<main><h2>休息</h2><h2 id="name"></h2><p id="note"></p></main>'
 const report = (index: number) => ({ rawText: '休息', domPath: [{ name: 'html', index: 0 },
   { name: 'body', index: 1 }, { name: 'main', index: 0 }, { name: index === 2 ? 'p' : 'h2', index }] })
 
+it.each(['inline', 'module'])('writes through a direct record read, preserving the scalar type (%s)', mode => {
+  const start = '<main><h2></h2><h2 id="name" data-key="7"></h2></main>'
+  const code = 'const alternate={id:7,n:12}; const actual={n:12}; document.getElementById("name").textContent=actual.n'
+  const external = mode === 'module'
+  const page = start + (external ? '<script type="module" src="a.js"></script>' : '<script>' + code + '</script>')
+  const instance = { data: { html: page, ...(external && { modules: { 'a.js': code } }) } } as unknown as ComponentInstance
+  const hit = { ...report(1), rawText: '12' }
+  const field = { kind: 'text', initialValue: '12', authorKey: 'name',
+    binding: { kind: 'dom', baseline: '12', path: hit.domPath.slice(1).map(({ name: tag, index }) => ({ tag, index })) } } as ComponentAuthorField
+  const next = (external ? code : page).replace('actual={n:12}', 'actual={n:16}')
+  expect(programTextChange(instance, field, '16')).toEqual({ path: external ? ['modules', 'a.js'] : ['html'], value: next })
+  for (const ambiguous of [code + ';actual.n++', code.replace('actual.n', 'actual.n*1'), code.replace('n:12}; document', 'n:11}; document'),
+    code + ';document.querySelector("h2#name").textContent=alternate.n',
+    code + ';document.querySelector("main #name").textContent=alternate.n']) {
+    expect(programTextField(start, [{ path: 'a.js', text: ambiguous }], hit)).toBeUndefined()
+  }
+})
+
 it('binds a hit to the assigned field in the right file, never just the visible words', () => {
   const file = { path: 'route.js', text: source }
   const target = programTextField(html, [file], report(1))
