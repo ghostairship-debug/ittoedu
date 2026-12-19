@@ -31,6 +31,25 @@ it('confirms visible input first, then sends only the settled identity and repor
   } finally { view.unmount(); unregister(); vi.unstubAllGlobals() }
 })
 
+it('keeps the warning and selectable export path in the document until dismissed across view changes', async () => {
+  const unregister = workbenchSelection.register('doc', async () => committed)
+  const path = 'D:/共享目录/' + '导出项目'.repeat(30) + '.html'
+  const warning = '有动态内容，请确认离线显示。'
+  vi.stubGlobal('desktopAPI', { exportHtml: async () => ({ path, warning }) })
+  const view = render(<Toolbar />)
+  try {
+    fireEvent.click(screen.getByRole('button', { name: '导出离线网页' }))
+    const notice = await screen.findByRole('status')
+    expect(notice).toHaveClass('html-preview-pane__notice')
+    expect(notice).toHaveTextContent(warning)
+    expect(screen.getByText(path).parentElement).toHaveStyle({ userSelect: 'text' })
+    view.rerender(<Toolbar mode="source" />)
+    expect(screen.getByRole('status')).toHaveTextContent(path)
+    fireEvent.click(screen.getByRole('button', { name: '关闭导出提示' }))
+    expect(screen.queryByRole('status')).toBeNull()
+  } finally { view.unmount(); unregister(); vi.unstubAllGlobals() }
+})
+
 it('offers cancellation only for this confirmed build and waits for Main to finish stopping it', async () => {
   const unregister = workbenchSelection.register('doc', async () => committed)
   const unsubscribe = vi.fn()

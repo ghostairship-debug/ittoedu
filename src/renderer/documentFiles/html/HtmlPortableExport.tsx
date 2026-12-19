@@ -7,7 +7,7 @@ type ExportState = {
   busy?: boolean
   requestId?: string
   cancelling?: boolean
-  notice?: { error?: boolean; message: string }
+  notice?: { error?: boolean; warning?: boolean; message: string; path?: string }
 }
 
 /** Source and preview have separate toolbar instances. Keep the running export on the tab. */
@@ -27,7 +27,8 @@ export function useHtmlPortableExport(committed: DocumentSnapshot) {
       })
       const result = await api.exportHtml({ type: 'html-document', documentId, epoch, revision,
         bindingVersion: binding.kind === 'file' ? binding.bindingVersion : null })
-      setState(result ? { notice: { message: `${result.warning ? '已写出网页。' + result.warning : '已导出离线网页'}\n${result.path}` } } : {})
+      setState(result ? { notice: { path: result.path, warning: Boolean(result.warning),
+        message: result.warning ? '已写出网页。' + result.warning : '已导出离线网页' } } : {})
     } catch (error) {
       setState({ notice: { error: true, message: error instanceof Error ? error.message : '未能导出离线网页，请重试。' } })
     } finally { unsubscribe?.() }
@@ -46,10 +47,15 @@ export function useHtmlPortableExport(committed: DocumentSnapshot) {
           title="停止本次构建并取消导出">{cancelling ? '正在取消…' : '取消构建'}</button>
       : <button type="button" disabled={busy} onClick={() => void exportCurrent()}
           title="导出可独立打开的 HTML 副本，保留原件">{busy ? '正在导出…' : '导出离线网页'}</button>,
-    notice: notice && <div className="toast" role={notice.error ? 'alert' : 'status'}
-      style={notice.error ? undefined : { background: 'var(--panel-bg-elevated)', color: 'var(--text-primary)', borderColor: 'var(--border)' }}>
-      <div className="toast__content" style={{ overflowWrap: 'anywhere', userSelect: 'text' }}>{notice.message}</div>
-      <button type="button" className="icon-button" aria-label="关闭导出提示" onClick={() => setState(current => ({ ...current, notice: undefined }))}><X size={16} /></button>
+    notice: notice && <div className="html-preview-pane__notice html-preview-pane__diagnostics" role={notice.error ? 'alert' : 'status'}
+      style={notice.error ? { background: 'var(--danger-soft)', color: 'var(--danger)' }
+        : notice.warning ? undefined : { background: 'var(--panel-bg-elevated)', color: 'var(--text-primary)' }}>
+      <div style={{ minWidth: 0, whiteSpace: 'pre-wrap', userSelect: 'text' }}>
+        {notice.message}
+        {notice.path && <div>{notice.path}</div>}
+      </div>
+      <button type="button" className="icon-button" aria-label="关闭导出提示" style={{ position: 'sticky', top: 0, alignSelf: 'flex-start' }}
+        onClick={() => setState(current => ({ ...current, notice: undefined }))}><X size={16} /></button>
     </div>,
   }
 }
