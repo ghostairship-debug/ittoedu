@@ -108,7 +108,39 @@ test('PPT toolbox edits multiple objects, native clipboard, text and tables with
     await editor.getByRole('button', { name: '全选本页对象（Ctrl+A）', exact: true }).click()
     await openMore()
     const moreTools = page.getByRole('dialog', { name: '更多对象与文字操作' })
-    await moreTools.getByRole('button', { name: '组合选中对象', exact: true }).click(); await save()
+    const groupFrame = await stage.evaluateHandle(root => {
+      const box = (element: Element) => {
+        const { x, y, width, height } = element.getBoundingClientRect()
+        return { x, y, width, height }
+      }
+      const measure = () => {
+        const objects = [...root.querySelectorAll('[data-edit-id]')].filter(node => !node.querySelector('[data-edit-id]'))
+        const frame = root.querySelector('[data-edit-selection-frame]')
+        return {
+          objects: Object.fromEntries(objects.map(node => [node.getAttribute('data-edit-id')!, box(node.querySelector('foreignObject') ?? node)])),
+          frame: frame && box(frame),
+          grouped: Boolean(root.querySelector('[data-edit-group-children]')),
+        }
+      }
+      const first = new Promise<ReturnType<typeof measure>>(resolve => {
+        document.addEventListener('click', () => requestAnimationFrame(() => resolve(measure())), { capture: true, once: true })
+      })
+      return { before: measure(), first }
+    })
+    await moreTools.getByRole('button', { name: '组合选中对象', exact: true }).click()
+    const { before: selected, first } = await groupFrame.evaluate(async sample => ({ before: sample.before, first: await sample.first }))
+    await groupFrame.dispose()
+    facts.groupFirstFrame = { selected, first }
+    expect(first.grouped).toBe(true)
+    if (!selected.frame || !first.frame) throw new Error('Selection frame missing before or immediately after grouping')
+    expect(Object.keys(selected.objects)).toHaveLength(3)
+    expect(Object.keys(first.objects).sort()).toEqual(Object.keys(selected.objects).sort())
+    for (const key of ['x', 'y', 'width', 'height'] as const) {
+      expect(Math.abs(first.frame[key] - selected.frame[key]), 'group frame ' + key).toBeLessThan(.5)
+      for (const [id, box] of Object.entries(selected.objects))
+        expect(Math.abs(first.objects[id][key] - box[key]), id + ' first grouped ' + key).toBeLessThan(.5)
+    }
+    await save()
     await expect.poll(() => inspect(filename).slides[0].shapes.filter(shape => shape.kind === 'group').length).toBe(1)
     await openMore()
     await moreTools.getByRole('button', { name: '解组', exact: true }).click(); await save()

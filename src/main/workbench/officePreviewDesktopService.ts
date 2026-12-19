@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto'
 import { docxPreviewRequestSchema, pptxPreviewRequestSchema, type DocxPreviewRequest, type DocxPreviewSnapshot,
   type PptxPreviewRequest, type PptxPreviewSnapshot } from '../../shared/workbench/officePreview'
 import { documentHost } from './documentHost'
-import { assertAuthorizedWorkspacePath } from './workspaceFilesDesktopService'
+import { UserFacingError } from '../../shared/errors'
+import { assertAuthorizedWorkspacePath, OutsideAuthorizedWorkspaceError } from './workspaceFilesDesktopService'
 import { OfficeFileService, type OfficeFileResult } from './office/OfficeFileService'
 import type { FileArtifactBinding } from '../../shared/workbench/mediaFiles'
 import { inspectOfficeContentOffThread } from './office/officeContentWorker'
@@ -20,7 +21,11 @@ export async function readPptxPreview(request: PptxPreviewRequest): Promise<Pptx
   // the actually issued binding and the physical compare-and-swap boundary.
   const filename = input.type === 'pptx-preview.open' ? input.path
     : writing ? artifacts.resolveBinding(office.baseBinding(input.binding)).path : input.binding.path
-  const authorized = await assertAuthorizedWorkspacePath(filename)
+  const authorized = await assertAuthorizedWorkspacePath(filename).catch(error => {
+    if (input.type !== 'pptx-preview.open' || !(error instanceof OutsideAuthorizedWorkspaceError)) throw error
+    throw new UserFacingError('暂时无法打开演示文稿', '文稿不在已授权的工作空间中。',
+      '点击左侧「打开文件夹」或左上角的工作空间菜单，选择文稿所在的文件夹，再点击本页的「重新载入」。', { cause: error })
+  })
   if (path.extname(authorized).toLowerCase() !== '.pptx') throw new Error('此预览入口仅支持 PPTX 文件')
   let committed: FileArtifactBinding | undefined
   let candidate: OfficeFileResult | undefined

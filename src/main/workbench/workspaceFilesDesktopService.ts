@@ -18,6 +18,10 @@ const pathKey = (value: string) => process.platform === 'win32' ? path.resolve(v
 type HomeRelocation = { from: string; to: string | null; targetWorkspaceId?: string }
 type RelocateConversationHomes = (input: { workspaceId: string; sourceRoot: string; targetRoot?: string; changes: HomeRelocation[] }) => Promise<void>
 
+export class OutsideAuthorizedWorkspaceError extends Error {
+  constructor() { super('文件不在已授权的工作空间中') }
+}
+
 /** Root authorization is granted by native selection or a previously confirmed recent workspace. */
 export class WorkspaceFilesDesktopService {
   private readonly authorized = new Map<string, RegisteredWorkspaceRoot>()
@@ -33,7 +37,7 @@ export class WorkspaceFilesDesktopService {
   attachHtmlPreview(host: HtmlPreviewHost) { this.previewHost = host }
   async assertAuthorizedPath(filename: string): Promise<string> {
     const resolved = await fs.realpath(filename)
-    if (![...this.authorized.values()].some(root => { const relative = path.relative(root.resolvedPath, resolved); return relative === '' || !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative) })) throw new Error('文件不在已授权的工作空间中')
+    if (![...this.authorized.values()].some(root => { const relative = path.relative(root.resolvedPath, resolved); return relative === '' || !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative) })) throw new OutsideAuthorizedWorkspaceError()
     return resolved
   }
   readonly subscribe = (listener: (event: WorkspaceFilesChange) => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }

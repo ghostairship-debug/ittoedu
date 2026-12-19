@@ -261,6 +261,20 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         const toSlide = opened.editor.toSlide.bind(opened.editor), renderedElement = opened.editor.renderedElement.bind(opened.editor)
         opened.editor.toSlide = (...args) => localOfficeProjection(toSlide(...args))
         opened.editor.renderedElement = (...args) => localOfficeProjection(renderedElement(...args))
+        // The SDK gives each subscriber its own invalidation sets. A new parent
+        // (or a removed group) changes the children's coordinate space. Rebuild
+        // the slide SVG instead of moving the old DOM into that coordinate space.
+        const subscribe = opened.editor.subscribe.bind(opened.editor)
+        opened.editor.subscribe = notify => subscribe(change => {
+          for (const id of change.reorderedElements) {
+            const element = opened.editor.doc.elements[id]
+            if (change.renderElements.has(id) && (!element || change.reorderedElements.has(element.parent))) {
+              for (const slide of change.dirtySlides) change.renderSlides.add(slide)
+              break
+            }
+          }
+          notify(change)
+        })
         session.current = opened; source.current = props.snapshot
         submitted.current = null; sequence.current = 0; pageVersions.current.clear()
         const doc = opened.editor.doc

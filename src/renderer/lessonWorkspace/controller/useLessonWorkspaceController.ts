@@ -47,15 +47,16 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
   current.current = { lesson, lessons }
   const workspaceGeneration = useRef(0), projectListing = useRef(0), projectPicker = useRef(0)
   const workspaceRef = useRef(workspace); workspaceRef.current = workspace
+  const workspaceRestore = useRef<Promise<string> | null>(null)
   const latestRecentWrite = useRef<string[] | undefined>(undefined)
   const actionTicket = useRef(0)
   const courseImport = useRef<AbortController | null>(null)
 
   useEffect(() => {
     let live = true
-    let generation = workspaceGeneration.current
+    let navigation = captureCurrentNavigation()
     const startingRecent = latestRecentWrite.current
-    void props.lessonOperation({ operation: 'recent-workspaces' })
+    workspaceRestore.current = props.lessonOperation({ operation: 'recent-workspaces' })
       .then(async result => {
         if (!live || startingRecent !== latestRecentWrite.current) return
         const list = result.recent ?? []
@@ -64,18 +65,24 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
         let last: string | null = null
         try { last = localStorage.getItem(LAST_WORKSPACE_KEY) } catch { last = null }
         const match = last ? list.find(item => normalized(item) === normalized(last)) : undefined
-        if (match && generation === workspaceGeneration.current) {
+        if (match && navigation === captureCurrentNavigation()) {
           const opening = openWorkspace(match)
-          generation = workspaceGeneration.current
+          // Only the restore's own synchronous navigation change belongs to the waiting file.
+          navigation = captureCurrentNavigation()
           await opening
         }
       })
-      .catch(reason => { if (live && generation === workspaceGeneration.current) setError((reason as Error).message) })
+      .catch(reason => { if (live && navigation === captureCurrentNavigation()) setError((reason as Error).message) })
+      .then(() => {
+        if (live) workspaceRestore.current = null
+        return navigation
+      })
     return () => { live = false; ++workspaceGeneration.current; props.tabs.cancelNavigation(); courseImport.current?.abort(); courseImport.current = null }
   }, [props.lessonOperation])
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, preserveError = false) {
     const ticket = ++actionTicket.current
-    setBusy(true); setError(null)
+    setBusy(true)
+    if (!preserveError) setError(null)
     try { await action() }
     catch (reason) { if (ticket === actionTicket.current && !(reason instanceof Error && reason.name === 'AbortError')) setError((reason as Error).message) }
     finally { if (ticket === actionTicket.current) setBusy(false) }
@@ -247,6 +254,8 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     return true
   }
   async function openFile(entry: LessonDirectoryEntry) {
+    const restoring = !workspaceRef.current && workspaceRestore.current
+    if (restoring && await restoring !== captureCurrentNavigation()) return
     await run(async () => {
       const generation = workspaceGeneration.current
       if (isNativeProjectFilename(entry.name)) {
@@ -296,7 +305,7 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
       // 已知的其他文档、素材或二进制交给系统关联程序；不执行程序或快捷方式。
       const result = await props.lessonOperation({ operation: 'open-external', path: entry.path })
       if (result.opened === false) throw new Error(`无法用系统应用打开 ${entry.name}：${result.openError ?? '没有可用的关联程序'}`)
-    })
+    }, Boolean(restoring))
   }
   async function newStandaloneProject() {
     props.tabs.cancelNavigation()
