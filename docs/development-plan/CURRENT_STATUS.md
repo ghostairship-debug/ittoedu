@@ -6,6 +6,8 @@
 
 当前主窗口已按用户指令接管普通委托、无工具续改、自动解析和原生映射。接续时按[当前入口](NEXT_EXECUTION.md)先做这条主线。原生子智能体并行处理局部问题。外部 LangGraph 研发停派。工作区的执行检查点及本机实证保留。
 
+- [小满缝补社同稿](../../output/ai-native-ultra/ordinary-main/海报同稿.md)已贯通普通首答、落盘文件、断网手改、图层、窄宽切换、冷开、局部段落接续和再交付。原先衣身首拖未动，旧拾取下拖压字，印章缩宽压店名，收到无 ID 段落也没写回。已逐处复现与回验。首创由独验实发，续改为本地模拟。试选状态在撤销时重置。图下说明避让只覆盖正常排版中的相邻段落。[再交独收](../../output/ai-native-ultra/poster-second/独收.md)窄屏操作仍需回滚看结果。[导出提示](../../output/ai-native-ultra/notice/export-layout/README.md)已移出发送按钮区域。
+- [随消息交入的文件](../../output/ai-native-ultra/ordinary-main/附件依赖.md)按普通网页的实际引用收齐样式、入口和嵌套脚本，区分当前、旧稿和历史同名原件。手改标题后单价续改生效，另存四件冷开与单 HTML 盲收均可点出 36 元。续改请求里相同依赖仍有重复。
 - [选入材料与变量续改](../../output/ai-native-ultra/ordinary-main/选入材料.md)先后复现了只发目录、收到声明未改稿。新选入的普通原始文字随轮发送，已配置窗口放不下时保留按需读取。明确的按需选择、链接网页及专业原件仍走原入口。桌面模拟两轮零工具，手改标题保留，单价 12→17→16，两杯 34→32。独验同一行两端改值时保留中间手改，同处冲突不写。未绑定的纯口述材料与目录访问仍有[未决反例](../../output/ai-native-ultra/ordinary-main/未决的无绑定输入.md)。
 - [画面数字回源](../../output/ai-native-ultra/ordinary-main/数字续改.md)已在单网页和 GLX 实点。软件按真实赋值反写原始数字，同值候选不因数据标识碰巧相同消失。不同选择器写同一目标时不猜来源。任意计算与动态绘制仍不能据此签收。
 - [同答多处](../../output/ai-native-ultra/ordinary-main/同答多处.md)已覆盖程序标题与另一文件中的计价函数，保存、撤销及[独立冷开](../../output/ai-native-ultra/trip-receiver/second/接收记录.md)有记录。[文件回件](../../output/ai-native-ultra/new-merge-review/file-pair/desktop/README.md)已核对外部脚本和网页一起改时保住未存人改。读者与画布的字体和纵向位置仍有小幅差异。
@@ -20,10 +22,11 @@
 
 ## 已结请求不重发
 
-J01 新的独立首创由独验负责。接续时先核 [firstwork](../../output/ai-native-ultra/firstwork) 的意向、回执和现场恢复，不并发占用登录、不重发。与 J06 独立外部对照分列。
+下表已结请求均不得重发。新意向仍先核实发记录、回执和现场恢复，不并发占用登录。与 J06 独立外部对照分列。
 
 | 实际委托 | 已有证据与限制 |
 |---|---|
+| [J01 小满缝补社](../../output/ai-native-ultra/firstwork/独验记录.md) | 本地观察器首败在联网前。唯一一次 GPT-6 Luna Max 已完整回执，输入 336、输出 13,969（推理 7,177），零工具，254.813 秒收到正文，255.253 秒出现工作稿。原工作区与模型选择已恢复。保留首败、离线交件和文字手改后的遮挡反例 |
 | [小队选区续改](../../output/ai-native-ultra/caption-accept/README.md) | 一次 GPT-6 Luna Max，零工具，422 输入、357 输出，完整收齐，禁止重发。原答给出新活动名，旧版未落稿。修后用原答本地重放和独收，不能算第二次自主实发 |
 | [I15 装箱](../../output/ai-native-ultra/i15-live/README.md) | 首败保留。后一次 32 次请求均收齐，1,194,372 tokens。模型最终改对规则，独验者保存导出。[投影对照](../../output/ai-native-ultra/i15-projection/projection.json)仅验证固定前缀的传输变化 |
 | [J02 同名场次](../../output/ai-native-ultra/j02-live/README.md) | 4 次请求收齐。改对东门并保留两处手改，提交后选区曾丢失。另有同稿试玩隔离和[并发冲突](../../output/ai-native-ultra/file-compare-delta/review.md)局部证据 |
@@ -33,9 +36,11 @@ J01 新的独立首创由独验负责。接续时先核 [firstwork](../../output
 
 ## 未完承诺
 
-交接时 `goal-audit` 通过，`productComplete=false`。未完 12 项，沿[检查点](EXECUTION_CHECKPOINT.json)原定义继续。
+交接时 `goal-audit` 通过，`productComplete=false`。未完 11 项，沿[检查点](EXECUTION_CHECKPOINT.json)原定义继续。
 
-- G02 历史候选及同质总成本，G09、G14 原生中文候选和同稿共编，G11 缺组件正式环境，G15 旧稿与创作质量投入，G16 复杂多成果质量与效率。缺原件、环境或授权时保留原条件，能做的继续。
+- G02 历史候选及同质总成本，G09、G14 [原生中文候选](../../output/ai-native-ultra/ime-current/README.md)和同稿共编，G15 旧稿与创作质量投入，G16 复杂多成果质量与效率。缺原件、环境或授权时保留原条件，能做的继续。
 - G22–G27 依次覆盖首创接手、未存续改、专业原件联动、工程回接、跨题持续生产及独立外部收益。28 包、J01–J06 逐项保留，不把局部实物当成已签收。
+
+[G11 独审](../../output/ai-native-ultra/runtime-review/README.md)已按原条件完成。修正目录包生产依赖后，从空用户目录真实自动下载、校验、展开，首次分页、同缓存离线冷开、取消与失败清理均有[记录](../../output/ai-native-ultra/runtime-check/README.md)。目录包内模拟 Word 不可用并隔离系统 LibreOffice，离线限 Electron 默认会话。整窗截图超时，保留实际分页画布。修改后的重试提示另有源码和单测证据。
 
 旧进度全文可按 `git show 12e8af3f2:docs/development-plan/CURRENT_STATUS.md` 读取。只在真实断点、授权、交接或结论改变时更新本页。
