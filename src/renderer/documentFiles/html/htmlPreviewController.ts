@@ -147,7 +147,7 @@ export class HtmlPreviewController {
           this.editMode && message.intent === 'select' ? message.probes : undefined)
       }
     }
-    if (this.visible && this.editMode && message.event === 'gesture') this.receiveGesture(message)
+    if (this.visible && message.event === 'gesture') this.receiveGesture(message)
     if (this.visible && this.editMode && message.event === 'selection') {
       const selection = { anchor: message.anchor, focus: message.focus, ...(message.word ? { word: true } : {}) }
       if (this.resolvingSelection?.handle === message.handle) this.resolvingSelection.selection = selection
@@ -311,6 +311,13 @@ export class HtmlPreviewController {
   private deliverGesture(): void {
     const pending = this.pendingGesture, target = this.selected
     if (!pending || !target || target.report.handle !== pending.start.handle || target.resolved.status !== 'editable') return
+    // A first drag may have ended before Main resolved its press. In playback
+    // only a directly selected, static text object can own that gesture.
+    if (!this.editMode && (this.contentEditing || target.intent !== 'select' || target.report.kind !== 'text'
+      || target.report.scriptCreated || !target.report.geometry || target.report.geometry.control)) {
+      this.pendingGesture = null
+      return
+    }
     if (!pending.delivered) {
       if (pending.latest.phase === 'cancel') { this.pendingGesture = null; return }
       pending.delivered = true

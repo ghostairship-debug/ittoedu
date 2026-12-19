@@ -118,7 +118,8 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
     for (const name of ['addEventListener', 'removeEventListener'] as const) {
       const native = win.EventTarget.prototype[name]
       method(win.EventTarget.prototype, name, (self, [type, listener, options]) => {
-        if (type !== 'click' && type !== 'dblclick' || !(self instanceof win.Element) || self === doc.body || self === doc.documentElement
+        if (type !== 'click' && type !== 'dblclick' && type !== 'pointerdown' && type !== 'mousedown'
+          || !(self instanceof win.Element) || self === doc.body || self === doc.documentElement
           || !listener || typeof listener !== 'function' && typeof listener !== 'object') return
         let markGesture = markers.get(listener)
         if (!markGesture && name === 'addEventListener') {
@@ -734,6 +735,61 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (phase === 'end' || phase === 'cancel') pointerTarget = undefined
   }
   inputOptions.gesture = gesture
+  // In playback the program receives the press first. Only take a real drag
+  // of ordinary text, leaving clicks, double clicks and live controls alone.
+  let previewPress: { down: PointerEvent; mouse?: MouseEvent; node: Text; started: boolean } | undefined
+  const finishPreviewDrag = (up?: PointerEvent) => {
+    const press = previewPress
+    previewPress = undefined
+    if (!press?.started) return
+    const event = up ?? press.down
+    gesture({ x: event.clientX, y: event.clientY }, event, up ? 'end' : 'cancel')
+    if (doc.documentElement.hasPointerCapture(event.pointerId)) doc.documentElement.releasePointerCapture(event.pointerId)
+  }
+  const previewInput = new AbortController()
+  const previewOptions = { signal: previewInput.signal }
+  win.addEventListener('pointerdown', event => {
+    if (!event.isTrusted || !event.isPrimary) return
+    finishPreviewDrag()
+    if (!visible || !loadId || editMode || editingHandle || event.button !== 0 || event.pointerType !== 'mouse'
+      || !previewTextGesture(event) || tracking.receivedGesture(event)) return
+    const node = pickTarget(event)
+    if (!isText(node) || !editableText(node) || tracking.isRuntimeNode(node)) return
+    const range = win.getSelection()
+    if (range && !range.isCollapsed && range.containsNode(node, true)) return
+    previewPress = { down: event, node, started: false }
+  }, previewOptions)
+  win.addEventListener('mousedown', event => {
+    if (previewPress && event.isTrusted && event.button === 0 && event.detail === 1) previewPress.mouse = event
+  }, previewOptions)
+  win.addEventListener('pointermove', event => {
+    const press = previewPress
+    if (!press || !event.isTrusted || event.pointerId !== press.down.pointerId) return
+    if (!(event.buttons & 1)) { finishPreviewDrag(); return }
+    if (!press.started) {
+      const { down, mouse, node } = press
+      if (!mouse || down.defaultPrevented || mouse.defaultPrevented || tracking.receivedGesture(mouse)
+        || event.defaultPrevented || editingHandle || tracking.isRuntimeNode(node)) { finishPreviewDrag(); return }
+      if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < 3) return
+      const target = report(node)
+      if (!target?.authoring || !target.geometry || target.geometry.control) { finishPreviewDrag(); return }
+      press.started = true
+      doc.documentElement.setPointerCapture(event.pointerId)
+      win.getSelection()?.removeAllRanges()
+      selected = target.handle
+      send({ event: 'targets', targets: [target], intent: 'select' })
+      gesture({ x: down.clientX, y: down.clientY }, down, 'start')
+    }
+    gesture({ x: event.clientX, y: event.clientY }, event, 'update')
+  }, previewOptions)
+  const endPreviewPress = (event: PointerEvent) => {
+    if (!event.isTrusted || previewPress?.down.pointerId !== event.pointerId) return
+    if (event.type === 'gotpointercapture' && previewPress.started) return
+    finishPreviewDrag(event.type === 'pointerup' ? event : undefined)
+  }
+  for (const name of ['pointerup', 'pointercancel', 'gotpointercapture', 'lostpointercapture'] as const)
+    win.addEventListener(name, endPreviewPress, { ...previewOptions, capture: true })
+  win.addEventListener('keydown', event => { if (event.key === 'Escape') finishPreviewDrag() }, previewOptions)
   const onPointerMove = (event: PointerLocation) => {
     if (!editMode || !visible) return
     const document = isNode(event.target) ? event.target.ownerDocument : null
@@ -949,6 +1005,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (message.type === 'html-preview.visibility' && typeof message.active === 'boolean') {
+      if (!message.active) finishPreviewDrag()
       setVisible(message.active)
       // The editor's floating assistant covers part of the iframe. Keep this
       // inset in the preview only, so standalone playback uses the whole page.
@@ -963,6 +1020,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       && typeof message.requestId === 'string' && message.requestId.length > 0 && message.requestId.length <= 256) {
       const previousMode = editMode
       try {
+        finishPreviewDrag()
         editMode = message.enabled
         if (!editMode) resetCursors()
         authoring.suppressText()
@@ -1100,6 +1158,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   win.addEventListener('message', onMessage)
   win.parent.postMessage({ event: 'html-preview.hello', protocol: 1 }, '*')
   return () => {
+    previewInput.abort()
+    finishPreviewDrag()
     releaseInput()
     if (inputWindow.__cwHtmlPreviewInputOwner === inputOptions) Reflect.deleteProperty(inputWindow, '__cwHtmlPreviewInputOwner')
     stopFrameTargets()
