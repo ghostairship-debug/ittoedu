@@ -8,7 +8,7 @@ import { contentApplyFact, exportFact, modelToolResult, operationFact, saveFact 
 import { htmlActionToolCatalog, isHtmlActionTool } from '../../../core/tools/HtmlActionTools'
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
 import { retireSupersededObservationMessages } from './observationModelInput'
-import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from '../../../core/tools/modelDeliveryBudget'
+import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits, type ModelValueOmission } from '../../../core/tools/modelDeliveryBudget'
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import { projectProgrammaticModelResult } from './ProgrammaticToolRunner'
 import { familyOfTool, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
@@ -174,13 +174,28 @@ export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records
 export function projectModelDeliveryValue(value: unknown, sourceId: string, maxBytes = MODEL_DELIVERY_BYTES, maxTextChars?: number): unknown {
   const characterLimit = maxTextChars === undefined ? Infinity : Math.max(1024, maxTextChars)
   if (modelJsonFits(value, maxBytes) && (maxTextChars === undefined || (JSON.stringify(value)?.length ?? 0) <= characterLimit)) return value
+  const position = contextSourceIndex(sourceId)
+  const prior = (value as { modelDelivery?: { source?: { sourceId?: string }; omitted?: ModelValueOmission[] } })?.modelDelivery
+  const original = prior?.source?.sourceId
+  const priorOmissions = position && typeof original === 'string' && toolResultSource(original)?.runId === position.runId
+    && Array.isArray(prior?.omitted) ? prior.omitted : undefined
   const make = (bytes: number) => {
-    const page = boundedModelValue(value, { maxBytes: bytes, prioritizeScalars: true })
+    const page = boundedModelValue(value, { maxBytes: bytes, prioritizeScalars: true, contextSourceId: position ? sourceId : undefined })
     const { value: preview, ...delivery } = page
+    // A second cut into an existing excerpt must still reach the stored
+    // result, not stop at the end of the first preview.
+    if (priorOmissions) for (const part of delivery.omitted ?? []) {
+      if (!part.read) continue
+      const previous = priorOmissions.find(item => item?.type === 'string' && item.nextOffset === part.total
+        && JSON.stringify(item.path) === JSON.stringify(part.path))
+      if (!previous) continue
+      part.total = previous.total
+      part.read.input.sourceId = original + part.read.input.sourceId.slice(sourceId.length)
+    }
     return { ...(preview && typeof preview === 'object' && !Array.isArray(preview) ? preview : { excerpt: preview }),
       modelDelivery: { ...delivery, complete: false, sourceId,
         read: { tool: 'context.read', input: { sourceId } },
-        notice: '仅交付有界片段；未展示内容保留在原来源，按 offset/maxChars 续读。未展示不表示全部成功或已经读取。' } }
+        notice: '仅交付有界片段。省略处有 read 时用其续读，原消息按 sourceId 回读。未展示不表示全部成功或已经读取。' } }
   }
   let bytes = Math.max(1024, maxBytes - 700), projected = make(bytes)
   // textLimit is the existing character-scale request-reduction hint. Measure

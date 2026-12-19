@@ -2,11 +2,29 @@ import { z } from 'zod'
 import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { MODEL_DELIVERY_BYTES, modelTextEnd } from '../../../core/tools/modelDeliveryBudget'
 
-export const contextReadSchema = z.object({ sourceId: z.string().min(1), offset: z.number().int().nonnegative().default(0),
+const contextReadInput = z.object({ sourceId: z.string().min(1), offset: z.number().int().nonnegative().default(0),
   maxChars: z.number().int().min(1).default(12_000), imageIndexes: z.array(z.number().int().nonnegative()).optional() }).strict()
+// Resolve and authorize the enclosing archive exactly as before. Apply a
+// returned JSON Pointer only to the public message obtained from that source.
+export const contextReadSchema = contextReadInput.transform(input => {
+  const at = input.sourceId.startsWith('run:') ? input.sourceId.indexOf('#/') : -1
+  if (at < 0) return { ...input, field: undefined }
+  const path = input.sourceId.slice(at + 2).split('/').map(key => decodeURIComponent(key).replaceAll('~1', '/').replaceAll('~0', '~'))
+  return { ...input, sourceId: input.sourceId.slice(0, at), field: { sourceId: input.sourceId, path } }
+})
 export const contextReadTool: ModelToolDefinition = { name: 'context.read',
-  description: '按 sourceId 重读宿主提供的运行上下文存档。文本支持 offset/maxChars；先列出图片索引，再显式选 imageIndexes 将原图送入本轮模型。存档不是当前文档，也不恢复旧工具或写权限。',
-  inputSchema: z.toJSONSchema(contextReadSchema) as ModelToolDefinition['inputSchema'] }
+  description: '按 sourceId 重读运行存档。文本支持 offset/maxChars，省略的正文可直接用其 read.input 续读。先列出图片索引，再用 imageIndexes 取原图。存档不是当前文档，也不恢复旧工具或写权限。',
+  inputSchema: z.toJSONSchema(contextReadInput) as ModelToolDefinition['inputSchema'] }
+
+function archivedText(content: string, path: string[]) {
+  let value: unknown = JSON.parse(content)
+  for (const key of path) {
+    if (!value || typeof value !== 'object' || !Object.hasOwn(value, key)) throw new Error('存档没有该字段')
+    value = (value as Record<string, unknown>)[key]
+  }
+  if (typeof value !== 'string') throw new Error('存档字段不是文本')
+  return value
+}
 
 export function readContextMessage(message: ModelChatMessage, input: z.infer<typeof contextReadSchema>) {
   if (!['user', 'assistant', 'tool'].includes(message.role)) throw new Error('该消息不是可供重读的用户材料或公开运行结果')
@@ -15,7 +33,8 @@ export function readContextMessage(message: ModelChatMessage, input: z.infer<typ
     && !Array.isArray(part) && part.type === 'image_url' && !!part.image_url && typeof part.image_url === 'object'
     && !Array.isArray(part.image_url) && typeof part.image_url.url === 'string')
   const textParts = parts.flatMap(part => part && typeof part === 'object' && !Array.isArray(part) && part.type === 'text' && typeof part.text === 'string' ? [part.text] : [])
-  const text = (typeof message.content === 'string' ? message.content : textParts.join('\n'))
+  const body = typeof message.content === 'string' ? message.content : textParts.join('\n')
+  const text = input.field ? archivedText(body, input.field.path) : body
     + (message.tool_calls ? `\n原始工具调用（仅供读取，不会重放）：${JSON.stringify(message.tool_calls)}` : '')
   if (input.offset > text.length) throw new Error('上下文偏移超出原文范围')
   if (input.offset > 0 && input.offset < text.length && /[\uD800-\uDBFF]/.test(text[input.offset - 1]!)
@@ -28,7 +47,7 @@ export function readContextMessage(message: ModelChatMessage, input: z.infer<typ
   if (end < text.length && end > input.offset && /[\uD800-\uDBFF]/.test(text[end - 1]!)
     && /[\uDC00-\uDFFF]/.test(text[end]!)) end--
   if (end === input.offset && end < text.length) end = Math.min(text.length, end + 2)
-  const data = { sourceId: input.sourceId, role: message.role, text: text.slice(input.offset, end), offset: input.offset, total: text.length,
+  const data = { ...(input.field ?? { sourceId: input.sourceId }), role: message.role, text: text.slice(input.offset, end), offset: input.offset, total: text.length,
     truncated: end < text.length, ...(end < text.length ? { nextOffset: end } : {}),
     images: images.map((image, index) => ({ index, available: available(index), encodedCharacters: image.image_url.url.length })),
     imagesPrepared: selected.length }

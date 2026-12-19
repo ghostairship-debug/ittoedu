@@ -6146,7 +6146,7 @@ export class ExecutionEngine {
         let result = JSON.parse(message.content)
         // A complete context.read can restore a large original receipt. An
         // excerpt or a partial page does not prove the model received its facts.
-        if (result?.kind === 'read' && result.data?.role === 'tool' && result.data.offset === 0
+        if (result?.kind === 'read' && result.data?.role === 'tool' && !result.data.path && result.data.offset === 0
           && result.data.truncated === false && typeof result.data.text === 'string') result = JSON.parse(result.data.text)
         if (result?.kind !== 'error' || result.code !== 'read-basis-changed'
           || typeof result.data?.documentId !== 'string' || !Array.isArray(result.data.current)) continue

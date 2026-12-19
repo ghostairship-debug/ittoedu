@@ -64,7 +64,10 @@ export function modelJsonFits(value: unknown, maxBytes: number): boolean {
   return visit(value, '')
 }
 export type ModelValuePath = (string | number)[]
-export interface ModelValueOmission { path: ModelValuePath; type: string; total?: number; nextOffset?: number }
+export interface ModelValueOmission {
+  path: ModelValuePath; type: string; total?: number; nextOffset?: number
+  read?: { tool: 'context.read'; input: { sourceId: string; offset: number } }
+}
 export interface ModelValuePage {
   value: unknown
   complete: boolean
@@ -96,7 +99,7 @@ export function modelTextEnd(text: string, offset: number, end: number, maxBytes
  * offset/limit selects array items, string characters, or object keys; a large
  * single item is recursively previewed instead of escaping an item-count limit.
  */
-export function boundedModelValue(value: unknown, options: { maxBytes?: number; path?: ModelValuePath; offset?: number; limit?: number; prioritizeScalars?: boolean } = {}): ModelValuePage {
+export function boundedModelValue(value: unknown, options: { maxBytes?: number; path?: ModelValuePath; offset?: number; limit?: number; prioritizeScalars?: boolean; contextSourceId?: string } = {}): ModelValuePage {
   const maxBytes = Math.max(1024, Math.floor(options.maxBytes ?? MODEL_DELIVERY_BYTES)), path = options.path ?? []
   const ranged = typeof value === 'string' || !!value && typeof value === 'object'
   const keys = value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : undefined
@@ -158,6 +161,13 @@ export function boundedModelValue(value: unknown, options: { maxBytes?: number; 
     const preview = visit(selected, path, budget, 0)
     const rootOmission = omitted.find(item => item.path.length === path.length)
     if (rootOmission && typeof selected === 'string' && rootOmission.nextOffset !== undefined) rootOmission.nextOffset += offset
+    // String offsets address the decoded value, never its surrounding JSON.
+    // Bind the JSON Pointer to the frozen source before measuring the receipt.
+    if (options.contextSourceId) for (const item of omitted) {
+      if (item.type !== 'string' || item.nextOffset === undefined || !item.path.length) continue
+      const pointer = item.path.map(key => encodeURIComponent(String(key).replaceAll('~', '~0').replaceAll('/', '~1'))).join('/')
+      item.read = { tool: 'context.read', input: { sourceId: options.contextSourceId + '#/' + pointer, offset: item.nextOffset } }
+    }
     return { value: preview, complete: false, path, ...range,
       ...(rootOmission?.nextOffset !== undefined ? { nextOffset: rootOmission.nextOffset } : requestedEnd !== undefined && requestedEnd < total! ? { nextOffset: requestedEnd } : {}), omitted }
   }
@@ -198,7 +208,8 @@ export function boundedToolResult(name: string, result: ToolResult, source?: Mod
     const page = boundedSkillPage(result)
     if (page) return page
   }
-  const page = boundedModelValue(result, { maxBytes: MODEL_DELIVERY_BYTES - 1500, prioritizeScalars: true })
+  const page = boundedModelValue(result, { maxBytes: MODEL_DELIVERY_BYTES - 1500, prioritizeScalars: true,
+    contextSourceId: source?.sourceId?.startsWith('run:') ? source.sourceId : undefined })
   const { value: preview, ...delivery } = page
   const record = result.kind === 'read' && result.data && typeof result.data === 'object' ? result.data as Record<string, unknown> : undefined
   const diagnostics = [record?.diagnostics, record?.errors, record?.failures].filter(Array.isArray).flat() as Record<string, unknown>[]
@@ -210,7 +221,7 @@ export function boundedToolResult(name: string, result: ToolResult, source?: Mod
   }
   return { ...(preview as object), kind: result.kind, modelDelivery: { ...delivery, complete: false, tool: name,
     ...(diagnostics.length ? { diagnostics: { total: diagnostics.length, severities } } : {}), ...(source ? { source } : {}),
-    notice: source ? '有界公开片段；完整内容保留于原来源，按来源和 omitted 的 path/范围续读。未展示不表示全部成功。'
+    notice: source ? '有界公开片段。省略处有 read 时用其续读，其他内容按原来源和 omitted 范围回读。未展示不表示全部成功。'
       : '有界公开片段；完整内容保留于原工具 owner。本回执未提供精确回读来源，未展示不表示全部成功或已经读取。',
   } } as unknown as ToolResult
 }
