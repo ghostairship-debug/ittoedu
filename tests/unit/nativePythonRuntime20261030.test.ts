@@ -64,6 +64,29 @@ it('reopens an installed project tool across sessions and isolates different sco
     await expect(acquire('project2', value)).rejects.toThrow('PyPI')
   }
 })
+it.each([
+  { error: 'error sending request for url (https://pypi.org/simple/openpyxl/)\n  cause: tcp connect error', retry: true },
+  { error: 'No solution found when resolving dependencies', retry: false },
+])('uses the same wheel requirements offline only after a connection failure: $error', async ({ error, retry }) => {
+  const directory = await fixture(), executable = path.join(directory, 'python.exe')
+  await fs.mkdir(path.join(directory, 'uv-0.13.6'))
+  await fs.writeFile(path.join(directory, 'uv-0.13.6/uv.exe'), 'fixture')
+  runner.run.mockImplementation(async (command: string, args: string[]) => {
+    if (args[0] === 'venv') await fs.mkdir(args.at(-2)!, { recursive: true })
+    if (args[0] === 'pip' && !args.includes('--offline')) return { code: 1, stderr: error, stdout: '' }
+    return { code: 0, stdout: JSON.stringify({ executable: command, version: [3, 13], missing: [] }), stderr: '' }
+  })
+  const project = { scope: 'book', dependencies: ['openpyxl==3.1.5', 'et-xmlfile>=2,<3'] }
+  const pending = new NativePythonRuntime({ directory, candidates: [{ executable }] })
+    .ensure(new AbortController().signal, () => {}, project)
+  if (retry) await pending
+  else await expect(pending).rejects.toThrow(error)
+  const installs = runner.run.mock.calls.map(call => call[1] as string[]).filter(args => args[0] === 'pip')
+  expect(installs).toHaveLength(retry ? 2 : 1)
+  expect(installs[0]).not.toContain('--offline')
+  expect(installs[0]).toEqual(expect.arrayContaining(project.dependencies))
+  if (retry) expect(installs[1]).toEqual([...installs[0]!, '--offline'])
+})
 it('cancels a queued caller promptly but waits for the active download cleanup', async () => {
   const directory = await fixture(), a = new AbortController(), b = new AbortController()
   let enter!: () => void, cleanup!: () => void

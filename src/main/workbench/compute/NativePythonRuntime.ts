@@ -121,8 +121,20 @@ export class NativePythonRuntime {
     }
     const uv = await this.prepareUv(signal, log)
     const run = async (args: string[]) => {
-      const result = await runPythonProcess(uv, [...args, '--no-config'], { ...control,
-        env: await this.environment(args[0] === 'python' ? 'https://github.com' : 'https://pypi.org') })
+      const options = { ...control, env: await this.environment(args[0] === 'python' ? 'https://github.com' : 'https://pypi.org') }
+      const command = [...args, '--no-config']
+      let result = await runPythonProcess(uv, command, options)
+      // uv may try to refresh expired index data even when every wheel is cached.
+      // Keep normal resolution first. Only a transport failure warrants asking
+      // the same resolver to satisfy the entire request from its cache.
+      if (args[0] === 'pip' && result.code && /error sending request for url/i.test(result.stderr)
+        && /tcp connect error|dns error|operation timed out/i.test(result.stderr)) {
+        signal.throwIfAborted()
+        log('连接 Python 包源失败，正在按原依赖要求尝试本地缓存。')
+        const cached = await runPythonProcess(uv, [...command, '--offline'], options)
+        if (cached.code !== 0) throw new Error(`Python 环境准备失败：${result.stderr}\n本地缓存安装失败：${cached.stderr || cached.stdout}`)
+        result = cached
+      }
       if (result.code !== 0) throw new Error(`Python 环境准备失败：${result.stderr || result.stdout}`)
       if (result.stderr) log(result.stderr)
       return result.stdout.trim()
