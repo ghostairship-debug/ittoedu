@@ -63,6 +63,20 @@ async function setup(input = html, modules?: Record<string, string>) {
   return { host, id, source: () => programRouteSources(store().courseView)[0] }
 }
 
+it('edits numbers and flags of a module page through the same controls as a data row', async () => {
+  const entry = '<script type="module" src="./catalog.js"></script>'
+  const code = `const rows=[{id:'a',title:'纸',price:6,inStock:false},{id:'b',title:'笔',price:6,inStock:false}]
+    let i=0
+    const current=()=>rows[i], step=()=>{i=(i+1)%rows.length}`
+  const { source } = await setup(entry, { 'catalog.js': code })
+  fireEvent.click(screen.getByLabelText('编辑页面「笔」'))
+  fireEvent.change(screen.getByRole('spinbutton', { name: '价格' }), { target: { value: '7.5' } })
+  await act(async () => { fireEvent.click(screen.getByText('应用')) })
+  fireEvent.change(screen.getByLabelText('inStock'), { target: { value: 'true' } })
+  await act(async () => { fireEvent.click(screen.getByText('应用')) })
+  expect(source().module!.text).toBe(code.replace("title:'笔',price:6,inStock:false", "title:'笔',price:7.5,inStock:true"))
+})
+
 it('edits one data row in the canvas entry module and leaves the shared draw and hit logic intact', async () => {
   const entry = '<canvas></canvas><script type="module" src="./map.js"></script>'
   const code = `const pins=[{id:'a',name:'东门',x:40},{id:'b',name:'西门',x:130}]

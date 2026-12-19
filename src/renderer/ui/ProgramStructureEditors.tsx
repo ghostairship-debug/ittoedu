@@ -109,7 +109,6 @@ function ProgramRouteEditor({ source, blocked, onIssue, draft, setDraft }: Acces
     }
     const destination = area && proposal?.kind === 'field' && 'group' in proposal && typeof proposal.value === 'number'
       ? area.origin + (proposal.value - Number(initial)) : undefined
-    if (pending && draft.moveArea && proposal?.kind === 'field' && 'group' in proposal) proposal.moveArea = draft.moveArea
     const update = (value: string, next = changes) => {
       setDraft(value === initial && !Object.keys(next ?? {}).length ? undefined : { id, label, value, html, feedback: next, moveArea: pending ? draft.moveArea : undefined })
     }
@@ -223,10 +222,10 @@ function ProgramRouteEditor({ source, blocked, onIssue, draft, setDraft }: Acces
             ? cells.filter(cell => (cell.assetId || cell === chosen) && typeof cell.value === typeof value) : []
           const literal = !reading && control('field:' + key, fieldLabel(key), String(value),
           input => {
-            if (!list) return { kind: 'field', id: current.id, key, value: input }
             if (typeof value === 'number' && (!input || !Number.isFinite(Number(input)))) return
-            return { kind: 'field', group: list.key, id: current.id, key,
+            const edit = { kind: 'field' as const, id: current.id, key,
               value: typeof value === 'number' ? Number(input) : typeof value === 'boolean' ? input === 'true' : input }
+            return list ? { ...edit, group: list.key, moveArea: draft?.moveArea } : edit
           }, props => typeof value === 'boolean' ? <select {...props}><option value="true">是</option><option value="false">否</option></select>
             : typeof value === 'number' ? <input {...props} type="number" step="any" /> : <textarea {...props} rows={2} />,
           fieldLabel(key), 'source' in field && typeof field.source === 'string' ? field.source : undefined,

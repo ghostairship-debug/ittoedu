@@ -2,7 +2,7 @@ import type { AnyNode } from 'acorn'
 import { suggestClickAreas, type ClickArea } from './programCanvasAreas'
 import { isFunction, number, property, scripts, string, syntax, type Syntax } from './programRouteSyntax'
 
-type Scalar = string | number | boolean
+export type Scalar = string | number | boolean
 export type ProgramCell = { sheet: string; cell: string }
 type Field = { key: string; value: Scalar; source?: string; area?: ClickArea; reading?: ProgramCell }
 type Span = { start: number; end: number }
@@ -19,7 +19,7 @@ export type ProgramDataEdit =
   | { kind: 'field'; group: string; id: string; key: string; value: Scalar; moveArea?: string }
   | { kind: 'cell'; group: string; id: string; key: string; value: Scalar; reading?: ProgramCell }
 
-function scalar(node: AnyNode): Scalar | undefined {
+export function scalar(node: AnyNode): Scalar | undefined {
   if (node.type === 'Literal' && typeof node.value === 'boolean') return node.value
   const value = number(node)
   return value !== undefined && Number.isFinite(value) ? value : string(node) ?? undefined

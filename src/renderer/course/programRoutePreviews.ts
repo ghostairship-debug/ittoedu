@@ -56,7 +56,7 @@ export function routeTextPreviews(html: string): ProgramLocation[] {
     let titlePath: number[] | undefined
     for (const [part, { key, elementPath }] of writes) {
       const field = page.fields.find(f => f.key === key)
-      if (!field) continue
+      if (!field || typeof field.value !== 'string') continue
       const path = [...part.path, 0], offset = ast.script(field.node).offset
       if (field.node === page.titleNode) titlePath = path
       texts.push({ path, elementPath, textIndex: 0, text: field.value, sharedWith: [],

@@ -14,7 +14,7 @@ export const routeApply = z.strictObject({
     z.strictObject({ kind: z.literal('delete'), id: z.string(), redirect: z.string().optional() })
       .describe('仅限有 copyId 且无 deleteIssue 的页面。单独提交一次删除，已有固定跳转时 redirect 必须指定保留页。'),
     z.strictObject({ kind: z.literal('fixed'), key: z.string(), target: z.string() }),
-    z.strictObject({ kind: z.literal('field'), id: z.string(), key: z.string(), value: z.string() }),
+    z.strictObject({ kind: z.literal('field'), id: z.string(), key: z.string(), value: z.union([z.string(), z.number(), z.boolean()]) }),
     z.strictObject({ kind: z.literal('condition'), key: z.string(), value: z.number() }),
   ])).min(1),
   finish: z.boolean().optional(),

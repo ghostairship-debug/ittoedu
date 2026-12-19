@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { applyProgramRouteEdit, applyProgramRouteEdits, inspectProgramRoutes } from '../../src/shared/html/programRoutes'
+import { inspectProgramStructure } from '../../src/shared/html/programStructure'
 
 const source = '<button id="back">查看乙</button><script>' + [
   "const stops = [{key:'a',title:'同名',feedback:'等待'}, {key:'b',title:'同名',feedback:'等待'}, {key:'c',title:'丙'}]",
@@ -19,6 +20,28 @@ function play(html: string) {
   const body = html.split('<script>')[1].split('</script>')[0]
   return Function(body + '\nreturn {view,next,jump,home,scoreTo,visits,b,check}')()
 }
+
+it('keeps typed page fields with their record through a reorder and a later edit in the same module', () => {
+  const code = `const items=[{id:'a',title:'同名',起点:-3,visible:false,单位:'米',total:base},
+      {id:'b',title:'同名',起点:-3,visible:false,单位:'米',total:base}]
+    let at=0
+    const current=()=>items[at], next=()=>{at=(at+1)%items.length}`
+  const { routes, lists } = inspectProgramStructure(code, 'module')
+  expect(lists).toHaveLength(0)
+  expect(routes?.pages[0].fields).toEqual([
+    { key: 'title', value: '同名' }, { key: '起点', value: -3 }, { key: 'visible', value: false }, { key: '单位', value: '米' },
+  ])
+  const edit = { kind: 'field', id: 'a', key: '起点', value: 0 } as const
+  expect(applyProgramRouteEdit(code, { ...edit, value: '0' }, 'module')).toBeUndefined()
+  expect(applyProgramRouteEdit(code, { ...edit, value: Infinity }, 'module')).toBeUndefined()
+  expect(applyProgramRouteEdit(code, { ...edit, key: 'id', value: 'c' }, 'module')).toBeUndefined()
+  const reordered = applyProgramRouteEdits(code, [edit, { kind: 'order', ids: ['b', 'a'] }], 'module')!
+  const result = applyProgramRouteEdit(reordered, { ...edit, key: 'visible', value: true }, 'module')!
+  const ui = Function('base', result + ';return {current,next}')(12)
+  expect(ui.current()).toMatchObject({ id: 'b', 起点: -3, visible: false, total: 12 })
+  ui.next()
+  expect(ui.current()).toMatchObject({ id: 'a', 起点: 0, visible: true, total: 12 })
+})
 
 it('changes the running program, keeping fixed links, guards, shadowed names and input intact', () => {
   const html = applyProgramRouteEdit(source, { kind: 'order', ids: ['a', 'c', 'b'] })!

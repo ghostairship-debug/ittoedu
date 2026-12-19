@@ -2,13 +2,14 @@ import type { AnyNode, Node, VariableDeclarator } from 'acorn'
 import { string, number, property, isFunction, scripts, syntax, type Script, type Syntax } from './programRouteSyntax'
 import { dispatchRoutes } from './programRouteDispatch'
 import { escapeHtmlAttribute } from './htmlSourceEscaping'
+import { scalar, type Scalar } from './programDataRows'
 
 /** A projection of the current source revision. Keys of actions and conditions
  * are source addresses in this revision, never persisted navigation state. */
 export interface GuardField { key: string; label: string; value: string | number }
 export interface ProgramRoutes {
   name: string
-  pages: { id: string; title: string; fields: { key: string; value: string }[]; copyId?: string; deleteIssue?: string }[]
+  pages: { id: string; title: string; fields: { key: string; value: Scalar }[]; copyId?: string; deleteIssue?: string }[]
   fixed: { key: string; label: string; target: string; title?: string; pageId?: string }[]
   conditions: { key: string; label: string; value: number; description?: string; feedback?: GuardField[] }[]
   relative: boolean
@@ -21,7 +22,7 @@ export type ProgramRouteEdit =
   | { kind: 'duplicate'; id: string; title?: string }
   | { kind: 'delete'; id: string; redirect?: string }
   | { kind: 'fixed'; key: string; target: string }
-  | { kind: 'field'; id: string; key: string; value: string }
+  | { kind: 'field'; id: string; key: string; value: Scalar }
   | { kind: 'condition'; key: string; value: number; feedback?: { key: string; value: string | number }[] }
 
 type Span = Pick<Node, 'start' | 'end'>
@@ -30,7 +31,7 @@ export interface Page {
   id: string
   title: string
   node: AnyNode
-  fields: { key: string; value: string; node: AnyNode }[]
+  fields: { key: string; value: Scalar; node: AnyNode }[]
   identityNode?: AnyNode
   titleNode?: AnyNode
   copyId?: string
@@ -56,7 +57,6 @@ export interface RoutePlan {
 }
 const identity = ['id', 'key', 'slug', 'code', 'route']
 const names = ['title', 'heading', 'label', 'name', 'caption']
-const copy = /(?:title|heading|label|name|caption|text|body|description|desc|hint|note|feedback|success|error|failure|message|answer|wrong|correct|prompt|question|summary|detail|subtitle|help|tip|intro|explanation|content|task)$/i
 function pagesOf(list: VariableDeclarator, syntax: Syntax, lookupField?: string) {
   if (list.init?.type !== 'ArrayExpression' || !list.init.elements.length) return
   const pages: Page[] = []
@@ -72,8 +72,8 @@ function pagesOf(list: VariableDeclarator, syntax: Syntax, lookupField?: string)
         const key = property(item.key, item.computed)
         if (!key || values.has(key)) return
         values.set(key, item.value)
-        const value = string(item.value)
-        if (value != null && copy.test(key) && !/[<>]/.test(value)) fields.push({ key, value, node: item.value })
+        const value = scalar(item.value)
+        if (value !== undefined && key !== '__proto__') fields.push({ key, value, node: item.value })
       }
       field = lookupField ?? identity.find(name => values.has(name))
       if (field) { identityNode = values.get(field); id = string(identityNode) }
@@ -81,9 +81,10 @@ function pagesOf(list: VariableDeclarator, syntax: Syntax, lookupField?: string)
     }
     if (!id || !id.trim() || pages.length && field !== identityField || pages.some(page => page.id === id)) return
     identityField = field
-    const heading = names.map(name => fields.find(f => f.key === name)).find(f => f?.value)
-    const title = heading?.value || fields[0]?.value || id
-    pages.push({ id, title, node, identityNode, titleNode: heading?.node, fields: fields.filter(f => f.key !== field) })
+    const heading = names.map(name => fields.find(f => f.key === name && typeof f.value === 'string' && f.value)).find(Boolean)
+    const editable = fields.filter(f => f.key !== field)
+    const title = String(heading?.value ?? editable.find(f => typeof f.value === 'string' && f.value)?.value ?? id)
+    pages.push({ id, title, node, identityNode, titleNode: heading?.node, fields: editable })
   }
   return { pages, identityField }
 }
@@ -108,6 +109,7 @@ function lookup(node: AnyNode, ast: Syntax) {
 function pure(node: AnyNode | null): boolean {
   switch (node?.type) {
     case 'Literal': case 'FunctionExpression': case 'ArrowFunctionExpression': case 'Identifier': return true
+    case 'UnaryExpression': return scalar(node) !== undefined
     case 'TemplateLiteral': return !node.expressions.length
     case 'ObjectExpression': return node.properties.every(p => p.type === 'Property' && !p.computed && pure(p.value))
     case 'ArrayExpression': return node.elements.every(pure)
@@ -544,7 +546,7 @@ function splice(source: string, patches: Patch[]) {
   return source
 }
 
-function literal(value: string) {
+function literal(value: Scalar) {
   return JSON.stringify(value).replace(/</g, '\\u003c')
 }
 
@@ -622,7 +624,7 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
     case 'duplicate': case 'delete': case 'order': break
     case 'field': {
       const field = pages.find(p => p.id === edit.id)?.fields.find(f => f.key === edit.key)
-      if (!field || typeof edit.value !== 'string') return
+      if (!field || typeof edit.value !== typeof field.value || typeof edit.value === 'number' && !Number.isFinite(edit.value)) return
       replace(field.node, literal(edit.value))
       break
     }
