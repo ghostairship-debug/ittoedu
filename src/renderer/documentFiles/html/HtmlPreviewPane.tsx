@@ -4,6 +4,8 @@ import { previewSandbox } from '../../../shared/html/localForms'
 import { isEditorTextInputEvent, isEditorTextInputTarget } from '../../course/editorActionRouting'
 import { decodeHtmlEntities } from '../../../shared/html/htmlSourceScanner'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
+import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { HtmlElementProbe, HtmlPreviewEditOutcome, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { HtmlLightEditOverlay } from './HtmlLightEditOverlay'
 import { probeLabel, registerHtmlInspection, resolveHtmlProbe } from './htmlRegionTargets'
@@ -57,6 +59,7 @@ function selectedTextChange(before: string, after: string, selected: HtmlSelecte
 
 export interface HtmlPreviewPaneProps {
   lease: HtmlPreviewLease
+  documents?: DocumentHostAPI
   committed: DocumentSnapshot
   analysis?: HtmlSourceAnalysis
   tabId: string
@@ -81,7 +84,7 @@ export interface HtmlPreviewPaneProps {
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
-export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, viewPosition, textDrafts, onInlineDraftChange, onUndo, onRedo, onSave, active = true, toolbarLeading,
+export function HtmlPreviewPane({ lease, documents, committed, analysis: providedAnalysis, viewPosition, textDrafts, onInlineDraftChange, onUndo, onRedo, onSave, active = true, toolbarLeading,
   pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, target, onTargetChange, onOpenDocument, onRevealSource }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const frame = useRef<HTMLIFrameElement>(null)
@@ -119,6 +122,27 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   const [pageCount, setPageCount] = useState(0)
   const [ambiguous, setAmbiguous] = useState(false)
   const [stale, setStale] = useState(false)
+  // A saved script does not invalidate the live entry. Keep its state even while
+  // this tab is hidden, and distinguish save completion from edits/access changes.
+  const [scriptChanges, setScriptChanges] = useState<Array<{ loadId: string; name: string }>>([])
+  useEffect(() => {
+    const { localScripts, loadId } = lease
+    if (!localScripts?.length || lease.development?.running) return
+    const saving = new Set<string>()
+    return (documents ?? window.desktopAPI?.documents)?.subscribe(event => {
+      if (event.type === 'closed') { saving.delete(event.documentId); return }
+      const head = event.type === 'changed' ? event.snapshot : event.head
+      if (head.saving) { saving.add(head.documentId); return }
+      const { binding } = head
+      if (!saving.delete(head.documentId) || head.saveError || binding.kind !== 'file' || !binding.version) return
+      const script = localScripts.find(item => sameWorkspacePath(item.path, binding.path))
+      if (!script) return
+      setScriptChanges(current => {
+        const others = current.filter(item => item.loadId !== loadId || item.name !== script.name)
+        return binding.version === script.version ? others : [...others, { loadId, name: script.name }]
+      })
+    })
+  }, [documents, lease.loadId, lease.localScripts, lease.development?.running])
   const [frameReady, setFrameReady] = useState(false)
   const [modePending, setModePending] = useState(false)
   const [modeIssue, setModeIssue] = useState<string | null>(null)
@@ -417,6 +441,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         if (target && changed && (focused === iframe || !isEditorTextInputTarget(focused))) container.current?.focus({ preventScroll: true })
       },
       onReady(count, isAmbiguous) {
+        setScriptChanges(current => current.filter(item => item.loadId === lease.loadId))
         setDiagnostics([])
         instance.setVisibility(activeRef.current)
         setPageCount(count); setAmbiguous(isAmbiguous); setStale(false)
@@ -772,6 +797,11 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
       <button type="button" onClick={refreshPreservingView}>重试预览</button></p>}
     {stale && <div role="status" className="html-preview-pane__notice">
       源码已从其他编辑入口变化。<button type="button" onClick={refreshPreservingView}>刷新预览</button>
+    </div>}
+    {scriptChanges.length > 0 && <div role="status" className="html-preview-pane__notice">
+      {scriptChanges.map(item => item.name).join('、')} 已保存，预览仍在运行旧版脚本。
+      重新加载会重置页面内的计数、输入等运行状态，也可稍后从“更多”重载。
+      <button type="button" onClick={refreshPreservingView}>重载并采用当前稿</button>
     </div>}
     {frameReady && !stale && diagnostics.length > 0 && <div className="html-preview-pane__notice html-preview-pane__diagnostics">
       <span role="status" title={diagnostics.join(' · ')}>预览提示　{diagnostics.map(message =>

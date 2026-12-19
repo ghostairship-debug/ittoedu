@@ -38,7 +38,7 @@ async function fixture() {
     const lease = await preview.open({ type: 'html-preview.open', documentId, epoch, tabId: 'tab', expectedBindingVersion: binding.bindingVersion })
     const get = (name = '') => preview.handleProtocolRequest(new Request(new URL(name, lease.url)))
     const capture = () => host.captureHtmlExport({ type: 'html-document', documentId, epoch, revision, bindingVersion: binding.bindingVersion })
-    return { get, capture }
+    return { get, capture, lease }
   }
   return { file, open, edit, host, policy }
 }
@@ -71,7 +71,7 @@ it('refreshes a real multi-file document and exports the same unsaved CSS and if
 })
 
 it('uses the current nested stylesheet and module on initial load and drops drafts when the reference is removed', async () => {
-  const { file, open, edit, policy } = await fixture()
+  const { file, open, edit, policy, host } = await fixture()
   await fs.mkdir(file('parts'))
   await Promise.all([
     fs.writeFile(file('index.html'), '<link rel="stylesheet" href="parts/main.css"><script type="module" src="parts/main.js"></script>'),
@@ -85,11 +85,16 @@ it('uses the current nested stylesheet and module on initial load and drops draf
   const theme = await edit('parts/theme.css', () => `body{background-image:url(${remote})}`)
   const action = await edit('parts/action.mjs', () => 'export const run=()=>2')
   await edit('unused.js', () => 'const unused=2')
-  const { get } = await open()
+  const { get, lease } = await open()
+  expect(lease.localScripts?.map(item => item.name).sort()).toEqual(['parts/action.mjs', 'parts/main.js'])
   expect(policy.allowsRequest(remote)).toBe(true)
   expect(await (await get('parts/theme.css')).text()).toBe(theme)
   expect(await (await get('parts/action.mjs')).text()).toBe(action)
   expect(await (await get('unused.js')).text()).toBe('const unused=1')
+  const script = await host.open(file('parts/action.mjs'))
+  const saved = await host.internalAPI.save(script.documentId)
+  if (saved.binding.kind !== 'file') throw new Error('Expected file')
+  expect(lease.localScripts).toContainEqual({ name: 'parts/action.mjs', path: saved.binding.path, version: saved.binding.version })
   await edit('parts/main.css', () => 'body{color:green}')
   expect((await get()).status).toBe(200)
   expect(policy.allowsRequest(remote)).toBe(false)

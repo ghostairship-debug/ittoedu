@@ -321,7 +321,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     let rootRealPath = '', entryRealPath = ''
     let collectResources: ActiveLease['collectResources'], readDraftResource: ActiveLease['readDraftResource']
     const openedSources = new Map<string, Uint8Array>()
-    let readLocalModels: ReturnType<typeof createHtmlPreviewResourceCollector>['localModels'] | undefined
+    let readLocalFiles: ReturnType<typeof createHtmlPreviewResourceCollector>['localFiles'] | undefined
     if (binding.kind === 'file') {
       rootRealPath = await fs.realpath(path.dirname(binding.path))
       entryRealPath = await fs.realpath(binding.path)
@@ -331,7 +331,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
         this.options.readCapturedHtmlPreviewSources?.(snapshot.documentId, source, root) ?? Promise.resolve(undefined),
         this.options.readOpenedSource && { read: this.options.readOpenedSource, files: openedSources })
       collectResources = source => collect(source, rootRealPath)
-      readLocalModels = collect.localModels
+      readLocalFiles = collect.localFiles
     } else {
       const draft = createDraftHtmlPreviewResources()
       collectResources = draft.collect
@@ -354,7 +354,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       collectResources = source => collect(source, directory)
     }
     const resourceSources = await collectResources(snapshot.model.source, snapshot)
-    const localModels = development?.status.running ? undefined : await readLocalModels?.()
+    const localFiles = development?.status.running ? undefined : await readLocalFiles?.()
     const resourceUrls = [...new Set(resourceSources.map(source => source.url))]
     const ownerNow = this.currentOwner()
     const snapshotNow = await this.options.readDocument(request.documentId)
@@ -374,7 +374,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       leaseId: draft ? draft.public.leaseId : randomUUID(), documentId: snapshot.documentId, epoch: snapshot.epoch,
       revision: snapshot.revision, bindingVersion: htmlPreviewBindingVersion(binding),
       loadId: draft ? draft.public.loadId : randomUUID(), url: draft ? draft.public.url : htmlPreviewFileUrl(token, entryName),
-      ...(localModels?.length && { localModels }),
+      ...localFiles,
       ...(development && { development: development.status }),
     }
     this.policy.replacePreviewLease({ leaseId: lease.leaseId, connectOrigins: [], remoteAssetUrls: resourceUrls }, current.owner)

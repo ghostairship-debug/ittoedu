@@ -184,15 +184,21 @@ export function createHtmlPreviewResourceCollector(
   // A captured disk observation already lists the whole dependency closure.
   // A fresh draft analysis tracks only text for invalidation, but also knows
   // which binary references were reached. Never enumerate the project folder.
-  async function localModels() {
-    if (!retained) return []
+  async function localFiles() {
+    if (!retained) return {}
     const { root, collection } = retained
     const references = collection.localReferences ?? collection.dependencies.keys()
-    const names = Array.from(references).filter(name => /\.glb$/i.test(name))
+    const names = Array.from(references).filter(name => /\.(?:glb|m?js)$/i.test(name))
     const files = await Promise.all(names.map(name => resolveHtmlPreviewResource(root, name)))
-    return files.flatMap((file, i) => file && /\.glb$/i.test(file) ? [{ name: names[i], path: file }] : [])
+    const localModels = files.flatMap((file, i) => file && /\.glb$/i.test(names[i]) && /\.glb$/i.test(file)
+      ? [{ name: names[i], path: file }] : [])
+    const localScripts = files.flatMap((file, i) => {
+      const name = names[i], version = collection.dependencies.get(name)
+      return file && /\.m?js$/i.test(name) && version && version !== 'missing' ? [{ name, path: file, version }] : []
+    })
+    return { ...(localModels.length && { localModels }), ...(localScripts.length && { localScripts }) }
   }
-  return Object.assign(collect, { localModels })
+  return Object.assign(collect, { localFiles })
 }
 
 /** Existing media-only callers keep the same grant scope. New consumers use the typed source declaration. */

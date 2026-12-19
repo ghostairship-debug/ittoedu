@@ -219,6 +219,8 @@ export interface HtmlDevelopmentStatus {
 
 export interface HtmlPreviewLease {
   localModels?: HtmlDevelopmentStatus['localModels']
+  /** Versions selected from the local resource closure for this load, including open drafts. */
+  localScripts?: Array<{ name: string; path: string; version: string }>
   development?: HtmlDevelopmentStatus
   leaseId: string
   documentId: string
