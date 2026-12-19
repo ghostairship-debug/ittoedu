@@ -409,6 +409,15 @@ export class HtmlPreviewController {
   async editImage(image: { name: string; mimeType: string; bytes: Uint8Array }, target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> {
     return this.edit({ kind: 'image', ...image }, target)
   }
+  async insertInlineImage(report: HtmlTargetReport, revision: number,
+    image: Omit<Extract<HtmlSourceChange, { kind: 'inline-image' }>, 'kind'>): Promise<HtmlPreviewEditOutcome> {
+    // Dropping in playback does not select a field or enter edit mode.
+    const response = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.resolve-target',
+      leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision, targets: [report] })
+    const resolved = response.targets[0]
+    if (resolved?.status !== 'editable') return { status: 'rejected', reason: 'not-editable' }
+    return this.edit({ kind: 'inline-image', ...image }, { report, resolved })
+  }
 
   private async edit(change: HtmlEditIntent, captured?: HtmlSelectedTarget, frame?: NonNullable<HtmlTargetReport['geometry']>['frame']): Promise<HtmlPreviewEditOutcome> {
     const target = captured ?? this.selected
@@ -419,6 +428,9 @@ export class HtmlPreviewController {
       baseRevision: this.revision, bindingVersion: this.bindingVersion,
       leaseId: this.lease.leaseId, loadId: this.lease.loadId, target: target.report.handle,
       change: change.kind === 'image' ? { ...change, bytes: Uint8Array.from(change.bytes) } : change }
+    // Only the author record changes. The committed snapshot projects it
+    // on apply, undo and redo, even if the page has since unmounted the text.
+    if (change.kind === 'inline-image') return window.desktopAPI.workspaceFiles!(request)
     this.events.onEditing()
     this.writing++
     try {

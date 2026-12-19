@@ -250,9 +250,9 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
   const imageDrop = useHtmlImageDrop({
     frame, broker: controller, analysis, committed, view: canvas, scroll: view,
     enabled: canInspect && !contentEditing && !inspecting && !hand,
+    // Undo belongs to the document after a drop, even from the file tree.
+    focus: () => container.current?.focus({ preventScroll: true }),
     record(change) {
-      // The file tree / last toolbar button must not own Ctrl+Z after a drop.
-      container.current?.focus({ preventScroll: true })
       history.current.push(change)
       if (history.current.length > 100) history.current.shift()
       return () => { history.current = history.current.filter(entry => entry !== change) }

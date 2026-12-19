@@ -25,6 +25,8 @@ export const componentAuthorRecordSchema = z.object({ kind: z.enum(['text', 'ima
     textSlot: z.object({ separator: z.string(), suffix: z.string(), allStates: z.boolean().optional() }).strict().optional(),
     baseline: z.string(), context: z.array(z.object({ path: z.array(authorBindingStepSchema), value: z.string() }).strict()).optional() }).strict(),
   overrides: z.object({ text: z.string().optional(), src: z.string().optional(), style: ownRecordSchema(z.string(), z.string()).optional(),
+    inlineImage: z.object({ src: z.string().min(1), alt: z.string(), side: z.enum(['left', 'right']),
+      width: z.number().finite().positive() }).strict().optional(),
     geometry: z.object({ translateX: z.number().finite().optional(), translateY: z.number().finite().optional(),
       control: z.literal(true).optional(), textBlock: z.literal(true).optional(), fractionX: finite.optional(), fractionY: finite.optional(),
       scaleX: z.number().finite().positive().optional(), scaleY: z.number().finite().positive().optional(),

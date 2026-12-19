@@ -8,13 +8,15 @@ import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSou
 import { commitHtmlSource } from './commitHtmlSource'
 import { readDroppedImage } from './htmlDroppedImage'
 import { htmlNodePath } from './htmlEditingTarget'
-import type { HtmlPreviewController, HtmlImageDragOrigin, HtmlPreviewGesture, HtmlSelectedTarget } from './htmlPreviewController'
+import type { HtmlPreviewController, HtmlImageDragOrigin, HtmlPreviewGesture, HtmlSelectedTarget, HtmlTargetReport } from './htmlPreviewController'
 import { resolveHtmlProbe } from './htmlRegionTargets'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 
 type Point = { x: number; y: number }
 type Move = { node: HtmlSourceNode; rect: HtmlElementProbe['rect']; grab: Point; start: Point }
-type Guide = { point: Point; move?: Move; blocked?: boolean; paragraph?: { rect: HtmlElementProbe['rect']; side: 'left' | 'right' } }
+type ParagraphDrop = { rect: HtmlElementProbe['rect']; side: 'left' | 'right' }
+  & ({ paragraph: HtmlSourceNode } | { target: HtmlTargetReport })
+type Guide = { point: Point; move?: Move; pending?: boolean; blocked?: boolean; paragraph?: ParagraphDrop }
 export type ImageChange = { beforeSource: string; afterSource: string; image: { forward: PlacedImagePatch; reverse: PlacedImagePatch } }
 
 function movingImage(node: HtmlSourceNode | undefined, rect: Move['rect'], start: Point): Move | undefined {
@@ -47,11 +49,12 @@ function imageChange(analysis: HtmlSourceAnalysis, move: Move | undefined, place
 
 /** All image sources use the same viewport hit,
  * displayed guide and document transaction. Never accept markup from a frame. */
-export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, view, scroll, record, issue }: {
+export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, view, scroll, focus, record, issue }: {
   enabled: boolean; frame: RefObject<HTMLIFrameElement | null>; broker: RefObject<HtmlPreviewController | null>
   analysis: HtmlSourceAnalysis; committed: DocumentSnapshot
   view: { left: number; top: number; width: number; height: number; scale: number }
   scroll: { current: { scroll: number } }
+  focus(): void
   record(change: ImageChange): () => void
   issue(message: string | null): void
 }) {
@@ -86,19 +89,25 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
     window.addEventListener('blur', reset)
     return () => { window.removeEventListener('keydown', cancel, true); window.removeEventListener('blur', reset) }
   }, [drag])
-  const locate = async (point: Point) => {
+  const locate = async (point: Point, move?: Move): Promise<ParagraphDrop | undefined> => {
     const hits = await broker.current?.inspect([point], true)
     const probe = hits?.find(item => item.path.at(-1)?.name === 'p')
     if (!probe) return
     const paragraph = resolveHtmlProbe(analysis, probe)
-    if (!paragraph) throw new Error('此段由网页程序生成，无法随文插入。请拖到其他段落或空白位置。')
-    const side = point.x < probe.rect.x + probe.rect.width / 2 ? 'left' as const : 'right' as const
-    return { paragraph, rect: probe.rect, side }
+    const side = point.x < probe.rect.x + probe.rect.width / 2 ? 'left' : 'right'
+    if (paragraph) return { paragraph, rect: probe.rect, side }
+    // A generated paragraph can be recreated on each step. Bind a new image
+    // to the text under the drop, never to the current position of that step.
+    const target = probe.textTarget
+    if (!move && target?.kind === 'text' && target.bindingStatus === 'bound' && target.authoring?.record.kind === 'text')
+      return { target, rect: probe.rect, side }
+    throw new Error('无法在此段随文插图。请拖到其他段落或空白位置。')
   }
   const preview = (point: Point, move?: Move) => {
     const id = ++serial.current
-    setGuide({ point, move })
-    void locate(point).then(paragraph => {
+    setGuide(last => last?.point.x === point.x && last.point.y === point.y && last.move === move
+      ? last : { point, move, pending: true })
+    void locate(point, move).then(paragraph => {
       if (serial.current === id) setGuide({ point, move, paragraph })
     }).catch(() => { if (serial.current === id) setGuide({ point, move, blocked: true }) })
   }
@@ -108,10 +117,19 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
     if (!current || point.x < 0 || point.y < 0 || point.x >= view.width || point.y >= view.height) return
     try {
       const y = point.y + scroll.current.scroll
-      const [wrap, file] = await Promise.all([locate(point), transfer && !move ? readDroppedImage(transfer, media) : undefined])
+      const [wrap, file] = await Promise.all([locate(point, move), transfer && !move ? readDroppedImage(transfer, media) : undefined])
       const image = move?.node ?? file
       if (!image) return
       if (broker.current !== current) return
+      focus()
+      if (wrap && 'target' in wrap) {
+        if (!file) return
+        const { src, alt, width } = file
+        const result = await current.insertInlineImage(wrap.target, committed.revision, { src, alt, width, side: wrap.side })
+        if (result.status === 'rejected') throw new Error('未能定位原段落，请重新拖入图片。')
+        issue(null)
+        return
+      }
       const scale = file ? Math.min(1, view.width / file.width) : 1
       const placement = wrap ?? {
         x: Math.max(0, Math.round(point.x - (move?.grab.x ?? file!.width * scale / 2))),
@@ -201,7 +219,7 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
       onDragOver={receive} onDrop={receive} onDragLeave={() => { serial.current++; setGuide(undefined) }} />}
     {guide && <div className="html-image-drop-guide" style={{ left: view.left + x * view.scale, top: view.top + y * view.scale,
       width: p ? 3 : move ? move.rect.width * view.scale : 10, height: p ? p.rect.height * view.scale : move ? move.rect.height * view.scale : 10 }}>
-      <span>{guide.blocked ? '此处无法随文插入' : p ? p.side === 'left' ? '随文靠左' : '随文靠右' : '自由放置'}</span>
+      {!guide.pending && <span>{guide.blocked ? '此处无法随文插入' : p ? p.side === 'left' ? '随文靠左' : '随文靠右' : '自由放置'}</span>}
     </div>}
   </> }
 }

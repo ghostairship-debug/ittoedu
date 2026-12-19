@@ -1,4 +1,5 @@
 import { applyHtmlSourceEdit } from './htmlSourceEdits'
+import { htmlInlineImageStyle } from './htmlInlineImageStyle'
 import { escapeHtmlAttribute } from './htmlSourceEscaping'
 import { parseHtmlStartTag } from './htmlSourceScanner'
 import type { HtmlSourceNode } from './htmlSourceStructure'
@@ -49,8 +50,7 @@ export function placeHtmlImage({ source, nodes }: Analysis, image: NewImage | Ht
     tag = `<img src="${src}" alt="${alt}" width="${image.width}" height="${image.height}" style="height: auto;">`
   }
   tag = styleTag(tag, wrap ? {
-    position: 'static', left: null, top: null, translate: null, float: placement.side, 'max-width': '42%',
-    margin: placement.side === 'left' ? '0 .8em .3em 0' : '0 0 .3em .8em',
+    ...htmlInlineImageStyle(placement.side), left: null, top: null, translate: null,
   } : {
     position: 'absolute', left: placement.x + 'px', top: placement.y + 'px',
     translate: null, float: null, 'max-width': '100%', margin: '0',

@@ -1,6 +1,7 @@
 import type { ComponentAuthorBinding, ComponentAuthorRecord, ComponentAuthorScope, ComponentAuthorGeometryObservation, ComponentAuthorGeometry, ComponentAuthorSpotInput } from '../../shared/contracts/component-platform/runtime'
 import { componentPaintStack } from './paintHit'
 import { htmlAuthorClasses } from '../../shared/html/htmlAuthorClasses'
+import { htmlInlineImageStyle } from '../../shared/html/htmlInlineImageStyle'
 
 /** Author-content invalidation shared by the adapter and the HTML observer.
  * A synchronous paint read can temporarily override inline pointer-events;
@@ -115,7 +116,7 @@ export function createDomAuthoring(root: HTMLElement, options: {
   shadowRoot?(host: Element): ShadowRoot | null | undefined
   report?(authorKey: string, status: 'bound' | 'unmounted' | 'unresolved'): void
 }, paintStack: typeof componentPaintStack = componentPaintStack, mutationRoots = authoringMutationRoots, cssAxes = splitCssAxes,
-readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = htmlAuthorClasses) {
+readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = htmlAuthorClasses, imageStyle = htmlInlineImageStyle) {
   type Target = DomAuthorObservation['node']
   type Container = Element | ShadowRoot
   type Path = ComponentAuthorBinding['path']
@@ -124,6 +125,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
   type Styled = HTMLElement | SVGElement
   // A button can retain its frame while the program replaces all its labels.
   type Applied = { node?: Target; element: Styled; content?: Property; attributes: Map<Element, Map<string, Property>>; styles: Styles;
+    illustration?: { image: HTMLImageElement; paragraph: HTMLParagraphElement; styles: Styles }
     control?: { element: Styled; styles: Styles }; basis?: Element; resize?: ResizeObserver }
   type ValueIndex = Map<string, Target[]>
   type ScanLookup = { elements: Map<string, Container[]>; scopes: WeakMap<Element, ComponentAuthorScope>;
@@ -158,6 +160,13 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
   const previews = new Map<string, { node: Target; record: ComponentAuthorRecord; geometry: ComponentAuthorGeometry }>()
   const previewOwners = new Map<string, string>()
   const active = new Map<string, Applied>(), statuses = new Map<string, string>()
+  // A floated illustration belongs to the text record. Keep the program's
+  // child indices and editable text runs independent of this projection.
+  const illustrations = new WeakSet<Node>()
+  const sourceChildren = (parent: Container | DocumentFragment) => parent.firstElementChild && illustrations.has(parent.firstElementChild)
+    ? [...parent.children].filter(child => !illustrations.has(child)) : parent.children
+  const sourceNodes = (parent: ParentNode) => [...parent.childNodes].filter(node => !illustrations.has(node))
+  const contentSiblings = (element: Element) => sourceNodes(element).filter(child => child.nodeType === 1 || child.textContent?.trim())
   const liveButtons = new WeakMap<ComponentAuthorBinding, WeakRef<HTMLButtonElement> | null>()
   let disposed = false, queued = false, refreshing = false, observationActive = true, dirty = false
   let explicitActive = true, runtimeActive = true
@@ -178,7 +187,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       const node = stack.pop()!
       // Hint chrome can have an open shadow root; closest() inside that root
       // does not cross its host. It is never author content or an observed root.
-      if (node.nodeType === 1 && (node as Element).hasAttribute('data-html-preview-edit-markers')) continue
+      if (node.nodeType === 1 && (illustrations.has(node) || (node as Element).hasAttribute('data-html-preview-edit-markers'))) continue
       result.push(node)
       stack.push(...[...node.childNodes].reverse())
       if (node.nodeType === 1) { const shadow = shadowOf(node as Element); if (shadow) stack.push(shadow) }
@@ -348,7 +357,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     }
     return values.join('')
   }
-  const eligible = (node: Node): node is Target => node.nodeType === 1 && ((node as Element).localName === 'img' || movableDrawing(node))
+  const eligible = (node: Node): node is Target => node.nodeType === 1 && !illustrations.has(node) && ((node as Element).localName === 'img' || movableDrawing(node))
     || node.nodeType === 3 && Boolean(node.nodeValue?.trim()) && Boolean(node.parentElement ?? hostOf(node.parentNode))
       && !elementOf(node as Text).closest('script,style,noscript,template,textarea,title,option,[contenteditable],[data-html-preview-edit-markers]')
   const targets = () => {
@@ -363,7 +372,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
   const textBlockOf = (field: Element) => {
     let box: Element | null = field
     while (box && inlineType.test(box.localName)) box = box.parentElement
-    if (!(box instanceof win.HTMLElement) || box === root || !within(box) || !box.children.length) return
+    if (!(box instanceof win.HTMLElement) || box === root || !within(box) || !sourceChildren(box).length) return
     const button = box.localName === 'button'
     if (button ? box.closest('[contenteditable]') || box.parentElement?.closest(controlSelector)
       : !/^(?:div|p|blockquote|h[1-6])$/.test(box.localName) || box.closest(controlSelector + ',[contenteditable],[tabindex],[onclick]') || box.onclick) return
@@ -373,8 +382,9 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     const prose = /^(?:p|blockquote|h[1-6])$/.test(box.localName)
     const flex = (prose || button) && css.display === 'flex'
     if (css.position !== 'absolute' && !((prose || button) && /^(static|relative)$/.test(css.position))
-      || css.display !== 'block' && !flex && !(button && css.display === 'grid') || !box.offsetParent || shadowOf(box)) return
+      || css.display !== 'block' && css.display !== 'flow-root' && !flex && !(button && css.display === 'grid') || !box.offsetParent || shadowOf(box)) return
     for (const child of box.querySelectorAll('*')) {
+      if (illustrations.has(child)) continue
       // A decorative swatch inside a button can include its own SVG or IMG.
       // Check every descendant so a nested action still disqualifies the block.
       if (button && box.contains(child.closest('[aria-hidden="true"]'))
@@ -405,8 +415,10 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     const id = owner.dataset.cwMoveAnchor
     if (!id) return
     const title = (owner.getRootNode() as Document | ShadowRoot).getElementById(id)
-    if (!title || figureOf(title) !== owner || title.childNodes.length !== 1) return
-    const field = title.firstChild!
+    if (!title || figureOf(title) !== owner) return
+    const nodes = sourceNodes(title)
+    if (nodes.length !== 1) return
+    const field = nodes[0]!
     if (field.nodeType === 3 && eligible(field)) return field
   }
   const controlOf = (element: Element) => {
@@ -549,7 +561,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       if (element.nodeType === 11) return [...pathFor((element as ShadowRoot).host), { tag: '#shadow-root', index: 0 }]
       const parent = element.parentNode as Container | null
       if (parent && !lookup.indexedParents.has(parent)) {
-        [...parent.children].forEach((child, index) => lookup!.indices.set(child, index))
+        [...sourceChildren(parent)].forEach((child, index) => lookup!.indices.set(child, index))
         lookup.indexedParents.add(parent)
       }
       const attributes = attributesOf(element as Element)
@@ -562,7 +574,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     for (let current: Container | null = element; current && current !== root; current = current.nodeType === 11 ? (current as ShadowRoot).host : current.parentNode as Container | null) {
       if (current.nodeType === 11) { path.unshift({ tag: '#shadow-root', index: 0 }); continue }
       const attributes = attributesOf(current as Element)
-      path.unshift({ tag: (current as Element).localName, index: current.parentNode && 'children' in current.parentNode ? [...(current.parentNode as Container).children].indexOf(current as Element) : 0,
+      path.unshift({ tag: (current as Element).localName, index: current.parentNode && 'children' in current.parentNode ? [...sourceChildren(current.parentNode as Container)].indexOf(current as Element) : 0,
         ...(Object.keys(attributes).length ? { attributes } : {}) })
     }
     return path
@@ -574,7 +586,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     let candidates: (Container | DocumentFragment)[] = [start]
     for (const step of path) candidates = step.tag === '#shadow-root'
       ? candidates.flatMap(parent => parent.nodeType === 1 ? shadowOf(parent as Element) ?? [] : [])
-      : candidates.flatMap(parent => [...parent.children].filter(child => matches(child, step)))
+      : candidates.flatMap(parent => [...sourceChildren(parent)].filter(child => matches(child, step)))
     return candidates as Container[]
   }
   const elementsAt = (path: Path): Container[] => {
@@ -726,8 +738,8 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
   // with the old wording cannot silently take ownership of the edit.
   const textAt = (element: Container, index: number) => {
     let field = element
-    while (index === 0 && field.children.length === 1) {
-      const child = field.children[0]!
+    while (index === 0 && sourceChildren(field).length === 1) {
+      const child = sourceChildren(field)[0]!
       if (!child.matches('span,b,strong,em,i,u,mark,small') || [...field.childNodes].some(node => node.nodeType === 3 && node.nodeValue?.trim())) break
       field = child
     }
@@ -799,7 +811,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       const [node] = nodes
       const owner = containerOf(node!)
       const step = record.binding.path.at(-1)
-      const prior = step && owner.parentElement?.children[step.index]
+      const prior = step && owner.parentElement && sourceChildren(owner.parentElement)[step.index]
       if (prior && prior !== owner && matches(prior, step) && sameScope(prior, record.scope)
         && !fieldIdentity(record.binding.path, record.scope)?.keyed) return { status: 'unresolved' }
     }
@@ -838,7 +850,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       && fieldIdentity(record.binding.path, record.scope)?.keyed) {
       const matches = [...values.values()][0]!
       const node = matches.length === 1 && matches[0]
-      if (node && node.parentNode?.childNodes.length === 1) return { node, status: 'bound' }
+      if (node && node.parentNode && sourceNodes(node.parentNode).length === 1) return { node, status: 'bound' }
     }
     // An SVG redraw or a professional chart edit may replace the text node.
     // Only the presentation follows that stable field, never a stale caption.
@@ -869,7 +881,32 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     }
     styles.clear()
   }
+  const removeIllustration = (state: Applied) => {
+    if (!state.illustration) return
+    const { image, paragraph, styles } = state.illustration
+    image.remove()
+    restoreStyles(paragraph, styles)
+    state.illustration = undefined
+  }
+  const illustrate = (key: string, state: Applied, value?: ComponentAuthorRecord['overrides']['inlineImage']) => {
+    const paragraph = value && state.element.closest('p')
+    if (state.illustration && state.illustration.paragraph !== paragraph) removeIllustration(state)
+    if (!value || !paragraph || !within(paragraph)) return
+    const { image, styles } = state.illustration ??= { image: doc.createElement('img'), paragraph, styles: new Map() }
+    illustrations.add(image)
+    setAttribute(image, 'data-cw-inline-image', key)
+    setAttribute(image, 'alt', value.alt)
+    setAttribute(image, 'width', String(value.width))
+    const css = { height: 'auto', ...imageStyle(value.side) }
+    setAttribute(image, 'style', Object.entries(css).map(([name, style]) => name + ':' + style).join(';'))
+    setAttribute(image, 'src', options.resolveResource?.(value.src) ?? value.src)
+    if (image.parentElement !== paragraph) paragraph.prepend(image)
+    // Contain tall floats without turning a hidden paragraph back on.
+    if (!state.styles.has('display') && win.getComputedStyle(paragraph).display === 'block')
+      applyStyles(paragraph, styles, { display: 'flow-root' }, undefined, 'text')
+  }
   const restore = (state: Applied) => {
+    removeIllustration(state)
     if (state.node && state.content && valueOf(state.node) === state.content.applied) {
       if (state.node.nodeType === 3) state.node.nodeValue = state.content.original
       else setAttribute(state.node as HTMLImageElement, 'src', state.content.original)
@@ -881,7 +918,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     if (state.control) restoreStyles(state.control.element, state.control.styles)
     state.resize?.disconnect()
   }
-  const apply = (record: ComponentAuthorRecord, state: Applied, contentBound: boolean) => {
+  const apply = (record: ComponentAuthorRecord, state: Applied, contentBound: boolean, key: string) => {
     const element = state.element
     if (!state.node) return applyPresentation({ ...record, overrides: { geometry: record.overrides.geometry } }, state, element)
     const value = !contentBound || graphic(state.node) ? undefined : record.kind === 'text' ? record.overrides.text : record.overrides.src
@@ -929,6 +966,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     if (button && within(button)) liveButtons.set(record.binding, new WeakRef(button))
     const control = geometry?.control ? controlOf(element) : geometry?.textBlock ? button || textBlockOf(element) : geometry && svgLabelOf(element)
     applyPresentation(record, state, control)
+    illustrate(key, state, contentBound && record.kind === 'text' ? record.overrides.inlineImage : undefined)
   }
   const applyPresentation = (record: ComponentAuthorRecord, state: Applied, control?: Styled) => {
     const element = state.element, geometry = record.overrides.geometry
@@ -1070,7 +1108,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
           const state = active.get(key) ?? { node: result.node, element, attributes: new Map(), styles: new Map() }
           active.set(key, state)
           if (!result.node) {
-            apply(record, state, false)
+            apply(record, state, false, key)
             status(key, result.status)
             continue
           }
@@ -1078,12 +1116,12 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
           if (result.geometryOnly) {
             // A shared frame follows the SVG label. The other caption keeps
             // its own editable object and never inherits the prefix or style.
-            apply({ ...record, overrides: { geometry: record.overrides.geometry } }, state, false)
+            apply({ ...record, overrides: { geometry: record.overrides.geometry } }, state, false, key)
             if (descriptions.get(result.node)?.observation.authorKey === key) descriptions.delete(result.node)
             status(key, result.status)
             continue
           }
-          apply(record, state, result.status === 'bound')
+          apply(record, state, result.status === 'bound', key)
           const nextValue = result.node.nodeType === 3 ? authorValueOf(result.node) : valueOf(result.node)
           if (oldValue !== nextValue) for (const index of lookup?.nodeIndexes.get(result.node) ?? []) {
             const old = index.get(oldValue)?.filter(node => node !== result.node) ?? []
@@ -1194,7 +1232,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     if (node.parentNode?.nodeType === 11) return undefined
     // A text run with siblings is part of its parent's rich content, not an
     // independently resizable element. Its content is still directly editable.
-    if (!control && !block && element instanceof win.HTMLElement && node.nodeType === 3 && [...element.childNodes].filter(child => child.nodeType === 1 || child.textContent?.trim()).length !== 1) return undefined
+    if (!control && !block && element instanceof win.HTMLElement && node.nodeType === 3 && contentSiblings(element).length !== 1) return undefined
     const invert = (m: Matrix): Matrix | undefined => {
       const determinant = m[0] * m[3] - m[1] * m[2]
       return Math.abs(determinant) < 1e-10 ? undefined : [m[3] / determinant, -m[1] / determinant, -m[2] / determinant, m[0] / determinant,
@@ -1395,7 +1433,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       }
       if (style.fill && win.CSS?.supports('color', style.fill)) result.color = style.fill
     }
-    const siblings = [...element.childNodes].filter(child => child.nodeType === 1 || child.textContent?.trim())
+    const siblings = contentSiblings(element)
     if (element instanceof win.HTMLElement && siblings.length === 1 && style.display !== 'inline' && style.display !== 'contents') {
       const width = element.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
       if (width > 0) result.width = `${width}px`
@@ -1575,5 +1613,5 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
 
 /** Keep the embedded and in-process consumers on the same paint reader. */
 export function domAuthoringFactorySource(): string {
-  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()})))`
+  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()})))`
 }

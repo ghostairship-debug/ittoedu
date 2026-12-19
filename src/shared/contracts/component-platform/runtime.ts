@@ -141,7 +141,11 @@ export interface ComponentAuthorRecord {
   kind: 'text' | 'image'
   scope?: ComponentAuthorScope
   binding: ComponentAuthorBinding
-  overrides: { text?: string; src?: string; style?: Record<string, string>; geometry?: ComponentAuthorGeometry }
+  overrides: {
+    text?: string; src?: string; style?: Record<string, string>; geometry?: ComponentAuthorGeometry
+    /** Floats with the bound paragraph while its original text is mounted. Width in CSS pixels. */
+    inlineImage?: { src: string; alt: string; side: 'left' | 'right'; width: number }
+  }
 }
 /** Observed border box in its actual DOM parent; the parent map excludes the object itself. */
 export interface ComponentAuthorGeometryObservation {

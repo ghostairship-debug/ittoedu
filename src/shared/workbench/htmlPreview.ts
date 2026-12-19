@@ -160,8 +160,8 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
     targets: z.array(htmlPreviewTargetReportSchema).max(HTML_PREVIEW_TARGET_MAX),
   }).strict(),
   /**
-   * Apply one human edit. `text` carries the new value; `image` carries real
-   * bytes from the existing picker. Neither carries a disk path.
+   * Apply one human edit. An image replacement carries picker bytes, while
+   * an inline image uses the dropped file's data URL. Neither names a path.
    */
   z.object({
     type: z.literal('html-preview.edit'),
@@ -177,6 +177,7 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
       z.object({ kind: z.literal('text'), value: text }).strict(),
       z.object({ kind: z.literal('style'), patch: z.record(z.string().min(1), z.string().nullable()) }).strict(),
       z.object({ kind: z.literal('geometry'), geometry: componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap() }).strict(),
+      componentAuthorRecordSchema.shape.overrides.shape.inlineImage.unwrap().extend({ kind: z.literal('inline-image') }),
       z.object({
         kind: z.literal('image'),
         name: z.string().min(1),

@@ -72,6 +72,32 @@ it('edits text, styles, geometry and images in one untitled HTML session and und
   }
 })
 
+it('adds a dropped image to bound dynamic text as one undoable edit without rewriting the program', async () => {
+  const source = '<html><body><p></p><script>document.querySelector("p").textContent="原文"</script></body></html>'
+  const { session, edit, current } = await draft(source)
+  const target = { ...paragraph, scriptCreated: true, bindingStatus: 'bound' as const, authoring: {
+    authorKey: 'story', record: { kind: 'text' as const, overrides: {},
+      binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: '原文' } },
+  } }
+  const inlineImage = { src: svgUrl, alt: '雨伞.svg', side: 'right' as const, width: 80 }
+  const drop = { kind: 'inline-image' as const, ...inlineImage }
+  expect(await edit({ ...target, bindingStatus: 'unmounted' }, drop)).toMatchObject({ status: 'rejected' })
+  expect(await edit(target, { kind: 'text', value: '改过的说明' })).toMatchObject({ status: 'applied', revision: 1 })
+  const beforeDrop = current()
+  const overrides = { text: '改过的说明', inlineImage }
+  expect(await edit({ ...target, rawText: overrides.text }, drop)).toMatchObject({
+    status: 'applied', revision: 2, patch: { kind: 'text', value: overrides.text, authoringRecords: { story: { overrides } } },
+  })
+  expect(extractHtmlAuthoringRecords(current()).source).toBe(source)
+  expect(session.read()).toMatchObject({ dirty: true, undoDepth: 2 })
+  const history = (type: 'undo' | 'redo') => session.execute({ documentId: identity.documentId, epoch: identity.epoch,
+    baseRevision: session.read().revision, operationId: type, actor: 'human', mutation: { type } })
+  await history('undo')
+  expect(current()).toBe(beforeDrop)
+  await history('redo')
+  expect(readHtmlAuthoringRecords(current()).story!.overrides).toEqual(overrides)
+})
+
 it('keeps one block transform across drags on different lines and still edits the hit line', async () => {
   const { edit, current } = await draft('<html><body><p>起点<br>终点</p></body></html>')
   const path = [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }]

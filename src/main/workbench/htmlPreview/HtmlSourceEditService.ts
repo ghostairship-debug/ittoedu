@@ -159,6 +159,8 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
     const record = this.records.get(recordKey(request.leaseId, request.loadId, request.target))
     if (!record || record.revision !== request.baseRevision || record.resolved.status !== 'editable'
       || ((request.change.kind === 'text' || request.change.kind === 'image') && record.report.kind !== request.change.kind)) return { status: 'rejected', reason: 'not-editable' }
+    if (request.change.kind === 'inline-image' && (record.report.kind !== 'text' || record.report.bindingStatus !== 'bound'
+      || record.report.authoring?.record.kind !== 'text')) return { status: 'rejected', reason: 'not-editable' }
     const resolvedRecord = record.resolved
     return this.withEditAccess<HtmlPreviewEditOutcome>(context, async () => {
       const snapshot = await this.dependencies.readDocument(request.documentId)
@@ -189,12 +191,12 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       // Keep an emptied field's source text node for subsequent paste and cold
       // rebind. The existing author record owns the empty displayed value.
       const emptyText = request.change.kind === 'text' && request.change.value === '' && Boolean(described)
-      let authoring = resolvedRecord.locator.authoring ?? ((request.change.kind === 'geometry' || ownsValue || independentTextStyle || emptyText) ? described : undefined)
+      const useRecord = request.change.kind === 'geometry' || request.change.kind === 'inline-image' || ownsValue || independentTextStyle || emptyText
+      let authoring = resolvedRecord.locator.authoring ?? (useRecord ? described : undefined)
       if (authoring) {
-        // The preview moves the whole text block through one bound run. Writing
-        // another transform on a sibling run makes both records translate the
-        // same element on every DOM refresh. Keep the hit for text and the ACK.
-        const block = request.change.kind === 'geometry' && request.change.geometry.textBlock
+        // One bound run owns a block's transform and wrapping image, even
+        // when a sibling run was hit. Keep the actual hit for text and the ACK.
+        const block = request.change.kind === 'inline-image' || (request.change.kind === 'geometry' && request.change.geometry.textBlock)
           ? record.report.geometry?.textBlock : undefined
         const otherRun = block && block.authorKey !== authoring.authorKey
         if (otherRun) {
@@ -241,7 +243,10 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         const overrides = { ...current.overrides }
         let patchValue = record.report.rawText
         if (request.change.kind === 'text') { overrides.text = request.change.value; patchValue = request.change.value }
-        else if (request.change.kind === 'image') {
+        else if (request.change.kind === 'inline-image') {
+          const { src, alt, side, width } = request.change
+          overrides.inlineImage = { src, alt, side, width }
+        } else if (request.change.kind === 'image') {
           overrides.src = patchValue = imageUrl!
         } else if (request.change.kind === 'geometry') overrides.geometry = { ...overrides.geometry, ...request.change.geometry }
         else {
@@ -287,7 +292,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         if (result.status !== 'applied') return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision } : { status: 'rejected', reason: 'conflict' }
         return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true, patch: { handle: request.target, kind: record.report.kind, value: record.report.rawText } }
       }
-      if (request.change.kind === 'geometry') return { status: 'rejected', reason: 'not-editable' }
+      if (request.change.kind === 'geometry' || request.change.kind === 'inline-image') return { status: 'rejected', reason: 'not-editable' }
       const original = record.resolved
       if (original.status !== 'editable' || (request.change.kind === 'text' && !locator.valueSpan)
         || Boolean(locator.valueSpan) !== Boolean(original.locator.valueSpan)
