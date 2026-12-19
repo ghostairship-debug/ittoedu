@@ -38,7 +38,8 @@ let at=0, people=1
 function go(i){ if(people<2) return; at=i }
 const next=()=>go(at+1), fixed=()=>go(2), view=()=>pages[at]
 </script>`
-it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded', 'review'] as const)('uses the current program for the first request (%s)', async mode => {
+it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded', 'review', 'readonly'] as const)('uses the current program for the first request (%s)', async mode => {
+  const review = mode === 'review' || mode === 'readonly'
   const root = await mkdtemp(join(tmpdir(), 'program-focus-'))
   await loadBuiltinComponentSource('guoling.html-program')
   const host = new DocumentHostService(join(root, 'documents'))
@@ -64,7 +65,7 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'
   let turn = 0
   const provider: ModelProvider = { async *stream(request) {
     const names = request.tools?.map(tool => tool.name)
-    if (mode === 'review') {
+    if (review) {
       expect(names).toContain('project.read')
       expect(names).not.toContain('project.apply')
       expect(names).not.toContain('workflow')
@@ -102,7 +103,7 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'
       const west = ref.selection.at(-1)
       expect(west).toMatchObject({ content: { text: '出发' }, focus: { element: { path: 'entry.html',
         text: '<button id="west" class="caption">出发</button>' } } })
-      if (mode === 'review') {
+      if (review) {
         expect(ref.writable).toEqual([])
         expect(ref.selection.some((item: { writableTarget?: string }) => item.writableTarget)).toBe(false)
         expect(names).not.toContain('text.replace')
@@ -126,11 +127,11 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'
       ...(mode === 'review' && { fileContext: { references: [{ path: join(root, '说明.docx'), scope: 'file' as const, pinned: true }], openFiles: [] } }),
       instruction: mode === 'removePage' ? '删除小溪，指向小溪的按钮改到集合' : structural ? '保持我调过的页序，改成至少三人才能出发' :
         mode === 'named' ? '把春日徒步改成春日郊游' : mode === 'style' ? '把这两个按钮的字换成蓝色'
-          : mode === 'review' ? '把按钮改成蓝色，等我确认再改。' : '把这处改成启程',
+          : mode === 'review' ? '把按钮改成蓝色，等我确认再改。' : mode === 'readonly' ? '只读，检查当前网页' : '把这处改成启程',
       documents: [{ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, selection: targets,
         writable: [{ kind: 'document' }, ...targets] }] })
     const ended = await engine.wait(started.runId)
-    if (mode === 'review') {
+    if (review) {
       expect(ended.input.permission).toBe('read-only')
       expect(ended.tools[0]?.result, JSON.stringify(ended.failure)).toMatchObject({ kind: 'error' })
       expect(session.read()).toMatchObject({ revision: snapshot.revision, undoDepth: snapshot.undoDepth })

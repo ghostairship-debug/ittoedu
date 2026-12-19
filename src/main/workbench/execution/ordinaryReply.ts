@@ -12,6 +12,10 @@ const inQuotation = (prefix: string) => /(?:“[^”\n]*|‘[^’\n]*|「[^」\n
 
 const quotedCopy = /“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"\n]*"|(?<!\w)'[^'\n]*'(?!\w)/gu
 
+// A mode directive applies to the run, including files without a bound
+// document. “只读取…” names a read step and “用只读模式展示” describes the page.
+const readOnlyDirective = /^(?:只读(?=$|[\s：:])|read[- ]only(?=$|[：:]))/i
+
 // Only an explicit hold on editing applies to every local tool. A constraint
 // on a field, an example in quotes or a hold on saving alone does not.
 export function withholdDraftEdits(instruction: string, bound = true) {
@@ -19,16 +23,18 @@ export function withholdDraftEdits(instruction: string, bound = true) {
   if (/等我确认(?:后)?\s*再\s*(?:改|修|应用|写回)/.test(copy)) return true
   return copy.split(/[，。；！？,;!?\n]/u).some(part => {
     const step = part.trim().replace(/^请\s*/, '')
-    return /之?前\s*先问我/.test(step) && !persistence.test(step)
+    return readOnlyDirective.test(step)
+      || /之?前\s*先问我/.test(step) && !persistence.test(step)
       || bound && draftRestriction(step, 'local')
   })
 }
 
+const discussionOnly = /(?:^|[，。；！,;!\s])(?:请)?(?:只|仅)(?:需|要|想)?(?:讨论|解释|讲解|举例|给(?:我)?建议)|\b(?:only|just) (?:discuss|explain)\b/i
+
 /** A discussion can withhold an edit, never grant one. Both the inline
  * button and the ordinary composer use the user's unmodified instruction. */
 export function textDiscussion(instruction: string) {
-  return withholdDraftEdits(instruction)
-    || /(?:^|[，。；！,;!\s])(?:请)?(?:只|仅)(?:需|要|想)?(?:讨论|解释|讲解|举例|给(?:我)?建议)|\b(?:only|just) (?:discuss|explain)\b/i.test(instruction)
+  return withholdDraftEdits(instruction) || discussionOnly.test(instruction)
 }
 
 // Classify the object of a request, not the subject of its explanation.
@@ -197,7 +203,8 @@ function requestedOutput(instruction: string, names: readonly string[], bound = 
     }
     if (/^(?:仅|只)(?:需要?|要|用|能)?(?:回复|回答|答复)/.test(replyStep)
       && !/^只要.+就(?!(?:好|行|够|可以)了?$)/.test(replyStep)) return 'chat'
-    if (/^(?:只读(?=$|[取\s])|(?:仅|只)(?:需|要)?(?:阅读|分析|查看|看看|说明|做(?:解释|讲解|说明|讨论|分析)$))/.test(clause)
+    if (readOnlyDirective.test(clause)
+      || /^(?:仅|只)(?:需|要)?(?:阅读|分析|查看|看看|说明|做(?:解释|讲解|说明|讨论|分析)$)/.test(clause)
       || /\b(?:read[- ]only|(?:just|only) (?:read|review|discuss))\b/i.test(clause)) return 'chat'
 
     const restriction = negated.exec(replyStep)
@@ -325,7 +332,7 @@ export function ordinarySelectedText(input: ExecutionStart) {
     || input.capabilityProfile || input.context?.length || input.inputContext?.attachments.length
     || input.inputContext?.context.some(({ provenance }) =>
       provenance.kind !== 'history' || provenance.documentId !== field.documentId)) return false
-  if (textDiscussion(input.instruction)) return true
+  if (discussionOnly.test(input.instruction)) return true
   // Only a source-backed text selection can stand alone. A runtime value
   // or a label on a control points into the page even for a question.
   // Access to that context is independent of permission to replace it.
@@ -334,7 +341,8 @@ export function ordinarySelectedText(input: ExecutionStart) {
   const binding = target.record?.binding
   if (binding?.kind === 'dom' && binding.path.some(node =>
     ['button', 'a', 'select', 'label'].includes(node.tag) || node.attributes?.role === 'button')) return false
-  return !/(?:保存|另存|导出|改(?:成|为)[^，。！？\n]*色|(?:调整|修改|更改|设置)[^，。！？\n]*(?:样式|颜色|字号|字体|布局)|\b(?:save|export|restyle)\b)/i.test(input.instruction)
+  return withholdDraftEdits(input.instruction)
+    || !/(?:保存|另存|导出|改(?:成|为)[^，。！？\n]*色|(?:调整|修改|更改|设置)[^，。！？\n]*(?:样式|颜色|字号|字体|布局)|\b(?:save|export|restyle)\b)/i.test(input.instruction)
 }
 
 /** Do not replace one field with a labelled example or a list of alternatives. */

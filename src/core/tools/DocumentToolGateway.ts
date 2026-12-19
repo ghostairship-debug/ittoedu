@@ -263,7 +263,7 @@ export class DocumentToolGateway implements ToolGateway {
   private readonly runs = new Map<string, Run>()
   private readonly startingRuns = new Map<string, { parent?: string; documents: ReadonlySet<string> }>()
   private readonly revokedRuns = new Set<string>()
-  private readonly operationLeases = new Map<string, { runId: string; leases: ReadonlyMap<string, string>; generations: ReadonlyMap<string, number> }>()
+  private readonly operationLeases = new Map<string, { runId: string; leases: ReadonlyMap<string, string>; generations: ReadonlyMap<string, number>; historyGroup?: string }>()
   private readonly writeTaskBarriers = new Map<string, number>()
   private readonly writeTaskGenerations = new Map<string, number>()
   private hostServicesConfigured = false
@@ -2465,15 +2465,17 @@ export class DocumentToolGateway implements ToolGateway {
     if (!callId) throw new ToolError('invalid-call-id', '工具调用缺少宿主编号')
     return `tool:${documentDigest({ runId, callId })}`
   }
-  private captureOperationLeases(runId: string, operationId: string): void {
+  private captureOperationLeases(runId: string, operationId: string, historyGroup?: string): void {
     const run = this.run(runId)
-    if (!run.stopped && !this.operationLeases.has(operationId)) this.operationLeases.set(operationId, { runId, leases: new Map(run.documentLeases), generations: new Map(this.writeTaskGenerations) })
+    if (!run.stopped && !this.operationLeases.has(operationId)) this.operationLeases.set(operationId, {
+      runId, leases: new Map(run.documentLeases), generations: new Map(this.writeTaskGenerations), historyGroup,
+    })
   }
   /** Main-only admission, before asynchronous path preparation or approval. The identity is already normalized. */
   captureHostOperation(runId: string, operationId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument,
-    hostTaskTargets?: readonly unknown[]): void {
+    hostTaskTargets?: readonly unknown[], historyGroup?: string): void {
     if (!this.runs.has(runId)) return // Ordinary disk operations need no document run.
-    this.captureOperationLeases(runId, operationId)
+    this.captureOperationLeases(runId, operationId, historyGroup)
     const digest = this.operationRequestDigest(input, expectedDocument, hostTaskTargets), previous = this.callDigests.get(operationId)
     if (previous && (previous.runId !== runId || previous.digest !== digest))
       throw new ToolError('operation-payload-mismatch', '同一调用编号不能提交不同内容')
@@ -4577,6 +4579,7 @@ export class DocumentToolGateway implements ToolGateway {
     sourceOperation?.assertActive?.()
     const result = await session.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch, operationId, baseRevision: snapshot.revision,
       actor: run.grant.actor, runId, runLeaseId: this.operationLease(runId, operationId, snapshot.documentId), requestDigest,
+      historyGroup: this.operationLeases.get(operationId)?.historyGroup,
       ...(sourceSplices.length || aggregateMappings.length ? { textChanges: { source: sourceSplices, flow: [], ...(aggregateMappings.length ? { aggregateMappings } : {}) } } : {}),
       mutation: { type: 'command', command } }, { rebaseComponentExpectations: expectedDocument === undefined && command.type === 'component-platform.apply' })
     const committed = result.status === 'applied' || result.status === 'unchanged' ? session.readRevision(result.revision) : undefined

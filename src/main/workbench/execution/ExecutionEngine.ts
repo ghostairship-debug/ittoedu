@@ -4508,7 +4508,7 @@ export class ExecutionEngine {
     }
   }
   private async execute(active: ActiveRun, tool: ExecutionToolRecord, precomputed?: ToolResult,
-    preparedWorkflowSources?: readonly PreparedTaskSource[]): Promise<void> {
+    { preparedWorkflowSources, historyGroup }: { preparedWorkflowSources?: readonly PreparedTaskSource[]; historyGroup?: string } = {}): Promise<void> {
     const { record } = active
     const graph = record.workflow
     const node = tool.origin === 'host' && graph && tool.call.name === 'artifact.save'
@@ -4562,7 +4562,8 @@ export class ExecutionEngine {
       }
     } catch (error) { filePreflightError = error instanceof Error ? error.message : String(error) }
     let webSource: { url: string; version?: string } | undefined
-    if (precomputed === undefined) this.options.gateway.captureHostOperation(record.runId, this.options.gateway.operationIdentity(record.runId, tool.callId), tool.call, tool.hostExpectedDocument, tool.hostTaskTargets)
+    if (precomputed === undefined) this.options.gateway.captureHostOperation(record.runId, this.options.gateway.operationIdentity(record.runId, tool.callId),
+      tool.call, tool.hostExpectedDocument, tool.hostTaskTargets, historyGroup)
     if (active.unresolvedToolNames.size || active.unresolvedEffects.length
       || record.tools.some(prior => prior.callId !== tool.callId && prior.call.name !== 'programmatic.execute'
         && (prior.state === 'executing' && this.effectNames(prior.call).length > 0
@@ -5538,7 +5539,7 @@ export class ExecutionEngine {
     await active.steeringAcceptance?.catch(() => undefined)
     if (tool.state !== 'returned' && steeringVersion !== undefined && userSteeringCount(active.record) > steeringVersion)
       await this.cancelUnstartedForSteering(active, tool)
-    else await this.execute(active, tool, undefined, preparedWorkflowSources)
+    else await this.execute(active, tool, undefined, { preparedWorkflowSources })
     return tool
   }
   private assertFrozenReviewRequestBudget(active: ActiveRun): void {
@@ -6289,6 +6290,7 @@ export class ExecutionEngine {
           && !record.input.fileContext?.officeCard
           && ['read', 'inspect', 'listChildren', 'skills.list', 'skills.read'].includes(tool.call.name)))
         let observationsDeliveredThrough = 0, supersededRound = false
+        let patchGroup: string | undefined
         await runToolRoundInOrder(calls, {
           signal: active.controller.signal,
           isCurrent: tool => this.active.get(record.runId) === active && tool.state !== 'returned' && !active.stopped,
@@ -6303,6 +6305,10 @@ export class ExecutionEngine {
 
             // A preceding call can move a literal to a different element. Check
             // the frozen target just before dispatch, then use the normal writer.
+            // A reply may split one edit across several source ranges. Use the
+            // host call id before an untitled patch becomes text.replace.
+            if (tool.call.name === 'file.patch') patchGroup ??= tool.callId
+            else patchGroup = undefined
             const input = tool.call.input
             if (active.htmlCatalog === 'draft' && tool.call.name === 'file.patch' && input && typeof input === 'object' && 'target' in input) {
               try {
@@ -6335,7 +6341,7 @@ export class ExecutionEngine {
                   message: error instanceof Error ? error.message : '无法应用局部修改，请核对源码。' }).then(() => undefined)
               }
             }
-            if (!parallelReads.has(tool)) return this.execute(active, tool).then(() => undefined)
+            if (!parallelReads.has(tool)) return this.execute(active, tool, undefined, { historyGroup: patchGroup }).then(() => undefined)
             if (active.stopped || active.controller.signal.aborted)
               return { kind: 'error' as const, code: 'run-stopped', message: '运行已停止' }
             // Parallel reads need the same durable invocation and receipt boundary as serial tools.

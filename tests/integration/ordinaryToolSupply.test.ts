@@ -23,7 +23,8 @@ import { htmlDraftDocumentId } from '../../src/shared/workbench/executionTimelin
 import { htmlReplyCandidates } from '../../src/shared/html/htmlReplyCandidates'
 
 type Body = { messages: { role: string; content: unknown }[]; tools?: { function: { name: string; parameters: object } }[] }
-type Reply = string | { name: string; input: object }
+type Call = { name: string; input: object }
+type Reply = string | Call | Call[]
 const names = (body: Body) => body.tools?.map(tool => tool.function.name) ?? []
 const parameters = (body: Body, name: string) => body.tools?.find(tool => tool.function.name === wire(name))?.function.parameters
 const page = '<!doctype html><html><body><h1>开放日</h1><button onclick="this.disabled=true">报名 9 席</button></body></html>'
@@ -51,8 +52,9 @@ async function desktop(reply: (body: Body, index: number) => Reply | Promise<Rep
     fetch: async (_, init) => {
       const body: Body = JSON.parse(String(init?.body))
       const answer = await reply(body, bodies.push(body) - 1)
-      const delta = typeof answer === 'string' ? { content: answer } : { tool_calls: [{ index: 0, id: randomUUID(), type: 'function',
-        function: { name: wire(answer.name), arguments: JSON.stringify(answer.input) } }] }
+      const delta = typeof answer === 'string' ? { content: answer } : { tool_calls: (Array.isArray(answer) ? answer : [answer])
+        .map(({ name, input }, index) => ({ index, id: randomUUID(), type: 'function',
+          function: { name: wire(name), arguments: JSON.stringify(input) } })) }
       const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', ...delta },
         finish_reason: typeof answer === 'string' ? 'stop' : 'tool_calls' }] }
       return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
@@ -275,6 +277,19 @@ it.each([
   expect(await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)).toBeFalsy()
 })
 
+it('keeps workspace sources readable without a write grant on an explicit read-only turn', async () => {
+  const replies: Reply[] = [{ name: 'file.read', input: {} }, { name: 'tools.load', input: { names: ['file.patch'] } },
+    { name: 'file.patch', input: { path: '排期.txt', oldText: '9 席', newText: '18 席' } }, page]
+  const { workspace, send, documents } = await desktop((_, i) => replies[i] ?? '结束。')
+  const path = join(workspace.rootPath, '排期.txt')
+  await writeFile(path, scheduleText)
+  const run = await send('只读，查看排期.txt 并说明内容。')
+  expect(await readFile(path, 'utf8')).toBe(scheduleText)
+  expect(run.tools[0]?.result).toMatchObject({ kind: 'read', data: { text: scheduleText } })
+  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'error' })
+  expect(documents.registry.list()).toEqual([])
+})
+
 const buttonExample = {
   target: 'chat' as const, filename: '排期.txt', source: '开放日报名 9 席。点击报名后禁用按钮。',
   reply: '按钮第一次点击后会被禁用，因此不能再点。完整代码如下。\n\n~~~html\n' + page + '\n~~~',
@@ -354,6 +369,38 @@ it('patches an untitled page from its current handle without resending the whole
   expect(session.read()).toMatchObject({ revision: before.revision + 1, undoDepth: before.undoDepth + 1,
     model: { source: human.replace('<h1>', '<h1 style="color:blue;text-decoration:underline">') } })
   expect(await readdir(workspace.rootPath)).toEqual([])
+})
+
+it('undoes consecutive patches from one reply together, separate from the human edit and next reply', async () => {
+  const { documents, send } = await desktop((body, i) => {
+    if (!i) return page
+    if (i > 2) return '已更新。'
+    const target = frozenPage(body).target
+    const patch = (oldText: string, newText: string) => ({ name: 'file.patch', input: { target, oldText, newText } })
+    return i === 1 ? [patch('<h1>', '<h1 class="title">'), patch('9 席', '12 席')] : patch('<button ', '<button class="action" ')
+  })
+  await send('做一页开放日网页。')
+  const [{ documentId, epoch }] = documents.registry.list()
+  const session = documents.registry.get(documentId)
+  const human = page.replace('开放日', '校园开放日')
+  const act = (mutation: Parameters<typeof session.execute>[0]['mutation']) => session.execute({
+    documentId, epoch, baseRevision: session.read().revision, operationId: randomUUID(), actor: 'human', mutation })
+  await act({ type: 'command', command: { type: 'markdown.replace', source: human } })
+  const before = session.read()
+  const run = await send('把名额改为 12 席，给标题和按钮设置样式类。', {
+    documents: [{ documentId, epoch, revision: before.revision, writable: [{ kind: 'document' }] }],
+  })
+  expect(run.tools.map(tool => tool.result)).toMatchObject([1, 2, 3].map(n => ({
+    kind: 'document-operation', result: { status: 'applied', revision: before.revision + n },
+  })))
+  const changed = human.replace('<h1>', '<h1 class="title">').replace('9 席', '12 席')
+  expect(session.read().undoDepth).toBe(before.undoDepth + 2)
+  await act({ type: 'undo' })
+  expect(session.read().model).toMatchObject({ source: changed })
+  await act({ type: 'undo' })
+  expect(session.read().model).toMatchObject({ source: human })
+  await act({ type: 'redo' })
+  expect(session.read().model).toMatchObject({ source: changed })
 })
 
 it.each(['unrelated', 'keep', 'apply'] as const)('binds a pending patch to the original span while editing (%s)', async mode => {
@@ -450,7 +497,7 @@ it('keeps the draft target after discovery and does not insert the same prefix t
     model: { source: page.replace('<h1', '<h1 style="color:blue"') } })
 })
 
-it.each(['请把实报改为 18 等我确认再改。', '请把名额改为 12 席，完整 HTML 发我，不要修改当前网页的内容。',
+it.each(['只读，检查当前网页', '请把实报改为 18 等我确认再改。', '请把名额改为 12 席，完整 HTML 发我，不要修改当前网页的内容。',
   '请把名额改为 12 席，不要保存或修改当前稿。', '请把名额改为 12 席，不保存也不要写回。'])(
   'holds the actual page write grant when application requires prior confirmation or is forbidden (%s)', async instruction => {
   const { documents, send, bodies } = await desktop((body, i) => {
@@ -637,6 +684,7 @@ it('uses the named material before drafting and keeps a requested copy off the h
       }
       expect(await decision(edit + '，点击后不要修改页面，其他都不要改，不写盘。')).toMatchObject({ kind: 'replace', source: changed })
       expect(await decision('把标题改为“等我确认再改”。')).toMatchObject({ kind: 'replace' })
+      expect(await decision('把标题改为“只读”。')).toMatchObject({ kind: 'replace' })
       const partial = '只需替换按钮这一段。\n~~~html\n<style>button{background:green}</style><button onclick="this.disabled=true">报名 9 席</button>\n~~~'
       expect(await decision('把报名按钮改成绿色，其他都不要动。', partial)).toEqual({ kind: 'chat' })
       await service.runs.save({ ...run, status: 'running', version: run.version + 1 })
@@ -985,6 +1033,7 @@ it.each<{
   { target: 'draft', instruction: '读安排.txt 后建一份网页草稿，别只放在聊天里。', reply: page },
   { target: 'draft', instruction: '请根据安排.txt 做一页报名网页，放在未保存的工作稿中，不要写入磁盘。', reply: page },
   { target: 'draft', instruction: '请别替换原文，读安排.txt 后另做一页网页。', reply: page },
+  { target: 'draft', instruction: '只读取安排.txt，做一页报名网页，用只读模式展示。', reply: page },
   { target: 'chat', instruction: '读安排.txt，不要修改原稿。', reply: page },
   { target: 'chat', instruction: '别改原文，按安排.txt 写完整网页，但只在回复中展示。', reply: page },
   { target: 'chat', instruction: '按安排.txt 写完整网页，不要修改原稿，先别另建工作稿。', reply: page },

@@ -122,8 +122,8 @@ it('answers a question about the selected HTML sentence without editing the noti
   expect(session.read()).toMatchObject({ model: { source }, undoDepth: 0 })
 })
 
-it.each(['请只将选中场次的实际容量改到 19，保留其他内容。', '选中场次的实际容量改为19，其他不动。', '能把选中场次的容量改为19吗？'])(
-  'keeps the sending control behind a repeated script-generated label and edits its current source (%s)', async instruction => {
+it.each(['请只将选中场次的实际容量改到 19，保留其他内容。', '选中场次的实际容量改为19，其他不动。', '能把选中场次的容量改为19吗？', '只读，检查当前网页'])(
+  'keeps the sending control behind a repeated script-generated label and reads its current source (%s)', async instruction => {
   const { send, requests, workspace, documents } = await fixture([{ name: 'file.read', input: { path: 'map.html' } },
     { name: 'file.patch', input: { path: 'map.html', oldText: 'a:20', newText: 'a:19' } }, '已改。'])
   const path = join(workspace.rootPath, 'map.html')
@@ -134,10 +134,16 @@ it.each(['请只将选中场次的实际容量改到 19，保留其他内容。'
   const target: HtmlAuthorFieldTarget = { kind: 'html-author-field', field: 'text', authorKey: 'local',
     record: { kind: 'text', overrides: {}, binding: { kind: 'dom', baseline: '工坊', textIndex: 0,
       path: [{ tag: 'body', index: 0 }, { tag: 'button', index: 0, attributes: { 'data-location': 'a' } }] } } }
-  await send(instruction, {
+  const run = await send(instruction, {
     documents: splitComposerReferences([{ documentId, epoch, revision, writable: [{ kind: 'document' }], selection: [target] }]),
   })
   expect(String(requests[0].messages[1].content)).toContain('"data-location":"a"')
+  if (instruction === '只读，检查当前网页') {
+    expect(run.tools[0]?.result).toMatchObject({ kind: 'read', data: { text: source } })
+    expect(requests[0].tools?.map(t => t.function.name)).not.toContain(modelToolWireName('file.patch'))
+    expect(documents.registry.get(documentId).read()).toMatchObject({ revision, dirty: false, model: { source } })
+    return
+  }
   expect(requests[0].tools?.map(t => t.function.name)).toContain(modelToolWireName('file.patch'))
   expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true, model: { source: source.replace('a:20', 'a:19') } })
 })
