@@ -62,6 +62,32 @@ describe('Office draft merge', () => {
     expect(inspectOfficeContent(merged.bytes, 'docx')).toMatchObject({ paragraphs: [{ text: 'New' }, { text: 'New' }] })
   })
 
+  it('keeps a local signature and new Word paragraph IDs, but rejects competing edits to the same gate', async () => {
+    const { bytes: base } = await applyOfficeContent(undefined, { operation: 'create', format: 'docx',
+      blocks: [{ type: 'paragraph', text: '改至西门集合。' }, { type: 'paragraph', text: '年级组' }] })
+    const edit = (index: number, text: string) => applyOfficeContent(base, { operation: 'edit', format: 'docx',
+      edits: [{ type: 'paragraph', index, text }] })
+    const returned = await edit(0, '改至东门集合。')
+    const pkg = new OfficePackage(returned.bytes), part = 'word/document.xml'
+    const root = pkg.xml(part).documentElement
+    root.setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns:w16du', 'http://schemas.microsoft.com/office/word/2023/wordml/word16du')
+    root.setAttributeNS('http://schemas.openxmlformats.org/markup-compatibility/2006', 'mc:Ignorable', 'w14 w16du')
+    const paragraphs = descendants(pkg.xml(part), NS.word, 'p')
+    const w14 = 'http://schemas.microsoft.com/office/word/2010/wordml'
+    paragraphs[0]!.setAttributeNS(w14, 'w14:paraId', '1F4F8124')
+    paragraphs[1]!.setAttributeNS(w14, 'w14:paraId', '481A054A')
+    pkg.write(part)
+    const incoming = { ...returned, bytes: pkg.save() }
+    const local = await edit(1, '六年级组 陈老师')
+    const merged = await mergeOfficeContent(base, incoming, local.bytes)
+    expect(new OfficePackage(merged.bytes).xml(part).documentElement.lookupNamespaceURI('w16du')).toBe(root.lookupNamespaceURI('w16du'))
+    expect(inspectOfficeContent(merged.bytes, 'docx')).toMatchObject({ paragraphs: [
+      { text: '改至东门集合。', paraId: '1F4F8124' }, { text: '六年级组 陈老师', paraId: '481A054A' },
+    ] })
+    const competing = await edit(0, '改至南门集合。')
+    await expect(mergeOfficeContent(base, incoming, competing.bytes)).rejects.toMatchObject({ code: 'office-merge-conflict' })
+  })
+
   it('does not transfer an edit to the other class when identical directions move with their headings', async () => {
     const create = (names: string[]) => applyOfficeContent(undefined, { operation: 'create', format: 'docx',
       blocks: names.map(text => ({ type: 'paragraph' as const, text })) })

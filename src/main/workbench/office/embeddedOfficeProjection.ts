@@ -1,4 +1,5 @@
 import { resourceContentSha256 } from '../../../shared/resourceContent'
+import { UserFacingError } from '../../../shared/errors'
 import type { EmbeddedOfficeRequest, EmbeddedOfficeSnapshot } from '../../../shared/workbench/embeddedOffice'
 import { blankOfficeContent } from './blankOfficeContent'
 import { applyOfficeContent } from './OfficeContentService'
@@ -36,7 +37,7 @@ export async function projectEmbeddedOffice(input: EmbeddedOfficeRequest): Promi
       current = (await mergeOfficeContent(base, { format, bytes: incoming, changedParts: [], diagnostics: [] }, bytes)).bytes
     } catch (error) {
       if (!(error instanceof OfficeDraftMergeConflict)) throw error
-      throw new Error('Word 修改冲突：' + error.reason + '。已保留工程稿，请查看来源差异。')
+      throw new UserFacingError('文档未合并', 'Word 修改冲突：' + error.reason + '。', '已保留工程稿，请查看来源差异。')
     }
   }
   const pkg = new OfficePackage(current)

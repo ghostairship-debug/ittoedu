@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { XMLSerializer } from '@xmldom/xmldom'
 import { strToU8 } from 'fflate'
-import { NS, OfficePackage } from './officePackage'
+import { NS, OfficePackage, textOf } from './officePackage'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 import { inspectPartRelationships, validateOfficePackageChanges } from './officeNativeDependencies'
 import { address, recalculateXlsx, sheets, updateDimension } from './xlsxContent'
@@ -65,6 +65,8 @@ function assertNewRelationshipInputs(base: OfficePackage, proposed: OfficePackag
   }
 }
 
+const word2010 = 'http://schemas.microsoft.com/office/word/2010/wordml'
+
 function nodeKey(node: Node): { key: string; explicit: boolean; label: string } {
   if (!element(node)) return { key: `#${node.nodeType}`, explicit: false, label: node.nodeName }
   let id: string | null | undefined
@@ -73,13 +75,25 @@ function nodeKey(node: Node): { key: string; explicit: boolean; label: string } 
     id = nonvisual && Array.from(nonvisual.childNodes).filter(element).find(value => value.localName === 'cNvPr')?.getAttribute('id')
   }
   id ||= node.getAttributeNS(NS.officeRelationship, 'id') || node.getAttributeNS(NS.word, 'id')
-    || node.getAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', 'paraId')
+    || node.getAttributeNS(word2010, 'paraId')
     || node.getAttribute('id') || node.getAttribute('Id')
   if (!id) {
     if (node.namespaceURI === NS.sheet) id = node.getAttribute('r') || (node.localName === 'numFmt' ? node.getAttribute('numFmtId') : null)
     else if (!node.namespaceURI || node.namespaceURI.endsWith('/content-types')) id = node.getAttribute('PartName') || node.getAttribute('Extension')
   }
   return { key: qualified(node) + (id ? `[${id}]` : ''), explicit: !!id, label: node.nodeName + (id ? `[${id}]` : '') }
+}
+
+// A Word save assigns paraId even to untouched paragraphs and can split runs.
+// Match a newly identified paragraph only to its unique, unchanged text in place.
+function paragraphAnchors(nodes: Node[]) {
+  const positions = new Map<string, number>()
+  nodes.forEach((node, index) => {
+    if (!element(node) || node.namespaceURI !== NS.word || node.localName !== 'p') return
+    const text = textOf(node, NS.word)
+    if (text.trim()) positions.set(text, positions.has(text) ? -1 : index)
+  })
+  return positions
 }
 
 function reconcile<T>(base: T, proposed: T, latest: T, location: string): T {
@@ -114,6 +128,17 @@ class XmlMerge {
       return result
     }
     const baseGroups = group(base), sideGroups = group(side), otherGroups = group(other), identities: string[] = []
+    const unkeyedParagraph = `{${NS.word}}p`
+    if (baseGroups.has(unkeyedParagraph) && !sideGroups.has(unkeyedParagraph)) {
+      const original = paragraphAnchors(base), saved = paragraphAnchors(side)
+      for (const [text, index] of original) {
+        if (index < 0 || saved.get(text) !== index || nodeKey(base[index]!).explicit) continue
+        const paragraph = side[index] as Element
+        if (!paragraph.getAttributeNS(word2010, 'paraId')) continue
+        const { key } = nodeKey(paragraph)
+        if (!baseGroups.has(key) && sideGroups.get(key)?.length === 1) baseGroups.set(key, [index])
+      }
+    }
     // A repeated paragraph has no identity of its own. Its surrounding headings
     // can still prove that ordinal positions changed, even if only the headings
     // have paraIds and therefore belong to different key groups.
@@ -236,6 +261,11 @@ class XmlMerge {
       return conflict(location, '同一节点已修改、替换或删除')
     if (base.namespaceURI === NS.sheet && base.localName === 'dimension') return target.importNode(latest, true)
     const next = target.importNode(latest, false) as Element
+    // Prefixes in values such as mc:Ignorable aren't declared by the serializer.
+    for (const attr of Array.from(proposed.attributes)) {
+      if (attr.prefix === 'xmlns' && !next.hasAttributeNS(xmlns, attr.localName))
+        next.setAttributeNS(xmlns, attr.name, attr.value)
+    }
     const oldAttrs = attributes(base), aiAttrs = attributes(proposed), humanAttrs = attributes(latest)
     for (const key of new Set([...oldAttrs.keys(), ...aiAttrs.keys(), ...humanAttrs.keys()])) {
       const before = oldAttrs.get(key), edited = aiAttrs.get(key), current = humanAttrs.get(key)
