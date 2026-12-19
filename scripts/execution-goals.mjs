@@ -223,9 +223,9 @@ export function mergeGoals(state, input, root) {
     if (!nonempty(patch.id)) fail('goal id required')
     const old = state.goals[patch.id]
     const next = { ...old, ...patch }
-    // Reopening one criterion must not require reconstructing an accepted
-    // sibling's disposable unpacked build. New or resubmitted proof stays strict.
-    if (old && next.status === 'partial') {
+    // Opening or closing a gap preserves unchanged, previously accepted
+    // siblings. A new proof or resubmitting a completed goal remains strict.
+    if (old && (next.status === 'partial' || old.status === 'partial' && next.status === 'achieved')) {
       for (const criterion of next.criteria ?? []) {
         const previous = old.criteria.find(item => item.id === criterion.id)
         if (previous?.status === 'verified' && JSON.stringify(previous) === JSON.stringify(criterion))

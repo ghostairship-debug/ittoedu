@@ -203,6 +203,15 @@ test('a removed unpacked build is reported on historical audit and required for 
   f.reject(/missing evidence\/source file/, 'goals', f.write('altered.json', {
     goals: [{ ...reopen, criteria: [altered, reopen.criteria[1]] }] }))
 
+  // Close the last gap with a fresh, available target. Only the untouched
+  // historical sibling can refer to the removed directory.
+  const current = { ...f.ppt.criteria[1], status: 'verified',
+    evidence: [f.evidence('PPT.coedit', f.ppt.criteria[1].requires)] }
+  const finish = first => f.write('finish.json', { goals: [{ id: 'PPT', status: 'achieved', criteria: [first, current] }] })
+  f.reject(/missing evidence\/source file/, 'goals', finish(altered))
+  f.ok('goals', finish(criteria[0]))
+  assert.deepEqual(f.ok('goal-audit').unavailableHistoricalBuildFiles, [artifact])
+
   f.write(artifact, 'different build at the same path')
   f.reject(/tested subject changed/, 'goal-audit')
   fs.unlinkSync(path.join(f.root, 'preview.json'))
