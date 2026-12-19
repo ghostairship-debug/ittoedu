@@ -64,16 +64,16 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
   const line = reading ?? rows.length - 1
   const columns = (rows[0] ?? []).map((_, i) => <option key={i} value={i}>{headers && rows[headers - 1]?.[i] || '第 ' + (i + 1) + ' 列'}</option>)
   const issue = table.issue || (rows.length && (rows.length <= headers || columns.length < 2) ? '至少需要两列和一行数据。' : '')
-  async function insert(refresh = false) {
+  async function insert(refreshId?: string) {
     setBusy(true)
     setError('')
     setNotice('')
     try {
       const options = { category, value, headers, reading: line, ...(trial && takeaway ? { takeaway: true } : {}) }
       const importedId = !table.node && selection !== 'paste' ? 'table-' + crypto.randomUUID() : undefined
-      const next = refresh && origin ? excel.read(origin.id) : undefined
+      const next = refreshId && origin ? excel.read(refreshId) : undefined
       const input = origin?.trial?.input
-      const calculation = next && input && origin ? excel.trials(origin.id).find(item => item.input === input)
+      const calculation = next && input && refreshId ? excel.trials(refreshId).find(item => item.input === input)
         : importedId ? trial : undefined
       if (next && input && !calculation) throw new Error(`原试算输入 ${input} 已不可用，请核对工作表中的输入格与整数范围。原试算已保留。`)
       const series = await calculation?.calculate()
@@ -83,14 +83,17 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
       const source = update?.source ?? insertTableFigure(analysis, table, options, importedId, series)
       const preserved = update?.conflicts.length ? '以下内容未同步，请核对网页和原表。' + update.conflicts.join('、') + '。' : ''
       if (update && !update.changes) {
-        setNotice(preserved || '原选区没有新的变化。')
+        if (!preserved && origin && tableId && next && refreshId && refreshId !== origin.id) {
+          origins.remember(documentId, epoch, tableId, { ...origin, id: refreshId, label: next.label })
+          setNotice('已更换关联选区，表格数值不变。')
+        } else setNotice(preserved || '原选区没有新的变化。')
         return
       }
       await commitHtmlSource(committed, update ? reconcileHtmlRewrite(analysis.source, source).source : source, documents)
       if (importedId) origins.remember(documentId, epoch, importedId,
         { id: selection, label: table.label, rows, options, coordinates: table.coordinates, trial: series })
-      if (origin && next && update && tableId) origins.remember(documentId, epoch, tableId,
-        { ...origin, label: next.label, rows: update.rows, trial: series })
+      if (origin && next && update && tableId && refreshId) origins.remember(documentId, epoch, tableId,
+        { ...origin, id: refreshId, label: next.label, rows: update.rows, trial: series })
       if (preserved) { setNotice(preserved); return }
       close()
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
@@ -110,7 +113,9 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
       </select></label>
       {origin && <div className="html-table-chart__refresh">
         <span>{origin.label}{origin.trial && ` · 试算 ${origin.trial.input}`}</span>
-        <button type="button" disabled={busy} onClick={() => void insert(true)}>{busy && origin.trial ? '正在重算…' : '从原选区刷新'}</button>
+        <button type="button" disabled={busy} onClick={() => void insert(origin.id)}>{busy && origin.trial ? '正在重算…' : '从原选区刷新'}</button>
+        {excel.replacements(origin.id).map(item => <button type="button" key={item.id} disabled={busy}
+          style={{ maxWidth: '100%' }} onClick={() => void insert(item.id)}>改用「{item.label}」刷新</button>)}
         <button type="button" title="只移除本机记住的来源和比对值，保留网页内容" disabled={busy}
           onClick={() => void forgetSource()}>取消本机关联</button>
       </div>}

@@ -33,7 +33,8 @@ export interface NativeTablePropertiesCommands {
   readonly trial?: { input: string; minimum: number; maximum: number; original: number; value: number
     cellIds: ReadonlySet<string>; change(value: number | null): void
     readerLabel?: string; setReaderLabel(label: string | null): void }
-  readonly xlsxSource?: { label: string; refresh(): Promise<string>; forget(): Promise<void> }
+  readonly xlsxSource?: { label: string; replacements: { id: string; label: string }[]
+    refresh(id?: string): Promise<string>; forget(): Promise<void> }
   readonly insertLinked?: (choice: Parameters<typeof planTableLinkInsertion>[3]) => void
   readonly mergeCells: (region: TableMergeRegion) => void
   readonly splitCells: (rowId: string, columnId: string) => void
@@ -195,13 +196,13 @@ function TableCellInput({
 function RefreshXlsxTable({ source }: { source: NonNullable<NativeTablePropertiesCommands['xlsxSource']> }) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState(''), [error, setError] = useState('')
-  async function run(action: 'refresh' | 'forget') {
+  async function run(action: 'refresh' | 'forget', id?: string) {
     if (busy) return
     setBusy(true)
     setMessage('')
     setError('')
     try {
-      if (action === 'refresh') setMessage(await source.refresh())
+      if (action === 'refresh') setMessage(await source.refresh(id))
       else await source.forget()
     }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
@@ -213,6 +214,10 @@ function RefreshXlsxTable({ source }: { source: NonNullable<NativeTablePropertie
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void run('refresh')}>从原选区刷新</button>
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void run('forget')}>取消本机关联</button>
     </div>
+    {source.replacements.map(item => <button type="button" className="secondary-button" key={item.id} disabled={busy}
+      style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }} onClick={() => void run('refresh', item.id)}>
+      改用「{item.label}」刷新
+    </button>)}
     <p className="property-hint">取消关联只会清除本机记住的 Excel 来源和比对值，讲演中的表格与内容会保留。</p>
     {error ? <p role="alert">{error}</p> : message && <p role="status">{message}</p>}
   </>

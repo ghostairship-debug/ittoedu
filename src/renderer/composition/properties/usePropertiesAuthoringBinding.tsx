@@ -561,15 +561,16 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     },
     xlsxSource: origin && sources ? {
       label: origin.label,
+      replacements: sources.excel.replacements(origin.id),
       async forget() {
         const target = liveTarget()
         await sources.forget(target.documentId, target.epoch, node.id)
       },
-      async refresh() {
+      async refresh(id = origin.id) {
         const before = liveTarget()
         if (before.activeStateId) throw new Error('请切回母版再刷新表格。')
-        const incoming = sources.excel.read(origin.id)
-        const calculation = trial && sources.excel.trials(origin.id).find(item => item.input === trial.input)
+        const incoming = sources.excel.read(id)
+        const calculation = trial && sources.excel.trials(id).find(item => item.input === trial.input)
         if (trial && !calculation) throw new Error('工作簿试算输入已变化，原试算已保留。')
         const series = await calculation?.calculate()
         await useEditorStore.getState().drainCourseDocument(before.documentId)
@@ -579,12 +580,14 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
         if (series) {
           const next = refreshTableTrial(current, origin, incoming, series)
           await submit([{ type: 'data.set', instanceId: node.id, path: [], value: json(next) }], target)
-          sources.remember(target.documentId, target.epoch, node.id, { ...origin, label: incoming.label, rows: incoming.rows })
+          sources.remember(target.documentId, target.epoch, node.id, { ...origin, id, label: incoming.label, rows: incoming.rows })
           return '已按当前工作簿重新计算。'
         }
         const { edits, rows, conflicts } = planXlsxTableRefresh(node.id, current, origin, incoming.rows, incoming.coordinates)
+        if (id !== origin.id && !edits.length && conflicts.length)
+          throw new Error('没有可同步的单元格，已保留原关联。' + conflicts.join('、'))
         await submit(edits, target)
-        sources.remember(target.documentId, target.epoch, node.id, { ...origin, label: incoming.label, rows })
+        sources.remember(target.documentId, target.epoch, node.id, { ...origin, id, label: incoming.label, rows })
         const summary = edits.length ? `已更新 ${edits.length} 个单元格。` : '没有更新单元格。'
         return conflicts.length ? summary + '已保留未匹配或手改的内容。' + conflicts.join('、') : summary
       },

@@ -1,8 +1,12 @@
-import { act, cleanup, renderHook } from '@testing-library/react'
-import { afterEach, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { afterEach, expect, it, onTestFinished } from 'vitest'
+import { HtmlTableChart } from '../../src/renderer/documentFiles/html/HtmlTableChart'
+import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
+import type { ExcelTableSource } from '../../src/renderer/documentFiles/html/htmlTableFigureSource'
 import { useXlsxChartSources, XlsxChartSourceTabs } from '../../src/renderer/documentFiles/html/useXlsxChartSources'
 import type { LessonFileTab } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
-import { officeFocus } from '../../src/renderer/workbench/officeFocus'
+import { focusPathKey, officeFocus } from '../../src/renderer/workbench/officeFocus'
+import { HtmlTableLinks, useTableLinks } from '../../src/renderer/workbench/xlsxTableLinks'
 
 const path = 'C:/课程/统计.xlsx'
 const location = { sheet: '一班', part: 'xl/worksheets/sheet1.xml' }
@@ -71,6 +75,7 @@ it('reopens the original range after both tabs close, without a new selection or
   const inspection = reopened.officeSnapshot!.inspection
   if (inspection.format !== 'xlsx') throw new Error('expected workbook')
   inspection.sheets[0].name = '改名后的班级'
+  reopened.officeSnapshot!.history.sheetOrigins = [{ name: '改名后的班级', original: location.sheet }]
   inspection.sheets[0].dataValidations = [{ id: 'count', ranges: ['D2'], supported: true, enforce: true,
     rule: { kind: 'number', whole: true, minimum: 0, maximum: 40 }, message: '' }]
   const { result } = mount(reopened)
@@ -95,6 +100,66 @@ it('preserves a named range when external sheet renumbering makes its source amb
   expect(() => result.current.trials(id)).toThrow('两张表')
   act(() => officeFocus.updateLocation(path, { ...location, part: sheets.sheets[1].part, range: 'A1:D4' }))
   expect(result.current.read(result.current.sources[0]!.id).rows[1][1]).toBe('70.0%')
+})
+
+it('keeps old local links usable but never infers a rename from a recycled address', () => {
+  const { result, update } = mount()
+  const legacy = JSON.stringify({ path: focusPathKey(path), ...location, range: 'A1:D4' })
+  expect(result.current.read(legacy).rows[1][1]).toBe('25.0%')
+  const other = workbook(0.9)
+  const inspection = other.officeSnapshot!.inspection
+  if (inspection.format !== 'xlsx') throw new Error('expected workbook')
+  inspection.sheets[0].name = '其他班级'
+  update([other])
+  expect(() => result.current.read(legacy)).toThrow('重新选择')
+  expect(() => result.current.trials(legacy)).toThrow('重新选择')
+})
+
+it('does not carry an older selection through a changed sheet id or an uncertain structural merge', () => {
+  const source = workbook(0.25)
+  const snapshot = source.officeSnapshot!
+  if (snapshot.inspection.format !== 'xlsx') throw new Error('expected workbook')
+  snapshot.inspection.sheets[0].sheetId = '1'
+  const { result, update } = mount(source)
+  act(() => officeFocus.updateLocation(path, { ...location, range: 'A1:D4' }))
+  const id = result.current.sources[0].id
+  snapshot.inspection.sheets[0].sheetId = '2'
+  update([source])
+  expect(() => result.current.read(id)).toThrow('重新选择')
+  snapshot.inspection.sheets[0].sheetId = '1'
+  snapshot.history.sheetHistoryBreak = 'merged'
+  update([source])
+  expect(() => result.current.read(id)).toThrow('重新选择')
+  expect(result.current.read(result.current.sources[0].id).rows[1][1]).toBe('25.0%')
+})
+
+it('reconnects a saved HTML table only on explicit choice, even when its displayed values do not change', async () => {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true }
+    onTestFinished(() => { Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal') })
+  }
+  const page: LessonFileTab = { id: 'tab', documentId: 'doc', path: 'C:/课程/简报.html', name: '简报.html',
+    kind: 'document', dirty: false, lesson: null }
+  const links = renderHook((tabs: LessonFileTab[]) => useTableLinks<ExcelTableSource>(tabs), { initialProps: [page] })
+  const original = JSON.stringify({ path: focusPathKey(path), sheet: '旧表', part: location.part, range: 'A1:C2' })
+  act(() => links.result.current.remember('doc', 'epoch', 'table', { label: '旧表', id: original,
+    options: { headers: 1, reading: 1, category: 0, value: 1 }, rows: [['项目', '占比'], ['甲', '25.0%']] }))
+  const source = '<table id="table"><tr><th>项目</th><th>占比</th></tr><tr><td>甲</td><td>25.0%</td></tr></table>'
+  officeFocus.setOpenFiles([file], path)
+  officeFocus.updateLocation(path, { ...location, range: 'A1:C2' })
+  render(<XlsxChartSourceTabs value={[workbook(0.25)]}><HtmlTableLinks.Provider value={links.result.current}>
+    <HtmlTableChart analysis={new HtmlSourceAnalysis(source)} committed={{ documentId: 'doc', epoch: 'epoch', revision: 1,
+      model: { kind: 'text', source, resources: { assets: {}, components: {} } },
+      binding: { kind: 'file', path: page.path, bindingVersion: 1, version: '1' }, saving: false, dirty: false,
+      undoDepth: 0, redoDepth: 0, recoverable: true }} />
+  </HtmlTableLinks.Provider></XlsxChartSourceTabs>)
+  fireEvent.click(screen.getByRole('button', { name: '表格作图' }))
+  expect(links.result.current.get('doc', 'epoch', 'table')?.id).toBe(original)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '改用「统计.xlsx · 一班!A1:C2」刷新' })) })
+  expect(screen.getByRole('status')).toHaveTextContent('已更换关联选区')
+  links.rerender([])
+  links.rerender([{ ...page, documentId: 'reopened' }])
+  expect(links.result.current.get('reopened', 'new', 'table')?.label).toBe('统计.xlsx · 一班!A1:C2')
 })
 
 it('does not follow Save As to a same-name copy even when it retains the original tab id', () => {

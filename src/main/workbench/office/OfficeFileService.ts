@@ -95,6 +95,27 @@ function liveChangesSince(draft: OfficeDraft, original: Uint8Array) {
   }
 }
 
+/** Both the numeric id and the ZIP part can be recycled. Preserve a sheet's
+ * original name and the operation that introduced it, even across grouped saves. */
+function sheetOrigins(changes: ArtifactHistorySnapshot['sheetChanges'] = []) {
+  const current = new Map<string, NonNullable<OfficeHistorySnapshot['sheetOrigins']>[number]>()
+  let group: string | undefined, added = 0, sheetHistoryBreak: string | undefined
+  for (const { entry, workbookEdits } of changes) {
+    if (entry.id !== group) { group = entry.id; added = 0 }
+    if (workbookEdits === null) { current.clear(); sheetHistoryBreak = entry.id }
+    for (const edit of workbookEdits ?? []) {
+      if (edit.type === 'sheetAdd') {
+        current.set(edit.name, { name: edit.name, original: edit.name, addedBy: entry.id + ':' + added++ })
+      } else if (edit.type === 'sheetRename') {
+        const origin = current.get(edit.sheet) ?? { original: edit.sheet }
+        current.delete(edit.sheet)
+        current.set(edit.name, { ...origin, name: edit.name })
+      } else if (edit.type === 'sheetDelete') current.delete(edit.sheet)
+    }
+  }
+  return { ...(current.size && { sheetOrigins: [...current.values()] }), ...(sheetHistoryBreak && { sheetHistoryBreak }) }
+}
+
 /** Authority resolves paths and issues bindings before this service. Format mechanics use the existing file writer. */
 export class OfficeFileService {
   constructor(private readonly host: OfficeFileHost) {}
@@ -539,15 +560,19 @@ export class OfficeFileService {
       assertOfficeDraft(this.host.artifacts, draft, binding)
       const offset = draft.offset
       const persisted = await this.draftHistory(draft, offset, context)
+      // A continued undo group rewinds its undo baseline, but its new edits
+      // start at the saved head and must retain that head's sheet identities.
+      const start = draft.past[0]?.extendsHead ? await this.draftHistory(draft, 0, context) : persisted
       assertOfficeDraft(this.host.artifacts, draft, binding)
       const redoDepth = draft.past.length || draft.branchOffset === offset && draft.future.length ? draft.future.length
         : draft.future.length && offset < draft.branchOffset ? draft.branchOffset - offset + draft.future.length : persisted.redoDepth
       return { ...(persisted.notice ? { notice: persisted.notice } : {}), undoDepth: persisted.undoDepth + draft.past.length, redoDepth,
+        ...sheetOrigins([...(start.sheetChanges ?? []), ...draft.past]),
         entries: [...persisted.entries, ...draft.past.map(change => change.entry)] }
     }
     if (!this.host.artifacts.history) throw new Error('当前文件 owner 尚未提供共同编辑历史')
-    const { headGroup: _headGroup, ...snapshot } = await this.host.artifacts.history(binding, context.signal)
-    return snapshot
+    const { headGroup: _headGroup, sheetChanges, ...snapshot } = await this.host.artifacts.history(binding, context.signal)
+    return { ...snapshot, ...sheetOrigins(sheetChanges) }
   }
   private async draftHistory(draft: OfficeDraft, offset: number, context: OfficeFileContext): Promise<ArtifactHistorySnapshot> {
     if (draft.base.fileVersion !== draft.baseVersion)

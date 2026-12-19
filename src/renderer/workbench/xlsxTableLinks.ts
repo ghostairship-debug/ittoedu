@@ -24,7 +24,7 @@ export function useTableLinks<T>(tabs?: readonly LessonFileTab[], workspace?: st
     loading: new Set<string>(),
     storageIssue: '',
   }), [workspace, kind])
-  const [, changed] = useReducer((n: number) => n + 1, 0)
+  const [revision, changed] = useReducer((n: number) => n + 1, 0)
   const { live, saved, loading, scope } = session
   const fileOf = (id: string) => {
     const path = tabs?.find(tab => tab.documentId === id && tab.kind === kind)?.path
@@ -62,7 +62,7 @@ export function useTableLinks<T>(tabs?: readonly LessonFileTab[], workspace?: st
       }
     }
     for (const id of live.keys()) if (!open.has(id)) live.delete(id)
-  }, [session, tabs, kind])
+  }, [session, tabs, kind, revision])
 
   function entries(documentId: string, epoch: string) {
     const current = live.get(documentId)

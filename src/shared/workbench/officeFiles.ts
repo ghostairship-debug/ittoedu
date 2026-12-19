@@ -154,7 +154,12 @@ const chartRefresh = pptxObjectTarget.required({ shapeId: true, part: true, part
 export type PptxObjectEdit = z.infer<typeof pptxObjectEdit> | Extract<PptxAdvancedEdit, { type: 'chartValue' }> | z.infer<typeof chartRefresh>
 export type PptxTextStyle = z.infer<typeof pptxTextStyle>
 export interface OfficeHistoryEntry { id: string; actor: 'human' | 'ai'; label: string; at: string }
-export interface OfficeHistorySnapshot { undoDepth: number; redoDepth: number; entries: OfficeHistoryEntry[]; notice?: string }
+export interface OfficeHistorySnapshot {
+  undoDepth: number; redoDepth: number; entries: OfficeHistoryEntry[]; notice?: string
+  /** Only sheets added or renamed along the current undo branch. */
+  sheetOrigins?: { name: string; original: string; addedBy?: string }[]
+  sheetHistoryBreak?: string
+}
 export type PptxAdvancedEdit = z.infer<typeof pptxAdvancedEdit>
 const pptxEdit = z.object({
   chartText,

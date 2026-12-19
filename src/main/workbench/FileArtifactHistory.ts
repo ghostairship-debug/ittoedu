@@ -17,7 +17,10 @@ export interface ArtifactHistorySequence {
   past: readonly ArtifactHistoryChange[]
   future: readonly ArtifactHistoryChange[]
 }
-export interface ArtifactHistorySnapshot extends OfficeHistorySnapshot { headGroup?: string }
+export interface ArtifactHistorySnapshot extends OfficeHistorySnapshot {
+  headGroup?: string
+  sheetChanges?: Pick<ArtifactHistoryChange, 'entry' | 'workbookEdits'>[]
+}
 export interface ArtifactHistoryMetadata {
   actor: OfficeHistoryEntry['actor']; label: string; operationId?: string
   historyGroup?: string
@@ -52,6 +55,24 @@ const validHash = (value: unknown): value is string => typeof value === 'string'
 function workbookSteps(record: HistoryRecord): WorkbookStep[] {
   // Old journals have byte identities but no recorded structural intent.
   return record.workbook ?? [...record.past, ...record.future].map(({ before, after }) => ({ before, after }))
+}
+
+/** A single undo entry can include several saved edits. Walk only its active
+ * branch, excluding redo steps and abandoned edits from the workbook log. */
+function savedSheetChanges(record: HistoryRecord) {
+  if (!record.workbook?.length || !record.past.length) return {}
+  const changes: NonNullable<ArtifactHistorySnapshot['sheetChanges']> = []
+  let index = record.past.length - 1, cursor = record.head
+  for (let i = record.workbook.length - 1; i >= 0 && index >= 0; --i) {
+    const step = record.workbook[i]
+    if (step.after !== cursor) continue
+    const edits = step.edits && step.edits.filter(edit =>
+      edit.type === 'sheetAdd' || edit.type === 'sheetDelete' || edit.type === 'sheetRename')
+    if (edits === null || edits?.length) changes.push({ entry: record.past[index], workbookEdits: edits })
+    cursor = step.before
+    if (cursor === record.past[index].before) index--
+  }
+  return changes.length ? { sheetChanges: changes.reverse() } : {}
 }
 
 function movements(steps: WorkbookStep[], from: string[], to: string, head: string): WorkbookChanges | undefined {
@@ -230,7 +251,7 @@ export class FileArtifactHistory {
     if (record.head !== digest(bytes)) return { undoDepth: 0, redoDepth: 0, entries: [], notice: '文件已在外部修改，旧撤销链已保留；新的修改会建立当前版本的历史。' }
     this.moveCursor(record, offset)
     const headGroup = record.past.at(-1)?.historyGroup
-    return { undoDepth: record.past.length, redoDepth: record.future.length,
+    return { undoDepth: record.past.length, redoDepth: record.future.length, ...savedSheetChanges(record),
       entries: record.past.map(({ id, actor, label, at }) => ({ id, actor, label, at })), ...(headGroup ? { headGroup } : {}) }
   }
   async prepareWrite(filename: string, before: Uint8Array, after: Uint8Array, metadata: ArtifactHistoryMetadata): Promise<string | undefined> {
