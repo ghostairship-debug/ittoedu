@@ -201,7 +201,9 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   const operationItem = item.type === 'tool' || item.type === 'document.commit' || item.type === 'document.save'
   const application = ({ applied: '已应用', unchanged: '内容未变化', conflict: '应用冲突', denied: '未获应用授权', cancelled: '未应用（已取消）', failed: '应用失败' } as Record<string, string>)[facts.application ?? ''] ?? '未确认应用'
   const saving = ({ saved: '已保存', saving: '保存中', failed: '保存失败' } as Record<string, string>)[facts.save ?? ''] ?? '保存未确认'
-  const heading = readableExecutionData(item.data.label || (item.type === 'tool' ? item.data.toolName : undefined) || titles[item.type])
+  const heading = item.type === 'text' && item.data.applicationStatus === 'unchanged'
+    ? '回复已保留，未修改当前稿'
+    : readableExecutionData(item.data.label || (item.type === 'tool' ? item.data.toolName : undefined) || titles[item.type])
   const savedFile = item.type === 'tool' && item.source === 'builtin' && item.data.saveStatus === 'saved'
     && (item.data.toolName === 'file.write' || item.data.toolName === 'file.save')
   const editConflict = item.type === 'tool' && item.source === 'builtin' && facts.application === 'conflict'

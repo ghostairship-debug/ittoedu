@@ -21,8 +21,8 @@ import type { ComponentAuthorField } from '../../../shared/contracts/component-p
 import { webAuthorChanges } from '../../../core/course/webAuthorContent'
 import { projectEntryDirectory } from '../../../core/projectFiles/componentPlatform'
 import { programAuthorFiles } from './programSelectionContext'
-import { continuesPage, ordinarySourceChanges, type PageEdit } from './ordinarySourceChange'
-import { reportedTextChange } from './reportedTextChange'
+import { continuesPage, ordinarySourceChanges, replyFragments, type ReplyFragment, type PageEdit } from './ordinarySourceChange'
+import { pairedTextChange } from './reportedTextChange'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 
 /** A read-shaped result is not enough: file writes have that shape too. */
@@ -94,7 +94,7 @@ function programPage(snapshot: DocumentSnapshot, selection: readonly ToolTarget[
     ...files.map(file => JSON.stringify(file.path) + '\n' + file.text)].join('\n')
   const selected = picked.length === 1 ? picked[0] : undefined
   return { material, paths, source, name, files, location: selected?.material.range, caption: selected?.caption,
-    selected: selected?.target }
+    selected: selected?.target, selectedValue: selected?.material.value }
 }
 
 type CaptionOrigin = NonNullable<ReturnType<typeof programTextOrigin>>
@@ -151,8 +151,10 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
       || item.role === 'target' || item.region)
     || input.inputContext.context.some(item => item.provenance.kind !== 'history')) return
   if (snapshot.model.kind === 'course-v10') {
-    if (input.contentOutput || input.permission !== 'read-only' && !page.writable.some(item => item.kind === 'document')) return
+    if (input.contentOutput) return
     const program = programPage(snapshot, page.selection)
+    if (input.permission !== 'read-only' && !page.writable.some(item => item.kind === 'document'
+      || program?.selected?.authorField?.kind === 'text' && containsTarget(item, program.selected, snapshot.model))) return
     return program && { snapshot, material: program.material, files: program.files, names: [pageName(snapshot), ...program.paths.keys()],
       projectPaths: [...program.paths.values()] }
   }
@@ -182,14 +184,11 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
   return htmlMaterial({ ...snapshot, model: { ...snapshot.model, resources } }, view, graph.files, page.selection)
 }
 
-// A selection fixes the location, not the meaning of an arbitrary sentence. Plain prose is
-// replacement text only with an explicit edit operation. Otherwise use an actual replacement
-// (the corresponding HTML element, or an isolated plain-text block), never the request's words.
-function selectedCopy(answer: string, binding: ComponentAuthorField['binding'], explicit: boolean) {
-  const value = answer.trim()
-  const block = /^(`{3,}|~{3,})(text|txt|plaintext|html?)?[ \t]*\r?\n([\s\S]+?)\r?\n\1$/i.exec(value)
-  if (block && /^(?:~{3,}|`{3,})/m.test(block[3])) return
-  const content = block?.[3] ?? value
+// The explicit text-rewrite action has its own receiver. In ordinary chat
+// resolve a returned element or a diff against the sent value. Formatting
+// the same conversation as a code block cannot make it a field update.
+function selectedCopy(block: ReplyFragment, binding: ComponentAuthorField['binding'], before: unknown) {
+  const content = block.source.trim()
   const tokens = scanHtmlSource(content).tokens
   if (tokens.some(t => t.kind === 'start-tag')) {
     if (!binding) return
@@ -200,8 +199,12 @@ function selectedCopy(answer: string, binding: ComponentAuthorField['binding'], 
     if (start.attributes?.some(a => attrs?.[a.name] !== a.decodedValue)) return
     return decodeHtmlEntities(content.slice(text.span.start, text.span.end))
   }
-  if (explicit || block && !/^html?$/i.test(block[2])) return content
-  if (binding && !block) return reportedTextChange(value, binding.baseline)
+  if (typeof before === 'string') return pairedTextChange(content, before)
+}
+
+function fieldCopy(reply: string, name: string, binding: ComponentAuthorField['binding'], before: unknown) {
+  const parts = replyFragments(reply)
+  if (parts.length === 1 && (!parts[0].name || parts[0].name === name)) return selectedCopy(parts[0], binding, before)
 }
 
 /** A rendered caption can sit in an empty tag. Replace its actual literal
@@ -220,8 +223,13 @@ function captionEdit(value: string, origin: CaptionOrigin, files: PageSource[]) 
 function sourceChanges(source: string, reply: string, name: string, files: PageSource[],
   location?: { from: number; to: number }, caption?: { origin: CaptionOrigin | null; binding: NonNullable<ComponentAuthorField['binding']> }) {
   return ordinarySourceChanges(source, reply, name, location, files, caption && (fragment => {
-    const label = selectedCopy(fragment, caption.binding, false)
-    if (label === undefined) return
+    const label = selectedCopy(fragment, caption.binding, caption.origin?.value)
+    if (label === undefined) {
+      // Never retry a conflicting or unresolved caption against some
+      // unselected element. Independent script changes still use the AST.
+      if (fragment.source.trimStart().startsWith('<')) return null
+      return
+    }
     if (!caption.origin) return null
     const edit = captionEdit(label, caption.origin, files)
     return edit ? { ...edit, context: caption.origin.context } : null
@@ -284,8 +292,9 @@ function pageEdit(input: ExecutionStart, snapshot: DocumentSnapshot, reply: stri
   const files = pageSources(source, model.resources).files
   const caption = selected && htmlCaption(source, files, selected)
   if (caption === undefined && selected?.kind === 'html-author-field' && selected.field === 'text' && allowed(selected)) {
-    const replacement = selectedCopy(reply, selected.source ? selected.record.binding : undefined, !!input.contentOutput)
-    if (replacement && replacement !== readTarget(model, selected)) return { source: replacement, target: selected }
+    const original = readTarget(model, selected)
+    const replacement = fieldCopy(reply, pageName(snapshot), selected.source ? selected.record.binding : undefined, original)
+    if (replacement && replacement !== original) return { source: replacement, target: selected }
   }
   const location = selected?.kind === 'html-author-field' && selected.source
     ? authorPageRange(view, selected.source) : undefined
@@ -318,8 +327,9 @@ function pageEdit(input: ExecutionStart, snapshot: DocumentSnapshot, reply: stri
     return
   }
   if (selected.kind !== 'markdown-range' || !input.contentOutput) return
-  const replacement = selectedCopy(reply, undefined, true)
-  if (replacement && replacement !== readTarget(model, selected)) return { source: replacement, target: selected }
+  const original = readTarget(model, selected)
+  const replacement = fieldCopy(reply, pageName(snapshot), undefined, original)
+  if (replacement && replacement !== original) return { source: replacement, target: selected }
 }
 
 /** Both live completion and recovery consult the same frozen grant, actual writes and supplied revision. */
@@ -353,25 +363,29 @@ export function ordinaryDelivery(record: ExecutionRunRecord, reply: string | nul
   if (paths.length) return { kind: 'file', paths: [...new Set(paths)] }
   if (!bound && !ordinaryInput(input, true)) return
   const chat = { kind: 'chat' } as const
-  if (!reply || recordedPermissionMode(input.permission) === 'read-only' || hasTextAlternatives(reply)) return chat
+  if (!reply || recordedPermissionMode(input.permission) === 'read-only') return chat
   if (bound && binding === FROZEN_HTML_DRAFT) {
     const { documentId, epoch, revision } = bound
     if (!epoch || revision === undefined || !snapshot || snapshot.documentId !== documentId
       || snapshot.epoch !== epoch || snapshot.revision !== revision) return
     if (snapshot.model.kind === 'course-v10') {
       const program = programPage(snapshot, bound.selection)
-      if (!program || !bound.writable.some(item => item.kind === 'document')) return chat
+      if (!program) return chat
       const { source, name, files, paths, location, caption } = program
+      const whole = bound.writable.some(item => item.kind === 'document')
+      const target = program.selected
+      if (target?.authorField?.kind === 'text' && (!caption && location || !whole && caption?.origin)
+        && bound.writable.some(scope => containsTarget(scope, target, snapshot.model))) {
+        const before = program.selectedValue
+        const copy = fieldCopy(reply, name, target.authorField.binding, before)
+        if (copy && copy !== before) return { kind: 'replace', source: copy, target, document: { documentId, epoch, revision } }
+      }
+      if (!whole) return chat
       const page = primaryHtmlReply(reply, 'replace')
       if (page) {
         if (bound.pinned || !continuesPage(source, page) || source === page) return chat
         const isolated = unwrappedPage(reply)
         return isolated.trim() === page.trim() ? { kind: 'program', change: { content: page, path: paths.get(name)! } } : chat
-      }
-      const target = program.selected
-      if (!caption && target?.authorField?.kind === 'text' && location) {
-        const copy = reportedTextChange(reply, target.authorField.initialValue)
-        if (copy) return { kind: 'replace', source: copy, target, document: { documentId, epoch, revision } }
       }
       const changes = sourceChanges(source, reply, name, files, location, caption)
       if (!changes?.length) return chat

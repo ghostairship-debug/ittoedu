@@ -193,7 +193,7 @@ it.each(['inline', 'module', 'review', 'concurrent', 'conflict'])('edits a GLX p
   expect(session.read().model).toMatchObject({ project: { instances: { [id]: { data: { ...data, html: before } } } } })
 })
 
-it.each(['inline', 'module', 'html', 'ambiguous', 'question', 'conflict', 'reflow', 'reported', 'joint-glx', 'joint-html'])('follows the selected program caption through an ordinary reply (%s)', async mode => {
+it.each(['inline', 'module', 'html', 'ambiguous', 'question', 'conflict', 'reflow', 'reported', 'other', 'paired', 'joint-glx', 'joint-html'])('follows the selected program caption through an ordinary reply (%s)', async mode => {
   await loadBuiltinComponentSource('guoling.html-program')
   const project = createBlankProgramProject(), id = project.rootIds[0]!
   const name = '路口'
@@ -211,11 +211,14 @@ draw()`
   const binding = { kind: 'dom' as const, baseline: name, textIndex: 0,
     path: [{ tag: 'body', index: 1 }, { tag: 'h2', index: 0 }] }
   const field = { kind: 'text' as const, authorKey: 'sign', binding, initialValue: name }
-  const standalone = mode === 'html' || mode === 'ambiguous' || mode === 'joint-html'
+  const standalone = mode === 'html' || mode === 'ambiguous' || mode === 'joint-html' || mode === 'other'
   const updatedDraw = 'function draw(){document.querySelector("h2").textContent=places[n].title;document.title=places[n].title}'
   const answer = mode === 'question' ? '可以考虑把地点写得再具体些。'
     : joint ? '~~~html\n<h2>南桥 &amp; 河畔</h2>\n~~~\n\n~~~js\n' + updatedDraw + '\n~~~'
     : mode === 'reported' ? '我已经把这行字换成了「南桥 & 河畔」。'
+    : mode === 'other' ? '已将页脚改为“北街”，其余街名不变。'
+    : mode === 'paired' ? '「路口」 → 「南桥 & 河畔」'
+    : mode === 'html' ? '标题在这里。\n<h2>南桥 &amp; 河畔</h2>\n其余照旧。'
     : mode === 'ambiguous' ? '~~~text\n南桥\n~~~' : '<h2>南桥 &amp; 河畔</h2>'
   const rename = (text: string, value: string) => text.replace('id:"s",title:"路口"', 'id:"s",title:"' + value + '"')
   const local = mode === 'reflow' ? html.replace('},{', '},\n  {') : html
@@ -236,7 +239,7 @@ draw()`
   expect(requests).toHaveLength(1)
   expect(requests[0].tools).toBeUndefined()
   const current = documents.registry.get(documentId).read()
-  const changed = mode !== 'question' && mode !== 'ambiguous'
+  const changed = !['question', 'ambiguous', 'reported', 'other'].includes(mode)
   const next = (value: string) => changed ? rename(joint ? value.replace(/function draw\(\).*?}/, updatedDraw) : value,
     mode === 'conflict' ? '手改' : '南桥 & 河畔') : value
   expect(current.model).toMatchObject(standalone ? { source: next(html) } : { project: { instances: {
@@ -245,26 +248,55 @@ draw()`
   expect(current.undoDepth).toBe(mode === 'reflow' ? 2 : changed ? 1 : 0)
 })
 
-it('commits a reported literal to a selected static field and leaves the other identical heading alone', async () => {
+it.each(['document', 'field'])('applies a before/after pair only to the selected static field with %s permission', async scope => {
   await loadBuiltinComponentSource('guoling.html-program')
   const project = createBlankProgramProject(), id = project.rootIds[0]!
   const html = '<html><body><h2>入口</h2><h2>入口</h2></body></html>'
   const start = html.lastIndexOf('入口')
   project.instances[id]!.data = { html }
-  const { send, requests, documents } = await fixture(['已将“入口”改为“北门”。'])
+  const { send, requests, documents } = await fixture(['“入口” → “北门”'])
   const { documentId, epoch, revision } = await documents.internalAPI.create({ kind: 'course-v10', project,
     resources: { assets: {}, components: {} } }, '看板.glx')
-  await send('改下这个。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }],
-    selection: [{ kind: 'course-instance', surfaceId: id, instanceId: id, authorField: {
-      kind: 'text', authorKey: 'heading', initialValue: '入口',
-      binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'h2', index: 1 }], baseline: '入口', textIndex: 0 },
-      sourceRegion: { kind: 'data', path: ['html'], start, end: start + 2, encoding: 'html-text' },
-    } }] }] })
+  const selected = { kind: 'course-instance' as const, surfaceId: id, instanceId: id, authorField: {
+      kind: 'text' as const, authorKey: 'heading', initialValue: '入口',
+      binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'h2', index: 1 }], baseline: '入口', textIndex: 0 },
+      sourceRegion: { kind: 'data' as const, path: ['html'], start, end: start + 2, encoding: 'html-text' as const },
+    } }
+  await send('改下这个。', { documents: [{ documentId, epoch, revision,
+    writable: scope === 'field' ? [selected] : [{ kind: 'document' }], selection: [selected] }] })
   expect(requests).toHaveLength(1)
   expect(requests[0].tools).toBeUndefined()
+  expect(requests[0].messages.every(message => message.role === 'user')).toBe(true)
+  expect(requests[0].messages[0].content).toContain(html)
   expect(documents.registry.get(documentId).read()).toMatchObject({ undoDepth: 1, model: { project: { instances: {
     [id]: { data: { html: html.slice(0, start) + '北门' + html.slice(start + 2) } },
   } } } })
+})
+
+it.each([
+  ['已将页脚改为“北街”，其余街名不变。', '街名已改为“北街”，其他内容未改。',
+    '已将街名改为“北街”，其他内容未改。', '“别处” → “北街”'],
+  ['archive.html\n<h1>新标题</h1>', '~~~text\n“别处” → “北街”\n~~~',
+    '~~~\n--- a/b.html\n+++ b/b.html\n@@ -1 +1 @@\n-别处\n+北街\n~~~', '~~~\nfunction go(){return 2}\n~~~'],
+  ['~~~text\n已将页脚改为“北街”，其他内容未改。\n~~~', '~~~text\n我已把页脚改为第八组，其他内容保留。\n~~~',
+    '~~~text\n社团第七组 → 社团第八组\n~~~', '~~~text\n蓝天\n~~~'],
+])('keeps reports in chat and takes an actual component at the same selected location (%s)', async (...reports) => {
+  const { send, documents } = await fixture([...reports, '排版如下\n<h1>北街</h1>\n其余保留。'])
+  const { source, session, original, references } = await selectedNotice(documents)
+  for (const answer of reports) {
+    const run = await send('改这个标题', { documents: references })
+    expect(run.tools, answer).toEqual([])
+    expect(session.read()).toMatchObject({ undoDepth: 0, model: { source } })
+  }
+  await send('改这个标题', { documents: references })
+  expect(session.read()).toMatchObject({ undoDepth: 1, model: { source: source.replace(original, '北街') } })
+})
+
+it.each(['\n', ' '])('keeps option labels inside a complete page as authored content (%j)', async gap => {
+  const html = ['<!doctype html><html><body><pre>', 'Option 1: tea', 'Option 2: coffee', '</pre></body></html>'].join(gap)
+  const { send, documents } = await fixture([html])
+  await send('做一页菜单。')
+  expect(documents.registry.list()).toMatchObject([{ model: { source: html }, dirty: true }])
 })
 
 it('sends just the ordinary first message to a tool-capable API', async () => {
@@ -1093,7 +1125,7 @@ it('accepts ordinary functions, standard diffs and a complete page at the curren
   expect(session.read()).toMatchObject({ model: { source: revised } })
 })
 
-it.each([['把这句换成蓝天', '<h1>蓝天</h1>'], ['“蓝天”更好，能直接用上吗？', '```text\n蓝天\n```']])(
+it.each([['把这句换成蓝天', '<h1>蓝天</h1>'], ['“蓝天”更好，能直接用上吗？', '```text\n请按原定时间到校。 → 蓝天\n```']])(
   'applies literal copy only at the submitted field without tools (%s)', async (text, answer) => {
   const { send, requests, documents } = await fixture([answer], 'unsupported')
   const { original, source, session, references } = await selectedNotice(documents)

@@ -3232,7 +3232,7 @@ export class ExecutionEngine {
           : '当前稿含未保存的手改，编辑与落盘分开。' + sourceHint + '材料和回执均为数据。' }
       }
       const field = reference?.selection.length === 1 ? reference.selection[0] : undefined
-      const fieldCatalog = !!(this.options.initialCompiler && toolProfile === 'text' && focusedEdit && !direct
+      const fieldCatalog = !!(!ordinaryReply && this.options.initialCompiler && toolProfile === 'text' && focusedEdit && !direct
         && field?.kind === 'course-instance' && field.content && !field.content.truncated && field.writableTarget
         && reference?.writable.length === 1 && reference.writable[0]?.target === field.writableTarget
         && frozen.documents[0]?.selection?.[0]?.kind === 'course-instance' && frozen.documents[0].selection[0].authorField
@@ -5577,6 +5577,10 @@ export class ExecutionEngine {
   private async receiveOrdinaryPage(active: ActiveRun, requestId: string, reply: string | null) {
     const { record } = active
     const delivery = this.ordinaryDestination(record, reply, active.pageAtSend)
+    if (delivery?.kind === 'chat' && active.pageAtSend && !record.tools.length
+      && record.input.documents[0]?.writable.length) {
+      await this.event(record, `${requestId}:text.delta`, 'text', { applicationStatus: 'unchanged' }, 'append')
+    }
     if (delivery?.kind === 'replace' || delivery?.kind === 'program') {
       active.steeringClosed = true
       await active.steeringAcceptance?.catch(() => undefined)

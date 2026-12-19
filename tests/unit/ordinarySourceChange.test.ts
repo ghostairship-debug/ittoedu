@@ -87,6 +87,24 @@ describe('ordinary JavaScript replacement', () => {
 })
 
 describe('ordinary HTML fragments', () => {
+  it('finds the same unique element with or without surrounding explanation, without taking a competing destination', () => {
+    const page = '<main><h1>南街</h1><footer id="end">入口</footer></main>'
+    const part = '<h1>北街</h1>'
+    for (const fragment of [part, '~~~html\n' + part + '\n~~~']) {
+      expect(apply(page, fragment)).toBe(page.replace('南街', '北街'))
+      expect(apply(page, '新的标题如下。\n' + fragment + '\n说明保留。')).toBe(page.replace('南街', '北街'))
+      expect(apply(page, '示例：\n' + fragment)).toBeUndefined()
+      expect(apply(page + '<h1>别处</h1>', fragment)).toBeUndefined()
+    }
+    const from = page.indexOf('南街')
+    expect(ordinarySourceChange(page, '<footer id="end">北街</footer>', 'page.html', { from, to: from + 2 })).toBeUndefined()
+    expect(apply(page, part + '\n或\n<h1>东街</h1>')).toBeUndefined()
+    const zones = '<h1 data-zone="west">甲</h1><h1 data-zone="east">乙</h1>'
+    const start = zones.indexOf('甲')
+    expect(ordinarySourceChange(zones, '<h1 data-zone="east">丙</h1>', 'page.html', { from: start, to: start + 1 })).toBeUndefined()
+    expect(apply(page, 'other.html\n' + part)).toBeUndefined()
+  })
+
   it('edits just the text between two complete source tags from the submitted revision', () => {
     const source = '<article><p class="lead">门前集合</p><p>门前集合</p></article>'
     const answer = '<p class="lead">在灯塔前集合</p>'

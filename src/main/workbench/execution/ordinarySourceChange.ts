@@ -1,6 +1,6 @@
 import { parse, type AnyNode } from 'acorn'
 import { documentSourceReplacement, type SourceEdit } from '../../../shared/document/sourceMerge'
-import { replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
+import { exampleHeading, replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
 import { scalar } from '../../../shared/html/programDataRows'
 import { property, scripts, syntax } from '../../../shared/html/programRouteSyntax'
 import { indexHtmlElements, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
@@ -163,13 +163,17 @@ type Location = Pick<SourceEdit, 'from' | 'to'>
 function delimitedText(source: string, html: string) {
   const { tokens, diagnostics } = scanHtmlSource(html)
   const [open, body, close] = tokens
-  if (diagnostics.length || tokens.length !== 3 || !open.attributes?.length
+  if (diagnostics.length || tokens.length !== 3 || open.kind !== 'start-tag'
     || body.kind !== 'text' || close.kind !== 'end-tag') return
   const start = html.slice(0, open.span.end), end = html.slice(close.span.start)
   const original = scanHtmlSource(source).tokens
   let hit = -1
   for (const [i, token] of original.entries()) {
-    if (token.kind !== 'start-tag' || source.slice(token.span.start, token.span.end) !== start) continue
+    if (token.kind !== 'start-tag' || token.name !== open.name) continue
+    if (source.slice(token.span.start, token.span.end) !== start) {
+      if (!open.attributes?.length) return
+      continue
+    }
     if (hit !== -1) return
     hit = i
   }
@@ -190,11 +194,17 @@ function elementChange(source: string, html: string, selection?: Location): Sour
     : selection && node.content.start === selection.from && node.content.end === selection.to)
   const current = matches[0]
   if (matches.length !== 1 || current.name !== part.name || !(current.endTag || current.voidElement)) return
+  if (selection && (current.content.start !== selection.from || current.content.end !== selection.to)) return
   const { start: from, end: to } = current.full
   // A local element often describes only the new text and style. Keep the
   // original binding, event handlers and attributes the answer did not supply.
   const attrs = scanHtmlSource(html).tokens[0].attributes ?? []
   const previous = scanHtmlSource(source.slice(from, current.startTag.end)).tokens[0].attributes ?? []
+  // Without a matching id it is the selection alone that identifies this
+  // element. Do not transplant another element's bindings onto it. Inline
+  // CSS is an edit to the selected element's presentation.
+  if (selection && !part.id && attrs.some(a => a.name !== 'style'
+    && !previous.some(p => p.name === a.name && p.decodedValue === a.decodedValue))) return
   const retained = previous.filter(attr => !attrs.some(a => a.name === attr.name))
   const key = 'data-cw-author-key'
   if (attrs.some(a => a.name === key && a.decodedValue !== previous.find(p => p.name === key)?.decodedValue)) return
@@ -245,20 +255,56 @@ function diffChange(source: string, code: string, filename: string, files: PageS
   return edit && { ...edit, member }
 }
 
+/** Only text can surround the single returned element. Never take markup
+ * out of a script, an inline quotation, another page or competing fragments. */
+function replyElement(answer: string) {
+  if (!answer.includes('<')) return
+  const { tokens, diagnostics } = scanHtmlSource(answer)
+  if (diagnostics.length) return
+  const { elements, roots } = indexHtmlElements(answer, tokens)
+  const root = elements[roots[0]]
+  if (roots.length !== 1 || !root || !(root.endTag || root.voidElement)) return
+  const { start, end } = root.full
+  if (tokens.some(t => (t.span.end <= start || t.span.start >= end) && t.kind !== 'text')
+    || /['"“‘=(]\s*$/.test(answer.slice(0, start))) return
+  return { source: answer.slice(start, end), language: '', start, end }
+}
+
+export type ReplyFragment = { source: string; name: string }
+
+/** Keep a file reference attached to its artifact, including an unfenced
+ * element. Field, caption and source edits all consume these same parts. */
+export function replyFragments(answer: string) {
+  const blocks = [...replyCodeBlocks(answer)]
+  if (!blocks.length) blocks.push(replyElement(answer) ?? { source: answer, language: '', start: 0, end: answer.length })
+  const result: ReplyFragment[] = []
+  let cursor = 0
+  for (const block of blocks) {
+    const intro = answer.slice(cursor, block.start).trim()
+    const tail = block === blocks.at(-1) ? answer.slice(block.end).trim() : ''
+    if (exampleHeading(intro)) return []
+    let heading = intro.replace(/^#{1,6}\s+/, '')
+      .replace(/[：:]$/, '').replace(/^[`*]+|[`*]+$/g, '').replace(/^\.\//, '')
+    const file = /\.[a-z][\w-]*\b/i
+    if (blocks.length === 1 && block.source.trimStart().startsWith('<')) {
+      if (/[<>`~]/.test(heading + tail) || file.test(tail)) return []
+      if (!file.test(heading)) heading = ''
+    } else if (tail) return []
+    const path = file.test(block.language) ? block.language.replace(/^\.\//, '') : ''
+    if (heading && path && path !== heading) return []
+    result.push({ source: block.source, name: heading || path })
+    cursor = block.end
+  }
+  return result
+}
+
 /** Resolve each fragment on the sent revision. Never interpret competing
  * answers to the same range as a sequence of edits. */
 export function ordinarySourceChanges(source: string, answer: string, filename: string, selection?: Location, files: PageSource[] = [],
-  selectedCaption?: (fragment: string) => PageEdit | undefined | null) {
-  const blocks = [...replyCodeBlocks(answer)]
-  if (!blocks.length) blocks.push({ source: answer, language: '', start: 0, end: answer.length })
+  selectedCaption?: (fragment: ReplyFragment) => PageEdit | undefined | null) {
   const changes: PageEdit[] = []
-  let cursor = 0
-  for (const block of blocks) {
-    const heading = answer.slice(cursor, block.start).trim().replace(/^#{1,6}\s+/, '')
-      .replace(/[：:]$/, '').replace(/^[`*]+|[`*]+$/g, '').replace(/^\.\//, '')
-    const path = /\.(?:html?|[cm]?js|css)$/i.test(block.language) ? block.language.replace(/^\.\//, '') : ''
-    if (heading && path && path !== heading) return
-    const name = heading || path
+  for (const block of replyFragments(answer)) {
+    const { name } = block
     const member = name && files.find(file => file.path === name)
     if (name && !member && name !== filename) return
     const candidates = member ? [member] : name ? [] : files
@@ -266,7 +312,7 @@ export function ordinarySourceChanges(source: string, answer: string, filename: 
     const code = block.source.replace(/\r\n?/g, '\n').replace(/^\n+|\n+$/g, '')
     // A dynamic heading in one fragment still refers to the selected
     // record, even if another fragment changes an unrelated calculation.
-    const caption = selectedCaption?.(answer.slice(block.start, block.end))
+    const caption = selectedCaption?.(block)
     if (caption === null) return
     if (caption) {
       if (name && name !== (caption.member?.path ?? filename)) return
@@ -289,9 +335,8 @@ export function ordinarySourceChanges(source: string, answer: string, filename: 
         changes.push(...edits)
       } catch { return }
     }
-    cursor = block.end
   }
-  if (answer.slice(cursor).trim()) return
+  if (!changes.length) return
   const grouped = new Map<string, PageEdit[]>()
   for (const change of changes) {
     const path = change.member?.path ?? filename

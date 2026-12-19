@@ -112,6 +112,10 @@ export function htmlReplyCandidates(text: string): Candidate[] {
   return out
 }
 
+export function exampleHeading(introduction: string) {
+  return /(?:示例(?:代码)?|例如|举例|\b(?:example|sample code))(?:如下)?[：:。.！!]?$/i.test(introduction.trimEnd())
+}
+
 /** Extract one unambiguous runnable body. The caller owns the destination.
  * Explicit opening can still select any of the original candidates. */
 export function primaryHtmlReply(text: string, destination: 'new' | 'replace' = 'new'): string | undefined {
@@ -123,7 +127,7 @@ export function primaryHtmlReply(text: string, destination: 'new' | 'replace' = 
   // including fenced usage notes, diagrams and unrelated code blocks.
   const introduction = text.slice(0, text.indexOf(source)).trimEnd().replace(/(?:^|\n) {0,3}(?:`{3,}|~{3,})[^\n]*$/, '').trimEnd()
   // A label on this sample, not an arbitrary mention in the instructions.
-  if (/(?:示例(?:代码)?|例如|举例|\b(?:example|sample code))(?:如下)?[：:。.！!]?$/i.test(introduction)) return
+  if (exampleHeading(introduction)) return
   const tags = scanHtmlSource(source).tokens.filter(token => token.kind === 'start-tag')
   const page = tags.some(tag => ['html', 'body'].includes(tag.name!)) || /^\s*<!doctype\s+html\b/i.test(source)
   // A runnable snippet can start a new draft. A partial answer does not
