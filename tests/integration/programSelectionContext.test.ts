@@ -1,11 +1,12 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
+import { HTML_PROGRAM_DEFINITION, WEB_DEFINITION } from '../../src/components/web/data'
 import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
+import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 import { planProgramAdoption } from '../../src/core/course/embeddedProgram'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { projectEntryDirectory } from '../../src/core/projectFiles/componentPlatform'
+import { componentProjectFiles, projectEntryDirectory } from '../../src/core/projectFiles/componentPlatform'
 import { courseAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
 import { prepareWorkspaceProgram } from '../../src/main/workbench/contentApply/workspaceProgram'
 import { programSelectionContext } from '../../src/main/workbench/execution/programSelectionContext'
@@ -20,6 +21,28 @@ async function program(html: string) {
   const model: DocumentModel = { kind: 'course-v10', project, resources: { components: {}, assets: {} } }
   return { id, model }
 }
+
+it('resolves a selected slide to its sole program and requires an explicit instance on a mixed slide', () => {
+  const project = createBlankCourseProjectV10(), first = project.instances[project.rootIds[0]!]!
+  project.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
+  project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
+  project.instances.intro = { id: 'intro', definitionId: HTML_PROGRAM_DEFINITION.id, data: { html: '<p>导入</p>' } }
+  project.instances.note = { id: 'note', definitionId: WEB_DEFINITION.id, data: { html: '<p>说明</p>' } }
+  project.instances.quiz = { id: 'quiz', definitionId: HTML_PROGRAM_DEFINITION.id, data: { html: '<p>练习</p>' } }
+  first.childIds = ['intro', 'note']
+  project.instances.second = { ...structuredClone(first), id: 'second', name: '练习', childIds: ['quiz'] }
+  project.rootIds.push('second')
+  const model: DocumentModel = { kind: 'course-v10', project, resources: { components: {}, assets: {} } }
+  const mixed = { kind: 'course-surface', surfaceId: first.id } as const
+  const second = { kind: 'course-surface', surfaceId: 'second' } as const
+  const files = componentProjectFiles(project, model.resources)
+  const programAt = (path?: string) => files.find(file => file.kind === 'html' && file.path === path)?.target
+  expect(programAt(projectEntryDirectory(model, [second])?.path)).toEqual({ kind: 'instance', instanceId: 'quiz' })
+  expect(projectEntryDirectory(model, [mixed])).toBeUndefined()
+  expect(projectEntryDirectory(model, [mixed, second])).toBeUndefined()
+  const intro = { kind: 'course-instance', surfaceId: first.id, instanceId: 'intro' } as const
+  expect(programAt(projectEntryDirectory(model, [intro])?.path)).toEqual({ kind: 'instance', instanceId: 'intro' })
+})
 
 it('identifies unsaved copy among repeated labels without sending replaced words or granting source writes', async () => {
   const original = '<h1>新展</h1><p>同一展区</p><p>旧的提问</p><p>同一展区</p><script>const tip="缺少题名"</script>'

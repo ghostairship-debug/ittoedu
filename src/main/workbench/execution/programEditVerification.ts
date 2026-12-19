@@ -27,7 +27,7 @@ export async function verifyProgramEdit(tool: ExecutionToolRecord, before: Docum
       || before.epoch !== after.epoch || before.documentId !== after.documentId) {
       verification.note = '核对期间当前稿有其他改动，未归因到这次修改。'
     } else {
-      verification.source = programEditProof(before, after, selection)
+      verification.source = programEditProof(before, after, selection, receipt.appliedChanges?.affectedTargets)
       if (measure && selector && verification.source?.stylesChanged && !signal.aborted) {
         verification.layout = await measure({ before, after, selector, signal })
       }

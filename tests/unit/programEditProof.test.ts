@@ -32,12 +32,17 @@ it('checks selected text, peer markup and pending user work without echoing unre
   const before = scene().snapshot
   const after = scene(html.replace('book(2)">登记', 'book(2)">预约 &amp; 入场')
     .replace('</style>', '#late{color:green}</style>'), 8).snapshot
-  const result = programEditProof(before, after, [selection])!
+  const result = programEditProof(before, after, [selection], ['event'])!
   expect(result).toMatchObject({ beforeRevision: 7, revision: 8, selectedText: ['预约 & 入场'], stylesChanged: true,
     changed: expect.arrayContaining(['样式或选择器属性', '选区文字']),
     unchanged: expect.arrayContaining(['标题源码', '已有位置覆盖', '脚本源码', '事件属性', '未选同标签元素源码', '程序模块']) })
   expect(result.unverified).toBeUndefined()
   expect(JSON.stringify(result)).not.toContain('手改的开场白')
+})
+
+it('does not report unchanged scripts from the opening selection for a different page edit', () => {
+  const before = scene().snapshot, after = scene(html, 8).snapshot
+  expect(programEditProof(before, after, [selection], ['schedule'])).toBeUndefined()
 })
 
 it('identifies each changed source and an orphaned position without claiming a successful playback', () => {

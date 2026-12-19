@@ -97,10 +97,14 @@ export function programStylesChanged(before: DocumentSnapshot, after: DocumentSn
 /** Compare the actual two revisions. Never use the last saved file as a
  * proxy for a user's pending changes, or assume identical text is an address. */
 export function programEditProof(before: DocumentSnapshot, after: DocumentSnapshot,
-  selection: readonly ToolTarget[]): ProgramEditProof | undefined {
+  selection: readonly ToolTarget[], affectedTargets?: readonly string[]): ProgramEditProof | undefined {
   if (before.documentId !== after.documentId || before.epoch !== after.epoch || before.revision > after.revision) return
-  const a = page(before, selection), b = page(after, selection)
-  if (!a || !b || a.id !== b.id) return
+  // A document grant also allows edits on other pages. An unchanged opening
+  // selection is not evidence about the source that was actually edited.
+  const a = page(before, selection)
+  if (!a || (affectedTargets?.length && !affectedTargets.includes(a.id))) return
+  const b = page(after, selection)
+  if (!b || a.id !== b.id) return
   const changed: string[] = [], unchanged: string[] = [], selectedText: string[] = []
   const unverified = new Set<string>()
   const compare = (name: string, left: unknown, right: unknown) =>

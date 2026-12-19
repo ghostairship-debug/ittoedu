@@ -44,8 +44,16 @@ export function singleProgramInstance(project: CourseProjectV10, selection: read
       componentDefinitionBuiltinKey(project.definitions[selected.definitionId]) !== 'guoling.html-program') return
     return selected
   }
-  const root = project.entry && project.instances[project.entry.rootInstanceId]
-  if (!root || project.rootIds.length !== 1 || project.rootIds[0] !== root.id) return
+  // A page sent from the canvas can identify one program even in a longer
+  // work. Other pages remain available through the document's own grant.
+  const page = selection.find(target => target.kind === 'course-surface')
+  const rootId = page?.surfaceId ?? project.entry?.rootInstanceId
+  if (!rootId || !project.rootIds.includes(rootId)) return
+  const root = project.instances[rootId]
+  if (!root) return
+  if (page) {
+    if (selection.length !== 1 || page.stateId || !root.container) return
+  } else if (project.rootIds.length !== 1) return
   if (!root.container && root.childIds?.length) return
   const item = root.container ? root.childIds?.length === 1 && project.instances[root.childIds[0]!] : root
   if (!item || item.authoring?.programLink || !isLinkableProgram(project, item)) return
