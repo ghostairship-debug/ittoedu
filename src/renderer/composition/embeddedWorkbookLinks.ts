@@ -234,7 +234,15 @@ export function useEmbeddedWorkbookLinks() {
       try {
         if (!current() || !canFollow(documentId, epoch, item)) return
         const address = sourceAddress(item), read = reads.get(address)!
-        if ('error' in read) throw read.error
+        if ('error' in read) {
+          // A background check of a manual link only compares the source.
+          // The recipient may have just the GLX and its embedded original.
+          if (mode === 'manual') {
+            notice(key, '暂时无法核对外部来源，仍使用工程内原件。')
+            return
+          }
+          throw read.error
+        }
         const { source } = read
         const target = kernel.captureOwnedTarget?.(documentId) ?? kernel.captureTarget(documentId)
         const page = format === 'html' ? target.project.instances[id] : undefined

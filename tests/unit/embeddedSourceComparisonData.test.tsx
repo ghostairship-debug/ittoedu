@@ -16,8 +16,9 @@ const state = () => useEditorStore.getState()
 afterEach(() => { cleanup(); state().courseBridge.dispose(); vi.unstubAllGlobals() })
 
 async function open(project: ReturnType<typeof createBlankCourseProjectV10>, assets: Record<string, Uint8Array>,
-  read: (request: WorkspaceFilesRequest) => unknown) {
+  read: (request: WorkspaceFilesRequest) => unknown, savedAs?: string) {
   const host = await createV10StoreHost(project, { assets, components: {} }, false)
+  if (savedAs) await host.api.save(host.first.documentId, savedAs)
   await state().connectCourseDocuments(host.api)
   const files = (async (req: WorkspaceFilesRequest) => req.type === 'root'
     ? { workspaceId: 'work', resolvedPath: req.directory, rootEntryId: 'root' } : read(req)) as WorkspaceFilesAPI
@@ -34,16 +35,36 @@ async function open(project: ReturnType<typeof createBlankCourseProjectV10>, ass
   return { host, panel, kernel }
 }
 
-it('does not replace manual workbook edits with a later disk save, then adopts the compared Git revision', async () => {
-  const project = createBlankCourseProjectV10(), path = '报名.xlsx', commit = 'a'.repeat(40)
-  const sheet = (n: number) => createXlsx({ format: 'xlsx', operation: 'create', sheets: [{ name: '原表', rows: [[n]] }] })
-  const [local, stored, recent] = await Promise.all([sheet(1), sheet(2), sheet(3)])
+const sheet = (n: number) => createXlsx({ format: 'xlsx', operation: 'create', sheets: [{ name: '原表', rows: [[n]] }] })
+
+function manualWorkbook(local: Uint8Array, baseline = version(local)) {
+  const project = createBlankCourseProjectV10(), path = '报名.xlsx'
   project.assets.book = { id: 'book', path: 'book.xlsx', workbookVersion: version(local),
-    workspaceLink: { path, mode: 'manual', version: 'before' } }
+    workspaceLink: { path, mode: 'manual', version: baseline } }
   project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
   project.instances.view = { id: 'view', definitionId: WEB_DEFINITION.id, data: { html: '1' },
     authoring: { workbook: { assetId: 'book', sheet: '原表', range: 'A1:A1' } } }
   project.instances[project.rootIds[0]].childIds = ['view']
+  return { project, path }
+}
+
+it('keeps a missing manual Excel source local to the link when opening a standalone GLX', async () => {
+  const local = await sheet(1), { project, path } = manualWorkbook(local)
+  const reason = '文件操作未完成', status = state().statusMessage
+  const { host, panel } = await open(project, { book: local }, req => {
+    if (req.type === 'workspace-links' && req.request.action === 'read' && req.request.path === path) throw new Error(reason)
+    throw new Error(req.type)
+  }, 'D:/春游/第51版.glx')
+  const source = () => panel('view', 'book')
+  await waitFor(() => expect(source().notice).toBe('暂时无法核对外部来源，仍使用工程内原件。'))
+  expect(state().statusMessage).toBe(status)
+  await expect(source().apply({ action: 'refresh' })).rejects.toThrow(reason)
+  expect(host.operations).toHaveLength(0)
+})
+
+it('does not replace manual workbook edits with a later disk save, then adopts the compared Git revision', async () => {
+  const [local, stored, recent] = await Promise.all([sheet(1), sheet(2), sheet(3)])
+  const { project, path } = manualWorkbook(local, 'before'), commit = 'a'.repeat(40)
   let disk = stored
   const { host, panel } = await open(project, { book: local }, req => {
     if (req.type === 'workspace-links' && req.request.action === 'read') return { bytes: disk, version: version(disk) }
