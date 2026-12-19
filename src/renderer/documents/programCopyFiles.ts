@@ -1,14 +1,41 @@
 import { unzipSync } from 'fflate'
 import { newProgramMemberIssue, programMemberPath } from '../../core/course/embeddedProgramFiles'
 import { decodeHtmlSource } from '../../shared/html/sourceEncoding'
+import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID } from '../../shared/html/htmlAuthoringRecords'
+import { equalComponentValue } from '../../shared/componentValue'
 import { workbookMergeCopies } from '../../shared/workbench/workbookRuntime'
 import { planProgramScriptMerge } from '../../shared/html/programScriptMerge'
 import { mergedDocumentSource, type DocumentSourceMerge } from '../../shared/document/sourceMerge'
 import { planProgramMemberMerge } from './programMemberMerge'
 
-export type CopyEdit = { path: string; before?: string; next: string }
+type TextRebinding = { key: string; from: string; to: string }
+export type CopyEdit = { path: string; before?: string; next: string; rebindings?: TextRebinding[] }
 export type CopyComparison = {
   path: string; before?: string; plan: DocumentSourceMerge; changedSnapshot: boolean; selected: boolean
+  rebindings?: TextRebinding[]
+}
+
+// An exported canvas copy replays edits that the GLX owns outside the HTML.
+// Compare the author's sources. A changed binding baseline follows the source
+// while the current text, style and position still belong to the canvas.
+function entryCopies(base: string, local: string, incoming: string):
+  ReturnType<typeof workbookMergeCopies> & { rebindings?: TextRebinding[] } {
+  const copies = workbookMergeCopies(base, local, incoming)
+  if (local.includes(HTML_AUTHORING_DATA_ID) || !copies.original.includes(HTML_AUTHORING_DATA_ID)
+    || !copies.revised.includes(HTML_AUTHORING_DATA_ID)) return copies
+  const a = analyzeHtmlAuthoringRecords(copies.original), b = analyzeHtmlAuthoringRecords(copies.revised)
+  if (!equalComponentValue(a.frameSources, b.frameSources)) return copies
+  const rebindings: TextRebinding[] = []
+  const records = { ...a.authoringRecords }
+  for (const [key, old] of Object.entries(records)) {
+    const next = b.authoringRecords[key]
+    if (old.kind !== 'text' || !next || old.binding.baseline === next.binding.baseline) continue
+    rebindings.push({ key, from: old.binding.baseline, to: next.binding.baseline })
+    records[key] = { ...old, binding: { ...old.binding, baseline: next.binding.baseline } }
+  }
+  // Actual edits to the portable overrides must remain visible to the merge.
+  if (!equalComponentValue(records, b.authoringRecords)) return copies
+  return { ...copies, original: a.source, revised: b.source, rebindings }
 }
 
 function decode(path: string, bytes: Uint8Array, html: boolean) {
@@ -61,10 +88,11 @@ export function compareProgramCopies(entry: string, members: string[], single: s
       const initial = prior ? decode(path, prior, html) : ''
       if (prior && initial === revised) continue
       const before = prior ? current(path) : undefined
-      const copies = html ? workbookMergeCopies(initial, before!, revised) : undefined
+      const copies = html ? entryCopies(initial, before!, revised) : undefined
       const plan = copies ? planProgramScriptMerge(copies.original, before!, copies.revised, 'html')
         : planProgramMemberMerge(path, initial, before ?? '', revised)
-      comparisons.push({ path, before, plan, changedSnapshot: !!copies?.changedSnapshot, selected: !!prior })
+      comparisons.push({ path, before, plan, changedSnapshot: !!copies?.changedSnapshot, selected: !!prior,
+        rebindings: copies?.rebindings })
     } catch (error) {
       if (single) throw error
       notices.push(path + ' 已跳过。' + (error instanceof Error ? error.message : String(error)))
@@ -73,7 +101,16 @@ export function compareProgramCopies(entry: string, members: string[], single: s
   return { comparisons, notices }
 }
 
-export function resolvedCopyEdits(rows: CopyComparison[]) {
-  return rows.filter(row => row.selected).map(({ path, before, plan }) =>
+export function resolvedCopyEdits(rows: CopyComparison[]): CopyEdit[] {
+  const edits: CopyEdit[] = rows.filter(row => row.selected).map(({ path, before, plan }) =>
     ({ path, before, next: mergedDocumentSource(plan) })).filter(row => row.before !== row.next)
+  // The replay lives in the entry, but the label can come from any member.
+  // Follow the actual accepted replacement after file and conflict choices.
+  for (const change of rows.flatMap(row => row.rebindings ?? [])) {
+    const { from, to } = change
+    const replacement = edits.find(edit => edit.before?.includes(from) && !edit.next.includes(from)
+      && edit.next.includes(to) && !edit.before.includes(to))
+    if (replacement) (replacement.rebindings ??= []).push(change)
+  }
+  return edits
 }

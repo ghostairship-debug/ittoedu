@@ -4,7 +4,7 @@ import type { ComponentEdit } from '../../shared/contracts/component-platform/op
 import type { ComponentInstance, CourseProjectV10, JsonValue } from '../../shared/contracts/component-platform/project'
 import { localModulePath } from '../../components/web/moduleGraph'
 import { cssUrlReferences } from '../../shared/composition/projectReferences'
-import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
+import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords, type HtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { resourceContentSha256 } from '../../shared/resourceContent'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
@@ -323,22 +323,28 @@ export async function planProgramMemberEdit(target: ProgramFilesTarget, instance
   if (!adoptedTextKeys?.length || !plan.edits.length) return plan
   // Use the records after reconciliation. Only this view's explicitly authored
   // text has moved into source; its styling still follows the new baseline.
-  const previous = target.project.instances[instanceId]!.authoring?.records
-  const update = plan.edits.find((edit): edit is Extract<ComponentEdit, { type: 'authoring.set' }> =>
+  editProgramRecords(plan.edits, target.project.instances[instanceId]!, records => {
+    for (const key of adoptedTextKeys) {
+      const record = records[key]
+      if (record?.kind !== 'text' || record.overrides.text === undefined) continue
+      const { text, ...overrides } = record.overrides
+      if (Object.keys(overrides).length) records[key] = { ...record, binding: { ...record.binding, baseline: text }, overrides }
+      else delete records[key]
+    }
+  })
+  return plan
+}
+
+export function editProgramRecords(edits: ComponentEdit[], instance: ComponentInstance,
+  change: (records: HtmlAuthoringRecords) => void) {
+  const instanceId = instance.id, previous = instance.authoring?.records
+  const update = edits.find((edit): edit is Extract<ComponentEdit, { type: 'authoring.set' }> =>
     edit.type === 'authoring.set' && edit.instanceId === instanceId && edit.path.length === 1 && edit.path[0] === 'records')
-  const reconciled = update ? update.value as unknown as typeof previous : previous
-  const records = { ...reconciled }
-  for (const key of adoptedTextKeys) {
-    const record = records[key]
-    if (record?.kind !== 'text' || record.overrides.text === undefined) continue
-    const { text, ...overrides } = record.overrides
-    if (Object.keys(overrides).length) records[key] = { ...record, binding: { ...record.binding, baseline: text }, overrides }
-    else delete records[key]
-  }
+  const records = { ...(update ? update.value as unknown as typeof previous : previous) }
+  change(records)
   const value = records as unknown as JsonValue
   if (update) update.value = value
-  else plan.edits.push({ type: 'authoring.set', instanceId, path: ['records'], value })
-  return plan
+  else edits.push({ type: 'authoring.set', instanceId, path: ['records'], value })
 }
 
 /** Replace the common folder from one captured entry and its dependencies. No live link. */

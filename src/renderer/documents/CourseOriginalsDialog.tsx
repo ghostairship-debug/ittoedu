@@ -5,7 +5,7 @@ import { usedOriginalIds } from '../../core/course/embeddedSourceLink'
 import { capturedCourseViewIsCurrent } from './CourseV10DocumentBridge'
 import { planProgramView } from '../../core/course/programView'
 import { isLinkableProgram } from '../../core/course/embeddedProgram'
-import { planProgramMemberEdit, planSharedProgramImport, programCanvasEntry, programMemberPath, programMemberText } from '../../core/course/embeddedProgramFiles'
+import { editProgramRecords, planProgramMemberEdit, planSharedProgramImport, programCanvasEntry, programMemberPath, programMemberText } from '../../core/course/embeddedProgramFiles'
 import { componentIsLocked, programWorkbooks } from '../../shared/contracts/component-platform/project'
 import { workbookDataPath } from '../../shared/workbench/workbookRuntime'
 import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
@@ -223,6 +223,16 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         ? await planProgramMemberEdit(target, id, changes, window.desktopAPI.embeddedProgram!, additions)
         : { edits: [{ type: 'data.set' as const, instanceId: id, path: ['html'], value: edits[0]!.next }],
             readPaths: [['instances', id, 'authoring']], notices: [] }
+      const rebindings = edits.flatMap(edit => edit.rebindings ?? [])
+      if (rebindings.length) editProgramRecords(result.edits, target.project.instances[id]!, records => {
+        for (const { key, from, to } of rebindings) {
+          const record = records[key]
+          if (!record || record.binding.baseline === to) continue
+          if (record.kind !== 'text' || record.binding.baseline !== from)
+            throw new Error('画布文字的原文已变化，请核对当前稿。')
+          records[key] = { ...record, binding: { ...record.binding, baseline: to } }
+        }
+      })
       await commitEmbeddedEdits(kernel, { ...target, activeStateId: null }, result.edits, result.readPaths)
       setNotice(['已合回网页改动。可在画布一次撤销。', ...result.notices].join(' '))
       try { setInventory(await inspect(documentId, epoch)) }

@@ -69,6 +69,8 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
         {batch && <label><input type="checkbox" checked={row.selected} onChange={e => update(index, { selected: e.target.checked })} />
           {row.path}{row.before === undefined && '（新增）'}</label>}
         {row.changedSnapshot && <p role="alert">外部改过工作簿快照脚本。合回会保留工程读数，跳过这段脚本。如需调整数据，请编辑工程内的工作簿。</p>}
+        {edits.find(edit => edit.path === row.path)?.rebindings?.map(({ key, from, to }) =>
+          <p key={key}>原文「{from}」改为「{to}」，保留画布上的手改。</p>)}
         {row.plan.conflicts.map(item => <fieldset key={item.id}>
           <legend>{item.label ?? '同处改动'} · 请选用一版</legend>
           {item.local.includes('\n') || item.remote.includes('\n')
