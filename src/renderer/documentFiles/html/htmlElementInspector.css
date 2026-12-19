@@ -22,9 +22,9 @@
 }
 .html-inspector nav, .html-inspector__heading, .html-inspector__actions { display: flex; gap: 6px; align-items: center; }
 .html-inspector__actions { flex-wrap: wrap; }
-.html-inspector nav { overflow-x: auto; margin-bottom: 10px; }
+.html-inspector nav { flex-wrap: wrap; margin-bottom: 10px; }
 .html-inspector nav button, .html-inspector__heading strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.html-inspector nav button { flex: none; max-width: 110px; }
+.html-inspector nav button { flex: none; max-width: 100%; }
 .html-inspector__heading { position: sticky; top: -12px; padding-block: 8px; background: var(--panel-bg-elevated); z-index: 1; }
 .html-inspector button { color: var(--text-primary); background: var(--surface-muted); border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px; min-height: 28px; font-size: inherit; }
 .html-inspector button:not(:disabled):is(:hover, [aria-pressed=true]) { color: var(--accent); background: var(--accent-soft); }

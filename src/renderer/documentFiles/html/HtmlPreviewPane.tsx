@@ -656,7 +656,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
     return () => onInlineDraftChange?.(undefined)
   }, [visibleDraftId, onInlineDraftChange])
   const editHint = hand ? '拖动画布，按 Esc 返回' : inspecting ? '拖动元素或图组，单击查看属性，按 Esc 退出'
-    : editMode ? '单击选中，拖动对象，双击编辑，按 Esc 完成编辑' : '双击改字，拖图到段落旁绕排'
+    : editMode ? '单击选中，拖动对象，双击改字，点「完成编辑」恢复交互' : '点「编辑」拖对象，双击改字，拖图到段落旁绕排'
   const inlineBox = inlineTarget && { left: canvas.left + inlineTarget.report.rect.x * canvas.scale,
     top: canvas.top + inlineTarget.report.rect.y * canvas.scale, transform: `scale(${canvas.scale})`, transformOrigin: 'top left' }
   const canTransform = Boolean(selected?.report.geometry && selectedBox && selected.resolved.status === 'editable' && selected.report.authoring?.authorKey)

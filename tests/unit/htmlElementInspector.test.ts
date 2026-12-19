@@ -25,6 +25,17 @@ function setup() {
 }
 
 describe('HTML point inspection', () => {
+  it('offers covered layers only for explicit inspection and keeps the foreground chain first', () => {
+    const { analysis, doc, elements } = setup()
+    Object.defineProperty(doc, 'elementsFromPoint', { value: () => [elements[1], elements[0], doc.querySelector('main'), doc.body] })
+    const points = [{ x: 1, y: 1 }]
+    expect(probeHtmlElements(doc, points, true, () => false)).toHaveLength(2)
+    const hits = probeHtmlElements(doc, points, true, () => false, undefined, undefined, undefined, undefined, true)
+    expect(hits.map(hit => [hit.path.at(-1)?.name, !!hit.behind])).toEqual([['p', false], ['main', false], ['p', true]])
+    const node = resolveHtmlProbe(analysis, hits[2]!)!
+    expect(source.slice(node.address!.from, node.address!.to)).toContain('One')
+  })
+
   it('selects the specific occurrence even if two marks and both rows have the same value', () => {
     const source = [
       '<script>const teams = { b: {name:"Club", low:7, high:7}, a: {name:"Club", low:7, high:7} };',

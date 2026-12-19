@@ -245,8 +245,8 @@ export function HtmlElementInspector({ frame, initial, view = { left: 0, top: 0,
   }
   const hit = hits[index]
   const origin = hits[primary(hits)]?.probe
-  const whole = origin?.markup ? hits.findIndex(({ probe }) => probe.path.length === origin.path.length - origin.markup!.depth - 1)
-    : hits.findIndex(({ probe }) => probe.path.at(-1)?.name === 'svg')
+  const whole = origin?.markup ? hits.findIndex(({ probe }) => !probe.behind && probe.path.length === origin.path.length - origin.markup!.depth - 1)
+    : hits.findIndex(({ probe }) => !probe.behind && probe.path.at(-1)?.name === 'svg')
   const choose = (i: number) => { setIndex(i); props.select(hits[i].node?.address ?? null) }
   const update = async (current: Drag) => {
     const { target, delta } = current
@@ -311,7 +311,7 @@ export function HtmlElementInspector({ frame, initial, view = { left: 0, top: 0,
       {hits.length > 1 && <nav aria-label="元素层级">
         {whole >= 0 && <button type="button" aria-pressed={index === whole} onClick={() => choose(whole)}>选回整图</button>}
         {hits.map(({ probe, node }, i) => <button key={i} type="button" aria-pressed={i === index}
-          onClick={() => choose(i)}>{probe.receiver ? '控件 · ' : ''}{probeLabel(probe)}</button>)}
+          onClick={() => choose(i)}>{probe.behind ? '下层 · ' : probe.receiver ? '控件 · ' : ''}{probeLabel(probe)}</button>)}
       </nav>}
       <ElementProperties key={serial.current + ':' + index} {...props} hit={hit} onPending={setPendingProperties} />
     </aside>}

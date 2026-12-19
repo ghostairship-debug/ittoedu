@@ -59,6 +59,8 @@ export const htmlElementProbeSchema = z.object({
   styles: z.array(z.tuple([z.string().max(50), z.string().max(160)])).max(32),
   /** A single explicit pick can see different paint and pointer owners. */
   receiver: z.boolean().optional(),
+  /** A separate layer at an explicit inspector pick, never an ancestor. */
+  behind: z.literal(true).optional(),
   /** The nearest inline script write, only while its owner still has the same identity. */
   markup: z.object({
     depth: revision, script: revision,
@@ -76,7 +78,7 @@ export const htmlElementProbeSchema = z.object({
 export type HtmlElementProbe = z.infer<typeof htmlElementProbeSchema>
 export type HtmlPointProbeRequest = {
   type: 'html-preview.inspect-points'; loadId: string; requestId: string
-  points: Array<{ x: number; y: number }>; includeAncestors: boolean
+  points: Array<{ x: number; y: number }>; includeAncestors: boolean; includeLayers?: boolean
 }
 
 /** A transient UI handle chosen by the workbench; never a persistent identity. */

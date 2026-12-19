@@ -625,7 +625,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   let selectingText: { node: Text; handle: string; anchor: number } | undefined
   let previewClick: MouseEvent | undefined
-  const inspect = (points: HtmlPointProbeRequest['points'], ancestors: boolean) => {
+  const inspect = (points: HtmlPointProbeRequest['points'], ancestors: boolean, layers = false) => {
     if (ancestors) inspected = undefined
     return readAuthoring(() => probeHtmlElements(doc, points, ancestors, tracking.isRuntimeNode,
       typeof doc.elementsFromPoint === 'function' && doc.adoptedStyleSheets ? (x, y) => authoring.paintedElementAt(x, y) : undefined,
@@ -642,7 +642,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
           text = child
         }
         if (text) return report(text, true) ?? undefined
-      }))
+      }, layers))
   }
   const onClick = (event: MouseEvent) => {
     if (!visible || !loadId || event.button !== 0) return
@@ -853,7 +853,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (message.type === 'html-preview.inspect-points' && visible) {
       if (typeof message.requestId !== 'string' || !Array.isArray(message.points) || message.points.length > HTML_PREVIEW_TARGET_MAX) return
-      const probes = inspect(message.points, message.includeAncestors === true)
+      const probes = inspect(message.points, message.includeAncestors === true, message.includeLayers === true)
       send({ event: 'element-probes', requestId: message.requestId, probes })
       return
     }

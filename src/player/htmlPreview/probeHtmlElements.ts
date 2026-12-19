@@ -126,7 +126,7 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
   runtime: (node: Node) => boolean, painted?: (x: number, y: number) => Element | undefined,
   dragPreview?: ReturnType<typeof createElementDragPreview>,
   markupOf?: ReturnType<typeof inlineMarkupWrites>['lookup'],
-  textTargetOf?: (element: Element) => HtmlElementProbe['textTarget']): HtmlElementProbe[] {
+  textTargetOf?: (element: Element) => HtmlElementProbe['textTarget'], layers = false): HtmlElementProbe[] {
   if (ancestors) dragPreview?.clear()
   const seen = new Set<Element>(), probes: HtmlElementProbe[] = []
   const siblings = new Map<ParentNode, Siblings>()
@@ -145,7 +145,7 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
     // A pointer-transparent drawing may paint across a separate control.
     // Preserve both, including when they have no common selectable ancestor.
     const separate = control && !control.contains(front) && !front?.contains(control) ? control : null
-    while (element && element !== doc.body && element !== doc.documentElement && !seen.has(element)) {
+    const add = (element: Element, behind = false) => {
       seen.add(element)
       const { x, y, width, height } = element.getBoundingClientRect()
       const style = ancestors ? doc.defaultView?.getComputedStyle(element) : null
@@ -158,15 +158,28 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
       const textTarget = ancestors && points.length === 1 && element === front && directText && textTargetOf?.(element)
       probes.push({ path: pathOf(element, siblings), rect: { x, y, width, height },
         dynamic, directText, ...(textTarget ? { textTarget } : {}), ...(drag ? { drag } : {}),
-        ...(control === element ? { receiver: true } : {}),
+        ...(control === element ? { receiver: true } : {}), ...(behind ? { behind: true as const } : {}),
         ...(markup ? { markup } : {}), ...(paint && paint.length ? { paint } : {}),
         styles: style ? styleNames.map(name => [name, style.getPropertyValue(name).slice(0, 160)]) : [] })
+    }
+    while (element && element !== doc.body && element !== doc.documentElement && !seen.has(element)) {
+      add(element)
       if (!ancestors || probes.length >= 10) break
       // The secondary item is not an ancestor. Keep the painted item's actual
       // ancestor chain for navigation and the existing group drag.
       if (separate && element === front) element = separate
       else if (separate && element === separate) element = front?.parentElement ?? null
       else element = element.parentElement ?? (element.getRootNode() as ShadowRoot).host
+    }
+    // Only the inspector asks for the stack. The page keeps its pointer
+    // receiver and dropping an image still uses the foreground paragraph.
+    if (layers && ancestors && front && doc.elementsFromPoint) {
+      for (const lower of doc.elementsFromPoint(point.x, point.y)) {
+        if (probes.length >= 10) break
+        if (seen.has(lower) || lower.contains(front) || front.contains(lower)
+          || lower === doc.body || lower === doc.documentElement) continue
+        add(lower, true)
+      }
     }
     if (ancestors) break
   }

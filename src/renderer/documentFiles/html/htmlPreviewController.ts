@@ -169,7 +169,7 @@ export class HtmlPreviewController {
   placeImage(patch: PlacedImagePatch) {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.place-image', loadId: this.lease.loadId, patch }, '*')
   }
-  inspect(points: HtmlPointProbeRequest['points'], includeAncestors: boolean): Promise<HtmlElementProbe[]> {
+  inspect(points: HtmlPointProbeRequest['points'], includeAncestors: boolean, includeLayers = false): Promise<HtmlElementProbe[]> {
     if (!this.active || !this.visible || this.reloading || !points.length || !this.iframe.contentWindow) return Promise.resolve([])
     const revision = this.revision, requestId = crypto.randomUUID()
     return new Promise(resolve => {
@@ -181,7 +181,7 @@ export class HtmlPreviewController {
       const timer = window.setTimeout(() => finish([]), 1000)
       this.inspections.set(requestId, finish)
       this.iframe.contentWindow?.postMessage({ type: 'html-preview.inspect-points', loadId: this.lease.loadId,
-        requestId, points: points.slice(0, HTML_PREVIEW_TARGET_MAX), includeAncestors } satisfies HtmlPointProbeRequest, '*')
+        requestId, points: points.slice(0, HTML_PREVIEW_TARGET_MAX), includeAncestors, includeLayers } satisfies HtmlPointProbeRequest, '*')
     })
   }
   private cancelInspections(): void { for (const finish of this.inspections.values()) finish([]) }

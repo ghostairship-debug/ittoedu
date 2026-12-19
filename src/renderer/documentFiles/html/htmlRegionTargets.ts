@@ -61,7 +61,7 @@ export async function inspectHtmlAt(frame: HTMLIFrameElement, points: Point[], a
   const sx = frame.offsetWidth / box.width, sy = frame.offsetHeight / box.height
   const local = points.map(({ x, y }) => ({ x: (x - box.left) * sx - frame.clientLeft, y: (y - box.top) * sy - frame.clientTop }))
     .filter(p => p.x >= 0 && p.y >= 0 && p.x < frame.clientWidth && p.y < frame.clientHeight)
-  const probes = await owner.broker.inspect(local, ancestors)
+  const probes = await owner.broker.inspect(local, ancestors, ancestors)
   if (owners.get(frame) !== owner) return []
   return probes.map(probe => ({ probe, node: resolveHtmlProbe(owner.analysis, probe) }))
 }
@@ -76,8 +76,8 @@ export async function beginElementDrag(frame: HTMLIFrameElement, start: Point, s
   // Keep a control and its hit area together even if the paint is a label or
   // SVG icon. An explicitly picked layer always wins over this default.
   const picked = explicit ?? (hits[0]?.probe.dynamic ? undefined
-    : hits.find(hit => hit.probe.drag && (hit.node?.name === 'button' || hit.node?.name === 'a' || hit.node?.attributes.role === 'button'))
-      ?? hits.find(hit => hit.node?.name === 'g' && hit.probe.path.some(step => step.name === 'svg'))
+    : hits.find(hit => !hit.probe.behind && hit.probe.drag && (hit.node?.name === 'button' || hit.node?.name === 'a' || hit.node?.attributes.role === 'button'))
+      ?? hits.find(hit => !hit.probe.behind && hit.node?.name === 'g' && hit.probe.path.some(step => step.name === 'svg'))
       ?? hits[0])
   if (!picked?.node || !picked.probe.drag) return
   const { node, probe } = picked
