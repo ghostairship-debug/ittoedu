@@ -1,7 +1,7 @@
 import {navigationControlOwnedBy} from '../behaviors/navigation/navigationControls'
 import { createNavigationControlBinder } from '../behaviors/navigation/bindNavigationControl'
 import { hasWebContentData } from '../../components/web/sourcePreparation'
-import { ComponentRuntimeHost, type PreparedComponentRuntime, type ComponentRuntimeHandle, type ComponentRuntimeNavigationPort } from './runtime/ComponentRuntimeHost'
+import { ComponentRuntimeHost, type PreparedComponentRuntime, type ComponentRuntimeHandle, type ComponentRuntimeNavigationPort, type ComponentRuntimePorts } from './runtime/ComponentRuntimeHost'
 import { nanoid } from 'nanoid'
 import type { ComponentDefinition, ComponentImplementation, ComponentRuntimeImplementation, ComponentTarget, JsonValue, CourseProjectV10, ComponentAuthorSpot, ComponentAuthorSpotInput, ComponentAuthorGeometry, ComponentAuthorPreviewCallbacks } from '../../shared/contracts/component-platform'
 import type { DocumentResources } from '../../shared/workbench/document'
@@ -145,6 +145,7 @@ export class ComponentRuntimeWorld {
   constructor(readonly runScopeId: string, options: {
     resolveSource?(implementation: Extract<ComponentImplementation, { kind: 'source' }>, signal: AbortSignal): Promise<PreparedComponentRuntime>
     report?(message: string): void
+    reportBindingWarning?(message: string): () => void
     builtins?: ReadonlyMap<string, ComponentRuntimeImplementation>
     builtinFactory?(ports: { assetUrl(id: string): string | undefined; teacherController?: TeacherControllerPort; reportImage(message: string, assetId: string): void }): ReadonlyMap<string, ComponentRuntimeImplementation>
     teacherController?: TeacherControllerPort & { subscribeSceneReplay?(listener: (surfaceId: string) => void): () => void }
@@ -208,6 +209,30 @@ export class ComponentRuntimeWorld {
         reportImage: (message,assetId) => { if (!options.isAssetPending?.(assetId)) options.report?.(message) }}) ?? []),
       ...(options.builtins ?? []),
     ])
+    const eventEmitter = (instanceId: string, signal: AbortSignal): ComponentRuntimePorts['events']['emit'] => {
+      const warnings = new Map<string, () => void>()
+      if (options.reportBindingWarning) signal.addEventListener('abort', () => {
+        for (const dismiss of warnings.values()) dismiss()
+        warnings.clear()
+      }, { once: true })
+      return (name, value) => {
+        if (name === 'component.diagnostic' && value && typeof value === 'object' && !Array.isArray(value)) {
+          const { authorKey, bindingStatus, message } = value
+          if (bindingStatus === 'bound' && typeof authorKey === 'string') {
+            warnings.get(authorKey)?.()
+            warnings.delete(authorKey)
+          } else if (typeof message === 'string') {
+            const text = `${instanceId}：${message}`
+            if (options.reportBindingWarning && bindingStatus === 'unresolved' && typeof authorKey === 'string') {
+              if (!warnings.has(authorKey)) warnings.set(authorKey, options.reportBindingWarning(text))
+            } else this.report(text)
+          }
+        }
+        if (name === '__runtime.text-ranges' && value && typeof value === 'object' && !Array.isArray(value) && typeof value.instanceId === 'string') this.notifyTextRanges(value.instanceId)
+        else this.emit(name, value)
+        this.emit('__component.event', { instanceId, name, value })
+      }
+    }
     this.host = new ComponentRuntimeHost({
       documentHtml: instance => { const data = this.readInstanceData?.(instance) ?? instance.data; return hasWebContentData(data) ? data.html : undefined },
       capabilitiesChanged: (_scope, id) => {
@@ -363,12 +388,7 @@ export class ComponentRuntimeWorld {
             return result
           },
         }),
-        events: { emit: (name, value) => {
-          if (name === 'component.diagnostic' && value && typeof value === 'object' && !Array.isArray(value) && typeof value.message === 'string') this.report(`${instanceId}：${value.message}`)
-          if (name === '__runtime.text-ranges' && value && typeof value === 'object' && !Array.isArray(value) && typeof value.instanceId === 'string') this.notifyTextRanges(value.instanceId)
-          else this.emit(name, value)
-          this.emit('__component.event', { instanceId, name, value })
-        }, subscribe: (name, listener) => {
+        events: { emit: eventEmitter(instanceId, signal), subscribe: (name, listener) => {
           const eventKey = name === '__runtime.activity' ? `__runtime.activity:${instanceId}` : name
           const listeners = this.eventListeners.get(eventKey) ?? new Set()
           this.eventListeners.set(eventKey, listeners); listeners.add(listener)

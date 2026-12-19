@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { ComponentRuntimeHost } from '../../src/player/components/runtime/ComponentRuntimeHost'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { IMAGE_DEFINITION, createImageData } from '../../src/components/image'
@@ -60,6 +61,34 @@ async function setup(warning = false) {
   const hook = renderHook(() => useCourseDelivery(ports, { documentTrigger: null, sidecarTrigger: null, componentPackagesTrigger: null }))
   return { directory, host, a, b, ports, errors, hook, setActive: (id: string) => { active = id } }
 }
+it('withdraws a preview warning only after the last matching object rebinds and preserves other reports', async () => {
+  const { hook, host, a, b } = await setup()
+  const sync = vi.spyOn(ComponentRuntimeHost.prototype, 'sync')
+  const root = document.body.appendChild(document.createElement('div'))
+  try {
+    act(() => { hook.result.current.bindPreviewHost(root); hook.result.current.openPreview() })
+    const imageMount = () => sync.mock.calls.findIndex(([request]) => request.instance.id === 'image')
+    await waitFor(() => expect(imageMount()).toBeGreaterThanOrEqual(0))
+    const mounted = await sync.mock.results[imageMount()].value
+    const diagnostic = (authorKey: string, bindingStatus: 'bound' | 'unresolved') =>
+      mounted!.scope.events.emit('component.diagnostic', { authorKey, bindingStatus, ...(bindingStatus === 'unresolved' ? { message: '尚未应用' } : {}) })
+    act(() => {
+      mounted!.scope.events.emit('component.diagnostic', { message: '其他说明' })
+      diagnostic('a', 'unresolved'); diagnostic('b', 'unresolved')
+    })
+    expect(hook.result.current.previewDiagnostics.filter(text => text === 'image：尚未应用')).toHaveLength(1)
+    act(() => diagnostic('a', 'bound'))
+    expect(hook.result.current.previewDiagnostics).toContain('image：尚未应用')
+    act(() => diagnostic('b', 'bound'))
+    expect(hook.result.current.previewDiagnostics).not.toContain('image：尚未应用')
+    expect(hook.result.current.previewDiagnostics).toContain('image：其他说明')
+  } finally {
+    act(() => hook.result.current.closePreview())
+    sync.mockRestore()
+    root.remove()
+    for (const { documentId } of [a, b]) await host.operate({ type: 'close', documentId, discardDirty: true })
+  }
+})
 it('keeps the export default directory bound to the captured GLX when the active document changes', async () => {
   const f = await setup()
   const projectPath = path.join(f.directory, 'source.glx')

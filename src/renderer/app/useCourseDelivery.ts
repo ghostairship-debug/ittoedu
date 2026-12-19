@@ -220,13 +220,22 @@ export function useCourseDelivery(ports: CourseDeliveryPorts, watch: CourseDeliv
     let active = true
     setPreviewDiagnostics([])
     setPreviewFeedback({ kind: 'loading', title: '正在准备整课预览', message: '正在载入当前课程…' })
+    // Several objects may share the same wording. Deduplicate only for display.
+    const notices = new Map<string | symbol, string>()
+    const refresh = () => { if (active) setPreviewDiagnostics([...new Set(notices.values())]) }
     const report = (message: string) => {
-      if (active) setPreviewDiagnostics(current => current.includes(message) ? current : [...current, message])
+      if (!notices.has(message)) { notices.set(message, message); refresh() }
+    }
+    const reportBindingWarning = (message: string) => {
+      const key = Symbol()
+      notices.set(key, message)
+      refresh()
+      return () => { notices.delete(key); refresh() }
     }
     const dispose = beginSerializedSessionMount(chain, async () => {
       const result = await buildComponentPublished(previewSnapshot.snapshot, ref.current.compileComponent)
       for (const item of result.diagnostics) report(`${item.path.length ? `${item.path.join(' / ')}：` : ''}${item.message}`)
-      const player = await mountPublishedCourseV3(result.payload, previewHost, { fontFaceCss: installedBundledFontFaceCss(document), report })
+      const player = await mountPublishedCourseV3(result.payload, previewHost, { fontFaceCss: installedBundledFontFaceCss(document), report, reportBindingWarning })
       return { ...player, destroy: player.dispose }
     }, {
       onReady: player => { preview.current = player; setPreviewFeedback(null) },

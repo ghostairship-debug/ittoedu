@@ -21,6 +21,8 @@ import { waitForNavigationInputReady } from '../behaviors/navigation/navigationT
 
 export interface PublishedComponentPlayerOptions {
   report?(message: string): void
+  /** A preview can withdraw a binding warning once its target is restored. */
+  reportBindingWarning?(message: string): () => void
   onFeedback?(feedback: PresenterInputFeedback): void
   initialSurfaceId?: string
   initialStateId?: string | null
@@ -172,7 +174,7 @@ export async function mountPublishedCourseV4(value: unknown, root: HTMLElement, 
   })
   const teacherController = navigation.teacherPort()
   player = mountV10Model({ model: renderModel(), root, mode: options.capture ? 'capture' : 'play', progressPersistence: options.progressPersistence, runScopeId: `published:${payload.id}:${nanoid()}`,
-    teacherController, studentNavigation: navigation, report: options.report, initialSurfaceId: activeRootId ?? undefined,
+    teacherController, studentNavigation: navigation, report: options.report, reportBindingWarning: options.reportBindingWarning, initialSurfaceId: activeRootId ?? undefined,
     resolveAssetUrl, isAssetPending: id => pendingAssets.has(id), fontFaceCss: options.fontFaceCss,
     waitForAsset: async (id, signal) => {
       if (signal.aborted || stopped) return false

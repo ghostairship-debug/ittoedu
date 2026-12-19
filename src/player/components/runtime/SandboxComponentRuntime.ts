@@ -928,6 +928,17 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
         // Content application is always active, including Published/read-only
         // consumers. Editor target observation below is a separate concern.
         if (root) {
+          const unresolved = new Set<string>()
+          const reportBinding = (authorKey: string, status: 'bound' | 'unmounted' | 'unresolved') => {
+            if (status === 'unresolved') {
+              unresolved.add(authorKey)
+              scope.events.emit('component.diagnostic', { instanceId: instance.id, authorKey, bindingStatus: status,
+                message: '内部作者对象当前无法唯一重绑定；原内容与作者修改已保留，尚未应用' })
+            } else if (status === 'bound' && unresolved.delete(authorKey)) {
+              // An absent target alone does not confirm that the edit applied.
+              scope.events.emit('component.diagnostic', { instanceId: instance.id, authorKey, bindingStatus: status })
+            }
+          }
           ownedAuthoring = fragmentBox.ownedAuthoring(`__guoling_parser_${nonce.replace(/-/g, '_')}`, '', fragmentBox.authoring, {
             rootAdapter: () => contentAuthoring,
             records: () => instance.authoring?.records ?? {}, resources: () => resourceLease.sources, bindings: currentBindings,
@@ -938,10 +949,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
             activity: () => authoredDocument ? undefined : activitySnapshot(),
             blobCarriers: () => authoredDocument?.blobCarriers,
             observe: observeHtml, onChange: () => collectHtml(),
-            report: (authorKey, status) => {
-              if (status === 'unresolved') scope.events.emit('component.diagnostic', { instanceId: instance.id, authorKey,
-                message: '内部作者对象当前无法唯一重绑定；原内容与作者修改已保留，尚未应用' })
-            },
+            report: reportBinding,
             onDoubleClick: point => send({ type: 'authoring.double-click', ...point,
               x: point.x + measuredPaintOrigin.left, y: point.y + measuredPaintOrigin.top }),
             onPointer: point => send({ type: 'authoring.pointer', ...point,
@@ -962,10 +970,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof 
             resolveResource: reference => resourceLease.resolve(reference, currentBindings()) ?? reference,
             matchesResource: (reference, liveUrl) => resourceLease.matches(reference, liveUrl, currentBindings()),
             resourceReference: url => resourceLease.reverse(url, currentBindings()),
-            report: (authorKey, status) => {
-              if (status === 'unresolved') scope.events.emit('component.diagnostic', { instanceId: instance.id, authorKey,
-                message: '内部作者对象当前无法唯一重绑定；原内容与作者修改已保留，尚未应用' })
-            },
+            report: reportBinding,
           })
           cleanups.add(() => { contentAuthoring?.dispose(); contentAuthoring = undefined })
           if (webContent) {
