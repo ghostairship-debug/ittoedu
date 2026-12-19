@@ -1,8 +1,9 @@
 import { registerRuntimeLightEditDocument } from '../../src/renderer/composition/runtime/runtimeLightEditCommands'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
 import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
+import { componentContainerBuiltinKey, createComponentContainerInstance } from '../../src/shared/contracts/component-platform/project'
 import { changeProgramRoute, programRouteSources } from '../../src/renderer/course/programRouteCommands'
 import { reorderProgramChapter } from '../../src/renderer/course/programRouteChapters'
 import { programSections } from '../../src/renderer/course/programSections'
@@ -201,6 +202,54 @@ it('selects an embedded program under a program root and only changes the chosen
   expect(host.model().project.instances[id].data).toMatchObject({ html })
   expect(screen.getByLabelText('编辑页面「取票处 副本」')).toBeEnabled()
   expect(host.first.read().undoDepth).toBe(1)
+})
+
+it.each(['spatial', 'slide'] as const)('reorders a namesake in a nested %s from the whole page and keeps its own state', async kind => {
+  const project = createBlankProgramProject('导览'), root = project.instances[project.rootIds[0]]
+  const input = html.replace('<main>', '<main><h2 id="start">导览说明</h2>')
+  root.data = { html: input }
+  const definitionId = componentContainerBuiltinKey(kind)
+  project.definitions[definitionId] = { id: definitionId, role: 'mixed', implementation: { kind: 'builtin', key: definitionId } }
+  project.instances.region = { ...createComponentContainerInstance({
+    id: 'region', title: '东门', kind, childIds: ['inner'], designSize: { width: 400, height: 280 },
+    ...(kind === 'slide' && { presentation: { states: [{ id: 'busy', title: '高峰', overrides: {} }] } }),
+  }, definitionId), frame: { width: 400, height: 280, transform: [1,0,0,1,120,80] } }
+  project.instances.inner = { ...root, id: 'inner', frame: { width: 380, height: 240, transform: [1,0,0,1,10,20] } }
+  root.childIds = ['region']
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  const doc = host.first.documentId
+  if (kind === 'slide') store().courseBridge.selectPresentationState(doc, 'busy', 'region')
+  render(<><ScenePanel /><BottomSceneNavigator documentId={doc} /></>)
+  const panel = screen.getByText('程序页序与交互 · 东门 / 导览').closest('section')!
+  expect(within(panel).getAllByLabelText(/^拖动页面/)).toHaveLength(3)
+  expect(panel.textContent?.includes('仅修改当前展示状态')).toBe(kind === 'slide')
+  expect(screen.getByLabelText('东门 / 导览 · 程序目录')).toHaveTextContent('导览说明')
+  const controls = within(screen.getByRole('group', { name: '东门 / 导览' }))
+  await waitFor(() => expect(controls.getByLabelText('展开程序位置')).toBeEnabled())
+  await act(async () => { fireEvent.click(within(panel).getByRole('button', { name: '在画布中选中程序' })) })
+  expect(store().courseView).toMatchObject({ rootInstanceId: root.id, editingContainerId: null, selectedInstanceId: 'inner' })
+  const inner = () => programRouteSources(store().courseView).find(s => s.instanceId === 'inner')!
+  await act(async () => { await changeProgramRoute(store().courseView, inner(), { kind: 'order', ids: ['a', 'c', 'b'] }) })
+  expect(store().courseView).toMatchObject({ editingContainerId: null, selectedInstanceId: 'inner' })
+  expect(host.model().project.instances[root.id].data).toEqual({ html: input })
+  if (kind === 'slide') expect(host.model().project.instances.inner.data).toEqual({ html: input })
+  const script = inner().html.split('<script>')[1].split('</script>')[0]
+  const page = document.createElement('main')
+  const play = Function('document', script + '\nreturn {forward,tickets,board(){passengers=3}}')({ querySelector: () => page })
+  play.forward()
+  expect(page.textContent).toBe('')
+  play.board()
+  play.forward()
+  expect(page.textContent).toBe('展厅')
+  play.tickets()
+  expect(page.textContent).toBe('售票处')
+  expect(host.first.read().undoDepth).toBe(1)
+  await act(async () => { await store().courseBridge.undo(doc) })
+  expect(inner().html).toBe(input)
+  await act(async () => { store().courseBridge.enterContainer(doc, 'region') })
+  expect(screen.getAllByLabelText(/^拖动页面/)).toHaveLength(3)
+  expect(inner().html).toBe(input)
 })
 
 it('exposes editable data separately from navigation and keeps derived calculations in the script', async () => {

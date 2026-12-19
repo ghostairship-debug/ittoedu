@@ -7,7 +7,7 @@ import { componentSurface, componentSurfaces, type CourseProjectV10 } from '../.
 import type { CapturedComponentOperation, CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { useContextMenu, type MenuCommand } from '../editing/commands/CommandMenu'
 import { pageCardCommands, type NewPageKind } from '../editing/commands/pageCommands'
-import { pageLocationPrograms } from '../course/currentPageProgram'
+import { pageLocationPrograms, programDirectoryEntry } from '../course/currentPageProgram'
 import { LAST_COURSE_PAGE_REASON } from '../store/slices/courseStructureSlice'
 import { flowBodyIds, projectFlowBlock } from '../componentPlatform/surfaces/flow/documentProjection'
 import { plainDocumentText } from '../../shared/document/content'
@@ -198,7 +198,7 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
     {(isPage || isProgram) && active && <ProgramRoutePanel key={'routes:' + documentId} />}
     {(isPage || isProgram) && active && <ProgramCameraPanel key={'cameras:' + documentId} documentId={documentId} rootInstanceId={owner} />}
     {programs.map(id => <ProgramDirectory key={JSON.stringify([documentId, id])} documentId={documentId} rootInstanceId={id}
-      name={programs.length > 1 ? project?.instances[id].name || id : undefined} />)}
+      name={programs.length > 1 && project ? programDirectoryEntry(project, owner, id).name : undefined} />)}
   </>} />
   return <div className="course-page-tree__node" data-kind={node.kind} style={{ marginLeft: depth * 14 }}><div className="course-page-tree__row">{row}</div>{nested}</div>
 }

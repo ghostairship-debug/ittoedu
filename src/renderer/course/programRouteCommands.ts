@@ -1,6 +1,6 @@
 import type { WebData } from '../../components/web/data'
 import { webModuleCompilationInput } from '../../components/web/moduleGraph'
-import { pagePrograms } from './currentPageProgram'
+import { captureProgramTarget, pagePrograms, programDirectoryEntry } from './currentPageProgram'
 import { componentIsLocked } from '../../shared/contracts/component-platform/project'
 import { applyProgramRouteEdit, inspectProgramRoutes, type ProgramRouteEdit, type ProgramRoutes } from '../../shared/html/programRoutes'
 import { applyProgramDataEdit, inspectProgramDataRows, type ProgramDataRows, type ProgramDataEdit } from '../../shared/html/programDataRows'
@@ -36,6 +36,8 @@ function routeModules(data: WebData): RouteModule[] {
 export type ProgramStructureEdit = ProgramRouteEdit | ProgramDataEdit
 export type ProgramRouteSource = {
   instanceId: string
+  surfaceId: string | null
+  activeStateId: string | null
   name?: string
   linked?: boolean
   locked: boolean
@@ -43,8 +45,7 @@ export type ProgramRouteSource = {
   module?: RouteModule
 } & ({ routes: ProgramRoutes; list?: undefined } | { list: ProgramDataRows; routes?: undefined })
 
-/** A continuous program can be the work itself or a web object in the current
- * layout. Nested surfaces own their own presentation state when entered. */
+/** Read each program's actual projected source, including nested regions. */
 export function programRouteSources(view: CourseV10ViewState): ProgramRouteSource[] {
   const project = view.editingProject, owner = view.surfaceId ?? view.rootInstanceId
   if (!project || !owner) return []
@@ -60,7 +61,9 @@ export function programRouteSources(view: CourseV10ViewState): ProgramRouteSourc
         read = { html, routes, modules: routeModules(data as WebData), lists: inspectProgramDataRows(html, routes?.name) }
         inspected.set(data, read)
       }
-      const source = { instanceId: id, name: item.name, html,
+      const { name, surfaceId } = programDirectoryEntry(project, owner, id)
+      const activeStateId = surfaceId === view.surfaceId ? view.activeStateId : surfaceId ? view.presentationStates?.[surfaceId] ?? null : null
+      const source = { instanceId: id, name, surfaceId, activeStateId, html,
         linked: !!item.authoring?.programLink, locked: componentIsLocked(project, id) }
       if (read.routes) result.push({ ...source, routes: read.routes })
       for (const module of read.modules) {
@@ -97,15 +100,16 @@ export function changeProgramRoute(view: CourseV10ViewState, source: ProgramRout
     if (documentId !== view.activeDocumentId || live.snapshot?.epoch !== view.snapshot?.epoch ||
       live.rootInstanceId !== view.rootInstanceId || live.surfaceId !== view.surfaceId || live.activeStateId !== view.activeStateId ||
       state.canvasMode !== 'edit' || state.editingScope === 'global' || live.snapshot?.humanEditingBlocked ||
-      !current || current.locked || current.html !== source.html || current.module?.text !== source.module?.text)
+      !current || current.locked || current.surfaceId !== source.surfaceId || current.activeStateId !== source.activeStateId ||
+      current.html !== source.html || current.module?.text !== source.module?.text)
       throw new Error('程序或编辑位置已变化，请按当前页面重新选择。')
     const text = current.module?.text ?? current.html
     const kind = current.module ? 'module' : 'html'
     const value = 'group' in edit ? edit.group === current.list?.key ? applyProgramDataEdit(text, edit, kind) : undefined
       : current.routes ? applyProgramRouteEdit(text, edit, kind) : undefined
     if (value === undefined) throw new Error('无法确认这处修改的范围，已保留原程序。请在源码中核对。')
-    if (value !== text) await state.courseBridge.edit([
+    if (value !== text) await state.courseBridge.editCaptured(state.courseBridge.capture([
       { type: 'data.set', instanceId: current.instanceId, path: current.module ? ['modules', current.module.path] : ['html'], value },
-    ], undefined, documentId)
+    ], captureProgramTarget(state.courseBridge, documentId, current.instanceId)))
   })
 }

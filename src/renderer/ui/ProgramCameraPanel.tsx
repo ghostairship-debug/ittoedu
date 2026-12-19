@@ -6,7 +6,7 @@ import { useEditorStore } from '../store/editorStore'
 import { readRuntimeAuthorSpots, runtimeAuthorWorld, useRuntimeAuthorSpots } from '../composition/runtime/runtimeLightEditCommands'
 import { selectionMatchesSpot } from '../documents/interactionSelection'
 import { programCameraEdits, programCameraOrder } from '../course/programCameras'
-import { currentPageProgram } from '../course/currentPageProgram'
+import { captureProgramTarget, currentPageProgram } from '../course/currentPageProgram'
 import './programCamera.css'
 
 export function ProgramCameraPanel({ documentId, rootInstanceId }: { documentId: string | null; rootInstanceId: string }) {
@@ -37,12 +37,13 @@ function CameraList({ documentId, instanceId }: { documentId: string; instanceId
         useEditorStore.getState().canvasMode !== 'edit' || !source?.instances[instanceId] || componentIsLocked(source, instanceId) ||
         !equalComponentValue(source.instances[instanceId].authoring?.programCameras ?? [], frames))
         throw new Error('镜头目录已变化，请重新选择。')
-      if (typeof next !== 'string') return void await state.courseBridge.edit([programCameraOrder(instanceId, next)], undefined, doc)
+      const owner = captureProgramTarget(state.courseBridge, doc, instanceId)
+      if (typeof next !== 'string') return void await state.courseBridge.editCaptured(state.courseBridge.capture([programCameraOrder(instanceId, next)], owner))
       const target = next !== 'overview' && selected ? readRuntimeAuthorSpots(doc, instanceId).find(spot =>
         spot.id === selected.id && spot.mountGeneration === selected.mountGeneration && selectionMatchesSpot(current.interactionSelection, spot)) : undefined
       const box = runtimeAuthorWorld(doc)?.targetElement(instanceId)
       const viewport = box && { width: box.clientWidth, height: box.clientHeight }
-      await state.courseBridge.edit(programCameraEdits(source, instanceId, next, target, viewport, replace), undefined, doc)
+      await state.courseBridge.editCaptured(state.courseBridge.capture(programCameraEdits(source, instanceId, next, target, viewport, replace), owner))
     })
   }
   const move = (from: number, delta: number) => {

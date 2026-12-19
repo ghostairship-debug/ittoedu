@@ -66,8 +66,12 @@ export function ProgramDirectory({ documentId, rootInstanceId, name }: { name?: 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
   const [input, setInput] = useState('')
   const current = useRef<HTMLButtonElement>(null)
+  const previous = useRef(currentId)
   useEffect(() => {
-    if (activePanel === 'structure') current.current?.scrollIntoView?.({ block: 'nearest' })
+    // Reloading a program after a reorder temporarily clears its locations.
+    // Rediscovering the first scene is not a request to leave the route editor.
+    if (activePanel === 'structure' && previous.current) current.current?.scrollIntoView?.({ block: 'nearest' })
+    previous.current = currentId
   }, [currentId, activePanel])
   const query = input.trim().replace(/\s+/g, ' ').toLowerCase()
   const rows = useMemo(() => directoryRows(places, query), [places, query])

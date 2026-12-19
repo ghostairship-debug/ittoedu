@@ -57,7 +57,7 @@ export function ProgramRouteShortcut({ collapsed }: { collapsed?: boolean }) {
           target?.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click()
           if (target) { target.scrollIntoView?.({ block: 'center' }); return }
         }
-        panels[0]?.scrollIntoView?.({ block: 'nearest' })
+        panels[0]?.scrollIntoView?.({ block: 'start' })
       })
     }}><ListOrdered size={13} aria-hidden="true" />{row ? <span>数据 · {row.title}</span> : hasPages ? '页序' : '数据'}</button>}
   </>
@@ -213,7 +213,7 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
     {source.locked ? <small>程序已锁定，请先解锁。</small> : <>
       <small>{list ? list.orderIssue || '拖动改变列表顺序。此处只改程序中的数据，原表保持不变。'
         : routes.relative ? '拖动改变下一步，固定跳转保留原目标。' : routes.orderIssue || '此程序由源码控制跳转顺序。'}</small>
-      <small>{view.activeStateId ? '仅修改当前展示状态。' : ''}{source.linked ? '改动留在工程内。' : ''}应用后程序重载，试填内容可能重置。</small>
+      <small>{source.activeStateId ? '仅修改当前展示状态。' : ''}{source.linked ? '改动留在工程内。' : ''}应用后程序重载，试填内容可能重置。</small>
     </>}
     <fieldset disabled={source.locked || blocked || busy}>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => { dragging.current = html }} onDragEnd={drop}>
@@ -285,7 +285,7 @@ export function ProgramRoutePanel() {
     else result.delete(key)
     return result
   })
-  const editors = sources.map(source => ({ source, key: JSON.stringify([source.instanceId, view.activeStateId, source.list?.key, source.module?.path]) }))
+  const editors = sources.map(source => ({ source, key: JSON.stringify([source.instanceId, source.surfaceId, source.activeStateId, source.list?.key, source.module?.path]) }))
   return <>
     {[...drafts].map(([key, draft]) => editors.some(editor => editor.key === key && (editor.source.module?.text ?? editor.source.html) === draft.html)
       ? null : <div key={key} className="program-route program-route__control" role="alert">

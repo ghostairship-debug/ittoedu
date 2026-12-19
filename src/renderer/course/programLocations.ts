@@ -5,7 +5,7 @@ import { readRuntimeAuthorSpots, runtimeAuthorWorld, useRuntimeAuthorSpots } fro
 import { useEditorStore } from '../store/editorStore'
 import { programSections, type ProgramChapter } from './programSections'
 import { programBookmarkEdit, readProgramBookmarks } from './programBookmarks'
-import { pageLocationPrograms } from './currentPageProgram'
+import { captureProgramTarget, pageLocationPrograms } from './currentPageProgram'
 import type { CourseV10ViewState } from '../documents/CourseV10DocumentBridge'
 import type { ProgramLocation, ProgramLocationText } from './programDiscovery'
 
@@ -158,7 +158,8 @@ export function useProgramLocations(documentId: string | null, rootInstanceId: s
       const v = state.courseBridge.read(), instance = v.editingProject?.instances[root]
       if (doc !== documentId || !activeProgram(v, root) || !instance || !item ||
         JSON.stringify(readProgramBookmarks(instance)) !== JSON.stringify(marks)) throw new Error('讲解路线已变化，请重新打开。')
-      await state.courseBridge.edit([programBookmarkEdit(instance, next)], undefined, doc)
+      const target = captureProgramTarget(state.courseBridge, doc, root)
+      await state.courseBridge.editCaptured(state.courseBridge.capture([programBookmarkEdit(instance, next)], target))
     })
   }
   const activate = async (id: string, query?: string) => {

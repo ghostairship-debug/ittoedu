@@ -7,7 +7,7 @@ import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import type { CourseV10ViewState } from '../documents/CourseV10DocumentBridge'
 import { useEditorStore } from '../store/editorStore'
 import { programSections, type ProgramChapter } from './programSections'
-import { pageLocationPrograms } from './currentPageProgram'
+import { captureProgramTarget, pageLocationPrograms } from './currentPageProgram'
 
 /** Move complete sibling ranges, leaving all other source including separators
  * and containing sections in place. The source offsets expire at commit. */
@@ -61,7 +61,7 @@ export function reorderProgramChapter(view: CourseV10ViewState, instanceId: stri
   const html = data && typeof data === 'object' && !Array.isArray(data) ? data.html : undefined
   return useEditorStore.getState().navigateCourseView(async documentId => {
     const state = useEditorStore.getState(), live = state.courseBridge.read()
-    const target = state.courseBridge.captureOwnedTarget(documentId), item = target.editingProject.instances[instanceId]
+    const target = captureProgramTarget(state.courseBridge, documentId, instanceId), item = target.editingProject.instances[instanceId]
     const current = item?.data
     if (documentId !== view.activeDocumentId || live.snapshot?.epoch !== view.snapshot?.epoch || !live.rootInstanceId ||
       live.rootInstanceId !== view.rootInstanceId || live.surfaceId !== view.surfaceId || live.activeStateId !== view.activeStateId ||
@@ -80,7 +80,7 @@ export function reorderProgramChapter(view: CourseV10ViewState, instanceId: stri
       await commitEmbeddedEdits(state.courseKernel, target, [...plan.edits, ...chapterBindingEdits(item, html, next)], plan.readPaths)
       return
     }
-    await state.courseBridge.edit([{ type: 'data.set', instanceId, path: ['html'], value: next.html },
-      ...chapterBindingEdits(item, html, next)], undefined, documentId)
+    await state.courseBridge.editCaptured(state.courseBridge.capture([{ type: 'data.set', instanceId, path: ['html'], value: next.html },
+      ...chapterBindingEdits(item, html, next)], target))
   })
 }

@@ -1,18 +1,34 @@
-import { componentDefinitionBuiltinKey, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
+import { componentContainerForInstance, componentDefinitionBuiltinKey, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import { isLinkableProgram } from '../../core/course/embeddedProgram'
+import type { CourseV10DocumentBridge } from '../documents/CourseV10DocumentBridge'
 
-/** Use the current editing scope for the directory, camera and page edits.
- * A program root can own other programs. An unopened subpage owns its own state. */
+/** The page includes programs in its regions. Expanding a region still narrows
+ * the directory to that subtree without changing program identities. */
 export function pagePrograms(project: CourseProjectV10, owner: string) {
   const result: string[] = []
   function visit(id: string) {
     const item = project.instances[id]
-    if (!item || (id !== owner && item.container)) return
+    if (!item) return
     if (isLinkableProgram(project, item)) result.push(id)
     item.childIds?.forEach(visit)
   }
   visit(owner)
   return result
+}
+
+export function programDirectoryEntry(project: CourseProjectV10, owner: string, id: string) {
+  const name = project.instances[id].name || id
+  const region = componentContainerForInstance(project, id)
+  return { surfaceId: region?.id ?? null, name: region && region.id !== owner ? region.title + ' / ' + name : name }
+}
+
+/** A directory command must write to the same presentation state as editing
+ * inside the program's region, without switching the canvas or selection. */
+export function captureProgramTarget(bridge: CourseV10DocumentBridge, documentId: string, instanceId: string) {
+  const target = bridge.captureOwnedTarget(documentId)
+  const surfaceId = componentContainerForInstance(target.project, instanceId)?.id ?? null
+  if (surfaceId === target.surfaceId) return target
+  return { ...target, surfaceId, activeStateId: surfaceId ? bridge.read().presentationStates?.[surfaceId] ?? null : null }
 }
 
 export function pageLocationPrograms(project: CourseProjectV10, owner: string) {
