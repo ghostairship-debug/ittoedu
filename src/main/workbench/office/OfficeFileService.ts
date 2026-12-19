@@ -13,6 +13,7 @@ import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import { officeContentRequestSchema, type OfficeCalculation, type OfficeContentInspection, type OfficeContentRequest, type OfficeContentResult, type OfficeDiagnostic, type OfficeFormat, type OfficeHistoryEntry, type OfficeHistorySnapshot } from '../../../shared/workbench/officeFiles'
 import type { OfficeObjectEdit } from '../../../shared/workbench/officeObjectEdit'
 import { structuralWorkbookEdits, type WorkbookStructureEdit } from '../../../shared/workbench/workbookStructure'
+import { xlsxAxisChange } from '../../../shared/workbench/xlsxReferenceSyntax'
 import { validateOfficeCandidate } from './officeCandidate'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 import type { ArtifactHistoryMetadata, ArtifactHistorySnapshot, OfficeDraftRecovery } from '../FileArtifactHistory'
@@ -99,9 +100,9 @@ function liveChangesSince(draft: OfficeDraft, original: Uint8Array) {
  * original name and the operation that introduced it, even across grouped saves. */
 function sheetOrigins(changes: ArtifactHistorySnapshot['sheetChanges'] = []) {
   const current = new Map<string, NonNullable<OfficeHistorySnapshot['sheetOrigins']>[number]>()
-  let group: string | undefined, added = 0, sheetHistoryBreak: string | undefined
+  let group: string | undefined, added = 0, shifted = 0, sheetHistoryBreak: string | undefined
   for (const { entry, workbookEdits } of changes) {
-    if (entry.id !== group) { group = entry.id; added = 0 }
+    if (entry.id !== group) { group = entry.id; added = shifted = 0 }
     if (workbookEdits === null) { current.clear(); sheetHistoryBreak = entry.id }
     for (const edit of workbookEdits ?? []) {
       if (edit.type === 'sheetAdd') {
@@ -111,6 +112,13 @@ function sheetOrigins(changes: ArtifactHistorySnapshot['sheetChanges'] = []) {
         current.delete(edit.sheet)
         current.set(edit.name, { ...origin, name: edit.name })
       } else if (edit.type === 'sheetDelete') current.delete(edit.sheet)
+      else if (edit.type !== 'rowPermutation') {
+        const { sheet, ...shift } = xlsxAxisChange(edit)
+        const origin = current.get(sheet) ?? { name: sheet, original: sheet }
+        origin.shifts ??= []
+        origin.shifts.push({ ...shift, id: entry.id + ':' + shifted++ })
+        current.set(sheet, origin)
+      }
     }
   }
   return { ...(current.size && { sheetOrigins: [...current.values()] }), ...(sheetHistoryBreak && { sheetHistoryBreak }) }
@@ -566,7 +574,11 @@ export class OfficeFileService {
       assertOfficeDraft(this.host.artifacts, draft, binding)
       const redoDepth = draft.past.length || draft.branchOffset === offset && draft.future.length ? draft.future.length
         : draft.future.length && offset < draft.branchOffset ? draft.branchOffset - offset + draft.future.length : persisted.redoDepth
+      const sheetShifts = [...(persisted.sheetShifts ?? []), ...draft.future.flatMap(change =>
+        change.workbookEdits?.filter(edit => 'index' in edit) ?? [])]
       return { ...(persisted.notice ? { notice: persisted.notice } : {}), undoDepth: persisted.undoDepth + draft.past.length, redoDepth,
+        ...(persisted.sheetExternalBase && { sheetExternalBase: persisted.sheetExternalBase }),
+        ...(sheetShifts.length && { sheetShifts }),
         ...sheetOrigins([...(start.sheetChanges ?? []), ...draft.past]),
         entries: [...persisted.entries, ...draft.past.map(change => change.entry)] }
     }

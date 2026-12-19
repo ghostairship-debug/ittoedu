@@ -1,5 +1,7 @@
 import { createContext, useContext, useMemo, useSyncExternalStore } from 'react'
-import { cellName } from '../../../shared/workbench/xlsxCoordinates'
+import type { WorksheetShift } from '../../../shared/workbench/officeFiles'
+import { cellName, position, type CellPosition } from '../../../shared/workbench/xlsxCoordinates'
+import { shiftA1Range, shiftAxisInterval } from '../../../shared/workbench/xlsxReferenceSyntax'
 import { xlsxTrialInputs } from '../../../shared/workbench/xlsxTrialSeries'
 import { xlsxTrialDecision } from '../../../shared/workbench/xlsxTrialDecision'
 import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
@@ -20,12 +22,47 @@ interface Selection {
   original?: string
   addedBy?: string
   sheetHistoryBreak?: string
+  shifts?: WorksheetShift[]
+  externalBase?: string
+  extent?: CellPosition
   range: string
+}
+
+function sheetExtent(sheet: Worksheet): CellPosition {
+  const end = { row: 0, column: 0 }
+  for (const cell of sheet.cells) {
+    if (cell.value === null && cell.formula === undefined) continue
+    const point = position(cell.cell)
+    if (point) {
+      end.row = Math.max(end.row, point.row)
+      end.column = Math.max(end.column, point.column)
+    }
+  }
+  return end
 }
 
 function worksheetSource(tab: LessonFileTab, name: string) {
   const origin = tab.officeSnapshot?.history.sheetOrigins?.find(item => item.name === name)
-  return { original: origin?.original ?? name, addedBy: origin?.addedBy, sheetHistoryBreak: tab.officeSnapshot?.history.sheetHistoryBreak }
+  return { original: origin?.original ?? name, addedBy: origin?.addedBy, sheetHistoryBreak: tab.officeSnapshot?.history.sheetHistoryBreak,
+    shifts: origin?.shifts ?? [] }
+}
+
+// The local selection may have been made on an undo branch. First walk
+// back to the common edit, then follow the current worksheet's branch.
+function selectionShifts(before: WorksheetShift[], after: WorksheetShift[]) {
+  let common = 0
+  while (common < before.length && before[common].id === after[common]?.id) common++
+  return [...before.slice(common).reverse().map(change => ({ ...change, deleting: !change.deleting })), ...after.slice(common)]
+}
+
+function currentPosition(index: number, axis: WorksheetShift['axis'], shifts: WorksheetShift[]) {
+  for (const change of shifts) {
+    if (change.axis !== axis) continue
+    const next = shiftAxisInterval(index, index, change)
+    if (!next) return
+    index = next[0]
+  }
+  return index
 }
 
 function unavailable(tab: LessonFileTab) {
@@ -34,20 +71,26 @@ function unavailable(tab: LessonFileTab) {
   if (tab.officeStale || !tab.officeSnapshot) return '请先在 Excel 中重新载入工作簿。'
 }
 
-function readRows(sheet: Worksheet, range: string) {
+function readRows(sheet: Worksheet, range: string, shifts: WorksheetShift[]) {
   const { first, last } = parseXlsxSelectionRange(range)
   const hidden = new Set(sheet.hiddenRows)
-  const columns: number[] = []
+  // Read moved cells at their current positions. Matchers compare in the
+  // original selection's coordinates, including gaps from hidden/deleted cells.
+  const columns: number[] = [], columnNumbers: number[] = []
   for (let col = first.column; col <= last.column; col++) {
-    if (!sheet.hiddenColumns?.some(area => col >= area.min && col <= area.max)) columns.push(col)
+    const current = currentPosition(col, 'column', shifts)
+    if (current === undefined || sheet.hiddenColumns?.some(area => current >= area.min && current <= area.max)) continue
+    columns.push(current)
+    columnNumbers.push(col)
   }
   if (!columns.length) throw new Error('Excel 选区中没有可见的单元格。')
   const cells = new Map(sheet.cells.map(cell => [cell.cell, cell]))
   const rows: string[][] = [], rowNumbers: number[] = []
-  for (let row = first.row; row <= last.row; row++) {
-    if (hidden.has(row)) continue
+  for (let original = first.row; original <= last.row; original++) {
+    const row = currentPosition(original, 'row', shifts)
+    if (row === undefined || hidden.has(row)) continue
     if ((rows.length + 1) * columns.length > 20000) throw new Error('一次最多读取 20,000 个单元格，请缩小 Excel 选区。')
-    rowNumbers.push(row)
+    rowNumbers.push(original)
     rows.push(columns.map(column => {
       const ref = cellName({ row, column }), cell = cells.get(ref)
       if (cell?.formula !== undefined && cell.value === null && cell.display === undefined)
@@ -56,7 +99,7 @@ function readRows(sheet: Worksheet, range: string) {
     }))
   }
   if (!rows.length) throw new Error('Excel 选区中没有可见的单元格。')
-  return { rows, coordinates: { rows: rowNumbers, columns } }
+  return { rows, coordinates: { rows: rowNumbers, columns: columnNumbers } }
 }
 
 /** Workbook tabs are replaced on reopen and reused by Save As. Only the local
@@ -76,7 +119,8 @@ export function useXlsxChartSources() {
       const sheet = inspection?.format === 'xlsx' && inspection.sheets.find(item => item.name === focus.sheet)
       if (sheet && focus.part && sheet.part !== focus.part) return []
       const id = JSON.stringify({ path, sheet: focus.sheet, part: focus.part, range: focus.range,
-        sheetId: sheet ? sheet.sheetId : undefined, ...worksheetSource(tab, focus.sheet) } satisfies Selection)
+        sheetId: sheet ? sheet.sheetId : undefined, ...worksheetSource(tab, focus.sheet),
+        externalBase: tab.officeSnapshot?.history.sheetExternalBase, extent: sheet ? sheetExtent(sheet) : undefined } satisfies Selection)
       return [{ id, label: `${tab.name} · ${focus.sheet}!${focus.range}`, active: file.active, disabledReason: unavailable(tab) }]
     })
     function resolve(id: string) {
@@ -102,7 +146,29 @@ export function useXlsxChartSources() {
         throw new MissingWorksheet('原工作表名称和文件记录指向了两张表。已保留当前内容，请重新选择 Excel 数据。')
       if (!sheet) throw new MissingWorksheet('无法确认原工作表。已保留当前内容，请重新选择 Excel 数据。')
       if (sheet.state) throw new Error('原工作表已隐藏，请先在 Excel 中取消隐藏。')
-      return { tab, sheet, selection }
+      const current = worksheetSource(tab, sheet.name).shifts
+      const { last } = parseXlsxSelectionRange(selection.range)
+      const history = tab.officeSnapshot!.history
+      const recorded = history.sheetShifts?.filter(change =>
+        [sheet.name, selection.sheet, selection.original].includes(change.sheet))
+      if (selection.shifts?.length && !current.length && !recorded?.length)
+        throw new MissingWorksheet('无法确认原选区的行列变更。已保留当前内容，请重新选择 Excel 数据。')
+      if (!selection.shifts && (current.some(change => change.index <= last[change.axis])
+        || recorded?.some(change => change.index <= last[change.type.endsWith('Rows') ? 'row' : 'column'])))
+        throw new MissingWorksheet('旧选区缺少行列变更记录。已保留当前内容，请重新选择 Excel 数据。')
+      const shifts = selectionShifts(selection.shifts ?? [], current)
+      if (selection.externalBase !== history.sheetExternalBase && selection.extent) {
+        const actual = sheetExtent(sheet)
+        if (currentPosition(selection.extent.row, 'row', shifts) !== actual.row ||
+            currentPosition(selection.extent.column, 'column', shifts) !== actual.column)
+          throw new MissingWorksheet('外部编辑后工作表范围已变化。已保留当前内容，请重新选择 Excel 数据。')
+      }
+      let range = selection.range
+      for (const change of shifts) {
+        range = shiftA1Range(range, { ...change, sheet: sheet.name })
+        if (range === '#REF!') throw new MissingWorksheet('原选区已删除。已保留当前内容，请重新选择 Excel 数据。')
+      }
+      return { tab, sheet, selection, shifts, range }
     }
     function replacements(id: string) {
       if (!sources.length) return []
@@ -113,14 +179,21 @@ export function useXlsxChartSources() {
       return []
     }
     function read(id: string) {
-      const { tab, sheet, selection } = resolve(id)
-      const visible = readRows(sheet, selection.range)
-      return { ...visible, label: `${tab.name} · ${sheet.name}!${selection.range}` }
+      const { tab, sheet, selection, shifts, range } = resolve(id)
+      const visible = readRows(sheet, selection.range, shifts)
+      return { ...visible, label: `${tab.name} · ${sheet.name}!${range}` }
     }
     function trials(id: string) {
-      const { tab, sheet, selection } = resolve(id)
+      const { tab, sheet, selection, shifts } = resolve(id)
       const binding = tab.officeSnapshot!.binding
-      return xlsxTrialInputs(sheet).map(choice => ({
+      // Trial series address actual input/output cells. Retain the existing
+      // calculation when an edit would substitute a different address.
+      const { last } = parseXlsxSelectionRange(selection.range)
+      if (shifts.some(change => change.index <= last[change.axis])) return []
+      return xlsxTrialInputs(sheet).filter(choice => {
+        const input = position(choice.input)!
+        return currentPosition(input.row, 'row', shifts) === input.row && currentPosition(input.column, 'column', shifts) === input.column
+      }).map(choice => ({
         ...choice,
         preview() {
           return xlsxTrialDecision(sheet, parseXlsxSelectionRange(selection.range), choice)?.facts

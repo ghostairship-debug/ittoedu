@@ -115,6 +115,50 @@ it('keeps old local links usable but never infers a rename from a recycled addre
   expect(() => result.current.trials(legacy)).toThrow('重新选择')
 })
 
+it('follows a selection made after insertion back across undo, ignoring a newly inserted row at the same address', () => {
+  const source = workbook(0.25)
+  const original = { id: 'added', axis: 'row' as const, index: 2, count: 1, deleting: false }
+  source.officeSnapshot!.history.sheetOrigins = [{ name: location.sheet, original: location.sheet, shifts: [original] }]
+  const { result, update } = mount(source)
+  act(() => officeFocus.updateLocation(path, { ...location, range: 'A2:D3' }))
+  const id = result.current.sources[0].id
+  expect(result.current.read(id).rows[0][1]).toBe('25.0%')
+  update([workbook(0.45)])
+  expect(() => result.current.read(id)).toThrow('行列变更')
+  const undo = workbook(0.45)
+  undo.officeSnapshot!.history.sheetShifts = [{ sheet: location.sheet, type: 'insertRows', index: 2 }]
+  update([undo])
+  expect(result.current.read(id)).toMatchObject({ rows: [['甲', '45.0%', '10 人']], coordinates: { rows: [3] } })
+  const { shifts: _missing, ...legacy } = JSON.parse(id)
+  expect(() => result.current.read(JSON.stringify(legacy))).toThrow('旧选区')
+  const branch = workbook(0.99)
+  const snapshot = branch.officeSnapshot!
+  snapshot.history.sheetOrigins = [{ name: location.sheet, original: location.sheet, shifts: [{ ...original, id: 'other' }] }]
+  if (snapshot.inspection.format !== 'xlsx') throw new Error('Expected a workbook')
+  snapshot.inspection.sheets[0].hiddenRows = []
+  update([branch])
+  expect(result.current.read(id).rows).toEqual([['筛掉的行', '', '']])
+  expect(result.current.read(result.current.sources[0].id).rows[0][1]).toBe('99.0%')
+})
+
+it('still refreshes unaffected values but does not run a trial on a replacement input', () => {
+  const source = workbook(0.25)
+  const snapshot = source.officeSnapshot!
+  if (snapshot.inspection.format !== 'xlsx') throw new Error('Expected a workbook')
+  snapshot.inspection.sheets[0].dataValidations = [{ id: 'count', ranges: ['D2'], supported: true, enforce: true,
+    rule: { kind: 'number', whole: true, minimum: 0, maximum: 40 }, message: '' }]
+  const { result, update } = mount(source)
+  act(() => officeFocus.updateLocation(path, { ...location, range: 'A1:C2' }))
+  const id = result.current.sources[0].id
+  expect(result.current.trials(id)).toMatchObject([{ input: 'D2' }])
+  snapshot.history.sheetOrigins = [{ name: location.sheet, original: location.sheet,
+    shifts: [{ id: 'insert', axis: 'column', index: 4, count: 1, deleting: false }] }]
+  update([source])
+  expect(result.current.read(id).rows[1][1]).toBe('25.0%')
+  expect(result.current.trials(id)).toEqual([])
+  expect(result.current.trials(result.current.sources[0].id)).toMatchObject([{ input: 'D2' }])
+})
+
 it('does not carry an older selection through a changed sheet id or an uncertain structural merge', () => {
   const source = workbook(0.25)
   const snapshot = source.officeSnapshot!

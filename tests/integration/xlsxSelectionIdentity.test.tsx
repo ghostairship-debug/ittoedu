@@ -70,6 +70,12 @@ async function fixture() {
     async edit(edits: Extract<OfficeEditContent, { format: 'xlsx' }>['edits']) {
       snapshot = (await operateOfficeDocument({ type: 'office-document.edit', binding: snapshot.binding, content: { format: 'xlsx', edits } }))!
     },
+    async externalEdit(edits: Extract<OfficeEditContent, { format: 'xlsx' }>['edits']) {
+      await operateOfficeDocument({ type: 'office-document.close', path, discard: false })
+      const changed = await applyOfficeContent(snapshot.bytes, { operation: 'edit', format: 'xlsx', edits })
+      await writeFile(path, changed.bytes)
+      snapshot = await open()
+    },
     async reopen() {
       await operateOfficeDocument({ type: 'office-document.save', binding: snapshot.binding })
       await operateOfficeDocument({ type: 'office-document.close', path, discard: false })
@@ -105,6 +111,47 @@ it('follows an original worksheet through a rename when another sheet takes the 
   if (saved.kind !== 'course-v10') throw new Error('Expected a course')
   expect(parseTableData(saved.project.instances[id].data).rows[1].cells[1].text).toBe('48')
   expect(JSON.stringify(saved.project)).not.toContain('记录.xlsx')
+}, 30000)
+
+it('reads the original cells after inserting rows and columns on either side of a rename', async () => {
+  const f = await fixture()
+  const last = () => screen.getByLabelText('单元格 第 3 行，第 2 列')
+  await f.edit([{ type: 'insertRows', sheet: '原表', index: 3, count: 1 },
+    { sheet: '原表', cell: 'A3', value: '丙' }, { sheet: '原表', cell: 'B3', value: 999 },
+    { type: 'sheetRename', sheet: '原表', name: '改名' },
+    { type: 'insertColumns', sheet: '改名', index: 2, count: 1 }, { sheet: '改名', cell: 'C4', value: 52 }])
+  await f.refresh()
+  expect(f.cell()).toHaveValue('42')
+  expect(last()).toHaveValue('52')
+  await f.edit([{ sheet: '改名', cell: 'C4', value: 53 }])
+  await f.reopen()
+  await f.refresh()
+  expect(last()).toHaveValue('53')
+  expect(screen.getByText('记录.xlsx · 改名!A1:C4')).toBeInTheDocument()
+  await f.undoWorkbookEdit()
+  await f.undoWorkbookEdit()
+  await f.refresh()
+  expect(last()).toHaveValue('43')
+}, 30000)
+
+it('retains the prior movement across an external value edit and a new local save without treating them as undo', async () => {
+  const f = await fixture()
+  const last = () => screen.getByLabelText('单元格 第 3 行，第 2 列')
+  await f.edit([{ type: 'insertRows', sheet: '原表', index: 3, count: 1 },
+    { sheet: '原表', cell: 'A3', value: '乙' }, { sheet: '原表', cell: 'B3', value: 999 }])
+  await f.reopen()
+  await f.externalEdit([{ sheet: '原表', cell: 'B4', value: 57 }])
+  await f.refresh()
+  expect(last()).toHaveValue('57')
+  await f.edit([{ sheet: '原表', cell: 'B4', value: 58 }])
+  await f.reopen()
+  await f.refresh()
+  expect(last()).toHaveValue('58')
+  await f.externalEdit([{ type: 'insertRows', sheet: '原表', index: 4, count: 1 },
+    { sheet: '原表', cell: 'A4', value: '乙' }, { sheet: '原表', cell: 'B4', value: 998 }])
+  await f.refresh()
+  expect(last()).toHaveValue('58')
+  expect(screen.getByRole('alert')).toHaveTextContent('重新选择')
 }, 30000)
 
 it.each(['无关表', '原表'])('keeps the original values when a new sheet %s reuses both the part and numeric id', async name => {

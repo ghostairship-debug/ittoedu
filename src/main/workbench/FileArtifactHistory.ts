@@ -19,7 +19,7 @@ export interface ArtifactHistorySequence {
 }
 export interface ArtifactHistorySnapshot extends OfficeHistorySnapshot {
   headGroup?: string
-  sheetChanges?: Pick<ArtifactHistoryChange, 'entry' | 'workbookEdits'>[]
+  sheetChanges?: { entry: Pick<OfficeHistoryEntry, 'id'>; workbookEdits?: WorkbookStructureEdit[] | null }[]
 }
 export interface ArtifactHistoryMetadata {
   actor: OfficeHistoryEntry['actor']; label: string; operationId?: string
@@ -47,6 +47,9 @@ interface HistoryRecord {
   // Saved readers can still refer to an intermediate AI save or a discarded
   // redo branch. Retain their coordinate transitions, never a second copy of cell data.
   workbook?: WorkbookStep[]
+  // A third-party save begins a new undo chain. Keep references to the
+  // earlier branch's active structural edits, without restoring undo entries.
+  workbookBase?: { version: string; steps: { step: number; id: string }[] }
 }
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const canonical = (filename: string) => process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
@@ -59,20 +62,30 @@ function workbookSteps(record: HistoryRecord): WorkbookStep[] {
 
 /** A single undo entry can include several saved edits. Walk only its active
  * branch, excluding redo steps and abandoned edits from the workbook log. */
-function savedSheetChanges(record: HistoryRecord) {
-  if (!record.workbook?.length || !record.past.length) return {}
-  const changes: NonNullable<ArtifactHistorySnapshot['sheetChanges']> = []
+function activeSheetSteps(record: HistoryRecord) {
+  const changes: { step: number; id: string }[] = []
   let index = record.past.length - 1, cursor = record.head
-  for (let i = record.workbook.length - 1; i >= 0 && index >= 0; --i) {
-    const step = record.workbook[i]
+  const steps = record.workbook ?? []
+  for (let i = steps.length - 1; i >= 0 && index >= 0; --i) {
+    const step = steps[i]
     if (step.after !== cursor) continue
-    const edits = step.edits && step.edits.filter(edit =>
-      edit.type === 'sheetAdd' || edit.type === 'sheetDelete' || edit.type === 'sheetRename')
-    if (edits === null || edits?.length) changes.push({ entry: record.past[index], workbookEdits: edits })
+    if (step.edits === null || step.edits?.length) changes.push({ step: i, id: record.past[index].id })
     cursor = step.before
     if (cursor === record.past[index].before) index--
   }
-  return changes.length ? { sheetChanges: changes.reverse() } : {}
+  return [...(record.workbookBase?.steps ?? []), ...changes.reverse()]
+}
+
+function savedSheetChanges(record: HistoryRecord, external = record.workbookBase?.version) {
+  if (!record.workbook?.length) return {}
+  const steps = record.workbook
+  const sheetChanges = activeSheetSteps(record).map(({ step, id }) =>
+    ({ entry: { id }, workbookEdits: steps[step].edits }))
+  // Old links have no adoption point. An undone insertion can be just as
+  // ambiguous for them as an active one, including after branching.
+  const sheetShifts = steps.flatMap(step => step.edits?.filter(edit => 'index' in edit) ?? [])
+  return { ...(sheetChanges.length && { sheetChanges }), ...(sheetShifts.length && { sheetShifts }),
+    ...(external && { sheetExternalBase: external }) }
 }
 
 function movements(steps: WorkbookStep[], from: string[], to: string, head: string): WorkbookChanges | undefined {
@@ -248,7 +261,9 @@ export class FileArtifactHistory {
   }
   async snapshot(filename: string, bytes: Uint8Array, offset = 0): Promise<ArtifactHistorySnapshot> {
     const record = await this.read(filename, bytes)
-    if (record.head !== digest(bytes)) return { undoDepth: 0, redoDepth: 0, entries: [], notice: '文件已在外部修改，旧撤销链已保留；新的修改会建立当前版本的历史。' }
+    const version = digest(bytes)
+    if (record.head !== version) return { undoDepth: 0, redoDepth: 0, entries: [], ...savedSheetChanges(record, version),
+      notice: '文件已在外部修改，旧撤销链已保留；新的修改会建立当前版本的历史。' }
     this.moveCursor(record, offset)
     const headGroup = record.past.at(-1)?.historyGroup
     return { undoDepth: record.past.length, redoDepth: record.future.length, ...savedSheetChanges(record),
@@ -263,7 +278,8 @@ export class FileArtifactHistory {
       await this.atomic(`${this.filename(filename)}.branch-${randomUUID()}`, JSON.stringify(record))
       // The external step is already on disk even if our candidate is cancelled.
       record = { version: 1, path: filename, head: beforeHash, past: [], future: [],
-        ...(workbook && { workbook: [...workbookSteps(record), { before: record.head, after: beforeHash }] }) }
+        ...(workbook && { workbook: [...workbookSteps(record), { before: record.head, after: beforeHash }],
+          workbookBase: { version: beforeHash, steps: activeSheetSteps(record) } }) }
     }
     if (beforeHash === afterHash) return
     if (metadata.sequence) {
