@@ -1,5 +1,13 @@
 # 开发状态
 
+## 2026-12-19 · 17:14 外部研发已停派，移交新 Ultra 主窗口
+
+[交接记录与实证](ULTRA_HANDOFF_20261219.md) · [完整启动语](AI_NATIVE_RECURSIVE_GOAL.md#launch) · [独立纠偏](AI_NATIVE_RECURSIVE_GOAL.md#course-review)
+
+原图全部在途任务已收回，排队两项未启动。产品代码到 `ef2f3777d`，作者预览重载提示和独立离线件通过，海报改原表与 PPT 接手续改也已在各自范围实测。普通发送丢失未存稿和所属场次、目录首问缺读取能力、助手同一任务改源后仍用旧页，分别待修或复验。W3 十文件候选仍未合回，I15 在订阅归属核对处受阻，本次未发。无正式配对净收益结论。
+
+交接时 `goal-audit` 提示 `G19.office` 的受验编辑器已变化。保留原证据并核对应换证范围。由用户新开 Ultra 窗口按[当前入口](NEXT_EXECUTION.md)继续，无需恢复外部研发图。以下为历史记录。
+
 ## 2026-12-19 · E3 离线试算收件
 
 [家庭试算](../../output/ai-native-l5/family-results/README.md)从独验四成员限额稿续改，冷开整课断网点击另存 JSON，另开收件页按场次选择、去重和重读。试算默认临时，未写原表。收件页随样稿，未证跨物理设备。独验已通过上轮四成员合回及重建。开发无新增付费。
@@ -193,7 +201,7 @@ I21 的[独验对照](../../output/playwright/independent-1219/follow/gate/opera
 
 第九轮从开放日图旁说明[明确替文](../../output/ai-native-r09/HANDOFF.md)。底栏、文字浮条和拾取元素的“只改文字”都能修改单个文字字段。[实发](../../output/ai-native-r09/wire/R09-wire-live-observe/summary.json)一次，模型无工具，软件写回一次，392 tokens，用时约 9.46 秒到观察到变化，金额未知。图、手改标题与人数保留。普通追问保留上条建议，[源码缩选](../../output/ai-native-r09/independent/REVIEW.md)不再扩大成整段，人工改过的原句未被晚答覆盖。[接手复测](../../output/ai-native-r09/takeover/README.md)另走拾取入口。卡片撤销记一笔反向编辑，仍显示未保存。顶部撤销回已保存状态。保存、独立网页和重开用[回放](../../output/ai-native-r09/complete-L9jkUb/result.json)。通用深改仍可能带 71 项定义。
 
-开发组织按最新决定采用[轮次串行、轮内并行](AI_NATIVE_RECURSIVE_GOAL.md#rounds)。长期主智能体负责全局裁决与签收。跨轮默认新建干净上下文的轮次执行负责人，负责详细架构、核心实现、集成与实测。轮内按现场价值复用，独立验收另用干净上下文。此调整保留全部产品目标和验收范围。
+当时采用的轮次分工已由 [Ultra 直接开发与异步独验](AI_NATIVE_RECURSIVE_GOAL.md#rounds)替代。产品目标和原验收范围保留。
 
 旧五层按下列范围签收。普通助手仍有专用交稿和工具扩张，旧式共页仍有容器切换和整页绕排反例，程序与原生同操作尚有差距。布巷两组均在工作台内，不能证明比独立裸 API 或外部通用 Agent 更快更好。详见[原目标与缺口](ai-native/10-decisions.md#goals)。
 
