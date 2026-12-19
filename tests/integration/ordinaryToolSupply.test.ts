@@ -14,6 +14,7 @@ import { resolveSaveDestination, workbenchExportWriter } from '../../src/main/wo
 import { readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { modelToolWireName as wire } from '../../src/main/workbench/providers/OpenAIChatProvider'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionSendInput, ExecutionSendResult, ExecutionWorkspace } from '../../src/shared/workbench/executionDesktop'
 import { HTML_DRAFT_COMMIT_ITEM_ID } from '../../src/shared/workbench/executionEvents'
@@ -352,6 +353,35 @@ it('patches an untitled page from its current handle without resending the whole
   expect(session.read()).toMatchObject({ revision: before.revision + 1, undoDepth: before.undoDepth + 1,
     model: { source: human.replace('<h1>', '<h1 style="color:blue;text-decoration:underline">') } })
   expect(await readdir(workspace.rootPath)).toEqual([])
+})
+
+it('shows the author draft and the human change while patching the actual untitled source', async () => {
+  const { documents, send, bodies } = await desktop((body, i) => {
+    if (!i) return page
+    if (i === 1) return { name: 'file.patch', input: { target: frozenPage(body).target,
+      oldText: '报名 9 席', newText: '报名 4 席' } }
+    return '已修改。'
+  })
+  await send('做一页开放日网页。')
+  const [{ documentId, epoch, revision }] = documents.registry.list()
+  const authored = page.replace('<h1>', '<h1 data-cw-author-key="heading">')
+  const human = patchHtmlAuthoringRecords(authored, {
+    heading: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 },
+      { tag: 'h1', index: 0, attributes: { 'data-cw-author-key': 'heading' } }], textIndex: 0, baseline: '开放日' },
+      overrides: { text: '校园开放日' } },
+  })
+  await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+  const session = documents.registry.get(documentId), before = session.read()
+  await send('只把报名人数改为 4 席。', {
+    documents: [{ documentId, epoch, revision: before.revision, writable: [{ kind: 'document' }] }],
+  })
+  expect(frozenPage(bodies[1]).draftSource).toMatchObject({ text: authored, truncated: false,
+    authoring: { edits: [{ baseline: '开放日', text: '校园开放日' }] } })
+  const edited = session.read()
+  expect(edited).toMatchObject({ revision: before.revision + 1, model: { source: human.replace('报名 9 席', '报名 4 席') } })
+  await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: edited.revision, operationId: randomUUID(), actor: 'human', mutation: { type: 'undo' } })
+  expect(session.read()).toMatchObject({ model: { source: human }, undoDepth: before.undoDepth })
 })
 
 it('keeps the draft target after discovery and does not insert the same prefix twice', async () => {
@@ -746,7 +776,7 @@ it('uses the current long draft cursor and explicitly reads the earlier explanat
   await writeFile(join(workspace.rootPath, filename), source)
   const first = await send(makePage)
   const [{ documentId, epoch, revision }] = documents.registry.list()
-  const human = long.replace('开放日', '校园开放日').replace('9 席', '8 席')
+  const human = long.replace('开放日', '校园开放日').replace('9 席', '8 席').replace('<button', ' '.repeat(13800) + '<button')
   await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
     mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
   const current = documents.registry.get(documentId).read()
@@ -755,6 +785,8 @@ it('uses the current long draft cursor and explicitly reads the earlier explanat
   })
   const frozen = frozenPage(bodies[2])
   expect(frozen).toMatchObject({ writable: [], draftSource: { truncated: true, nextCursor: expect.any(String) } })
+  const next = JSON.parse(String(bodies[3].messages.find(m => m.role === 'tool')?.content))
+  expect(next.data.text).toEqual(human.slice(frozen.draftSource.text.length))
   expect(names(bodies[2])).not.toContain(wire('text.replace'))
   expect(JSON.stringify(bodies.slice(2, 4))).not.toMatch(/currentDocuments|报名 9 席|<h1>开放日<\/h1>/)
   expect(follow.tools).toMatchObject([

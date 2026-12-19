@@ -38,7 +38,7 @@ let at=0, people=1
 function go(i){ if(people<2) return; at=i }
 const next=()=>go(at+1), fixed=()=>go(2), view=()=>pages[at]
 </script>`
-it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'] as const)('uses the current program for the first writable request (%s)', async mode => {
+it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded', 'review'] as const)('uses the current program for the first request (%s)', async mode => {
   const root = await mkdtemp(join(tmpdir(), 'program-focus-'))
   await loadBuiltinComponentSource('guoling.html-program')
   const host = new DocumentHostService(join(root, 'documents'))
@@ -64,7 +64,11 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'
   let turn = 0
   const provider: ModelProvider = { async *stream(request) {
     const names = request.tools?.map(tool => tool.name)
-    expect(names).toEqual(expect.arrayContaining(['project.read', 'project.apply', 'workflow']))
+    if (mode === 'review') {
+      expect(names).toContain('project.read')
+      expect(names).not.toContain('project.apply')
+      expect(names).not.toContain('workflow')
+    } else expect(names).toEqual(expect.arrayContaining(['project.read', 'project.apply', 'workflow']))
     expect(names).not.toContain('project.list')
     const payload = request.messages.find(message => String(message.content).includes('"webEntry"'))
     const text = String(payload?.content)
@@ -98,7 +102,11 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'
       const west = ref.selection.at(-1)
       expect(west).toMatchObject({ content: { text: '出发' }, focus: { element: { path: 'entry.html',
         text: '<button id="west" class="caption">出发</button>' } } })
-      expect(names).toContain('text.replace')
+      if (mode === 'review') {
+        expect(ref.writable).toEqual([])
+        expect(ref.selection.some((item: { writableTarget?: string }) => item.writableTarget)).toBe(false)
+        expect(names).not.toContain('text.replace')
+      } else expect(names).toContain('text.replace')
       expect(text).toContain('.caption{color:green}')
       expect(text).toContain('onclick=vote')
       input = mode === 'text' ? { target: west.writableTarget, content: '启程', finish: true }
@@ -115,11 +123,19 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'
     initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } }, serializePayload: serializeModelPayload }) })
   try {
     const started = await engine.start({ conversationId: mode, taskId: mode, selection, permission: 'workspace', workspaceRoot: root,
+      ...(mode === 'review' && { fileContext: { references: [{ path: join(root, '说明.docx'), scope: 'file' as const, pinned: true }], openFiles: [] } }),
       instruction: mode === 'removePage' ? '删除小溪，指向小溪的按钮改到集合' : structural ? '保持我调过的页序，改成至少三人才能出发' :
-        mode === 'named' ? '把春日徒步改成春日郊游' : mode === 'style' ? '把这两个按钮的字换成蓝色' : '把这处改成启程',
+        mode === 'named' ? '把春日徒步改成春日郊游' : mode === 'style' ? '把这两个按钮的字换成蓝色'
+          : mode === 'review' ? '把按钮改成蓝色，等我确认再改。' : '把这处改成启程',
       documents: [{ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, selection: targets,
         writable: [{ kind: 'document' }, ...targets] }] })
     const ended = await engine.wait(started.runId)
+    if (mode === 'review') {
+      expect(ended.input.permission).toBe('read-only')
+      expect(ended.tools[0]?.result, JSON.stringify(ended.failure)).toMatchObject({ kind: 'error' })
+      expect(session.read()).toMatchObject({ revision: snapshot.revision, undoDepth: snapshot.undoDepth })
+      return
+    }
     expect(ended.status, JSON.stringify(ended.failure ?? ended.tools[0]?.result)).toBe(mode === 'changed' ? 'partial' : 'completed')
     expect(ended.tools).toHaveLength(1)
     expect(ended.requests, JSON.stringify(ended.tools[0]?.result)).toHaveLength(mode === 'style' || mode === 'changed' ? 2 : 1)

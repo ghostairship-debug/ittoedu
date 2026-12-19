@@ -82,7 +82,7 @@ import { coursewarePlanningStage, profileSkillNames, selectedTaskSkill, skillCap
 import { ComponentProjectFileCoordinator, componentProjectSettings, componentProjectFileSchemas, componentProjectFiles, prepareComponentProjectFileSource, componentProjectSurfaceId, componentFileContentSource, canonicalComponentFileEdits, type ComponentProjectSnapshot, type ComponentProjectFileInput, type ComponentProjectFile, type ComponentProjectFileScope } from '../projectFiles/componentPlatform'
 import type { ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentApplyIntent, ContentApplyDiagnostic, ContentApplyPlan, ContentApplyPlanOptions } from '../contentApply/planning/types'
 import { readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
-import { htmlAuthorReadHint } from './htmlAuthorRead'
+import { htmlAuthorRead, htmlAuthorReadHint } from './htmlAuthorRead'
 import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
 import { htmlElementCommand, selectedHtmlElement } from '../../shared/html/htmlElementProperties'
 import { isHtmlDocument } from '../../shared/workbench/htmlDocumentExport'
@@ -161,6 +161,14 @@ interface Handle {
   readOnly?: boolean
 }
 interface Cursor { runId: string; documentId: string; epoch: string; revision: number; target: string; method: string; digest: string; offset: number }
+const DEFAULT_READ_CHARS = 12_000
+
+// An untitled page has no path for file.read(view:author). Its document
+// preview and semantic cursor must page through the same author source.
+function draftAuthorSource(snapshot: DocumentSnapshot, target: ToolTarget) {
+  if (target.kind === 'document' && snapshot.binding.kind === 'untitled'
+    && snapshot.model.kind === 'text' && isHtmlDocument(snapshot)) return htmlAuthorRead(snapshot.model.source, true)
+}
 interface ImageApplicationCapture { runId: string; operationId: string; requestDigest: string; snapshot: ComponentProjectSnapshot;
   target: Extract<ToolTarget, { kind: 'course-surface' | 'course-instance' }>; mode: 'insert' | 'replace'; handle: Handle; result?: ToolResult }
 /** Current Session facts are distinct from a historical save/export receipt. */
@@ -1223,10 +1231,10 @@ export class DocumentToolGateway implements ToolGateway {
     const preview = isSourceDocumentModel(snapshot.model)
       ? this.previewSnapshot(runId, snapshot, { kind: 'document' }, options.sourcePreviewChars ?? 4000) : null
     const source = preview ? { content: preview.text, truncated: preview.truncated,
-      ...(isHtmlDocument(snapshot) && htmlAuthorReadHint(preview.text)),
+      ...(preview.authoring ? { authoring: preview.authoring } : isHtmlDocument(snapshot) && htmlAuthorReadHint(preview.text)),
       ...(preview.nextCursor ? { nextCursor: preview.nextCursor } : {}),
       ...(writable ? { writableTarget: this.capture(runId, snapshot,
-        { kind: 'markdown-range', from: 0, to: preview.total }, true) } : {}) } : undefined
+        { kind: 'markdown-range', from: 0, to: preview.authoring?.rawLength ?? preview.total }, true) } : {}) } : undefined
     const surfaces = options.includeCourseSurfaces && snapshot.model.kind === 'course-v10'
       ? this.componentProjectFiles.createdSurfaceReceipts(runId, snapshot as ComponentProjectSnapshot) : undefined
     return { documentId: snapshot.documentId, kind: snapshot.model.kind, revision: snapshot.revision, target, writable,
@@ -1418,7 +1426,7 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** Host-only first observation of a frozen handle: the same content `read` returns, without receipts. A capped
    *  preview carries the `read` cursor for the rest, so the model continues where the snapshot ended. */
-  async previewTarget(runId: string, handleId: string, maxChars: number): Promise<{ kind: ToolTarget['kind']; text: string; total: number; truncated: boolean; nextCursor?: string }> {
+  async previewTarget(runId: string, handleId: string, maxChars = DEFAULT_READ_CHARS) {
     const run = this.run(runId)
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
     const handle = this.handle(runId, handleId)
@@ -1429,13 +1437,14 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   private previewSnapshot(runId: string, snapshot: DocumentSnapshot, target: ToolTarget, maxChars: number) {
-    const current = readSemanticTarget(snapshot.model, target)
+    const draft = draftAuthorSource(snapshot, target)
+    const current = draft?.source ?? readSemanticTarget(snapshot.model, target)
     this.recordContentRead(runId, snapshot, target)
     const content = typeof current === 'string' ? current : JSON.stringify(current)
-    if (content.length <= maxChars) return { kind: target.kind, text: content, total: content.length, truncated: false }
-    const nextCursor = `c${this.createId()}`
-    this.cursors.set(nextCursor, { ...this.readIdentity(runId, snapshot, target), method: 'read', digest: documentDigest(content), offset: maxChars })
-    return { kind: target.kind, text: content.slice(0, maxChars), total: content.length, truncated: true, nextCursor }
+    const nextCursor = content.length > maxChars ? `c${this.createId()}` : undefined
+    if (nextCursor) this.cursors.set(nextCursor, { ...this.readIdentity(runId, snapshot, target), method: 'read', digest: documentDigest(content), offset: maxChars })
+    return { kind: target.kind, text: content.slice(0, maxChars), total: content.length, truncated: !!nextCursor,
+      ...(nextCursor && { nextCursor }), ...(draft?.authoring && { authoring: draft.authoring }) }
   }
 
   /** Diagnostic/settlement identity only. Does not validate or widen the writable grant. */
@@ -4797,7 +4806,8 @@ export class DocumentToolGateway implements ToolGateway {
       target = { ...target, stateId: input.state === null ? null : matches[0]!.id }
       handle = this.capturedHandle(runId, snapshot, target, original.writable && this.canWrite(this.run(runId), snapshot, target), original.readOnly)
     }
-    const current = input.detail === 'object' ? readTarget(snapshot.model, target) : readSemanticTarget(snapshot.model, target)
+    const draft = method === 'read' && input.detail !== 'object' ? draftAuthorSource(snapshot, target) : undefined
+    const current = draft?.source ?? (input.detail === 'object' ? readTarget(snapshot.model, target) : readSemanticTarget(snapshot.model, target))
     if (method === 'inspect') {
       const refreshed = this.refreshReadHandle(handle, snapshot, target)
       const refreshedHandle = this.handle(runId, refreshed)
@@ -4821,10 +4831,12 @@ export class DocumentToolGateway implements ToolGateway {
     const refreshed = this.refreshReadHandle(handle, snapshot, target)
     const refreshedHandle = this.handle(runId, refreshed)
     // Large page requests are served in chunks, not rejected after a paid model round.
-    const limit = method === 'listChildren' ? Math.min(input.limit ?? 100, 1000) : Math.min((input.limit ?? 120) * 100, 64_000)
+    const limit = method === 'listChildren' ? Math.min(input.limit ?? 100, 1000)
+      : input.limit === undefined ? DEFAULT_READ_CHARS : Math.min(input.limit * 100, 64_000)
     const end = Math.min(offset + limit, content.length)
     let data: unknown
-    if (typeof content === 'string') data = { target: refreshed, text: content.slice(offset, end), offset, total: content.length, truncated: end < content.length }
+    if (typeof content === 'string') data = { target: refreshed, text: content.slice(offset, end), offset, total: content.length, truncated: end < content.length,
+      ...(!offset && draft?.authoring && { authoring: draft.authoring }) }
     else data = content.slice(offset, end).map(child => {
       const writable = !refreshedHandle.readOnly && (refreshedHandle.writable && containsTarget(target, child.target, snapshot.model)
         || this.canWrite(this.run(runId), snapshot, child.target))

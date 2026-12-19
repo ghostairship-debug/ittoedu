@@ -333,15 +333,17 @@ export function toolResultSource(sourceId: string) {
 
 // A limit explicitly requests that page, including its version and cursor.
 // Use the same frozen read as context.read, never reopen the path.
-function requestedFilePage(runId: string, content: string, journal: readonly ProgrammaticJournalEntry[]) {
+function requestedSourcePage(runId: string, content: string, journal: readonly ProgrammaticJournalEntry[]) {
   let source
   try { source = toolResultSource(JSON.parse(content)?.modelDelivery?.source?.sourceId) }
   catch { return }
   if (source?.runId !== runId) return
   const tool = journal.findLast(entry => entry.callId === source.callId)
-  if (tool?.call.name !== 'file.read' || tool.result?.kind !== 'read'
-    || typeof (tool.call.input as { limit?: number }).limit !== 'number') return
-  return JSON.stringify({ kind: 'read', data: tool.result.data })
+  if (tool?.result?.kind !== 'read') return
+  const input = tool.call.input as { limit?: number; cursor?: string }
+  if (tool.call.name === 'read' && (input.cursor || input.limit) && typeof (tool.result.data as { text?: string })?.text === 'string')
+    return JSON.stringify(tool.result)
+  if (tool.call.name === 'file.read' && typeof input.limit === 'number') return JSON.stringify({ kind: 'read', data: tool.result.data })
 }
 
 // A program edit may span several reads and an unrelated workbook change.
@@ -599,8 +601,8 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   // the actual provider request and can revert to the normal excerpt under pressure.
   if (retainToolTurns > 0 && textLimit === undefined) for (let index = protectedStart; index < bounded.length; index++) {
     const message = projected[index]!
-    if (messageTools.get(index) !== 'file.read' || typeof message.content !== 'string') continue
-    const content = requestedFilePage(runId, message.content, journal)
+    if (!['file.read', 'read'].includes(messageTools.get(index) ?? '') || typeof message.content !== 'string') continue
+    const content = requestedSourcePage(runId, message.content, journal)
     if (content) {
       sourceExcerpts.set(index, bounded[index]!)
       bounded[index] = { ...message, content }

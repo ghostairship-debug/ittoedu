@@ -369,7 +369,7 @@ it('workflow executes one real read tool in the original root and completes with
   } finally { await f.service.shutdown() }
 })
 
-it('NI01 startNext retains accepted selection baseline through a preceding queued insertion', async () => {
+it.each([false, true])('NI01 startNext retains accepted selection baseline through a preceding queued insertion (review=%s)', async review => {
   let releaseFirst!: () => void, firstArrived!: () => void
   const blocked = new Promise<void>(resolve => { releaseFirst = resolve })
   const arrived = new Promise<void>(resolve => { firstArrived = resolve })
@@ -397,7 +397,7 @@ it('NI01 startNext retains accepted selection baseline through a preceding queue
       }
       sse(response, [{ id: `queue-${turn}`, model: payload.model, choices: [{ index: 0, delta: { role: 'assistant',
         tool_calls: [{ index: 0, id: `write-${turn}`, type: 'function', function: { name: modelToolWireName('text.replace'),
-          arguments: JSON.stringify({ target: refs[0].writable[0].target, content: firstTask ? '123 before' : 'DONE' }) } }] }, finish_reason: 'tool_calls' }] }])
+          arguments: JSON.stringify({ target: refs[0].writable[0]?.target ?? refs[0].selection[0].target, content: firstTask ? '123 before' : 'DONE' }) } }] }, finish_reason: 'tool_calls' }] }])
     } else sse(response, [{ id: `done-${turn}`, model: payload.model, choices: [{ index: 0,
       delta: { role: 'assistant', content: '完成' }, finish_reason: 'stop' }] }])
   })
@@ -419,7 +419,7 @@ it('NI01 startNext retains accepted selection baseline through a preceding queue
   const latest = await h.service.operate({ type: 'conversation', workspaceId: space.workspace.workspaceId, conversationId: current.conversationId }) as { revision: number }
   const original = { kind: 'markdown-range' as const, from: 7, to: 15 }
   await h.service.operate({ type: 'send', workspaceId: space.workspace.workspaceId, conversationId: current.conversationId,
-    expectedRevision: latest.revision, submissionId: '43333333-3333-4333-8333-222222222222', text: '只替换原选区',
+    expectedRevision: latest.revision, submissionId: '43333333-3333-4333-8333-222222222222', text: review ? '只替换原选区，等我确认再改。' : '只替换原选区',
     documents: [{ ...reference(h.document, [original]), selection: [original] }], mode: 'queue' }) as { submission: { start: ExecutionRunRecord['input'] } }
   const queued = await h.service.submissions.read('43333333-3333-4333-8333-222222222222')
   expect(queued!.start.documents[0]).toMatchObject({ epoch: h.document.epoch, revision: h.document.revision })
@@ -446,7 +446,8 @@ it('NI01 startNext retains accepted selection baseline through a preceding queue
   expect(grants.mock.calls.find(([grant]) => grant.runId === queuedRun.runId)?.[0].speechSelection).toEqual(queued!.start.speechSelection)
   expect((await h.settings.read()).connections.find(value => value.connection.id === connectionId)?.connection.revision).toBe(2)
   expect(queuedPreview).toBe('provider')
-  expect((await h.documents.internalAPI.read(h.document.documentId)).model).toMatchObject({ source: '123 before DONE\n' })
+  expect((await h.documents.internalAPI.read(h.document.documentId)).model).toMatchObject({ source: review ? '123 before provider\n' : '123 before DONE\n' })
+  if (review) expect(queuedRun.input).toMatchObject({ permission: 'read-only', documents: [{ writable: [] }] })
 })
 async function configureConversation(settings: ExecutionSettingsStore, baseURL: string, tools: 'supported' | 'unsupported' = 'supported') {
   const saved = await settings.saveConnection({ apiKey: 'fixture-secret', connection: {
