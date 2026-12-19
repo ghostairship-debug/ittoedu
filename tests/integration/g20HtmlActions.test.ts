@@ -378,6 +378,7 @@ describe('M28 HTML action sessions', () => {
     f.frames.act = act
     const next = await f.service.executeDocumentAction('editing', document, { name: 'html.observe',
       operationId: 'again', input: { detail: 'state' } })
+    if (!('elements' in next)) throw new Error('Expected an observation with fresh element handles')
     expect(next.elements[0]!.handle).not.toBe(first.elements[0]!.handle)
     await f.service.click('editing', { operationId: 'new-click', handle: next.elements[0]!.handle })
     expect(f.clicks()).toBe(1)
