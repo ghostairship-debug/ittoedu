@@ -394,7 +394,7 @@ const sourceReadSchema = z.toJSONSchema(agentFileSchemas['file.read'].partial({ 
 const destinationWriteSchema = z.toJSONSchema(agentFileSchemas['file.write'].options[0].partial({ path: true, mode: true })) as ModelJsonObject
 const destinationWrite = (tool: ModelToolDefinition) => ({ ...tool, inputSchema: destinationWriteSchema,
   description: '用 content 在指定位置新建并保存完整文件，省略 path 使用本次指定的另存位置，不覆盖原件。其他写法按名称展开。' })
-function bindWorkspaceCall({ source, destination }: WorkspaceReferences, call: ModelToolCall, attachmentId?: string, currentPage = false) {
+function bindWorkspaceCall({ source, destination }: WorkspaceReferences, call: ModelToolCall, root: string, attachmentId?: string, currentPage = false) {
   if (!call.input || typeof call.input !== 'object' || Array.isArray(call.input)) return
   if (source && call.name === 'file.read' && !('path' in call.input))
     call.input = { ...call.input, path: source }
@@ -403,7 +403,8 @@ function bindWorkspaceCall({ source, destination }: WorkspaceReferences, call: M
   else if (attachmentId && call.name === 'material.read' && !('path' in call.input) && !('attachmentId' in call.input))
     call.input = { ...call.input, attachmentId }
   else if (destination && call.name === 'file.write' && (!('mode' in call.input) || call.input.mode === 'create')
-    && (!('path' in call.input) || call.input.path === destination))
+    && (!('path' in call.input) || typeof call.input.path === 'string'
+      && path.relative(path.resolve(root, destination), path.resolve(root, call.input.path)) === ''))
     call.input = { ...call.input, path: destination, mode: 'create' }
 }
 // The page supplies the handles that make a click or input possible.
@@ -6331,7 +6332,7 @@ export class ExecutionEngine {
             if (active.openingCatalog && tool.call.name === 'workflow') tool.call.input = await prepareWebManuscript(tool.call.input, record.input.workspaceRoot)
             else if (active.workspaceInput && !record.steering?.length && !record.workflow) {
               const attachments = record.input.inputContext?.attachments
-              bindWorkspaceCall(active.workspaceInput, tool.call, attachments?.length === 1 ? attachments[0].attachmentId : undefined,
+              bindWorkspaceCall(active.workspaceInput, tool.call, record.input.workspaceRoot, attachments?.length === 1 ? attachments[0].attachmentId : undefined,
                 active.htmlCatalog === 'file' && !active.loadedHostNames?.has('file.copy'))
             }
           }
