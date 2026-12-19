@@ -6,9 +6,10 @@ const contextReadInput = z.object({ sourceId: z.string().min(1), offset: z.numbe
   maxChars: z.number().int().min(1).default(12_000), imageIndexes: z.array(z.number().int().nonnegative()).optional() }).strict()
 // Resolve and authorize the enclosing archive exactly as before. Apply a
 // returned JSON Pointer only to the public message obtained from that source.
-export const contextReadSchema = contextReadInput.transform(input => {
+type ContextRead = z.infer<typeof contextReadInput> & { field?: { sourceId: string; path: string[] } }
+export const contextReadSchema = contextReadInput.transform((input): ContextRead => {
   const at = input.sourceId.startsWith('run:') ? input.sourceId.indexOf('#/') : -1
-  if (at < 0) return { ...input, field: undefined }
+  if (at < 0) return input
   const path = input.sourceId.slice(at + 2).split('/').map(key => decodeURIComponent(key).replaceAll('~1', '/').replaceAll('~0', '~'))
   return { ...input, sourceId: input.sourceId.slice(0, at), field: { sourceId: input.sourceId, path } }
 })
