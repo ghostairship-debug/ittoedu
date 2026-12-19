@@ -522,11 +522,11 @@ function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file
   attachments = active?.record.input.inputContext?.attachments, draftTarget = active?.draftTarget,
   history = active?.record.input.inputContext?.context.length, workspace = active?.workspaceInput,
   document = active?.record.input.documents[0], officeSource = !!active?.record.input.fileContext?.references.length,
-  element: boolean = !!active?.record.input.contentOutput?.htmlElement) {
+  output = active?.record.input.contentOutput) {
   const quick = previewActions(active)
   quick.add(LOAD_TOOLS)
-  if (element) {
-    quick.add('html.update')
+  if (output) {
+    if (output.htmlElement) quick.add('html.update')
     quick.add('text.replace')
     quick.add('read')
   }
@@ -2814,13 +2814,14 @@ export class ExecutionEngine {
       // The ordinary composer grants the document and includes its current page
       // alongside the selected fields. Preserve those grants and handle identities.
       const single = frozen.documents.length === 1 ? frozen.documents[0] : undefined
-      const composer = userSubmission && !frozen.contentOutput && !frozen.directOutput && !frozen.workflow
+      const ordinaryRequest = userSubmission && !frozen.directOutput && !frozen.workflow
         && !frozen.orchestration && !frozen.studioProposal && !frozen.fileContext?.officeCard
+      const composer = ordinaryRequest && !frozen.contentOutput
       // An Office pin can remain after opening the page made from it. The
       // material does not displace the current page or its unsaved revision.
       const officeSource = frozen.fileContext?.references.length === 1 && executionContextCapabilityProfile(frozen) === 'office'
-      const pickedElement = desktop && frozen.contentOutput?.htmlElement && !frozen.directOutput
-        && !frozen.workflow && !frozen.orchestration && !frozen.studioProposal && !frozen.fileContext?.references.length
+      const pickedSource = ordinaryRequest && !continuation && frozen.contentOutput?.target.kind === 'markdown-range'
+        && !frozen.fileContext?.references.length
       const plainDocument = composer && !continuation && !frozen.capabilityProfile && !frozen.skills?.length
         && !frozen.webAuthorization && !frozen.materials && (!frozen.fileContext?.references.length || officeSource)
         && !frozen.context?.length && history.every(item => item.provenance.kind === 'history')
@@ -2834,7 +2835,7 @@ export class ExecutionEngine {
         && projectEntryDirectory(this.options.registry.get(single.documentId).read().model, single.selection))
       // Keep the selected source for review. Withhold the actual grant before
       // opening the run, even if the message waited in the queue or has pins.
-      const restriction = composer || pickedElement ? editRestriction(frozen.instruction) : undefined
+      const restriction = ordinaryRequest ? editRestriction(frozen.instruction) : undefined
       const separate = restriction === 'source' && plainDocument && !ordinaryReply && single && this.options.initialCompiler
         && recordedPermissionMode(frozen.permission) !== 'read-only' && isHtmlDocument(this.options.registry.get(single.documentId).read())
         ? independentPage(frozen.instruction) : undefined
@@ -2847,7 +2848,7 @@ export class ExecutionEngine {
         }
         else frozen.permission = 'read-only'
         // Keep the picked range as context, without a default write target.
-        if (pickedElement) delete frozen.contentOutput
+        delete frozen.contentOutput
         for (const document of frozen.documents) document.writable = []
       }
       // Resolve source protection before exploration. Originals may never
@@ -2953,7 +2954,7 @@ export class ExecutionEngine {
         if (editable.length && editable.length === objects.length) programEdit = editable
         const name = snapshot.binding.kind === 'file' ? snapshot.binding.path : snapshot.binding.suggestedName
         if (!ordinaryReply && this.options.initialCompiler && single && isHtmlDocument(snapshot)
-          && (pickedElement || plainDocument && (!selection.length || selection.every(item => item.kind === 'html-author-field')
+          && (pickedSource || plainDocument && (!selection.length || selection.every(item => item.kind === 'html-author-field')
             && (permission === 'read-only' || separate || writable.some(item => item.kind === 'document')))))
           htmlCatalog = snapshot.binding.kind === 'file' ? 'file' : 'draft'
         if (separate && htmlCatalog && snapshot.model.kind === 'text') copySource = snapshot.model.source
@@ -2986,9 +2987,9 @@ export class ExecutionEngine {
         }
         // The document handle itself is not a text.replace target. Derive the
         // source range from the same revision and only within a whole-page grant.
-        const draftSource = htmlCatalog === 'draft' && (!pickedElement || permission === 'read-only' || writable.some(entry => entry.kind === 'document'))
+        const draftSource = htmlCatalog === 'draft' && (!pickedSource || permission === 'read-only' || writable.some(entry => entry.kind === 'document'))
           ? await this.options.gateway.previewTarget(runId, target) : undefined
-        if (draftSource && !pickedElement && snapshot.model.kind === 'text' && permission !== 'read-only' && writable.some(entry => entry.kind === 'document')
+        if (draftSource && !pickedSource && snapshot.model.kind === 'text' && permission !== 'read-only' && writable.some(entry => entry.kind === 'document')
           && requestsDraftEdit(frozen.instruction))
           draftTarget = await this.options.gateway.issueTarget(runId, document.documentId,
             { kind: 'markdown-range', from: 0, to: snapshot.model.source.length }, { observed: snapshot })
@@ -3174,17 +3175,20 @@ export class ExecutionEngine {
       let tools = ordinaryReply || frozen.studioProposal || direct ? [] : await this.runTools(runId, permission, frozen.workspaceRoot, toolProfile, undefined, loadedHostNames, frozen.fileContext?.officeCard)
       const reference = references.length === 1 ? references[0] : undefined
       if (htmlCatalog) {
-        tools = htmlEditingTools(tools, htmlCatalog, undefined, attachments, draftTarget, history.length, workspaceInput, single, officeSource, contentOutput?.htmlElement)
-        if (contentOutput?.htmlElement) {
-          // The selected element is the default, not necessarily the whole
-          // grant. A handler can live outside it, including in an untitled page.
+        tools = htmlEditingTools(tools, htmlCatalog, undefined, attachments, draftTarget, history.length, workspaceInput, single, officeSource, frozen.contentOutput)
+        if (contentOutput) {
+          // A selected line is a clue. The requested behavior may be defined
+          // elsewhere in this revision, outside the default text target.
           automatic[1] = { role: 'system', content: '本次固定文档与权限（数据）：\n' + JSON.stringify([{
-            ...reference, element: { target: contentOutput.targetHandle, details: contentOutput.content },
+            ...reference, ...(contentOutput.htmlElement
+              ? { element: { target: contentOutput.targetHandle, details: contentOutput.content } }
+              : { defaultTarget: contentOutput.targetHandle }),
           }]) }
         }
         automatic[0] = { role: 'system', content: '按用户要求处理当前网页。保留未保存的人改，历史正文仅供参考。只讨论时不修改。按工具回执区分已修改和已保存。'
-          + (contentOutput?.htmlElement ? '已拾取的 element 是 html.update 和 text.replace 的默认目标。' : '')
-          + (contentOutput?.htmlElement && !single?.writable.some(scope => scope.kind === 'document') ? '仅修改此选区，外部脚本不在范围内。'
+          + (contentOutput?.htmlElement ? '已拾取的 element 是 html.update 和 text.replace 的默认目标。'
+            : contentOutput ? 'text.replace 默认替换选中的源码片段。改行为要以实际执行的代码为准。' : '')
+          + (contentOutput && !single?.writable.some(scope => scope.kind === 'document') ? '仅修改此选区，外部脚本不在范围内。'
             : htmlCatalog === 'draft' ? 'draftSource 是未存盘的当前稿，截断时用 read 配文档 target 和 nextCursor 续读。'
             : reference && 'related' in reference && reference.related ? 'related 是当前稿的候选源码。能确定目标时可按唯一原文局改，否则先读稿核对。' : '先读当前稿。')
           + (separate?.destination ? '原稿只读，另存位置 ' + JSON.stringify(separate.destination) + '。' : '')

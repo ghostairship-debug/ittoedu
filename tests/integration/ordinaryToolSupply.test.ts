@@ -698,6 +698,34 @@ it.each(['selection', 'page', 'deferred'])('uses the picked button as focus with
   }
 })
 
+it('waits for confirmation on the picked script and accepts the subsequent edit', async () => {
+  const script = 'function addScore(){score++}'
+  const clue = '// 投中加1分'
+  const source = '<html><body><h1>午间挑战</h1><button onclick="addScore()">投中</button><script>let score=0;\n' + clue + '\n' + script + '</script></body></html>'
+  const changed = script.replace('score++', 'score+=2')
+  const { documents, service, workspace, send, bodies } = await desktop((body, i) => {
+    if (!i) return source
+    if (i === 1) return { name: 'text.replace', input: { content: changed } }
+    if (i === 3) return { name: 'file.patch', input: { target: frozenPage(body).target, oldText: script, newText: changed } }
+    return '已回复。'
+  })
+  await send('做一个投篮计分网页。')
+  const [{ documentId, epoch, revision }] = documents.registry.list()
+  const from = source.indexOf(clue)
+  const target = { kind: 'markdown-range' as const, from, to: from + clue.length }
+  const { conversationId } = await service.operate({ type: 'create-conversation', workspaceId: workspace.workspaceId,
+    element: { kind: 'element', documentId, label: '投中 相关脚本' } }) as ConversationRecord
+  const card = { conversationId, documents: [{ documentId, epoch, revision, selection: [target], writable: [{ kind: 'document' as const }] }],
+    contentOutput: { kind: 'content' as const, documentId, target } }
+  const proposal = await send('把投中改成每球加两分，等我确认再改。', card)
+  const session = documents.registry.get(documentId)
+  expect(session.read()).toMatchObject({ revision, model: { source } })
+  expect(proposal.input.permission).toBe('read-only')
+  await send('现在确认，改成每球两分。', card)
+  expect(frozenPage(bodies[3])).toMatchObject({ draftSource: { text: source }, selection: [{ content: { text: clue } }] })
+  expect(session.read().model).toMatchObject({ source: source.replace(script, changed) })
+})
+
 it('hands the schedule page to the next turn once and undoes only the seat change', async ({ task }) => {
   const { source, filename, reply } = describeWithCode
   const { documents, workspace, send, bodies, service } = await desktop((body, i) => {

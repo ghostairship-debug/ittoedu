@@ -96,7 +96,8 @@ export function htmlSourceClues(analysis: HtmlSourceAnalysis, probe: HtmlElement
       ? { kind: 'text', from: from + start, to: from + start + line.length }
       : { kind: 'text', from: from + hit.index, to: from + hit.index + hit.term.length }
     scripts.push({ label: node.sourceOnly ? '脚本' : '数据', address,
-      preview: content.slice(Math.max(start, hit.index - 32), hit.index + 64).replace(/\s+/g, ' ').trim() })
+      preview: analysis.source.slice(Math.max(address.from, from + hit.index - 32), Math.min(address.to, from + hit.index + 64))
+        .replace(/\s+/g, ' ').trim() })
   }
   for (const rule of analysis.structure.rules) {
     if (rules.length >= 5) break
