@@ -8,6 +8,7 @@ import { resolveComponentBackground, resolveComponentSurfaceBackground, resolveC
 import { ComponentBackgroundPaint } from '../../components/ComponentBackgroundPaint'
 import type { ContainerEditorViewState } from '../../components/CourseV10RuntimeView'
 import type { CapturedCourseTarget } from '../../documents/CourseV10DocumentBridge'
+import { useCourseEditorActions } from '../../documents/CourseEditorActionsContext'
 import type { SlideContentEdit, SlideContentLayoutReady } from '../../store/slices/slideAuthoringSlice'
 import { NativeSelectionContext } from '../../workbench/NativeSelectionContext'
 import { useContextMenu } from '../../editing/commands/CommandMenu'
@@ -119,7 +120,7 @@ export interface SlideWorkspacePorts {
   redo(): void
   onElement(id: string, element: HTMLElement | null): void
   onTargetElement(id: string, element: HTMLElement | null): void
-  addTextNode(x?: number, y?: number): void
+  addTextNode(x?: number, y?: number, intent?: 'select' | 'edit'): void
   addFormulaNode(x?: number, y?: number): void
   addRectangleNode(x?: number, y?: number): void
   addShapeNode(type: string, x?: number, y?: number): void
@@ -355,6 +356,11 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     window.addEventListener(MIXED_GLOBAL_GEOMETRY, request); return () => window.removeEventListener(MIXED_GLOBAL_GEOMETRY, request)
   }, [snapshot.documentId, snapshot.surfaceId, scale, stageTransform.stageRect.x, stageTransform.stageRect.y, viewport, ports.teacherController])
   const surfacePoint = (x: number, y: number) => transformPoint(invertMatrix(mapping()), { x, y })
+  const onCanvas = (point: GeometryPoint) => {
+    const { width, height } = stageTransformRef.current.stage
+    return point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= height ? point : null
+  }
+  const setImagePastePoint = useCourseEditorActions()?.setImagePastePoint
   const state = () => {
     const current = latest.current.ports.read()
     return current.project && current.surfaceId && current.documentId
@@ -370,9 +376,10 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         offset: geometry.port?.placement?.() ?? { x: 0, y: 0 } }
       return captureGestureTarget()
     }, select: ids => latest.current.ports.select(ids),
-    selectCanvas: (ids, groupId) => {
+    selectCanvas: (ids, groupId, blankPoint) => {
       const current = latest.current.ports
       if (current.selectCanvas) current.selectCanvas(ids, groupId); else current.select(ids)
+      if (blankPoint) setImagePastePoint?.(onCanvas(blankPoint))
     },
     commit: (edits, target, group) => {
       const frozen = gestureDisplay.current
@@ -395,6 +402,10 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     return () => observer.disconnect()
   }, [Boolean(project)])
   const baseGestureContext=JSON.stringify([snapshot.documentId,snapshot.epoch,snapshot.rootInstanceId,snapshot.editingContainerId,snapshot.surfaceId,snapshot.activeStateId,snapshot.canvasMode,snapshot.editingScope])
+  useLayoutEffect(() => () => setImagePastePoint?.(null), [baseGestureContext, setImagePastePoint])
+  useLayoutEffect(() => {
+    if (snapshot.selectedInstanceIds.length) setImagePastePoint?.(null)
+  }, [snapshot.selectedInstanceIds.length, setImagePastePoint])
   const office = useEmbeddedOfficeEditor(outlineHost, baseGestureContext)
   const inline = useInlineFlowEditor({ documentId: snapshot.documentId, project, pageId: snapshot.surfaceId,
     selectedIds: snapshot.selectedInstanceIds, context: baseGestureContext, host: outlineHost, onSelectImageAsset, onStatus: ports.report })
@@ -627,6 +638,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   }
   const captureInputIntent = (): SlideInputIntent => {
     cancelHover()
+    setImagePastePoint?.(null)
     const current = latest.current.ports.read()
     return { intent: ++inputIntent.current, context: pointerContext(current), selection: interactionSelectionIdentity(current.interactionSelection) }
   }
@@ -873,8 +885,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   }, [Boolean(project), snapshot.documentId, snapshot.epoch, snapshot.rootInstanceId, snapshot.editingContainerId, snapshot.surfaceId, snapshot.activeStateId, snapshot.canvasMode, spots])
   const readDropPoint = (x: number, y: number) => {
     if (!stageRef.current) return null
-    const point = surfacePoint(x, y)
-    return point.x >= 0 && point.x <= canvas.width && point.y >= 0 && point.y <= canvas.height ? point : null
+    return onCanvas(surfacePoint(x, y))
   }
   const onDrop = (event: React.DragEvent) => {
     event.preventDefault(); setMediaDragOver(false); inline.clearImage()
@@ -1387,9 +1398,11 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       if (hit) { window.setTimeout(() => requestObjectContextMenu(root, { ...point, itemIds: [hit.instanceId] }), 0); return }
       ports.select([])
       canvasMenu.open(point, '画布操作', [
-        { id: 'canvas.paste', label: '粘贴', shortcut: 'Ctrl+V', group: 'clipboard', run: ports.paste },
+        { id: 'canvas.paste', label: '粘贴', shortcut: 'Ctrl+V', group: 'clipboard', run: () => {
+          setImagePastePoint?.(onCanvas(at)); ports.paste()
+        } },
         { id: 'canvas.select-all', label: '全选', shortcut: 'Ctrl+A', group: 'clipboard', run: ports.selectAll },
-        { id: 'canvas.insert-text', label: '在此插入文字', group: 'insert', run: () => ports.addTextNode(at.x, at.y) },
+        { id: 'canvas.insert-text', label: '在此插入文字', group: 'insert', run: () => ports.addTextNode(at.x, at.y, 'edit') },
         { id: 'canvas.insert-image', label: '在此插入图片…', group: 'insert', run: () => onAddImage(at.x, at.y) },
         { id: 'canvas.insert-video', label: '在此插入视频…', group: 'insert', run: () => onAddVideo(at.x, at.y) },
         { id: 'canvas.insert-rectangle', label: '在此插入矩形', group: 'insert', run: () => ports.addRectangleNode(at.x, at.y) },

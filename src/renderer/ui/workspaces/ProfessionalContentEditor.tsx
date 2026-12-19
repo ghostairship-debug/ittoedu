@@ -108,6 +108,11 @@ export function ProfessionalContentEditor(props: ProfessionalContentEditorProps)
     if (props.clientPoint && rich.current?.focusAtClientPoint(props.clientPoint)) return
     root.current?.querySelector<HTMLElement>('.ProseMirror,textarea,input,[contenteditable="true"]')?.focus({ preventScroll: true })
   }, [host, identity, toolbar, props.selectionIntent])
+  useEffect(() => {
+    if (draft.initialSelection !== 'all') return
+    const editor = root.current?.querySelector<HTMLElement>('.ProseMirror')
+    if (editor) editor.ownerDocument.getSelection()?.selectAllChildren(editor)
+  }, [host, identity])
   useLayoutEffect(() => {
     const element = root.current
     if (!props.floatingToolbar || !element || !host) { setToolbarPlace(null); return }

@@ -1,6 +1,7 @@
 import { createContext, useContext, type RefObject } from 'react'
 import type { SlideLightEditingPort } from '../composition/selection/slideLightEditingPort'
 import type { ImageTransformOperation } from '../../shared/imageTransformContract'
+import type { GeometryPoint } from '../../core/components/geometry'
 
 export type ProgramOffsetTarget = { instanceId: string; recordKey: string }
 
@@ -8,6 +9,7 @@ export type ProgramOffsetTarget = { instanceId: string; recordKey: string }
 export interface CourseEditorActions {
   /** The toolbar owns the originals dialog and its registered source drafts. */
   originals?: RefObject<((offsetTarget?: ProgramOffsetTarget) => void) | null>
+  setImagePastePoint?(point: GeometryPoint | null): void
   /** Pick an image file and replace the selected image in place. */
   replaceImage(): void
   /** Pick a video file and replace the selected video, keeping its frame. */

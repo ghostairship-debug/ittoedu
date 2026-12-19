@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
+import type { GeometryPoint } from '../../core/components/geometry'
 import { capturedCourseViewIsCurrent } from '../documents/CourseV10DocumentBridge'
 import { isEditorTextInputEvent } from '../course/editorActionRouting'
 import type { EditorStoreKernel } from '../store/editorStoreKernel'
@@ -76,8 +77,9 @@ export async function pasteCanvasPayload(ports: CourseCanvasPastePorts, target: 
   await pasteImages(ports, payload.files, items => insertCourseMedia(kernel, target, items, placement))
 }
 
-export function useCourseCanvasPaste(ports: CourseCanvasPastePorts): void {
+export function useCourseCanvasPaste(ports: CourseCanvasPastePorts) {
   const latest = useRef(ports); latest.current = ports
+  const imagePoint = useRef<{ point: GeometryPoint; isCurrent: () => boolean } | null>(null)
   useEffect(() => {
     let composing = false
     const start = () => { composing = true }, end = () => { composing = false }
@@ -102,7 +104,11 @@ export function useCourseCanvasPaste(ports: CourseCanvasPastePorts): void {
       event.preventDefault()
       try {
         const target = captureCourseInsertionTarget(current.kernel)
-        const placement = current.capturePlacement?.(target) ?? {}
+        const base = current.capturePlacement?.(target) ?? {}
+        const anchor = imagePoint.current
+        imagePoint.current = null
+        const placement = payload.kind === 'images' && anchor?.isCurrent()
+          ? { ...base, center: anchor.point } : base
         void pasteCanvasPayload(current, target, placement, payload).catch(error => current.reportError(error instanceof Error ? error.message : String(error)))
       } catch (error) { current.reportError(error instanceof Error ? error.message : String(error)) }
     }
@@ -142,5 +148,8 @@ export function useCourseCanvasPaste(ports: CourseCanvasPastePorts): void {
       window.removeEventListener('copy', copy)
       window.removeEventListener('cut', copy)
     }
+  }, [])
+  return useCallback((point: GeometryPoint | null) => {
+    imagePoint.current = point && { point, isCurrent: latest.current.kernel.bridge.captureViewScope() }
   }, [])
 }

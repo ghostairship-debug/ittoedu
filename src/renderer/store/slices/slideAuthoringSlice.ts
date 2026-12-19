@@ -35,6 +35,7 @@ export interface SlideContentEdit {
   frame?: ComponentFrame | null
   composing: boolean
   source: 'canvas' | 'properties'
+  initialSelection?: 'all'
   authorSpot?: ComponentAuthorSpot
   spotText?: string
   displayOnlyText?: boolean
@@ -134,7 +135,7 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
     if (failure) failedInputs.set(next, failure)
     ports.patch({ slideContentEdit: next })
   }
-  const beginSlideDataEdit = (instanceId: string, source: 'canvas' | 'properties' = 'canvas') => {
+  const beginSlideDataEdit = (instanceId: string, source: 'canvas' | 'properties' = 'canvas', initialSelection?: 'all') => {
     const previous = ports.read().slideContentEdit
     const view = kernel.readView()
     if (previous?.instanceId === instanceId && previous.target.documentId === view.activeDocumentId
@@ -146,7 +147,7 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
     const effective = target.editingProject.instances[instanceId]
     plainGroup = undefined
     const data = structuredClone(effective.data)
-    const edit: SlideContentEdit = { instanceId, definitionId: instance.definitionId, target, data, originalData: data, composing: false, source }
+    const edit: SlideContentEdit = { instanceId, definitionId: instance.definitionId, target, data, originalData: data, composing: false, source, initialSelection }
     contentSession = {}
     ports.patch({ slideContentEdit: edit })
     return edit

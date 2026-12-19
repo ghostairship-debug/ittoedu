@@ -47,6 +47,7 @@ import { createComponentElementCardNavigation } from './workbench/elementCards/E
 import type { FlowDeepInsertPayload } from './ui/RightSidebar'
 import { useEditorKeyboardRouter } from './app/useEditorKeyboardRouter'
 import { useCourseCanvasPaste } from './app/useCourseCanvasPaste'
+import { insertTextAndEdit } from './app/insertTextAndEdit'
 import { useMediaImport } from './app/useMediaImport'
 import type { WorkspaceMediaDropHandler } from './lessonWorkspace/workspaceMediaDrop'
 import type { DocumentHostAPI, SaveDirectoryContext } from '../shared/workbench/desktop'
@@ -791,7 +792,7 @@ export default function App() {
       ? current.readSpatialView(target.surfaceId ?? '', target.documentId).camera : null
     return courseInsertionViewPlacement(target, { scope, plane: current.courseView.editingPlane, camera })
   }
-  useCourseCanvasPaste({
+  const setImagePastePoint = useCourseCanvasPaste({
     kernel: courseKernel,
     isReadOnly: () => activeWorkspaceKind.current !== 'course' || courseDelivery.previewOpen || useEditorStore.getState().canvasMode === 'run' || useEditorStore.getState().courseView.snapshot?.humanEditingBlocked === true,
     ownsPaste: () => {
@@ -1019,12 +1020,12 @@ export default function App() {
   }), [courseKernel, setError])
   const originals = useRef<(() => void) | null>(null)
   const courseEditorActions = useMemo<CourseEditorActions>(() => ({
-    originals,
+    originals, setImagePastePoint,
     replaceImage: () => { void mediaImportRef.current.selectAndImportImage('replace') },
     replaceVideo: () => { void mediaImportRef.current.replaceSelectedVideo() },
     transformImage: operations => transformCourseImageAtTarget(courseKernel, courseKernel.captureTarget(), operations),
     slideLight,
-  }), [courseKernel, slideLight])
+  }), [courseKernel, slideLight, setImagePastePoint])
 
   const courseSnapshot = courseConnection.snapshot
   const courseSaveKey = courseSnapshot ? `${courseSnapshot.documentId}:${courseSnapshot.epoch}` : null
@@ -1086,21 +1087,7 @@ export default function App() {
       })
     } : undefined}
     onReplaceImage={() => { void mediaImport.selectAndImportImage('replace') }}
-    onAddText={() => { void (async () => {
-      const before = useEditorStore.getState(), target = captureCourseInsertionTarget(before.courseKernel)
-      const inserted = await before.addTextNode()
-      await before.synchronizeCourseDocument(target.documentId)
-      const after = useEditorStore.getState(), view = after.courseView
-      if (view.activeDocumentId !== target.documentId || view.snapshot?.epoch !== target.epoch || view.surfaceId !== target.surfaceId) return
-      const id = view.selectedInstanceId
-      if (!id || target.instanceIds.includes(id) || (typeof inserted === 'string' && id !== inserted)) return
-      const instance = view.project?.instances[id]
-      const definition = instance && view.project?.definitions[instance.definitionId]
-      if (definition?.implementation.kind !== 'builtin' || definition.implementation.key !== 'guoling.text') return
-      if (insertSurface === 'flow' && target.surfaceId) {
-        requestFlowBlockFocus({ documentId: target.documentId, surfaceId: target.surfaceId, blockId: id, revision: view.project!.revision })
-      } else after.beginTextEdit(id, 'canvas')
-    })().catch(error => setError(readableError(error, '文字插入尚未确认。'))) }}
+    onAddText={() => { void insertTextAndEdit().catch(error => setError(readableError(error, '文字插入尚未确认。'))) }}
     onImportHtml={() => { void openHtmlImport() }}
     onAddRegion={kind => {
       const state = useEditorStore.getState()

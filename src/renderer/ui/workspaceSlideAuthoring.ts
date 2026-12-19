@@ -20,7 +20,7 @@ export interface SlideWorkspaceAuthoringPorts {
   read(): SlideWorkspaceAuthoringState | null
   capture(): CapturedCourseTarget
   select(ids: readonly string[]): void
-  selectCanvas?(ids: readonly string[], groupId: string | null): void
+  selectCanvas?(ids: readonly string[], groupId: string | null, blankPoint?: GeometryPoint): void
   host?(id: string): HTMLElement | null
   commit(edits: ComponentEdit[], target: CapturedCourseTarget, historyGroup: string): Promise<unknown>
   report(message: string): void
@@ -184,7 +184,8 @@ export function createSlideWorkspaceAuthoringController(ports: SlideWorkspaceAut
         {
           const ids = [...new Set([...marquee.extend, ...marqueeFreeTargets(listSlideWorkspaceHitTargets(state), marquee.start, at, state.activeGroupId)])]
           const isClick = Math.hypot(at.x - marquee.start.x, at.y - marquee.start.y) < CLICK_SLOP
-          if (ports.selectCanvas) ports.selectCanvas(ids, isClick && !ids.length ? null : state.activeGroupId ?? null)
+          const blankPoint = isClick && !ids.length ? at : undefined
+          if (ports.selectCanvas) ports.selectCanvas(ids, blankPoint ? null : state.activeGroupId ?? null, blankPoint)
           else ports.select(ids)
         }
       return cancelGesture()

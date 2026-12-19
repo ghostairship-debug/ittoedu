@@ -8,6 +8,7 @@ import { selectActiveSlideContentEdit, useEditorStore } from '../../store/editor
 import { useCourseV10Runtime } from '../../components/CourseV10RuntimeView'
 import { SlideLocationWorkspace, type SlideWorkspaceSnapshot, type SlideWorkspacePorts } from './SlideLocationWorkspace'
 import { insertNativeMediaDrop } from '../../app/useMediaImport'
+import { insertTextAndEdit } from '../../app/insertTextAndEdit'
 import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSourceContext'
 import { componentContainers } from '../../../shared/contracts/component-platform/project'
 import { componentBackgroundAssetIds } from '../../../shared/componentBackgroundPaint'
@@ -122,7 +123,7 @@ export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
       preserveTextEdit: () => state().retainTextEdit(),
       undo: () => { safe(state().undo()) }, redo: () => { safe(state().redo()) },
       onElement: runtime.onElement, onTargetElement: runtime.onTargetElement,
-      addTextNode: (x, y) => safe(state().addTextNode(x, y)),
+      addTextNode: (x, y, intent) => safe(intent === 'edit' ? insertTextAndEdit(x, y) : state().addTextNode(x, y)),
       addFormulaNode: (x, y) => safe(state().addFormulaNode(x, y)),
       addRectangleNode: (x, y) => safe(state().addRectangleNode(x, y)),
       addShapeNode: (type, x, y) => safe(state().addShapeNode(type, x, y)),
