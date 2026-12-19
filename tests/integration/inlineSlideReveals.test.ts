@@ -16,31 +16,28 @@ import { componentSurface, resolveComponentPresentation } from '../../src/shared
 import { pageFromHtml } from '../../src/shared/html/presentationScriptPages'
 
 const steps = '<!doctype html><body><h1>拼图</h1><section style="display:flex">' +
-  '<article><b>STEP 1 · 找到边角</b><p>线索甲</p></article>' +
-  '<article aria-label="中间"><b>STEP 2 · 完成图案</b><p>线索乙</p></article></section></body>'
+  '<article data-guoling-reveal="边角" aria-label="边角"><b>STEP 1 · 找到边角</b><p>线索甲</p></article>' +
+  '<article data-guoling-reveal="图案" aria-label="中间"><b>STEP 2 · 完成图案</b><p>线索乙</p></article></section></body>'
 
-function slides(html: string[], instruction: string) {
-  const workflow = resolveWorkflowDefinition({ action: 'start', program: { create: '拼图.glx', html } }, undefined, true, instruction)!
+function slides(html: string[]) {
+  const workflow = resolveWorkflowDefinition({ action: 'start', program: { create: '拼图.glx', html } })!
   const assembly = workflow.nodes[1]!
   if (assembly.kind !== 'tool') throw Error('Missing slide batch')
   return (assembly.call.input as { pages: { content: string }[] }).pages.map(page => page.content)
 }
 
-it('matches a numbered page and leaves unrequested, ambiguous or independently scripted sequences alone', () => {
-  const deck = [steps, steps]
-  const [first, second] = slides(deck, '1. 案例；2. 分两步揭示解法。')
-  expect(first).toBe(steps)
+it('keeps numbering and layout distinct from existing reveal bindings', () => {
+  const numbered = '<section class="steps"><div>STEP 1 · 拼图</div><div>STEP 2 · 检查</div></section>'
+  const [first, second] = slides([numbered, steps])
+  expect(first).toBe(numbered)
+  expect(pageFromHtml(first!, '', 0, 2, [], 'inline').reveals).toBeUndefined()
   expect(pageFromHtml(second!, '', 1, 2, [], 'inline').reveals).toEqual([
-    { title: 'STEP 1 · 找到边角', show: ['STEP 1 · 找到边角'] }, { title: 'STEP 2 · 完成图案', show: ['中间'] },
+    { title: '边角', show: ['边角'] }, { title: '图案', show: ['中间'] },
   ])
-  expect(slides(deck, '分两步揭示')).toEqual(deck)
-  for (const request of ['介绍两个步骤', '不要逐步揭示', '分三步揭示']) expect(slides([steps], request)).toEqual([steps])
-  const scripted = steps + '<script>document.body.onclick=advance</script>'
-  expect(slides([scripted], '逐步显示')).toEqual([scripted])
 })
 
 function revealPage(definitionId: string) {
-  const [html] = slides([steps], '分两步揭示线索')
+  const [html] = slides([steps])
   const project = createBlankCourseProjectV10(), surfaceId = project.rootIds[0]!
   project.definitions[definitionId] = { id: definitionId, role: 'content', implementation: { kind: 'builtin', key: definitionId } }
   project.instances[surfaceId]!.childIds = ['web']

@@ -33,11 +33,11 @@ it('keeps the authored shell, responsive styles, nested sections and media on ea
   const close = '</main></div></body></html>'
   const first = '<section><h1>封面</h1><section>同一页内部区域</section></section>'
   const shared = '<style>img{max-width:100%}</style>'
-  const last = '<section><h2>图例</h2><img src="水量.png"><svg><path id="dot"/><use href="#dot"/></svg></section>'
+  const last = '<section><h1>图例</h1><img src="水量.png"><svg><path id="dot"/><use href="#dot"/></svg></section>'
   expect(graph(open + first + shared + last + close)[1]).toMatchObject({ call: { input: { intent: 'surface.add', pages: [
     { content: open + first + shared + close }, { content: open + shared + last + close },
   ] } } })
-  expect(graph('<article class="slide">开场</article><article class="slide">收束</article>')[1])
+  expect(graph('<style>article{break-after:page;display:grid}</style><article>开场</article><article>收束</article>')[1])
     .toMatchObject({ call: { input: { intent: 'surface.add' } } })
 })
 
@@ -66,6 +66,11 @@ it('uses the document title for a page without a heading and binds its reveal an
 })
 
 it.each([
+  '<article class="slide">开场</article><article class="slide">收束</article>',
+  '<style>@media print{article{break-before:page}}.appendix article{break-after:page}</style><article>甲</article><article>乙</article>',
+  '<main class="slides"><section>左栏</section><section>右栏</section></main>',
+  '<main style="display:flex"><section><h1>左栏</h1></section><section><h1>右栏</h1></section></main>',
+  '<style>@media(min-width:500px){main.slides{display:grid;grid-template-columns:1fr 1fr}}</style><main class="slides"><section><h1>左</h1></section><section><h1>右</h1></section></main>',
   '<main><section>左栏</section><section>右栏</section></main>',
   '<main class="slides"><section>左栏</section><section>右栏</section></main><script>document.querySelectorAll("section")</script>',
   '<div class="slide"><button onclick="other.hidden=false">下一段</button></div><div class="slide" id="other">结果</div>',

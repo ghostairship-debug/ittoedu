@@ -5,10 +5,11 @@ import { describe, expect, it } from 'vitest'
 import { splitHtmlSections } from '../../src/main/workbench/htmlImport/splitHtmlSections'
 
 describe('splitHtmlSections', () => {
-  it('splits three-sections.html fixture into three distinct pages with preserved scripts and heads', async () => {
+  it('retains a script-owned document automatically, and preserves scripts and heads in explicit sections mode', async () => {
     const fixturePath = path.join(__dirname, '../fixtures/g20-m24/three-sections.html')
     const source = await fs.readFile(fixturePath, 'utf8')
-    const result = splitHtmlSections(source, 'auto')
+    expect(splitHtmlSections(source, 'auto')).toMatchObject({ mode: 'whole', sections: [{ html: source }] })
+    const result = splitHtmlSections(source, 'sections')
 
     expect(result.mode).toBe('sections')
     expect(result.sections).toHaveLength(3)
@@ -37,6 +38,13 @@ describe('splitHtmlSections', () => {
     expect(sec3.html).toContain('id="camera-page"')
     expect(sec3.html).not.toContain('id="fixed-page"')
     expect(sec3.html.indexOf('id="camera-page"')).toBeLessThan(sec3.html.indexOf('track.setAttribute("data-camera-frame"'))
+  })
+
+  it('does not split a shared layout by default, even with separate top-level titles', () => {
+    const source = '<html><body><main style="display:grid;grid-template-columns:1fr 1fr">' +
+      '<section><h1>甲</h1></section><section><h1>乙</h1></section></main></body></html>'
+    expect(splitHtmlSections(source)).toMatchObject({ mode: 'whole', sections: [{ html: source }] })
+    expect(splitHtmlSections(source, 'sections').sections).toHaveLength(2)
   })
 
   it('splits flow-sections.html into three flow pages with correct titles', async () => {

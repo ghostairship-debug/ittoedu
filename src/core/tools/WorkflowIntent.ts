@@ -5,7 +5,6 @@ import { workflowSaveNode, type WorkflowArtifactReference, type WorkflowDefiniti
 import type { AcpWorkerExecutor } from '../../shared/workbench/acp'
 import { fileSaveInputSchema } from './DocumentDeliveryTools'
 import { independentHtmlSlides } from '../../shared/html/independentHtmlSlides'
-import { markSlideStepReveals } from '../../shared/html/slideStepReveals'
 
 const text = z.string().trim().min(1)
 export const workflowWorkerExecutorSchema = z.object({
@@ -127,11 +126,11 @@ function newWorkNodes(id: string, label: string, destination: string,
   ]
 }
 
-export function compileInlineProgram({ create, html, from, workbook, offline }: z.infer<typeof inlineProgramSchema>, instruction = ''): WorkflowDefinition {
+export function compileInlineProgram({ create, html, from, workbook, offline }: z.infer<typeof inlineProgramSchema>): WorkflowDefinition {
   const content = typeof html === 'string' && !workbook ? independentHtmlSlides(html) ?? html : html
   const id = workflowTaskIdentity(create)
   const nodes = newWorkNodes(id, create, create, content === undefined ? { from: from! }
-    : typeof content === 'string' ? { content } : { slides: markSlideStepReveals(content, instruction) }, workbook)
+    : typeof content === 'string' ? { content } : { slides: content }, workbook)
   if (offline) {
     const kind = Array.isArray(content) ? 'slides' : 'program'
     nodes.push({ id: id + ':export-' + kind, label: create + ' · 导出离线网页', kind: 'tool', needs: [id + ':save-' + kind],

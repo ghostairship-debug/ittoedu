@@ -1,4 +1,5 @@
 import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { independentHtmlSlideNodes } from '../../../shared/html/independentHtmlSlides'
 
 export interface HtmlSectionPage { order: number; id: string | null; title?: string; html: string }
 export interface SplitHtmlSectionsResult { mode: 'sections' | 'whole'; sections: HtmlSectionPage[]; warnings: string[] }
@@ -45,6 +46,11 @@ export function splitHtmlSections(source: string, mode: 'auto' | 'sections' | 'w
     return ids.has(target) && ids.get(target) !== sectionOf(element.span.start)
   })
   if (crossesPage) return whole('跨 section 的文档内链接需要同一文档，已保留整份 HTML')
+  if (mode === 'auto') {
+    const pages = independentHtmlSlideNodes(source)
+    if (pages?.length !== index.sections.length || pages.some((page, i) => page.address!.from !== index.sections[i]!.full.start))
+      return whole('未确认独立页面，已保留整份 HTML')
+  }
   const prefix = source.slice(0, body.content.start)
   const suffix = source.slice(body.content.end)
   const sections = index.sections.map(section => {

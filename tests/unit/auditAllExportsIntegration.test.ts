@@ -108,9 +108,9 @@ it('CA093: relative links survive semantic and editable DOM consumers while unsa
 })
 
 it('CA105: cross-section anchors retain one usable document, while same-section anchors keep ordinary pagination', () => {
-  const source = '<html><body><section id="one"><a href="#%E4%BA%8C">下一段</a></section><section id="二">第二段</section></body></html>'
+  const source = '<html><body><section id="one"><h1>第一段</h1><a href="#%E4%BA%8C">下一段</a></section><section id="二"><h1>第二段</h1></section></body></html>'
   for (const mode of ['auto', 'sections'] as const) expect(splitHtmlSections(source, mode)).toMatchObject({ mode: 'whole', sections: [{ html: source }] })
-  expect(splitHtmlSections('<html><body><section><a href="#same">正文</a><p id="same">段</p></section><section>二</section></body></html>').mode).toBe('sections')
+  expect(splitHtmlSections(source.replace('#%E4%BA%8C', '#one')).mode).toBe('sections')
 })
 
 it('CA116: contiguous same-style Unicode text becomes one naturally wrapping span; boundaries remain intact', () => {

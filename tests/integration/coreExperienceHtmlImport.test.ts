@@ -4,10 +4,13 @@ import { testContainerInstance } from '../helpers/glxWorkFixture'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { build } from 'esbuild'
 import { afterEach, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
+import { resolveWorkflowDefinition } from '../../src/core/tools/WorkflowTools'
+import { resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
 import { createCourseFromHtml, type CreateCourseFromHtmlPorts } from '../../src/main/workbench/htmlImport/CreateCourseFromHtml'
 import type { ToolResult } from '../../src/shared/workbench/tools'
 import { isSourceDocumentModel } from '../../src/shared/workbench/document'
@@ -22,6 +25,7 @@ import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { HtmlImportDesktopService } from '../../src/main/workbench/htmlImport/HtmlImportDesktopService'
 import { chromium } from 'playwright'
 import { buildPublishedCourseV3 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
+import { buildComponentSingleHtml } from '../../src/core/publish/componentPlatform/buildSingleHtml'
 import { resolveWebResourceBindings } from '../../src/components/web/resources'
 import { authoredDocumentBootstrap, authoredDocumentProgramsSource } from '../../src/components/web/authoredDocumentBootstrap'
 import { webDataSchema } from '../../src/components/web/data'
@@ -200,6 +204,74 @@ it('applies current opened JS and JSON plus module and CSS dependencies through 
   expect(await fs.readFile(jsonPath, 'utf8')).toBe('{"message":"disk JSON"}')
   expect(await fs.readFile(cssPath, 'utf8')).toBe('.source{color:red}')
 })
+
+it.each(['workflow', 'file'] as const)('keeps a two-column layout together through %s creation, save and reopen', async route => {
+  const html = '<!doctype html><html><head><style>main{display:grid;grid-template-columns:1fr 1fr}</style></head>' +
+    '<body><main class="slides"><section><h1>左栏</h1></section><section><h1>右栏</h1></section></main></body></html>'
+  const f = await fixture(html)
+  const file = route === 'file' ? await createCourseFromHtml({ sourcePath: f.sourcePath }, f.context, f.ports) : undefined
+  if (file) expect(file).toMatchObject({ kind: 'read', data: { saved: true } })
+  const filename = file ? (file as { data: { path: string } }).data.path : await inlineProject(f, html)
+  const reopened = await new DocumentHostService(path.join(f.root, 'fresh')).open(filename)
+  if (reopened.model.kind !== 'course-v10') throw new Error('Expected a course')
+  const project = reopened.model.project
+  expect(project.rootIds).toHaveLength(1)
+  const content = Object.values(project.instances).map(instance => (instance.data as { html?: string })?.html).find(Boolean)
+  expect(content).toContain('左栏')
+  expect(content).toContain('右栏')
+}, 15_000)
+
+async function inlineProject(f: Awaited<ReturnType<typeof fixture>>, html: string | string[]) {
+  const workflow = resolveWorkflowDefinition({ action: 'start', program: { create: '作品.glx', html } })!
+  const [creation, assembly, save] = workflow.nodes
+  if (creation?.kind !== 'tool' || assembly?.kind !== 'tool' || save?.kind !== 'tool') throw new Error('Expected an inline workflow')
+  const created = await f.ports.executeChild(creation.id, creation.call)
+  if (created.kind !== 'read') throw new Error('Expected a new course')
+  const { documentId, path } = created.data as { documentId: string; path: string }
+  const target = await f.ports.documentTarget(documentId, 'write')
+  const listed = await f.ports.executeChild('list', { name: 'project.list', input: { project: target } })
+  const surfaces = (listed as { data: { files: { type: string; path: string }[] } }).data.files.filter(file => file.type === 'structure')
+  const output = () => ({ kind: 'read' as const, data: { target, course: { surfaces } } })
+  for (const node of [assembly, save]) {
+    const result = await f.ports.executeChild(node.id, { name: node.call.name, input: resolveWorkflowInput(node.call.input, output) })
+    if (result.kind === 'error') throw new Error(result.message)
+    if (node === save) expect(result).toMatchObject({ kind: 'read', data: { status: 'saved' } })
+  }
+  return path
+}
+
+it('keeps both cards visible, then plays the next page’s own reveal after saving and reopening', async () => {
+  const html = '<!doctype html><body><main class="steps" style="display:flex"><article>A</article><article>B</article></main></body>'
+  const scripted = '<!doctype html><body><button onclick="this.nextElementSibling.hidden=false">揭晓</button><p hidden>答案</p></body>'
+  const f = await fixture(html)
+  const file = await inlineProject(f, [html, scripted])
+  const reopened = await new DocumentHostService(path.join(f.root, 'fresh')).open(file)
+  if (reopened.model.kind !== 'course-v10') throw new Error('Expected a course')
+  const [page] = componentSurfaces(reopened.model.project)
+  expect(page!.presentation?.states ?? []).toHaveLength(0)
+  const { payload } = await buildPublishedCourseV3({ project: reopened.model.project, assetBytes: reopened.model.resources.assets })
+  const bundle = await build({ entryPoints: ['src/player/componentPlatform/publishedPlayer.ts'], platform: 'browser',
+    format: 'iife', bundle: true, write: false, target: 'es2022', globalName: 'CoursewarePlayer' })
+  const browser = await chromium.launch({ executablePath: process.env.GUOLING_TEST_CHROMIUM_EXECUTABLE })
+  try {
+    const player = await browser.newPage()
+    player.setDefaultTimeout(5000)
+    await player.setContent(buildComponentSingleHtml(payload, bundle.outputFiles[0]!.text))
+    const frames = player.frameLocator('iframe')
+    const cards = frames.first().locator('article')
+    await cards.nth(1).waitFor()
+    const rects = await cards.evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()))
+    expect(await cards.first().isVisible()).toBe(true)
+    expect(rects[0].right).toBeLessThanOrEqual(rects[1].left)
+    expect(rects[0].top).toBe(rects[1].top)
+    await player.keyboard.press('ArrowRight')
+    const second = frames.last()
+    await second.locator('button').waitFor()
+    expect(await second.locator('p').isVisible()).toBe(false)
+    await second.locator('button').click()
+    await second.getByText('答案').waitFor()
+  } finally { await browser.close() }
+}, 30_000)
 
 it('creates independent host pages from current unsaved HTML, saves/reopens and resumes without duplication', async () => {
   const f = await fixture('<!doctype html><html><body><main><section><h1>旧第一课</h1></section><section><h1>第二课</h1></section></main></body></html>')
