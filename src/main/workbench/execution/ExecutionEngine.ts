@@ -2877,8 +2877,8 @@ export class ExecutionEngine {
           ...(frozen.conversationHomeRoot ? { conversationHomeRoot: frozen.conversationHomeRoot } : {}),
           ...(frozen.conversationHome ? { conversationHome: frozen.conversationHome } : {}) },
         ...(frozen.disclosedSettings ? { disclosedSettings: frozen.disclosedSettings } : {}) },
-      frozen.inputContext?.attachments.length ? async html => new Map(Object.entries(
-        (await collectPageFiles(html, frozen.inputContext!.attachments, this.options.materials, true)).resources.assets)) : undefined,
+      frozen.inputContext?.attachments.length || frozen.inputContext?.context.some(item => item.provenance.kind === 'history')
+        ? async html => new Map(Object.entries((await this.collectReplyPage(frozen, html, false)).resources.assets)) : undefined,
       this.options.materials && ((id: string) => this.options.materials!.readOriginal(id)))
       runBegun = true
       frozen.capabilityProfile = executionContextCapabilityProfile(frozen, frozen.documents.map(document => this.options.registry.get(document.documentId).read().model.kind))
@@ -4083,15 +4083,27 @@ export class ExecutionEngine {
       && 'format' in call.input && call.input.format ? 'document.export' : 'file.save', input: call.input })
     return toolEffectNames(call)
   }
-  async materialSourceIds(record: ExecutionRunRecord): Promise<Set<string>> {
-    const sources = await this.continuationLineage(record)
-    for (const entry of record.input.inputContext?.context ?? []) {
+  private async historyMaterials(input: ExecutionStart, sources: ExecutionRunRecord[] = []) {
+    for (const entry of input.inputContext?.context ?? []) {
       if (entry.provenance.kind !== 'history') continue
       const identity = contextSourceIndex(entry.provenance.id)
       if (!identity || sources.some(source => source.runId === identity.runId)) continue
       const source = await this.options.runs.read(identity.runId)
-      if (source?.input.conversationId === record.input.conversationId && source.messages[identity.index]?.role === 'user') sources.push(source)
+      if (source?.input.conversationId === input.conversationId && source.messages[identity.index]?.role === 'user') sources.push(source)
     }
+    return sources
+  }
+  collectReplyPage(input: ExecutionStart, html: string, includeResults = true) {
+    return collectPageFiles(html, input.inputContext?.attachments ?? [], this.options.materials, true,
+      includeResults ? pageImageReader(input) : undefined, async () => {
+        const sources = await this.historyMaterials(input)
+        return sources.flatMap(source => (source.input.inputContext?.attachments ?? []).filter(ref =>
+          source.initialPayload?.explicitAttachments.some(sent => sent.attachmentId === ref.attachmentId
+            && sent.representationId === ref.representationId)))
+      })
+  }
+  async materialSourceIds(record: ExecutionRunRecord): Promise<Set<string>> {
+    const sources = await this.historyMaterials(record.input, await this.continuationLineage(record))
     const original = new Set(sources.flatMap(source => source.initialPayload?.explicitAttachments.map(item => item.attachmentId) ?? []))
     const taskSources = new Set([record.runId])
     let taskParent = record.taskContinuedFrom
@@ -5423,9 +5435,12 @@ export class ExecutionEngine {
     const last = inputContext?.context.at(-1)?.provenance
     const id = last?.kind === 'history' && contextSourceIndex(last.id)?.runId
     const prior = id && await this.read(id)
-    if (!prior || prior.input.conversationId !== conversationId || prior.status !== 'completed' || prior.continuedFrom
+    if (!prior || prior.input.conversationId !== conversationId || prior.continuedFrom
       || prior.delegatedBy || prior.frozenReview || prior.steering?.length || prior.workflow || !ordinaryInput(prior.input, true)) return
     const delivery = await this.options.events.findEvent(conversationId, `${prior.runId}:${HTML_DRAFT_COMMIT_ITEM_ID}`)
+    // Missing assets leave a usable, committed page. The next user message
+    // can supply them without restarting a workflow or replaying the write.
+    if (prior.status !== 'completed' && !(prior.status === 'partial' && delivery?.data.applicationStatus === 'applied')) return
     return { prior, delivery }
   }
   private ordinaryDestination(record: ExecutionRunRecord, reply: string | null) {
@@ -5622,10 +5637,9 @@ export class ExecutionEngine {
     }
 
     try {
-      const files = input.inputContext?.attachments ?? []
       const { source, resources, missing, pageReceipt } = !input.directOutput
-        ? await collectPageFiles(reply, files, this.options.materials, true, pageImageReader(input))
-        : await prepareDirectHtml(reply, files, this.options.materials, pageImageReader(input))
+        ? await this.collectReplyPage(input, reply)
+        : await prepareDirectHtml(reply, input.inputContext?.attachments ?? [], this.options.materials, pageImageReader(input))
       if (missing.length) record.remainingGoal = ['网页缺少本地资源：' + missing.join('、')]
       // Persist the actual manuscript before the user can approve or the document can change.
       await this.checkpoint(record)

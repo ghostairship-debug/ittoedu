@@ -53,7 +53,10 @@ function assetName(name: string, imageType?: string) {
   return stem + (ext.toLowerCase().replace('.jpeg', '.jpg') === suffix ? ext : suffix)
 }
 
-async function selectedAssets(attachments: InputContext['attachments'], materials?: AttachmentService, allowMissing = false) {
+type NamedReferences = Map<string, InputAttachmentReference | null>
+
+async function selectedAssets(attachments: InputContext['attachments'], materials?: AttachmentService, allowMissing = false,
+  names?: NamedReferences) {
   if (!materials) return []
   const ids = [...new Set(attachments.map(item => item.attachmentId))]
   const snapshots = new Map(await Promise.all(ids.map(async id => {
@@ -66,9 +69,19 @@ async function selectedAssets(attachments: InputContext['attachments'], material
   const assets = attachments.flatMap(reference => {
     const snapshot = snapshots.get(reference.attachmentId)
     if (!snapshot) return []
-    const rep = directHtmlRepresentation(snapshot, reference)
-    if (!rep) return []
     const name = win32.basename(snapshot.name)
+    const rep = directHtmlRepresentation(snapshot, reference)
+    if (names) {
+      // A reference kept on the host may satisfy an explicit image path.
+      // It is neither an inline model input nor a directory-wide grant.
+      const held = reference.delivery === 'source' && reference.role === 'reference' && !reference.region
+        && !snapshot.derivedFrom && reference.representationId === 'original-image'
+        && snapshot.representations.some(item => item.id === reference.representationId && item.kind === 'image')
+      const previous = names.get(name)
+      if (previous === undefined) names.set(name, rep || held ? reference : null)
+      else if (previous?.attachmentId !== snapshot.id) names.set(name, null)
+    }
+    if (!rep) return []
     return [{ reference, name, filename: assetName(name, rep.kind === 'image' ? rep.mediaType : undefined) }]
   })
   // Reserve original names first, including actual files such as photo-2.png.
@@ -166,11 +179,14 @@ export async function prepareDirectHtml(reply: string, attachments: InputContext
 
 /** Chat and GLX resolve unambiguous original names beside the document or under assets/. */
 export async function collectPageFiles(source: string, attachments: InputContext['attachments'],
-  materials: AttachmentService | undefined, fromChat: boolean, readImage?: ResultImageReader) {
-  const assets = await selectedAssets(attachments, materials, fromChat)
+  materials: AttachmentService | undefined, fromChat: boolean, readImage?: ResultImageReader,
+  earlier?: () => Promise<InputContext['attachments']>) {
+  const names: NamedReferences = new Map()
+  const assets = await selectedAssets(attachments, materials, fromChat, fromChat ? names : undefined)
   const files = new Map<string, InputAttachmentReference>()
   if (fromChat) {
     for (const { name, reference } of chatAssets(assets)) {
+      if (!names.get(name)) continue
       files.set(name, reference)
       files.set('assets/' + name, reference)
     }
@@ -200,13 +216,29 @@ export async function collectPageFiles(source: string, attachments: InputContext
     })
     source = await rewrite(source, 'html')
   }
+  // Resolve a named dependency only when this reply actually references it.
+  // Older chat files never populate a directory or disambiguate a new upload.
+  let history: Promise<NamedReferences> | undefined
+  const namedFile = async (path: string) => {
+    const name = path.replace(/^assets\//, '')
+    if (!fromChat || name.includes('/')) return
+    if (names.has(name)) return names.get(name)
+    if (!earlier) return
+    history ??= earlier().then(async refs => {
+      const owners: NamedReferences = new Map()
+      await selectedAssets(refs, materials, true, owners)
+      return owners
+    })
+    return (await history).get(name)
+  }
   const readRelative = async (path: string) => {
     if (results.has(path)) return results.get(path)
-    const selected = files.get(path) ?? dataFiles.get(path)
+    const file = files.get(path) ?? await namedFile(path)
+    const selected = file ?? dataFiles.get(path)
     if (!selected || !materials) return
     try {
       const { bytes } = await materials.readRepresentation(selected.attachmentId, selected.representationId)
-      if (files.has(path)) return bytes
+      if (file) return bytes
       const script = xlsxTrialDataScript(new TextDecoder().decode(bytes))
       return script ? new TextEncoder().encode(script) : undefined
     }

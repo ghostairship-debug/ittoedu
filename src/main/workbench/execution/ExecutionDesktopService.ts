@@ -18,7 +18,7 @@ import type { EditEvent } from '../../../shared/workbench/editSession'
 import type { ModelChatMessage, ModelSelection } from '../../../shared/workbench/modelProvider'
 import type { InputContext } from '../../../shared/workbench/attachments'
 import { directOutputIssue, parseExecutionCommand, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
-import { collectPageFiles, directHtmlRepresentation, pageImageReader } from './directHtml'
+import { directHtmlRepresentation } from './directHtml'
 import { conversationHistoryIndex } from './ConversationHistoryIndex'
 import { selectedHtmlField } from './ordinaryReply'
 import { PayloadCompiler } from '../../../core/execution/PayloadCompiler'
@@ -1461,7 +1461,7 @@ export class ExecutionDesktopService {
           const received = await this.events.findEvent(input.conversationId, `${run.runId}:${HTML_DRAFT_COMMIT_ITEM_ID}`)
           const documentId = received?.data.documentId
           if (documentId && this.options.documents.registry.has(documentId)) return { documentId, missing: [] }
-          const page = await collectPageFiles(input.source, run.input.inputContext?.attachments ?? [], this.attachments, true, pageImageReader(run.input))
+          const page = await this.engine.collectReplyPage(run.input, input.source)
           const draft = await this.options.documents.createHtmlDraft(page.source, page.resources, undefined,
             () => !this.closing && (timelineClient?.isCurrent() ?? true))
           return { documentId: draft.documentId, missing: page.missing }

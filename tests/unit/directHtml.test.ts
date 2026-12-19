@@ -37,6 +37,29 @@ it('opens usable chat content without guessing between same-name photos or requi
   expect(result.source).toBe(source)
 })
 
+it('looks up missing named images only, preferring the current selection and never guessing between older photos', async () => {
+  const { materials, attachments, red, blue } = await imageFixture()
+  const earlier = vi.fn(async () => [attachments[0]!, attachments[2]!, attachments[3]!])
+  const open = (src: string, current: InputAttachmentReference[] = []) =>
+    collectPageFiles(src, current, materials, true, undefined, earlier)
+  const photo = '<img src="小狗.png">'
+  expect((await open(photo, [attachments[2]!])).resources.assets).toEqual({ '小狗.png': new Uint8Array(blue) })
+  expect(earlier).not.toHaveBeenCalled()
+  const received = await open(photo + '<img src="assets/小狗-2.png">')
+  expect(received.missing).toEqual(['小狗.png'])
+  expect(received.resources.assets).toEqual({ 'assets/小狗-2.png': new Uint8Array(red) })
+  expect(earlier).toHaveBeenCalledTimes(1)
+  const held = { ...attachments[2]!, delivery: 'source' as const }
+  const old = async () => [attachments[0]!]
+  const reference = { ...held, role: 'reference' as const }
+  expect((await collectPageFiles(photo, [reference], materials, true, undefined, old)).resources.assets)
+    .toEqual({ '小狗.png': new Uint8Array(blue) })
+  expect((await collectPageFiles(photo, [{ ...held, role: 'target' }], materials, true, undefined, old)).missing)
+    .toEqual(['小狗.png'])
+  expect((await collectPageFiles(photo, [], materials, true, undefined,
+    async () => [reference, ...await old()])).missing).toEqual(['小狗.png'])
+})
+
 it('offers original webpages by iframe path and retains only referenced cards and their selected images', async () => {
   const { materials, attachments, red, attach, read } = await imageFixture()
   const card = Buffer.from('<img src="小狗.png"><script>const keepLocal = "本地试算程序"</script>')

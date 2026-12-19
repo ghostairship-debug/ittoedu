@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
@@ -90,6 +91,40 @@ async function desktop(reply: (body: Body, index: number) => Reply | Promise<Rep
   }
   return { documents, workspace, bodies, send, service, root, conversationId: primaryId }
 }
+
+it('carries the referenced cover through a clarification without asking for the attachment again', async () => {
+  const html = page.replace('<h1>', '<img src="封面.png"><h1>')
+  const { documents, service, send, bodies } = await desktop((_, i) => i ? html : '把图片放在封面还是末页？')
+  const bytes = await sharp({ create: { width: 12, height: 9, channels: 3, background: 'green' } }).png().toBuffer()
+  const photo = await service.attachments.receiveBytes({ name: '封面.png', bytes, source: { kind: 'drop' } })
+  await send('用这张照片做一个开放日网页。', {
+    attachments: [{ attachmentId: photo.id, representationId: 'original-image', delivery: 'inline', role: 'reference' }],
+  })
+  expect(documents.registry.list()).toHaveLength(0)
+  await send('放封面。请交付完整网页。')
+  expect(bodies).toHaveLength(2)
+  const [draft] = documents.registry.list()
+  expect(draft).toMatchObject({ dirty: true, binding: { kind: 'untitled' }, model: { source: html } })
+  expect(draft.model.kind === 'text' && draft.model.resources?.assets).toEqual({ '封面.png': new Uint8Array(bytes) })
+})
+
+it('can receive a complete reply after a committed draft was missing its photo', async () => {
+  const html = page.replace('<h1>', '<img src="灯笼.png"><h1>')
+  const { documents, service, send, bodies } = await desktop(() => html)
+  const incomplete = await send('做一份开放日网页，封面用灯笼.png。', {}, 'partial')
+  expect(incomplete.remainingGoal?.join('')).toContain('灯笼.png')
+  const bytes = await sharp({ create: { width: 8, height: 10, channels: 3, background: 'red' } }).png().toBuffer()
+  const photo = await service.attachments.receiveBytes({ name: '灯笼.png', bytes, source: { kind: 'drop' } })
+  await send('这是刚才缺的图，用它做封面。请交付完整网页。', {
+    attachments: [{ attachmentId: photo.id, representationId: 'original-image', delivery: 'source', role: 'reference' }],
+  })
+  expect(bodies).toHaveLength(2)
+  expect(JSON.stringify(bodies[1])).not.toContain(bytes.toString('base64'))
+  const drafts = documents.registry.list()
+  expect(drafts).toHaveLength(2)
+  const model = drafts[1]!.model
+  expect(model.kind === 'text' && model.resources?.assets).toEqual({ '灯笼.png': new Uint8Array(bytes) })
+})
 
 it('keeps a located source and one draft when the model asks to inspect an already supplied read', async () => {
   const replies: Reply[] = [{ name: 'tools.load', input: { names: ['file.read'] } }, { name: 'file.read', input: {} }, page]
