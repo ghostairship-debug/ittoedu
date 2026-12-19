@@ -121,8 +121,9 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
   const insertionContainer = (target: CapturedCourseTarget): ComponentContainer => ports.readEditingScope?.() === 'global'
     ? { kind: 'global', plane: 'overlay' }
     : resolveInsertionContainer(target)
-  const insertElement = async (kind: CourseElementKind, options: CourseInsertionOptions = {}, target = captureInputTarget()) => {
-    const result = await insertCourseElement(kernel, target, kind, { ...options, origin: 'slide-authoring', container: insertionContainer(target) })
+  const insertElement = async (kind: CourseElementKind, options: CourseInsertionOptions = {}, target = captureInputTarget(),
+    editText?: (instanceId: string) => void) => {
+    const result = await insertCourseElement(kernel, target, kind, { ...options, origin: 'slide-authoring', container: insertionContainer(target) }, editText)
     return result.instanceIds[0]
   }
   // Font/layout readiness belongs to the current immutable private draft, never serialized author data.
@@ -675,6 +676,8 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
       }
     },
     addTextNode: (x?: number, y?: number) => insertElement('text', { x, y }),
+    insertEditableSlideText: (x?: number, y?: number) => insertElement('text', { x, y }, captureInputTarget(),
+      id => beginSlideDataEdit(id, 'canvas', 'all')),
     addFormulaNode: (x?: number, y?: number) => insertElement('formula', { x, y }),
     addRectangleNode: (x?: number, y?: number) => addShapeNode('rectangle', x, y),
     addShapeNode,

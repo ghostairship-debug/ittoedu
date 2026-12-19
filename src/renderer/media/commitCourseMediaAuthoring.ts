@@ -86,13 +86,25 @@ export async function commitCourseInsertion(kernel: EditorStoreKernel, target: C
   return { instanceIds: ids, documentId: target.documentId, surfaceId: target.surfaceId }
 }
 export async function insertCourseElement(kernel: EditorStoreKernel, target: CapturedCourseTarget,
-  kind: CourseElementKind, options: CourseInsertionOptions = {}): Promise<CourseInsertionResult> {
+  kind: CourseElementKind, options: CourseInsertionOptions = {}, editText?: (instanceId: string) => void): Promise<CourseInsertionResult> {
   const { edits, instanceIds } = planCourseElementInsertion(target.project, {
     surfaceId: target.surfaceId, selectedInstanceId: target.instanceId, stateId: target.activeStateId, kind,
     options: { ...options, container: options.container ?? insertionContainer(target, options) }, flowSelection: options.flowSelection,
   })
-  await kernel.editCaptured(kernel.capture(edits, target))
-  if (capturedCourseViewIsCurrent(kernel.readView(), target)) kernel.selectInstances(instanceIds, target.surfaceId, target.documentId)
+  const pending = kernel.editCaptured(kernel.capture(edits, target))
+  const select = () => {
+    if (!capturedCourseViewIsCurrent(kernel.readView(), target)) return
+    kernel.selectInstances(instanceIds, target.surfaceId, target.documentId)
+    if (editText && kernel.readView().selectedInstanceId === instanceIds[0]) editText(instanceIds[0])
+  }
+  // The local projection can paint a new text box before Main confirms it.
+  // Activate it once, then leave any later selection alone while awaiting the receipt.
+  if (editText && kernel.readView().project?.instances[instanceIds[0]]) {
+    try { select() } finally { await pending }
+  } else {
+    await pending
+    select()
+  }
   return { instanceIds, documentId: target.documentId, surfaceId: target.surfaceId }
 }
 
