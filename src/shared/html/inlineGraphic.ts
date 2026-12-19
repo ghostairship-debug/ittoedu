@@ -1,7 +1,19 @@
 import type { ComponentAuthorField } from '../contracts/component-platform/runtime'
 
+/** Anonymous siblings in an icon often differ only by their native geometry.
+ * Keep paint out of the address so changing a fill never changes its owner. */
+export function svgShapeKeys(tag: string): string[] | undefined {
+  switch (tag) {
+    case 'path': return ['d']
+    case 'polygon': case 'polyline': return ['points']
+    case 'rect': return ['x', 'y', 'width', 'height', 'rx', 'ry']
+    case 'circle': return ['cx', 'cy', 'r']
+    case 'ellipse': return ['cx', 'cy', 'rx', 'ry']
+  }
+}
+
 /** Inline drawings share the image frame gestures, but have no file to replace. */
 export function authorInlineGraphic(field?: Pick<ComponentAuthorField, 'kind' | 'binding'> | null) {
   const tag = field?.kind === 'image' && field.binding?.path.at(-1)?.tag
-  return tag === 'svg' || tag === 'use' ? 'SVG' : tag === 'canvas' ? 'Canvas' : undefined
+  return tag === 'svg' || tag === 'use' || tag && svgShapeKeys(tag) ? 'SVG' : tag === 'canvas' ? 'Canvas' : undefined
 }

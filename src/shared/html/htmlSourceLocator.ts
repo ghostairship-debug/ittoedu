@@ -1,7 +1,7 @@
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import { parseHtmlSourceDocument } from './htmlSourceParser'
 import { htmlAuthorClasses } from './htmlAuthorClasses'
-import { authorInlineGraphic } from './inlineGraphic'
+import { authorInlineGraphic, svgShapeKeys } from './inlineGraphic'
 import {
   decodeHtmlEntities, indexHtmlElements, scanHtmlSource,
   type HtmlElementIndexEntry, type HtmlSourceToken,
@@ -312,6 +312,9 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
     const attributes = pathAttributes(node.name, node.attributes)
     // Match the DOM binding: a drawing's label may change on every redraw.
     if (graphic && node === target && attributes.id) delete attributes['aria-label']
+    if (graphic && node === target && !attributes.id) for (const name of svgShapeKeys(node.name) ?? []) {
+      if (node.attributes[name]) attributes[name] = node.attributes[name]
+    }
     path.unshift({ tag: node.name, index: node.parent!.children.indexOf(node), ...(Object.keys(attributes).length ? { attributes } : {}) })
   }
   const scope = Object.fromEntries(Object.entries(record.scope ?? {}).filter(([name]) => !name.startsWith('dom:')))

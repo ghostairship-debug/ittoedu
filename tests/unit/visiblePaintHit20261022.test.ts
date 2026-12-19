@@ -4,6 +4,8 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { build } from 'esbuild'
 import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
 import { createSlideWorkspaceAuthoringController } from '../../src/renderer/ui/workspaceSlideAuthoring'
+import { authorSpotStyleEdits } from '../../src/core/components/authoring/componentAuthorEdits'
+import { authorInlineGraphic } from '../../src/shared/html/inlineGraphic'
 
 let browser: Browser, page: Page, script: string
 beforeAll(async () => {
@@ -360,4 +362,43 @@ it('moves a single SVG symbol instance with its live click target after reopenin
     await page.mouse.click(x, y)
     expect(await page.locator('output').textContent()).toBe(expected)
   }
+})
+
+it('recolors one painted SVG shape, preserving adjacent paths, controls and the original program', async () => {
+  const source = `<svg width="200" height="100" viewBox="0 0 100 50" aria-hidden="true">
+    <ellipse cx="25" cy="25" rx="20" ry="15" fill="#c74124"/>
+    <path d="M50 10h20v30H50Z" fill="#c74124"/><path d="M75 10h20v30H75Z" fill="#c74124"/>
+  </svg><button style="position:absolute;left:225px;top:0;width:100px;height:100px">继续</button>
+  <svg aria-hidden="true" style="position:absolute;left:225px;top:0;pointer-events:none" width="100" height="100">
+    <circle cx="50" cy="50" r="40" fill="orange"/></svg><output></output>
+  <script>document.querySelector('button').onclick = () => document.querySelector('output').append('ok')</script>`
+  await html(source)
+  const spot = await page.evaluate(() => {
+    const factory = new Function(`return ${(window as any).HitLab.domAuthoringFactorySource()}`)()
+    const adapter = factory(document.documentElement, { records: () => ({}), inlineGraphics: true })
+    const hit = adapter.hit(120, 50)
+    const shape = adapter.scan().find((item: any) => item.authorKey === hit.authorKey)
+    return { ...shape.record, ...shape, node: undefined, instanceId: 'page',
+      lamp: adapter.hit(50, 50)?.node.localName, button: adapter.hit(275, 50)?.initialValue }
+  })
+  expect(spot).toMatchObject({ lamp: 'ellipse', button: '继续', bindingStatus: 'bound', textStyle: { fill: 'rgb(199, 65, 36)' },
+    geometry: { frame: { width: 20, height: 30 } } })
+  expect(authorInlineGraphic(spot)).toBe('SVG')
+  const [edit] = authorSpotStyleEdits({ instances: { page: {} } } as any, spot, { fill: '#f97316' })
+  if (edit?.type !== 'authoring.set') throw new Error('Expected a local author record')
+  await html(source)
+  const result = await page.evaluate(records => {
+    const factory = new Function(`return ${(window as any).HitLab.domAuthoringFactorySource()}`)()
+    const adapter = factory(document.documentElement, { records: () => records })
+    const colors = () => [...document.querySelectorAll('ellipse,path')].map(node => getComputedStyle(node).fill)
+    adapter.refresh()
+    const after = colors()
+    records = {}
+    adapter.refresh()
+    return { after, undo: colors() }
+  }, edit.value as Record<string, unknown>)
+  const red = 'rgb(199, 65, 36)'
+  expect(result).toEqual({ after: [red, 'rgb(249, 115, 22)', red], undo: [red, red, red] })
+  await page.mouse.click(275, 50)
+  expect(await page.locator('output').textContent()).toBe('ok')
 })

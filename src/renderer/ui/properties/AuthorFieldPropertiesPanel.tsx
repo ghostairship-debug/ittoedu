@@ -6,6 +6,9 @@ import { writeProgramValue } from '../../../shared/html/programDataRows'
 import { TrialFigureProperties, type TrialFigureContext } from './TrialFigureProperties'
 import { BufferedInput, PropertyDraftBoundary, PropertyDraftFieldBoundary } from './PropertyControls'
 import { LessonPathProperties, type LessonPathContext } from './LessonPathProperties'
+import { ColorInput } from '../ColorInput'
+import { useRuntimeAuthorSpots } from '../../composition/runtime/runtimeLightEditCommands'
+import { selectionMatchesSpot, type CourseInteractionSelection } from '../../documents/interactionSelection'
 
 export interface AuthorFieldPropertiesContext {
   readonly kind: 'author-field'
@@ -18,6 +21,8 @@ export interface AuthorFieldPropertiesContext {
   readonly lessonPath?: LessonPathContext
   readonly program?: { html: string; field: ComponentAuthorField; change(html: string): Promise<void>; onStale(): void }
   readonly readout?: { allStates: boolean; change(allStates: boolean): void }
+  readonly fill?: { documentId: string; selection: Extract<CourseInteractionSelection, { kind: 'author-field' }>
+    change(color: string): Promise<void>; onStale(): void }
   readonly textChoice?: { source: string; local?: string; presentation?: { caption: string; label: string }
     unplaced?: { key: string; local: string }[]
     applied: boolean; choose(local: boolean, key?: string): void }
@@ -52,6 +57,13 @@ function ProgramValues({ program }: { program: NonNullable<AuthorFieldProperties
 }
 
 /** This is the selected field's inspector; parent layout requires an explicit selection. */
+function ShapeFill({ documentId, selection, change }: NonNullable<AuthorFieldPropertiesContext['fill']>) {
+  // The painted field can be republished after the edit or history transaction returns.
+  const spots = useRuntimeAuthorSpots(documentId, selection.instanceId)
+  const value = spots.find(spot => selectionMatchesSpot(selection, spot) && spot.bindingStatus === 'bound')?.textStyle?.fill
+  return value ? <ColorInput id="svg-fill" label="填充颜色" value={value} onChange={change} /> : null
+}
+
 export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPropertiesContext }) {
   const Icon = context.fieldKind === 'text' ? Type : ImageIcon
   const choice = context.textChoice
@@ -62,6 +74,9 @@ export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPr
     </PropertyDraftBoundary>}
     <section className="property-section" data-testid="author-field-properties-context">
       <h3 className="property-title"><Icon size={14} />{context.label}</h3>
+      {context.fill && <PropertyDraftBoundary bindingKey={context.draftBindingKey} onStale={context.fill.onStale}>
+        <ShapeFill {...context.fill} />
+      </PropertyDraftBoundary>}
       {choice && <>
         <p className="property-hint">源码文字 · {choice.source}</p>
         {choice.unplaced ? choice.unplaced.map(({ key, local }) => <div key={key}>

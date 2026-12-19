@@ -2,6 +2,7 @@ import type { ComponentAuthorBinding, ComponentAuthorRecord, ComponentAuthorScop
 import { componentPaintStack } from './paintHit'
 import { htmlAuthorClasses } from '../../shared/html/htmlAuthorClasses'
 import { htmlInlineImageStyle } from '../../shared/html/htmlInlineImageStyle'
+import { svgShapeKeys } from '../../shared/html/inlineGraphic'
 
 /** Author-content invalidation shared by the adapter and the HTML observer.
  * A synchronous paint read can temporarily override inline pointer-events;
@@ -47,7 +48,7 @@ export function splitCssAxes(value: string) {
 }
 
 export interface DomAuthorObservation {
-  node: Text | HTMLImageElement | HTMLCanvasElement | SVGSVGElement | SVGUseElement
+  node: Text | HTMLImageElement | HTMLCanvasElement | SVGSVGElement | SVGUseElement | SVGGeometryElement
   authorKey: string
   record: ComponentAuthorRecord
   initialValue: string
@@ -116,7 +117,8 @@ export function createDomAuthoring(root: HTMLElement, options: {
   shadowRoot?(host: Element): ShadowRoot | null | undefined
   report?(authorKey: string, status: 'bound' | 'unmounted' | 'unresolved'): void
 }, paintStack: typeof componentPaintStack = componentPaintStack, mutationRoots = authoringMutationRoots, cssAxes = splitCssAxes,
-readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = htmlAuthorClasses, imageStyle = htmlInlineImageStyle) {
+readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = htmlAuthorClasses, imageStyle = htmlInlineImageStyle,
+shapeKeys = svgShapeKeys) {
   type Target = DomAuthorObservation['node']
   type Container = Element | ShadowRoot
   type Path = ComponentAuthorBinding['path']
@@ -195,12 +197,22 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     return result
   }
   const contentRoots = (): Array<HTMLElement | ShadowRoot> => [root, ...nodesWithin(root).filter(node => node.nodeType === 11 && 'host' in node) as ShadowRoot[]]
-  type Drawing = HTMLCanvasElement | SVGSVGElement | SVGUseElement
+  type Drawing = HTMLCanvasElement | SVGSVGElement | SVGUseElement | SVGGeometryElement
   const symbolInstance = (node: Node): node is SVGUseElement => node instanceof win.SVGElement && node.localName === 'use'
+  const shape = (node: Node): node is SVGGeometryElement =>
+    !!win.SVGGeometryElement && node instanceof win.SVGGeometryElement && node.localName !== 'line'
   const graphic = (node: Node): node is Drawing =>
-    node instanceof win.HTMLCanvasElement || node instanceof win.SVGSVGElement && !node.ownerSVGElement || symbolInstance(node)
-  const movableDrawing = (node: Node): node is Drawing => Boolean(options.inlineGraphics)
-    && graphic(node) && !node.closest('[aria-hidden="true"],button,a[href],[contenteditable]') && !node.parentElement?.closest('[role="button"],[role="link"]')
+    node instanceof win.HTMLCanvasElement || node instanceof win.SVGSVGElement && !node.ownerSVGElement || symbolInstance(node) || shape(node)
+  const movableDrawing = (node: Node): node is Drawing => {
+    if (!options.inlineGraphics || !graphic(node) || node.closest('button,a[href],[contenteditable]')
+      || node.parentElement?.closest('[role="button"],[role="link"]')) return false
+    if (!shape(node)) return !node.closest('[aria-hidden="true"]')
+    // Decorative does not mean invisible. Keep control icons, reusable definitions
+    // and professional chart ink with the objects that already own their edits.
+    if (node.closest('defs,symbol,clipPath,mask,pattern,marker,[data-cw-move-anchor],figure[data-trial-table]')) return false
+    const style = win.getComputedStyle(node)
+    return style.fill.startsWith('rgb(') && Number(style.fillOpacity) > 0 && style.pointerEvents !== 'none'
+  }
   const valueOf = (node: Target) => node.nodeType === 3 ? node.nodeValue ?? '' : graphic(node) ? '' : (node as HTMLImageElement).getAttribute('src') ?? ''
   const authorValueOf = (node: Target) => node.nodeType === 3 ? options.originalText?.(node as Text) ?? valueOf(node)
     : options.resourceReference?.(valueOf(node)) ?? valueOf(node)
@@ -545,6 +557,10 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     }
     if (element.matches('text[data-chart-value-tick="true"]') && element.closest('figure[data-trial-table][data-id] #trial-chart'))
       attributes['data-chart-value-tick'] = 'true'
+    if (!element.id && shape(element)) for (const name of shapeKeys(element.localName) ?? []) {
+      const value = element.getAttribute(name)
+      if (value) attributes[name] = value
+    }
     const href = element.localName === 'a' && element.getAttribute('href')
     if (href && href.startsWith('#') && href.length > 1) attributes.href = href
     // Structural classes help distinguish local regions, but UI state classes
@@ -1263,7 +1279,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
       const toInstance: Matrix | undefined = documentRoot ? [1, 0, 0, 1, 0, 0] : rootBox && invert(rootBox.matrix)
       if (!toInstance) return undefined
       if (!(element instanceof win.HTMLElement) && !(element instanceof win.SVGSVGElement)) {
-        const label = symbolInstance(element) ? element : svgLabelOf(element)
+        const label = symbolInstance(element) || shape(element) ? element : svgLabelOf(element)
         if (!label || !(label.parentElement instanceof win.SVGGraphicsElement)) return
         const parent = label.parentElement.getScreenCTM(), screen = label.getScreenCTM()
         const { x, y, width, height } = label.getBBox()
@@ -1417,6 +1433,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
   }
   const suppressText = (target?: string | Node) => { inputPaintTarget = target; refreshInputPaint() }
   const textStyle = (node: Node) => {
+    if (shape(node)) return { fill: win.getComputedStyle(node).fill }
     if (node.nodeType !== 3) return undefined
     const element = elementOf(node as Text), style = win.getComputedStyle(element)
     const result = Object.fromEntries(['font-family', 'font-size', 'color', 'font-weight', 'font-style', 'font-stretch', 'font-variant',
@@ -1524,8 +1541,12 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     })) },
     hit(x: number, y: number): DomAuthorObservation | undefined {
       return withReadScope(() => {
-      const element = paintStack(root, x, y, paintIgnore, shadowOf, paintScope)[0]
       const direct = doc.elementFromPoint?.(x, y)
+      let element = paintStack(root, x, y, paintIgnore, shadowOf, paintScope)[0]
+      // The paint reader temporarily makes pointer-transparent ornaments hittable.
+      // Honour the native recipient beneath such an overlay, including buttons.
+      if (element && shape(element) && element.closest('[aria-hidden="true"]') && direct && direct !== element
+        && !direct.contains(element)) element = direct
       const control = element && controlOf(element) || direct && (!element || element.contains(direct)) && controlOf(direct)
       if (control) {
         const label = labelOf(control)
@@ -1580,7 +1601,12 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
           const caret = (doc as Document & { caretRangeFromPoint?(x: number, y: number): Range | null }).caretRangeFromPoint?.(x, y)
           if (position?.offsetNode !== node && caret?.startContainer !== node) continue
         }
-        const observation = describe(node); if (observation) return observation
+        if (shape(node) && node.localName === 'rect' && node.ownerSVGElement && movableDrawing(node.ownerSVGElement)) {
+          const svg = node.ownerSVGElement.getBoundingClientRect()
+          if (rect.left <= svg.left && rect.top <= svg.top && rect.right >= svg.right && rect.bottom >= svg.bottom) break
+        }
+        const observation = describe(node)
+        if (observation && (!shape(node) || observation.bindingStatus === 'bound')) return observation
       }
       // In a worksheet figure the reference mark and the legend swatch have
       // existing visible labels. Select those owners, not a copy of the ink.
@@ -1594,8 +1620,8 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
           if (text?.nodeType === 3 && eligible(text) && visible(text)) return describe(text) ?? undefined
         }
       }
-      // A painted SVG path belongs to the outer drawing. A nested text run
-      // already won above and keeps its own direct editing gesture.
+      // A full-size background remains a handle for moving the whole drawing.
+      // Text and symbol instances keep their own direct editing gestures.
       const drawing = element.closest('svg')
       if (drawing && movableDrawing(drawing) && within(drawing) && visible(drawing)) return describe(drawing) ?? undefined
       const block = blockAnchor(element)
@@ -1613,5 +1639,5 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
 
 /** Keep the embedded and in-process consumers on the same paint reader. */
 export function domAuthoringFactorySource(): string {
-  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()})))`
+  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()})))`
 }

@@ -122,6 +122,8 @@ export function authorSpotIsSvgText(spot: Pick<ComponentAuthorSpot, 'binding'>):
 
 export function authorSpotStyleEdits(project: CourseProjectV10, spot: ComponentAuthorSpot, style: Record<string, string>): ComponentEdit[] {
   if (!Object.keys(style).length) return []
+  if (authorInlineGraphic(spot) === 'SVG' && spot.textStyle?.fill && style.fill)
+    return authorSpotPresentationEdits(project, spot, { style: { fill: style.fill } })
   if (spot.kind !== 'text') throw new Error('此处不是可格式化文字')
   if (spot.geometry && !spot.geometry.textBlock) return authorSpotPresentationEdits(project, spot, { style })
   const region = authorSpotStyleSourceRegion(project, spot)

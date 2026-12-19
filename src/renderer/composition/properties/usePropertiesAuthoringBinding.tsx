@@ -52,10 +52,12 @@ import { useCourseEditorActions } from '../../documents/CourseEditorActionsConte
 import { resolveWorkspaceRoute } from '../../ui/workspaces/WorkspaceRouteContext'
 import { componentClickNavigationEdits, componentClickNavigationView } from '../../../shared/componentInteractionData'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
+import { authorSpotStyleEdits } from '../../../core/components/authoring/componentAuthorEdits'
+import { readRuntimeAuthorSpots } from '../runtime/runtimeLightEditCommands'
 import { componentWorkNavigationScenes } from '../../interactions/componentInteractionAuthoring'
 import { componentEntranceMotionEdits, componentExitMotionEdits, componentMotionPropertiesView } from '../../../shared/componentMotionAuthoring'
 import { previewComponentMotion } from '../../interactions/componentMotionPreview'
-import { interactionSelectionIdentity } from '../../documents/interactionSelection'
+import { interactionSelectionIdentity, selectionMatchesSpot } from '../../documents/interactionSelection'
 import { requestAuthorFieldAction } from '../../editing/commands/objectContextMenu'
 import { lessonProjection } from '../../../components/web/lessonPages'
 import { prepareWebReadoutScopeEdits } from '../../../components/web/authoringRecords'
@@ -336,7 +338,17 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     const authorKey = selected.field.authorKey
     const binding = (authorKey ? instance?.authoring?.records?.[authorKey]?.binding : undefined) ?? selected.field.binding
     const graphic = authorInlineGraphic(selected.field)
+    const documentId = read.documentId
     return { kind: 'author-field', draftBindingKey: key, fieldKind: graphic ? 'graphic' : selected.field.kind, trialFigure, lessonPath,
+      fill: graphic === 'SVG' && documentId && !disabledReason ? {
+        documentId, selection: selected, onStale: () => report(STALE),
+        change: color => commit(() => {
+          const target = liveTarget()
+          const spot = readRuntimeAuthorSpots(documentId, selected.instanceId).find(s => selectionMatchesSpot(selected, s) && s.bindingStatus === 'bound')
+          if (!spot?.textStyle?.fill || componentIsLocked(target.editingProject, selected.instanceId)) throw new Error(STALE)
+          return submit(authorSpotStyleEdits(target.editingProject, spot, { fill: color }), target)
+        }),
+      } : undefined,
       program: !disabledReason && !graphic && lessonHtml && selected.field.kind === 'text' && binding?.baseline.trim()
         && !selected.field.scope?.['document:path'] && !selected.field.scope?.['html:frame'] ? {
         html: lessonHtml, field: { ...selected.field, binding }, onStale: () => report(STALE),
