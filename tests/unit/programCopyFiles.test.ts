@@ -2,6 +2,7 @@
 import { strToU8, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
 import { compareProgramCopies, resolvedCopyEdits } from '../../src/renderer/documents/programCopyFiles'
+import type { ComponentAuthoring } from '../../src/shared/contracts/component-platform'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 
 const entry = 'index.html'
@@ -55,4 +56,51 @@ it('merges the authored page separately from the portable replay of a canvas edi
   expect(resolvedCopyEdits(comparisons.map(row => ({ ...row, selected: row.path === component })))).toEqual([label])
   const clash = compareProgramCopies(entry, [], entry, initial, revised, () => html.replace('夏季', '冬季'))
   expect(clash.comparisons[0]!.plan.conflicts[0]!.resolution).toBeNull()
+})
+
+const canvasTitle = () => ({
+  title: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'main', index: 0 }, { tag: 'h1', index: 0 }],
+    baseline: '夏季展览' }, overrides: { text: '画布手改标题' } },
+} satisfies ComponentAuthoring['records'])
+
+it('follows only accepted TSX changes for a canvas title edited after handoff', () => {
+  const page = 'src/Page.tsx', footer = 'src/Footer.tsx'
+  const original = { [entry]: '<div id="root"></div>',
+    [page]: 'export const Page = () => <main><h1>夏季展览</h1><p>北门</p></main>',
+    [footer]: 'export const Footer = () => <footer>周六开放</footer>' }
+  const updated = { ...original, [page]: original[page].replace('夏季', '秋季').replace('北门', '南门'),
+    [footer]: original[footer].replace('周六', '周日') }
+  const records = canvasTitle()
+  const { comparisons } = compareProgramCopies(entry, [page, footer], '', pack(original), pack(updated),
+    path => original[path as keyof typeof original], undefined, records)
+  const accept = (selected?: string) => resolvedCopyEdits(comparisons.map(row => ({ ...row, selected: row.path === selected })))
+  expect(accept(page)).toEqual([{ path: page, before: original[page], next: updated[page],
+    rebindings: [{ key: 'title', from: '夏季展览', to: '秋季展览' }] }])
+  expect(accept(footer)).toEqual([{ path: footer, before: original[footer], next: updated[footer] }])
+  expect(accept()).toEqual([])
+  expect(records).toEqual(canvasTitle())
+})
+
+it('does not guess a canvas rebinding between identical TSX headings', () => {
+  const path = 'src/Page.tsx'
+  const before = 'export const Page = () => <main><h1>夏季展览</h1><h1>夏季展览</h1></main>'
+  const next = before.replace('夏季', '秋季')
+  const { comparisons } = compareProgramCopies(entry, [path], path, strToU8(before), strToU8(next),
+    () => before, undefined, canvasTitle())
+  const notices: string[] = []
+  expect(resolvedCopyEdits(comparisons, notices).flatMap(edit => edit.rebindings ?? [])).toEqual([])
+  expect(notices.join('')).toContain('画布手改标题')
+})
+
+it('follows the rendered JSX label while flagging changes to the container', () => {
+  const path = 'src/Page.tsx'
+  const before = 'export const Page = () => <main><h1>夏季展览</h1></main>'
+  const plan = (heading: string, notices: string[]) => resolvedCopyEdits(compareProgramCopies(entry, [path], path,
+    strToU8(before), strToU8('export const Page = () => <main>' + heading + '</main>'),
+    () => before, undefined, canvasTitle()).comparisons, notices)
+  const notices: string[] = []
+  expect(plan('<h1>\n    秋季展览\n  </h1>', notices)[0]?.rebindings?.[0]?.to).toBe('秋季展览')
+  expect(notices).toHaveLength(0)
+  expect(plan('<section><h1>秋季展览</h1></section>', notices)[0]?.rebindings).toBeUndefined()
+  expect(notices.join('')).toContain('画布手改标题')
 })

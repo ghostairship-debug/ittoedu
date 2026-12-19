@@ -7,12 +7,15 @@ import { workbookMergeCopies } from '../../shared/workbench/workbookRuntime'
 import { planProgramScriptMerge } from '../../shared/html/programScriptMerge'
 import { mergedDocumentSource, type DocumentSourceMerge } from '../../shared/document/sourceMerge'
 import { planProgramMemberMerge } from './programMemberMerge'
+import { canvasCaptions, programJsxLabels } from './programJsxText'
+import type { ComponentAuthoring } from '../../shared/contracts/component-platform'
 
 type TextRebinding = { key: string; from: string; to: string }
 export type CopyEdit = { path: string; before?: string; next: string; rebindings?: TextRebinding[] }
 export type CopyComparison = {
   path: string; before?: string; plan: DocumentSourceMerge; changedSnapshot: boolean; selected: boolean
   rebindings?: TextRebinding[]
+  jsx?: { captions: ReturnType<typeof canvasCaptions>; labels: ReturnType<typeof programJsxLabels> }
 }
 
 // An exported canvas copy replays edits that the GLX owns outside the HTML.
@@ -64,7 +67,7 @@ function unpack(bytes: Uint8Array, entry: string) {
 /** Compare the two handed-off copies first. An unchanged exported member
  * must never replace a later canvas edit or a newer project reading. */
 export function compareProgramCopies(entry: string, members: string[], single: string, base: Uint8Array,
-  incoming: Uint8Array, current: (path: string) => string, protectedPath?: string) {
+  incoming: Uint8Array, current: (path: string) => string, protectedPath?: string, records?: ComponentAuthoring['records']) {
   const original = single ? new Map([[single, base]]) : unpack(base, entry)
   const returned = single ? new Map([[single, incoming]]) : unpack(incoming, entry)
   const comparisons: CopyComparison[] = [], notices: string[] = []
@@ -98,15 +101,48 @@ export function compareProgramCopies(entry: string, members: string[], single: s
       notices.push(path + ' 已跳过。' + (error instanceof Error ? error.message : String(error)))
     }
   }
+  // The author may have edited only the component. The portable entry does
+  // not know about labels changed on the canvas after the project was sent.
+  const captions = canvasCaptions(records)
+  const components = comparisons.filter(row => /\.[jt]sx$/i.test(row.path))
+  if (captions.length && components.length) {
+    const labels = programJsxLabels(members.filter(path => /\.[jt]sx$/i.test(path)).map(path => ({ path, source: current(path) })))
+    for (const row of components) row.jsx = { captions, labels }
+  }
   return { comparisons, notices }
 }
 
-export function resolvedCopyEdits(rows: CopyComparison[]): CopyEdit[] {
+export function resolvedCopyEdits(rows: CopyComparison[], notices: string[] = []): CopyEdit[] {
   const edits: CopyEdit[] = rows.filter(row => row.selected).map(({ path, before, plan }) =>
     ({ path, before, next: mergedDocumentSource(plan) })).filter(row => row.before !== row.next)
-  // The replay lives in the entry, but the label can come from any member.
-  // Follow the actual accepted replacement after file and conflict choices.
+  const jsx = rows.find(row => row.jsx)?.jsx
+  const handled = new Set<string>()
+  if (jsx) {
+    const after = [...jsx.labels.filter(label => !edits.some(edit => edit.path === label.path)),
+      ...programJsxLabels(edits.map(edit => ({ path: edit.path, source: edit.next })))]
+    for (const { key, tag, baseline: from, text } of jsx.captions) {
+      const old = jsx.labels.filter(label => label.tag === tag && label.text === from)
+      if (!old.length) continue
+      handled.add(key)
+      if (!old.some(label => edits.some(edit => edit.path === label.path))) continue
+      const path = old[0]!.path
+      const before = jsx.labels.filter(label => label.path === path && label.tag === tag)
+      const next = after.filter(label => label.path === path && label.tag === tag)
+      if (before.length === next.length && before.every((label, i) =>
+        label.text === next[i]!.text && label.parents === next[i]!.parents)) continue
+      const to = next[0]?.text
+      if (old.length === 1 && before.length === 1 && before[0]!.sole
+        && next.length === 1 && next[0]!.sole && next[0]!.parents === before[0]!.parents && to?.trim()
+        && after.filter(label => label.tag === tag && (label.text === to || label.text === from)).length === 1) {
+        const edit = edits.find(edit => edit.path === path)!
+        edit.rebindings ??= []
+        edit.rebindings.push({ key, from, to })
+      } else notices.push('「' + from + '」在新组件中的位置无法确定。合回后请核对画布手改「' + text + '」是否仍显示。')
+    }
+  }
+  // Other sources can still have an explicit change in the portable replay.
   for (const change of rows.flatMap(row => row.rebindings ?? [])) {
+    if (handled.has(change.key)) continue
     const { from, to } = change
     const replacement = edits.find(edit => edit.before?.includes(from) && !edit.next.includes(from)
       && edit.next.includes(to) && !edit.before.includes(to))

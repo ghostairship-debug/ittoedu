@@ -6,7 +6,7 @@ import { newProgramMemberIssue, programCanvasEntry, programMemberText } from '..
 import { documentSourceReplacement, type SourceEdit } from '../../shared/document/sourceMerge'
 import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle } from '../documentFiles/PlainTextDocumentEditor'
 import { replaceJsxText } from '../documentFiles/html/HtmlJsxTextEditor'
-import { programJsxCandidates } from './programJsxText'
+import { canvasCaptions, programJsxCandidates } from './programJsxText'
 import type { CapturedCourseTarget } from './CourseV10DocumentBridge'
 import './ProgramFilesDialog.css'
 
@@ -63,11 +63,7 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
   const [transfer, setTransfer] = useState<Transfer>()
   const instance = target.project.instances[instanceId]
   const captions = instance.authoring?.programView || !files.some(file => /\.[jt]sx$/i.test(file.path)) ? []
-    : Object.entries(instance.authoring?.records ?? {}).flatMap(([key, record]) => {
-      const tag = record.binding.path.at(-1)?.tag, text = record.overrides.text
-      return tag && record.kind === 'text' && text !== undefined && !record.binding.textSlot && !record.binding.context?.length
-        ? [{ key, tag, text, baseline: record.binding.baseline }] : []
-    })
+    : canvasCaptions(instance.authoring?.records)
   const [issue, setIssue] = useState('')
   const [pending, setPending] = useState(false)
   const [composing, setComposing] = useState(false)

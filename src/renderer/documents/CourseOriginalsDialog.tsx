@@ -203,7 +203,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       if (typeof text !== 'string') throw new Error('当前改动无法对应到「' + path + '」，请在源码中核对。')
       return text
     }
-    return { kernel, target, folder, read }
+    return { kernel, target, folder, read, records: instance.authoring?.records }
   }
 
   async function mergeCopy(id: string, edits: CopyEdit[]) {
@@ -383,7 +383,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
             members={folder ? folder.files.map(file => file.path).filter(path => path !== folder.entry && programMemberPath(path)
               && !(path.toLowerCase() === workbookDataPath(folder.entry).toLowerCase() && programWorkbooks(program.authoring).length)) : []}
             protectedPath={folder && programWorkbooks(program.authoring).length ? workbookDataPath(folder.entry) : undefined}
-            current={() => copyTarget(source.id).read} apply={edits => mergeCopy(source.id, edits)} />}
+            current={() => copyTarget(source.id)} apply={edits => mergeCopy(source.id, edits)} />}
         {folder && panel?.workspaceId && !panel.link && <button type="button" disabled={disabled}
           title="在工作空间展开当前可对应的源码。画布局部覆盖与工作簿联动保留在工程中。保存源码会重载网页，互动进度可能重置。撤销关联不会删除目录。"
           onClick={() => void act(source, 'expand')}>展开并实时关联</button>}

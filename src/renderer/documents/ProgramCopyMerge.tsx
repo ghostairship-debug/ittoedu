@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { mergedDocumentSource } from '../../shared/document/sourceMerge'
 import { compareProgramCopies, resolvedCopyEdits, type CopyEdit } from './programCopyFiles'
 import { SourceCodeDiff } from '../lessonWorkspace/view/WorkspaceSourceDiff'
+import type { ComponentAuthoring } from '../../shared/contracts/component-platform'
 
 /** Compare against the handed-off copy. Embedded asset URLs and later canvas
  * edits in the current source belong to the local side of the merge. */
@@ -9,7 +10,7 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
   entry: string
   members: string[]
   protectedPath?: string
-  current(): (path: string) => string
+  current(): { read(path: string): string; records?: ComponentAuthoring['records'] }
   apply(edits: CopyEdit[]): Promise<void>
   disabled: boolean
 }) {
@@ -26,7 +27,8 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
   }, [compared])
   if (!open) return <button type="button" disabled={disabled} onClick={() => setOpen(true)}>合回独立网页改动</button>
   const rows = preview?.comparisons ?? []
-  const edits = resolvedCopyEdits(rows)
+  const notices: string[] = []
+  const edits = resolvedCopyEdits(rows, notices)
   const unresolved = rows.some(row => row.selected && row.plan.conflicts.some(item => item.resolution === null))
   const update = (index: number, change: Partial<typeof rows[number]>) => {
     if (preview) setPreview({ ...preview, comparisons: rows.map((row, i) => i === index ? { ...row, ...change } : row) })
@@ -54,7 +56,8 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
           if (!file) throw new Error('请选择取出时和改后的两份文件。')
           return new Uint8Array(await file.arrayBuffer())
         }))
-        setPreview(compareProgramCopies(entry, members, path, base!, incoming!, current(), protectedPath))
+        const { read, records } = current()
+        setPreview(compareProgramCopies(entry, members, path, base!, incoming!, read, protectedPath, records))
       })
     }}>
       {(['base', 'incoming'] as const).map(name => <label key={name}>
@@ -64,7 +67,7 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
       <button type="submit">对比改动</button>
     </form>
     {preview && <div>
-      {preview.notices.map((message, i) => <p key={i} role="alert">{message}</p>)}
+      {[...preview.notices, ...notices].map((message, i) => <p key={i} role="alert">{message}</p>)}
       {rows.map((row, index) => <div key={row.path}>
         {batch && <label><input type="checkbox" checked={row.selected} onChange={e => update(index, { selected: e.target.checked })} />
           {row.path}{row.before === undefined && '（新增）'}</label>}
