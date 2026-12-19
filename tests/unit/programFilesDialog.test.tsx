@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { ProgramFilesDialog, ProgramDraftSaveContext, type ProgramDraftSave } from '../../src/renderer/documents/ProgramFilesDialog'
+import type { ComponentAuthorField } from '../../src/shared/contracts/component-platform/runtime'
 
 afterEach(() => {
   cleanup()
@@ -11,7 +12,7 @@ afterEach(() => {
 })
 
 const entry = '地图/路线.html', html = '<h1>春天</h1>\r\n<p>花谷</p>\n<!--尾-->\r', css = 'h1 {\r\n  color: red;\r\n}'
-function setup() {
+function setup(source = html, field?: ComponentAuthorField) {
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) { this.open = true }, close(this: HTMLDialogElement) { this.open = false },
   })
@@ -21,13 +22,13 @@ function setup() {
   project.instances.web = { id: 'web', definitionId: 'web', data: { html: '工程中的编译稿' },
     authoring: { programOriginal: { entry, version: 'original', files } } }
   const encode = (text: string) => new TextEncoder().encode(text)
-  const assets = { css: encode(css), html: encode('\uFEFF' + html), png: Uint8Array.of(0, 255), js: encode('let n = 3') }
+  const assets = { css: encode(css), html: encode('\uFEFF' + source), png: Uint8Array.of(0, 255), js: encode('let n = 3') }
   const target = { project, resources: { assets, components: {} }, documentId: 'doc', epoch: 'epoch',
     editingProject: project, surfaceId: project.rootIds[0], activeStateId: null, instanceIds: ['web'], instanceId: 'web' }
-  const apply = vi.fn(async (_changes: Record<string, string>) => {}), close = vi.fn()
+  const apply = vi.fn<Parameters<typeof ProgramFilesDialog>[0]['apply']>(async () => {}), close = vi.fn()
   const save = { current: null as ProgramDraftSave | null }
   const { unmount } = render(<ProgramDraftSaveContext.Provider value={draft => { save.current = draft }}>
-    <ProgramFilesDialog target={target} instanceId="web" apply={apply} close={close} />
+    <ProgramFilesDialog target={target} instanceId="web" field={field} apply={apply} close={close} />
   </ProgramDraftSaveContext.Provider>)
   return { apply, close, save, unmount }
 }
@@ -38,6 +39,33 @@ function replace(view: EditorView, from: string, insert: string) {
   act(() => view.dispatch({ selection: { anchor, head: anchor + from.length } }))
   act(() => view.dispatch(view.state.replaceSelection(insert)))
 }
+
+it('opens at the bound element, offers script mentions separately and leaves the draft caret alone', () => {
+  const element = '<button class="next" onclick="advance()">\r\n  下一步\r\n</button>'
+  const script = '// 下一步加一'
+  const source = ['<button>下一步</button>', element, '<script>', script, 'function advance() { n++ }', '</script>'].join('\r\n')
+  const { save } = setup(source, { kind: 'text', initialValue: '下一步', bindingStatus: 'bound',
+    binding: { kind: 'dom', baseline: '\n  下一步\n', path: [
+      { tag: 'body', index: 1 }, { tag: 'button', index: 1, attributes: { class: 'next' } },
+    ] } })
+  const page = editor()
+  const selected = () => page.state.sliceDoc(page.state.selection.main.from, page.state.selection.main.to)
+  expect(selected()).toBe(element.replaceAll('\r\n', '\n'))
+  const clues = screen.getByRole('combobox', { name: '画布选区相关线索' })
+  expect(clues).toHaveTextContent('脚本线索 · 第 6 行')
+  fireEvent.change(clues, { target: { value: '0' } })
+  expect(selected()).toBe(script)
+  expect(save.current).toBeNull()
+  fireEvent.click(button('画布选区 · 第 2 行'))
+  expect(selected()).toContain('onclick="advance()"')
+  replace(page, 'n++', 'n += 3')
+  expect(clues).not.toBeInTheDocument()
+  const caret = page.state.selection.main.head
+  fireEvent.click(button('style.css'))
+  fireEvent.click(button(entry))
+  expect(editor().state.selection.main.head).toBe(caret)
+  expect(editor().state.doc.toString()).toContain('n += 3')
+})
 
 it('holds each file selection and undo independently, then applies only changed raw text and retains failed drafts', async () => {
   const { apply, close } = setup()
@@ -65,14 +93,14 @@ it('holds each file selection and undo independently, then applies only changed 
   fireEvent.click(button('应用到工程'))
   expect(await screen.findByRole('alert')).toHaveTextContent('样式文件缺少结束括号')
   expect(close).not.toHaveBeenCalled()
-  expect(apply).toHaveBeenCalledWith({ [entry]: html.replace('花谷', '湖畔'), 'style.css': css.replace('red', 'green') })
+  expect(apply).toHaveBeenCalledWith({ [entry]: html.replace('花谷', '湖畔'), 'style.css': css.replace('red', 'green') }, {}, undefined)
   fireEvent.click(button('style.css'))
   expect(editor()).toBe(style)
   expect(style.state.doc.toString()).toContain('green')
   fireEvent.keyDown(style.contentDOM, { key: 'z', ctrlKey: true })
   fireEvent.click(button('应用到工程'))
   await waitFor(() => expect(close).toHaveBeenCalledOnce())
-  expect(apply).toHaveBeenLastCalledWith({ [entry]: html.replace('花谷', '湖畔') })
+  expect(apply).toHaveBeenLastCalledWith({ [entry]: html.replace('花谷', '湖畔') }, {}, undefined)
 })
 
 it('never commits unchanged, composing or cancelled input', async () => {
@@ -117,7 +145,7 @@ it('prepares only the active modal for an explicit save and keeps failed or comp
     expect(await first).toBe(true)
   })
   expect(apply).toHaveBeenCalledTimes(2)
-  expect(apply).toHaveBeenLastCalledWith({ [entry]: html.replace('花谷', '南山'), 'vote.js': 'let n = 5' })
+  expect(apply).toHaveBeenLastCalledWith({ [entry]: html.replace('花谷', '南山'), 'vote.js': 'let n = 5' }, {}, undefined)
   expect(close).toHaveBeenCalledOnce()
   unmount()
   expect(save.current).toBeNull()

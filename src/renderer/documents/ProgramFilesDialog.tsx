@@ -7,6 +7,8 @@ import { documentSourceReplacement, type SourceEdit } from '../../shared/documen
 import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle } from '../documentFiles/PlainTextDocumentEditor'
 import { replaceJsxText } from '../documentFiles/html/HtmlJsxTextEditor'
 import { canvasCaptions, programJsxCandidates } from './programJsxText'
+import type { ComponentAuthorField } from '../../shared/contracts/component-platform/runtime'
+import { programSourceFocus } from './programSourceFocus'
 import type { CapturedCourseTarget } from './CourseV10DocumentBridge'
 import './ProgramFilesDialog.css'
 
@@ -48,9 +50,10 @@ function editFile(file: Member, action: Action, selection: Range): Member {
     redo: action === 'undo' ? { edit, selection, next: file.redo } : action === 'redo' ? step?.next : undefined }
 }
 
-export function ProgramFilesDialog({ target, instanceId, apply, close }: {
+export function ProgramFilesDialog({ target, instanceId, field, apply, close }: {
   target: CapturedCourseTarget
   instanceId: string
+  field?: ComponentAuthorField
   apply(changes: Record<string, string>, newFiles: Record<string, string>, removeText?: readonly string[]): Promise<void>
   close(): void
 }) {
@@ -69,6 +72,7 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
   const [composing, setComposing] = useState(false)
   const reveal = useRef<Range | undefined>(undefined)
   const current = files.find(file => file.path === path)!
+  const [focus] = useState(() => programSourceFocus(current.source, field))
   const changes = files.filter(file => file.source !== file.initial)
   const dirty = changes.length > 0 || pending || composing
   const prepare = useRef(submit)
@@ -83,6 +87,10 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
     node.showModal()
     return () => node.close()
   }, [])
+  // Only jump on opening. Returning to a file must keep its caret and draft.
+  useEffect(() => {
+    if (focus) current.editor.current?.revealRange({ ...focus.element, revision: current.revision })
+  }, [focus])
   useEffect(() => {
     if (!reveal.current) return
     current.editor.current?.revealRange({ ...reveal.current, revision: current.revision })
@@ -214,6 +222,21 @@ export function ProgramFilesDialog({ target, instanceId, apply, close }: {
         })}
       </nav>
       <section className="program-files__work">
+        {focus && current.entry && current.source === current.initial && <div className="program-files__captions">
+          <button type="button" className="secondary-button" disabled={composing}
+            onClick={() => current.editor.current?.revealRange({ ...focus.element, revision: current.revision })}>
+            画布选区 · 第 {focus.line} 行</button>
+          {focus.clues.length > 0 && <select className="form-input" aria-label="画布选区相关线索" disabled={composing} value=""
+            onChange={event => {
+              const clue = focus.clues[Number(event.currentTarget.value)]
+              current.editor.current?.revealRange({ ...clue.address, revision: current.revision })
+            }}>
+            <option value="" disabled>跳到相关线索</option>
+            {focus.clues.map(({ label, line, preview }, index) => <option value={index} key={index}>
+              {label}线索 · 第 {line} 行 · {preview.slice(0, 80)}
+            </option>)}
+          </select>}
+        </div>}
         {captions.length > 0 && <div className="program-files__captions">
           <select className="form-input" aria-label="定位画布手改文字" value={transfer?.key ?? ''} disabled={composing}
             onChange={event => {

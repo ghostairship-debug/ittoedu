@@ -7,6 +7,7 @@ import { planProgramView } from '../../core/course/programView'
 import { isLinkableProgram } from '../../core/course/embeddedProgram'
 import { editProgramRecords, planProgramMemberEdit, planSharedProgramImport, programCanvasEntry, programMemberPath, programMemberText } from '../../core/course/embeddedProgramFiles'
 import { componentIsLocked, programWorkbooks } from '../../shared/contracts/component-platform/project'
+import type { ComponentAuthorField } from '../../shared/contracts/component-platform/runtime'
 import { workbookDataPath } from '../../shared/workbench/workbookRuntime'
 import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
@@ -53,7 +54,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
   const [filter, setFilter] = useState('all')
   const [bundle, setBundle] = useState<OfficeBundleStart>()
   const [workbook, setWorkbook] = useState<OriginalWorkbookTarget>()
-  const [programFiles, setProgramFiles] = useState<{ target: OfficeBundleStart['target']; instanceId: string }>()
+  const [programFiles, setProgramFiles] = useState<{ target: OfficeBundleStart['target']; instanceId: string; field?: ComponentAuthorField }>()
   const [incoming, setIncoming] = useState<{ id: string; workspaceId: string; paths: string[]; path: string }>()
   const { directory, files } = useWorkspaceMediaSource()
   const links = useCourseTableSources()?.workbooks
@@ -103,7 +104,10 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         const area = source.readers.find(reader => reader.areas)?.areas ?? source.views[0]?.areas
         setWorkbook(originalWorkbookTarget({ assetId: source.id, sheet: area?.sheet ?? '', cell: area?.ranges[0]?.split(':')[0] || 'A1' }))
       } else if (action === 'edit') {
-        setProgramFiles({ target, instanceId: source.id })
+        const selection = kernel.readView().interactionSelection
+        const field = selection?.kind === 'author-field' && source.views.some(view => view.instanceId === selection.instanceId)
+          ? selection.field : undefined
+        setProgramFiles({ target, instanceId: source.id, field })
       } else if (action === 'choose' || action === 'import') {
         if (!directory || !files) throw new Error('请先打开源码所在的工作空间。')
         const { workspaceId } = await files({ type: 'root', directory })

@@ -73,7 +73,10 @@ export function htmlPickedOrigin(analysis: HtmlSourceAnalysis, probe: HtmlElemen
 }
 
 /** Static clues only. A runtime observation never grants an edit on a guessed ancestor or script. */
-export function htmlSourceClues(analysis: HtmlSourceAnalysis, probe: HtmlElementProbe): HtmlSourceClue[] {
+export function htmlSourceClues(analysis: HtmlSourceAnalysis, probe: {
+  path: Pick<HtmlElementProbe['path'][number], 'name' | 'id' | 'classes'>[]
+  directText: string
+}): HtmlSourceClue[] {
   const step = probe.path.at(-1)!
   const classes = step.classes.split(/\s+/).filter(Boolean).slice(0, 4)
   const tokens = [...(step.id ? ['#' + step.id] : []), ...classes.map(name => '.' + name)]
@@ -90,7 +93,7 @@ export function htmlSourceClues(analysis: HtmlSourceAnalysis, probe: HtmlElement
     const hit = hits[0]!
     const start = content.lastIndexOf('\n', hit.index - 1) + 1
     const end = content.indexOf('\n', hit.index + hit.term.length)
-    const line = content.slice(start, end < 0 ? undefined : end)
+    const line = content.slice(start, end < 0 ? undefined : end).replace(/\r$/, '')
     // Minified bundles are not meaningful whole-line selections.
     const address: HtmlSourceAddress = line.length <= 1200
       ? { kind: 'text', from: from + start, to: from + start + line.length }
