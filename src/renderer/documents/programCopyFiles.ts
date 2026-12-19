@@ -66,18 +66,24 @@ function unpack(bytes: Uint8Array, entry: string) {
 
 /** Compare the two handed-off copies first. An unchanged exported member
  * must never replace a later canvas edit or a newer project reading. */
-export function compareProgramCopies(entry: string, members: string[], single: string, base: Uint8Array,
+export function compareProgramCopies(entry: string, members: string[] | undefined, single: string, base: Uint8Array,
   incoming: Uint8Array, current: (path: string) => string, protectedPath?: string, records?: ComponentAuthoring['records']) {
   const original = single ? new Map([[single, base]]) : unpack(base, entry)
   const returned = single ? new Map([[single, incoming]]) : unpack(incoming, entry)
   const comparisons: CopyComparison[] = [], notices: string[] = []
-  const paths = new Set([entry, ...members])
+  const paths = new Set([entry, ...members ?? []])
   if (!single && !original.has(entry)) throw new Error('取出时的 ZIP 中找不到入口 ' + entry)
+  if (!single && !members && !returned.has(entry)) throw new Error('外部改后的 ZIP 中找不到入口 ' + entry)
   for (const [path, bytes] of returned) {
     const prior = original.get(path)
     if (prior && prior.length === bytes.length && prior.every((b, i) => b === bytes[i])) continue
     if (protectedPath && path.toLowerCase() === protectedPath.toLowerCase()) {
       notices.push(path + ' 的读数由工作簿维护，请从原表核对修改。')
+      continue
+    }
+    // A standalone page also exports a ZIP, but only owns the entry HTML.
+    if (!members && path !== entry) {
+      notices.push('单页工程未合回 ' + path + '，请核对网页是否依赖它。')
       continue
     }
     if (Boolean(prior) !== paths.has(path)) {
@@ -105,7 +111,7 @@ export function compareProgramCopies(entry: string, members: string[], single: s
   // not know about labels changed on the canvas after the project was sent.
   const captions = canvasCaptions(records)
   const components = comparisons.filter(row => /\.[jt]sx$/i.test(row.path))
-  if (captions.length && components.length) {
+  if (members && captions.length && components.length) {
     const labels = programJsxLabels(members.filter(path => /\.[jt]sx$/i.test(path)).map(path => ({ path, source: current(path) })))
     for (const row of components) row.jsx = { captions, labels }
   }

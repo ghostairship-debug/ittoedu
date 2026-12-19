@@ -8,7 +8,7 @@ import type { ComponentAuthoring } from '../../shared/contracts/component-platfo
  * edits in the current source belong to the local side of the merge. */
 export function ProgramCopyMerge({ entry, members, protectedPath, current, apply, disabled }: {
   entry: string
-  members: string[]
+  members?: string[]
   protectedPath?: string
   current(): { read(path: string): string; records?: ComponentAuthoring['records'] }
   apply(edits: CopyEdit[]): Promise<void>
@@ -42,10 +42,12 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
   }
   return <fieldset className="program-copy-merge" disabled={disabled || busy}>
     <legend>合回 {path || '多个文件'}</legend>
-    {members.length > 0 && <label>合回文件<select aria-label="合回文件" value={path} onChange={event => {
+    <label>合回文件<select aria-label="合回文件" value={path} onChange={event => {
       setPath(event.target.value); setPreview(undefined); setIssue('')
-    }}>{[entry, ...members].map(file => <option key={file} value={file}>{file}</option>)}<option value="">多个文件（ZIP）</option></select></label>}
-    <p>{batch ? '比较两个源码包，按相对路径合回选中的文本文件。新增文件请手动勾选。不删除缺失文件，不更换二进制资源。' : '选择同一文件取出时和外部改后的两个版本。仅合并选定文件，不改外部文件。'}</p>
+    }}>{[entry, ...members ?? []].map(file => <option key={file} value={file}>{file}</option>)}<option value="">{members ? '多个文件（ZIP）' : '源码包（ZIP）'}</option></select></label>
+    <p>{!batch ? '选择同一文件取出时和外部改后的两个版本。仅合并选定文件，不改外部文件。'
+      : members ? '比较两个源码包，按相对路径合回选中的文本文件。新增文件请手动勾选。不删除缺失文件，不更换二进制资源。'
+      : '选择取出时和外部改后的两个源码包。单页工程只合回入口 ' + entry + '。'}</p>
     <form ref={form} key={path} onSubmit={event => {
       event.preventDefault()
       const inputs = event.currentTarget.elements

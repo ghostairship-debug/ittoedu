@@ -333,6 +333,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     const program = source.format === 'html' && project?.instances[source.id]
     const shared = program && program.authoring?.programView
     const folder = shared ? project?.assets[shared.assetId]?.programDirectory : program && program.authoring?.programOriginal
+    const entry = folder ? folder.entry : 'index.html'
     const panel = panels.get(source.id)
     const disabled = !!pending || stale
     const pages = source.format === 'xlsx' ? source.readers.filter(reader => reader.format === 'html')
@@ -379,10 +380,10 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
           title="仅保存这个网页，按网页自己的布局显示。包含画布修改及开放的表格读数快照，不包含其他页面、课件镜头或工作簿原件。"
           onClick={() => void act(source, 'page')}>另存此网页（HTML）</button>}
         {!shared && !source.origin && (!folder || window.desktopAPI?.embeddedProgram) &&
-          <ProgramCopyMerge key={source.id} entry={folder ? folder.entry : 'index.html'} disabled={disabled}
+          <ProgramCopyMerge key={source.id} entry={entry} disabled={disabled}
             members={folder ? folder.files.map(file => file.path).filter(path => path !== folder.entry && programMemberPath(path)
-              && !(path.toLowerCase() === workbookDataPath(folder.entry).toLowerCase() && programWorkbooks(program.authoring).length)) : []}
-            protectedPath={folder && programWorkbooks(program.authoring).length ? workbookDataPath(folder.entry) : undefined}
+              && !(path.toLowerCase() === workbookDataPath(folder.entry).toLowerCase() && programWorkbooks(program.authoring).length)) : undefined}
+            protectedPath={programWorkbooks(program.authoring).length ? workbookDataPath(entry) : undefined}
             current={() => copyTarget(source.id)} apply={edits => mergeCopy(source.id, edits)} />}
         {folder && panel?.workspaceId && !panel.link && <button type="button" disabled={disabled}
           title="在工作空间展开当前可对应的源码。画布局部覆盖与工作簿联动保留在工程中。保存源码会重载网页，互动进度可能重置。撤销关联不会删除目录。"

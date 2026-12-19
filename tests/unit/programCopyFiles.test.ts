@@ -9,6 +9,18 @@ const entry = 'index.html'
 const pack = (files: Record<string, string>) => zipSync(Object.fromEntries(
   Object.entries(files).map(([path, text]) => [path, strToU8(text)])))
 
+it('accepts the exported ZIP for a standalone page, without treating another member as its HTML', () => {
+  const base = pack({ [entry]: '<p>旧文</p>', 'workbook.json': '{"people":15}' })
+  const next = pack({ 'out/new.js': '1', 'out/workbook.json': '{}', 'out/index.html': '<p>新文</p>' })
+  const { comparisons, notices } = compareProgramCopies(entry, undefined, '', base, next, path => {
+    expect(path).toBe(entry)
+    return '<p>旧文</p>'
+  }, 'workbook.json')
+  expect(resolvedCopyEdits(comparisons)).toEqual([{ path: entry, before: '<p>旧文</p>', next: '<p>新文</p>' }])
+  expect(notices.join('')).toContain('new.js')
+  expect(notices.join('')).toContain('工作簿')
+})
+
 it('matches a rewrapped project, preserving local changes and leaving new text for explicit selection', () => {
   const original = { [entry]: '<h1>讲座</h1>', 'src/a.ts': 'export const max = 3',
     'src/b.ts': 'export const max = 3', 'workbook.json': '{"value":4}' }
