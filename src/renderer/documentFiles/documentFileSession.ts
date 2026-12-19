@@ -679,7 +679,7 @@ export class DocumentFileSession {
     // A disk publication preceding its own ACK is still owned by this save.
     if (current.saving) return
     if (current.binding.kind !== 'file' || observation.bindingVersion !== current.binding.bindingVersion) return
-    if (observation.version === current.binding.version) {
+    if (observation.version === current.binding.version && !observation.dependenciesChanged) {
       if (observation.model && isSourceDocumentModel(observation.model)) this.diskSource = observation.model.source
       this.observation = observation
       if (observation.version !== null && this.state.conflict === 'deleted') {

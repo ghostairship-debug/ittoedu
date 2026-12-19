@@ -73,7 +73,7 @@ async function loadDocumentModel(driver: DocumentDriver, bytes: Uint8Array, iden
 export type { DocumentSaveFact } from '../../shared/workbench/documentSave'
 
 type HtmlDiskObservation = { path: string; version: string; model: DocumentModel; dependencies: ReadonlyMap<string, string>; sources: HtmlResourceSource[];
-  directories?: ReadonlyMap<string, readonly string[] | null>; physical?: ReadonlyMap<string, string> }
+  directories?: ReadonlyMap<string, readonly string[] | null>; physical?: ReadonlyMap<string, string>; dependenciesChanged?: boolean }
 
 /** App-owned singleton, independent of renderer lifetime and active surface. */
 export class DocumentHostService {
@@ -663,7 +663,11 @@ export class DocumentHostService {
     const loaded = await loadDocumentModel(driver, new Uint8Array(await fs.readFile(filename)), identities)
     const { model } = loaded
     const captured = await this.captureDiskModel(model, { kind: 'file', path: filename, version, bindingVersion: 1 })
-    model.resources = captured.model.resources
+    // Use the session's Uint8Array representation for freshly read HTML
+    // too. A Node Buffer and the same bytes restored through IPC would
+    // otherwise compare as two different edits to a shared dependency.
+    model.resources = model.kind === 'text' && /\.html?$/i.test(filename)
+      ? structuredClone(captured.model.resources) : captured.model.resources
     if (await readDocumentFileVersion(filename, kind) !== version) throw new Error('读取期间文件已改变，请重新比较')
     if (kind !== 'course-v10') driver.validate(model)
     observed?.(captured.observation)
@@ -679,19 +683,37 @@ export class DocumentHostService {
     if (previous && previous.path === snapshot.binding.path
       && await this.unchangedDiskObservation(previous, knownVersion === undefined))
       return { bindingVersion: snapshot.binding.bindingVersion, ...(baseSource === undefined ? {} : { baseSource }),
-        version: previous.version, model: knownVersion === previous.version && previous.version === snapshot.binding.version ? null : structuredClone(previous.model) }
+        version: previous.version, ...(previous.dependenciesChanged && { dependenciesChanged: true }),
+        model: !previous.dependenciesChanged && knownVersion === previous.version && previous.version === snapshot.binding.version
+          ? null : structuredClone(previous.model) }
+    let captured: HtmlDiskObservation | undefined
     const { version, model } = await this.readDisk(snapshot.binding.path, snapshot.kind, session.readCourseProjectMigrationIds(), observation => {
+      captured = observation
       if (observation) this.htmlDiskObservations.set(session, observation)
       else this.htmlDiskObservations.delete(session)
     })
-    return { bindingVersion: snapshot.binding.bindingVersion, ...(baseSource === undefined ? {} : { baseSource }), version, model }
+    // Compare with the saved manuscript only on a fresh physical observation.
+    // Until accepted, a poll during IME input must not consume the change.
+    const saved = model?.kind === 'text' && version === snapshot.binding.version && /\.html?$/i.test(snapshot.binding.path)
+      ? session.readSavedModel() : undefined
+    const dependenciesChanged = !!saved && !isDeepStrictEqual(saved.resources, model?.resources)
+    if (captured) captured.dependenciesChanged = dependenciesChanged
+    return { bindingVersion: snapshot.binding.bindingVersion, ...(baseSource === undefined ? {} : { baseSource }), version, model,
+      ...(dependenciesChanged && { dependenciesChanged: true }) }
   }
 
   reconcileFile(input: ReconcileDocumentFile, assertActive?: () => void): Promise<DocumentSnapshot> {
-    return this.fileCoordinator.withFileAccess(() => this.registry.get(input.documentId).reconcileFile(input, async current => {
+    return this.fileCoordinator.withFileAccess(() => this.reconcileDisk(input, assertActive))
+  }
+
+  private async reconcileDisk(input: ReconcileDocumentFile, assertActive?: () => void): Promise<DocumentSnapshot> {
+    const session = this.registry.get(input.documentId)
+    let captured: HtmlDiskObservation | undefined
+    const result = await session.reconcileFile(input, async current => {
       assertActive?.()
       if (current.binding.kind !== 'file') throw new Error('文件位置已改变')
-      const disk = await this.readDisk(current.binding.path, current.model.kind, this.registry.get(input.documentId).readCourseProjectMigrationIds())
+      const disk = await this.readDisk(current.binding.path, current.model.kind, session.readCourseProjectMigrationIds(),
+        observation => { captured = observation })
       assertActive?.()
       if (disk.version !== input.version) throw new Error('磁盘文件再次改变，请重新比较')
       if (!disk.model) throw new Error('磁盘文件已删除或移动，请另存当前稿或重新定位')
@@ -703,8 +725,8 @@ export class DocumentHostService {
       if (input.source !== undefined) {
         if (!isSourceDocumentModel(model)) throw new Error('果铃工程不能使用 Markdown 合并正文')
         model.source = input.source
-        if (model.kind === 'markdown' && disk.model?.kind === 'markdown') {
-          const base = this.registry.get(input.documentId).readSavedModel()?.resources
+        if (model.kind === disk.model.kind && (model.kind === 'markdown' || /\.html?$/i.test(current.binding.path))) {
+          const base = session.readSavedModel()?.resources
           const merge = <T>(local: Record<string, T>, remote: Record<string, T>, before: Record<string, T> = {}) => Object.fromEntries(
             [...new Set([...Object.keys(local), ...Object.keys(remote)])].flatMap(key => {
               const localChanged = !isDeepStrictEqual(local[key], before[key]), remoteChanged = !isDeepStrictEqual(remote[key], before[key])
@@ -717,7 +739,10 @@ export class DocumentHostService {
         }
       }
       return { model, diskModel: disk.model, version: disk.version, matchesDisk: false, courseProjectMigrationIds: disk.courseProjectMigrationIds }
-    }))
+    })
+    if (captured) this.htmlDiskObservations.set(session, captured)
+    else this.htmlDiskObservations.delete(session)
+    return result
   }
 
   /** Relate a persisted source to an already-authorized live session; this grants no document access. */

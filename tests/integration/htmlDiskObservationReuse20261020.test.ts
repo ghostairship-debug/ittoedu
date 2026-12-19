@@ -43,6 +43,43 @@ it('reuses the last HTML disk model without reanalyzing unchanged source, while 
   expect(await host.observeFile(opened.documentId)).toMatchObject({ version: null, model: null })
 })
 
+it.each([true, false])('adopts external scripts with unsaved prose and retains an unaccepted resource observation (entry changed %s)', async changed => {
+  const source = '<h1>活动</h1><p>东门</p><script src="main.js"></script>'
+  const { root, filename, host } = await setup(source)
+  const script = path.join(root, 'main.js')
+  await fs.writeFile(script, 'let limit=2')
+  const opened = await host.open(filename)
+  const { documentId, epoch } = opened
+  if (opened.binding.kind !== 'file') throw new Error('Expected an open file')
+  const session = host.registry.get(documentId)
+  const local = source.replace('活动', '亲子活动')
+  await host.internalAPI.dispatch({ documentId, epoch, baseRevision: opened.revision,
+    operationId: 'manual-title', actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: local } } })
+  await fs.writeFile(script, 'let limit=1')
+  if (changed) await fs.writeFile(filename, source.replace('东门', '西门'))
+  const observe = () => host.observeFile(documentId, opened.binding.kind === 'file' ? opened.binding.version : undefined)
+  const first = await observe()
+  const next = await observe()
+  for (const observation of [first, next])
+    expect(new TextDecoder().decode(observation.model?.resources.assets['main.js'])).toBe('let limit=1')
+  if (!changed) expect(next.dependenciesChanged).toBe(true)
+  const merged = changed ? local.replace('东门', '西门') : local
+  const result = await host.internalAPI.reconcileFile({ documentId, epoch, bindingVersion: next.bindingVersion,
+    version: next.version, baseRevision: session.read().revision, choice: 'local', source: merged })
+  expect(result).toMatchObject({ dirty: true, model: { source: merged } })
+  expect(new TextDecoder().decode(result.model.resources.assets['main.js'])).toBe('let limit=1')
+  expect((await host.observeFile(documentId, next.version)).model).toBeNull()
+  await fs.writeFile(script, 'let limit=1')
+  expect((await host.observeFile(documentId, next.version)).dependenciesChanged).not.toBe(true)
+  expect(await fs.readFile(filename, 'utf8')).not.toContain('亲子活动')
+  await session.execute({ documentId, epoch, baseRevision: result.revision, actor: 'human',
+    operationId: 'undo-external', mutation: { type: 'undo' } })
+  const restored = session.read()
+  expect(restored.model).toMatchObject({ source: local })
+  expect(new TextDecoder().decode(restored.model.resources.assets['main.js'])).toBe('let limit=2')
+  expect((await host.observeFile(documentId, next.version)).model).toBeNull()
+})
+
 it('invalidates the HTML disk projection when a held dependency changes or a previously missing dependency appears', async () => {
   const { root, filename, host } = await setup('<!doctype html><link rel="stylesheet" href="theme.css"><img src="missing.png"><p>Lesson</p>')
   await fs.writeFile(path.join(root, 'theme.css'), 'p{color:red}')

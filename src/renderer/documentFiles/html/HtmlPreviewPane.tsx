@@ -129,20 +129,31 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
   // A saved script does not invalidate the live entry. Keep its state even while
   // this tab is hidden, and distinguish save completion from edits/access changes.
   const [scriptChanges, setScriptChanges] = useState<Array<{ loadId: string; name: string }>>([])
+  const scriptOwners = useRef(new Map<string, string>())
   useEffect(() => {
     const { localScripts, loadId } = lease
+    const owners = scriptOwners.current = new Map(lease.openScripts?.map(script => [script.name, script.documentId]))
     if (!localScripts?.length || lease.development?.running) return
     const saving = new Set<string>()
     return (documents ?? window.desktopAPI?.documents)?.subscribe(event => {
-      if (event.type === 'closed') { saving.delete(event.documentId); return }
+      if (event.type === 'closed') {
+        saving.delete(event.documentId)
+        for (const [name, id] of owners) if (id === event.documentId) owners.delete(name)
+        return
+      }
       const head = event.type === 'changed' ? event.snapshot : event.head
       if (head.saving) { saving.add(head.documentId); return }
       const { binding } = head
       if (binding.kind !== 'file' || !binding.version) return
       const script = localScripts.find(item => sameWorkspacePath(item.path, binding.path))
       if (!script) return
-      if (event.type !== 'state' && head.undoHead?.actor === 'agent' && head.undoHead.operationId === event.operationId) {
-        setStale(true)
+      owners.set(script.name, head.documentId)
+      // Disk reconciliation has no dispatch operationId. Its accepted revision
+      // can include unsaved edits absent from the HTML owner's disk snapshot.
+      if (event.type !== 'state' && (head.undoHead?.actor === 'agent' && head.undoHead.operationId === event.operationId
+        || head.undoHead?.actor === 'external' && !event.operationId)) {
+        const loaded = lease.openScripts?.find(item => item.documentId === head.documentId && item.epoch === head.epoch)
+        if (!loaded || loaded.revision < head.revision) setStale(true)
         return
       }
       if (!saving.delete(head.documentId) || head.saveError) return
@@ -151,7 +162,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
         return binding.version === script.version ? others : [...others, { loadId, name: script.name }]
       })
     })
-  }, [documents, lease.loadId, lease.localScripts, lease.development?.running])
+  }, [documents, lease.loadId, lease.localScripts, lease.openScripts, lease.development?.running])
   const [frameReady, setFrameReady] = useState(false)
   const [modePending, setModePending] = useState(false)
   const [modeIssue, setModeIssue] = useState<string | null>(null)
@@ -536,6 +547,9 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
     if (assets !== previousAssets && (Object.keys(assets).length !== Object.keys(previousAssets).length
       || Object.entries(assets).some(([name, bytes]) => {
         const before = previousAssets[name]
+        // An open script's own event drives the reload in either arrival
+        // order. A disk-only update must not restart that live draft again.
+        if (before && committed.undoHead?.actor === 'external' && scriptOwners.current.has(name)) return false
         return before !== bytes && (before?.length !== bytes.length || bytes.some((value, i) => value !== before[i]))
       }))) {
       fieldAfterLoad.current = locatingPartialText ? undefined : instance?.fieldForReload()

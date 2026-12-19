@@ -26,6 +26,8 @@ export interface DocumentFileObservation {
   version: string | null
   model: DocumentModel | null
   baseSource?: string
+  /** An HTML entry keeps its own disk version even when a linked file changes. */
+  dependenciesChanged?: boolean
 }
 export interface ReconcileDocumentFile {
   documentId: string
