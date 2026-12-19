@@ -113,6 +113,8 @@ it('registers chart title, category and full series names and saves edits to pro
     expect(h.roots.get('chart')!.querySelector('[data-chart-series-id]')!.textContent).not.toBe(data.series[0].name)
     const title = h.spot('chart', ['title']), category = h.spot('chart', ['categories', '0', 'label']), series = h.spot('chart', ['series', '0', 'name'])
     expect(series.initialValue).toBe(data.series[0].name)
+    expect(h.spot('chart', ['title'])).toBe(title)
+    expect(Reflect.set(title.localBounds.transform, 0, 100)).toBe(false)
     expect(title.localBounds.transform).toEqual([0.8, 0, 0, 0.8, 30, 39])
     await h.bridge.edit([title, category, series].flatMap((field, index) => authorSpotEdits(h.bridge.read().project!, field, ['新的标题', '新的分类', '新的完整系列名称'][index], emptyResources())))
     await h.sync()
@@ -121,6 +123,8 @@ it('registers chart title, category and full series names and saves edits to pro
     expect(actual.series[0].points).toEqual(data.series[0].points)
     expect(reopened.project.instances.chart.frame).toEqual(project.instances.chart.frame)
     expect(h.roots.get('chart')!.querySelector('[data-chart-text="title"]')!.textContent).toBe('新的标题')
+    expect(h.spot('chart', ['title']).initialValue).toBe('新的标题')
+    expect(title.initialValue).not.toBe('新的标题')
     expect(h.session.read().undoDepth).toBe(1)
     await h.bridge.undo(); await h.sync(); expect(h.spot('chart', ['series', '0', 'name']).initialValue).toBe(data.series[0].name)
   } finally { await h.dispose() }

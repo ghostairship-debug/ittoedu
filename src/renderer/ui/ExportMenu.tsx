@@ -33,7 +33,9 @@ export function ExportMenu({ busy, hasFlowSurface, onExport, onExportSettings, o
       aria-disabled={busy}
       onClick={(event) => { if (busy) event.preventDefault() }}
     >
-      <Forward size={18} strokeWidth={3} style={{ transform: 'rotate(-35deg)' }} aria-hidden="true" /><ChevronDown size={11} aria-hidden="true" />
+      <Forward size={18} strokeWidth={3} style={{ transform: 'rotate(-35deg)' }} aria-hidden="true" />
+      导出
+      <ChevronDown size={11} aria-hidden="true" />
     </summary>
     <div className="export-menu__panel" role="menu" aria-label="选择导出格式">
       <div className="export-menu__title">选择导出格式</div>

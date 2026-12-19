@@ -37,6 +37,17 @@ type TargetSnapshot = { reference: ComponentTarget; instanceId: string; value?: 
 type TargetSnapshotTransport = { targets: TargetSnapshot[]; targetResourcePool?: SerializedResourcePool }
 const snapshotValue = <Value extends JsonValue | undefined>(value: Value): Value => value !== null && typeof value === 'object' ? structuredClone(value) : value
 
+// Each spot is detached from its author on registration. Publish that
+// snapshot once, so a page mounting N fields doesn't deep-copy all earlier
+// fields on every notification. Geometry changes replace the record.
+function freezeSpotValue<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const child of Object.values(value)) freezeSpotValue(child)
+  }
+  return value
+}
+
 export interface ComponentProjectionAttachment {
   content?: HTMLElement
   target?: HTMLElement
@@ -565,7 +576,7 @@ export class ComponentRuntimeWorld {
 
   private registerAuthorSpot(instanceId: string, generation: number, input: ComponentAuthorSpotInput, callbacks?: ComponentAuthorPreviewCallbacks): () => void {
     const id = `spot:${instanceId}:${generation}:${++this.spotSequence}`
-    this.spots.set(id, { ...structuredClone(input), id, instanceId, mountGeneration: generation })
+    this.spots.set(id, freezeSpotValue({ ...structuredClone(input), id, instanceId, mountGeneration: generation }))
     if (callbacks) this.spotPreviews.set(id, callbacks)
     this.notifySpots()
     return () => { this.spotPreviews.delete(id); if (this.spots.delete(id)) this.notifySpots() }
@@ -582,7 +593,7 @@ export class ComponentRuntimeWorld {
     if (!this.authoringEnabled || this.mode !== 'edit' || this.playing || !this.instanceActive(instanceId)) return false
     return this.host.revealAuthorLocation(this.runScopeId, instanceId, location)
   }
-  authorSpots(): readonly ComponentAuthorSpot[] { return [...this.spots.values()].map(spot => structuredClone(spot)) }
+  authorSpots(): readonly ComponentAuthorSpot[] { return [...this.spots.values()] }
   subscribeAuthorSpots = (listener: () => void): (() => void) => { this.spotListeners.add(listener); return () => { this.spotListeners.delete(listener) } }
 
   private target(reference: ComponentTarget, detached = true) {
@@ -968,7 +979,7 @@ export class ComponentRuntimeWorld {
       const spot: ComponentAuthorSpot = { id: spotId, instanceId: id, mountGeneration: handle.scope.generation,
         kind: field === 'content' ? 'text' : 'image', dataPath: [field], initialValue: structuredClone(data[field]),
         localBounds: this.professionalBounds(instance, root) }
-      if (!previous || JSON.stringify(previous) !== JSON.stringify(spot)) { this.spots.set(spotId, spot); this.notifySpots() }
+      if (!previous || JSON.stringify(previous) !== JSON.stringify(spot)) { this.spots.set(spotId, freezeSpotValue(spot)); this.notifySpots() }
     } else if (previous) { this.spots.delete(spotId); this.notifySpots() }
     return handle
   }
@@ -982,7 +993,7 @@ export class ComponentRuntimeWorld {
     if (!spot || !instance || !root) return
     const localBounds = this.professionalBounds(instance, root)
     if (JSON.stringify(spot.localBounds) === JSON.stringify(localBounds)) return
-    this.spots.set(spot.id, { ...spot, localBounds }); this.notifySpots()
+    this.spots.set(spot.id, freezeSpotValue({ ...spot, localBounds })); this.notifySpots()
   }
   /** Wait only for the selected visible target; cancellation stops waiting, not its living program. */
   private prepareNavigationInstance(id: string, signal: AbortSignal): Promise<boolean> {

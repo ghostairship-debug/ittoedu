@@ -243,7 +243,7 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
         <CourseNavigationToolbarHost />
         {props.onPreview && <button type="button" aria-label="整课预览" title="整课预览" disabled={props.busy} onClick={() => { if (props.onPreview) invoke(props.onPreview) }}><MonitorPlay size={18} /></button>}
         <div className="course-transfer-actions" role="group" aria-label="导入与导出">
-        <CourseImportMenu busy={props.busy} onFlow={props.onImportFlow} onPptx={props.onImportPptx} onHtml={props.onImportHtml} />
+        <CourseImportMenu label="导入" busy={props.busy} onFlow={props.onImportFlow} onPptx={props.onImportPptx} onHtml={props.onImportHtml} />
         {props.onExport && <ExportMenu busy={Boolean(props.busy || copying)} hasFlowSurface={props.hasFlowSurface ?? false}
           onIndependentCopy={saveCopy ? () => invoke(independentCopy) : undefined}
           onOfficeCopy={saveCopy && previewCopy && originalsKind === 'office' ? () => invoke(() => independentCopy(true)) : undefined}
