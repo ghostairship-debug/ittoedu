@@ -32,7 +32,7 @@ import { embeddedOffice } from './workbench/office/embeddedOffice'
 import { embeddedOfficeRequestSchema, extractOfficeRequestSchema } from '../shared/workbench/embeddedOffice'
 import { extractOfficeFile, extractWorkbookFile } from './fileDialogs'
 import { docxPreviewCancelSchema, docxPreviewRequestSchema, pptxPreviewRequestSchema } from '../shared/workbench/officePreview'
-import { WordPreviewError } from './workbench/office/WordPreviewError'
+import { WORD_PREVIEW_RETRY, WordPreviewError } from './workbench/office/WordPreviewError'
 import { UserFacingError } from '../shared/errors'
 import { convertLegacyOffice } from './workbench/office/legacyImport'
 import { readDocxPreview, readPptxPreview, wordLayoutRuntime } from './workbench/officePreviewDesktopService'
@@ -809,7 +809,7 @@ export function registerIpcHandlers(context: IpcContext): void {
   }, async (_event, args) => readPptxPreview(pptxPreviewRequestSchema.parse(requireSingleArgument(args))))
   registerSafeHandler(IPC_CHANNELS.docxPreview, context, {
     code: 'DOCX_PREVIEW_FAILED', title: 'Word 分页预览未完成',
-    message: '原件保持不变。', suggestion: '请查看具体原因后重新载入。',
+    message: '原件保持不变。', suggestion: WORD_PREVIEW_RETRY,
   }, async (event, args) => {
     if (docxPreviewsStopping) throw new Error('Word 预览服务正在退出')
     const input = docxPreviewRequestSchema.parse(requireSingleArgument(args)), requestId = input.requestId ?? randomUUID()
@@ -825,7 +825,7 @@ export function registerIpcHandlers(context: IpcContext): void {
         if (!event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.docxPreviewProgress, { requestId, message })
       } })
     } catch (error) {
-      if (error instanceof WordPreviewError) throw new UserFacingError('Word 分页预览未完成', error.message, '原件保持不变，可重新载入或用系统应用核对。', { cause: error })
+      if (error instanceof WordPreviewError) throw new UserFacingError('Word 分页预览未完成', error.message, `原件保持不变。${WORD_PREVIEW_RETRY}`, { cause: error })
       throw error
     } finally {
       event.sender.removeListener('destroyed', destroyed)

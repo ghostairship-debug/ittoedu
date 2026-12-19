@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WordLayoutRuntime, WORD_LAYOUT_RELEASE, createWordPreviewConverter } from '../../src/main/workbench/office/WordLayoutRuntime'
 import type { runPythonProcess } from '../../src/main/workbench/compute/nativePythonProcess'
-import { WordPreviewError } from '../../src/main/workbench/office/WordPreviewError'
+import { WORD_PREVIEW_RETRY, WordPreviewError } from '../../src/main/workbench/office/WordPreviewError'
 import { strToU8, zipSync } from 'fflate'
 
 const roots: string[] = []
@@ -24,6 +24,14 @@ async function root() {
 afterEach(async () => { await Promise.all(roots.splice(0).map(directory => fs.rm(directory, { recursive: true, force: true }))) })
 
 describe('local Word layout runtime boundary', () => {
+  it('gives separate retry actions for the body editor and the open layout preview', () => {
+    for (const code of ['network', 'integrity', 'extraction'] as const) {
+      expect(new WordPreviewError(code).message).not.toContain('重新载入')
+    }
+    expect(WORD_PREVIEW_RETRY).toMatch(/正文.*视图.*版式预览/)
+    expect(WORD_PREVIEW_RETRY).toMatch(/预览页.*重新载入/)
+  })
+
   it('uses a working installed runtime without downloading or altering its profile', async () => {
     const directory = await root(), download = vi.fn(), executable = path.join(directory, 'existing soffice.com')
     const calls: Array<{ executable: string; args: readonly string[] }> = []
