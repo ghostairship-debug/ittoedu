@@ -28,7 +28,7 @@ import { courseAuthorFieldTarget } from '../../core/tools/ToolTargets'
 import { readRuntimeAuthorSpots, useRuntimeLightEditView } from '../composition/runtime/runtimeLightEditCommands'
 import { RuntimePageTextList } from './RuntimePageText'
 import './selectionContext.css'
-import { parentEditingGroup } from '../documents/containerEditingContext'
+import { directPageRegion, parentEditingGroup } from '../documents/containerEditingContext'
 import { courseAdjustmentDraft } from '../documents/courseAdjustment'
 import { useEditorStore } from '../store/editorStore'
 import { proEditorRailController } from '../ui/proEditorRailController'
@@ -464,10 +464,15 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
         <QuickBarLabel>{disabledReason ?? fieldLabel}</QuickBarLabel>
         {!graphic && <QuickBarButton label={selectedField.kind === 'text' ? '编辑此处文字' : '编辑此处图片'} text="编辑" disabled={Boolean(disabledReason)} onClick={fieldAction} />}
       </>}
+      {selectedField.instanceId !== locationId && fieldProject?.instances[selectedField.instanceId]?.frame &&
+        <QuickBarButton label="选择整个组件" text="选整件" onClick={selectWhole} />}
       <QuickBarSeparator />{ai}<QuickBarMenu items={contextItems} />
     </>
   } else if (single) {
     const node = single.view, patch = single.patch
+    const owner = editingProject && owningContainer(editingProject, node.id)
+    const region = owner?.kind === 'instance' && directPageRegion(editingProject, locationId ?? null, owner.instanceId)
+    const item = editingProject?.instances[node.id]
     if (enabled && ownsDocumentSelection && node.type === 'text' && !single.disabledReason && !node.locked && node.visible)
       formatShortcut.current = { toggle: key => patch(textFormatTogglePatch(node, key)) }
     // Cropping and replacing a video are Slide-page tools for now (M21).
@@ -553,6 +558,10 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
         {ai}<QuickBarMenu items={guarded([...extraMenuItems, ...singleObjectCommands(objectState, ports), ...lightMenu])} />
       </>
     }
+    if (locationId && region && item?.frame && !item.flowPlacement?.paragraphAnchor
+      && (region.container?.kind === 'spatial' || item.flowPlacement) && node.visible && !single.disabledReason && !node.locked)
+      content = <><QuickBarButton label="移到当前页顶层" text="移到当前页顶层"
+        onClick={() => useEditorStore.getState().moveCandidateLayerOwner(node.id, locationId, true)} />{content}</>
   } else if (selection?.kind === 'multi-selection') {
     const commands = selection.commands
     const unlocked = selection.items.filter(item => !item.locked).length

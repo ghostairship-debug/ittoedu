@@ -51,6 +51,17 @@ it('resizes a text box in local dimensions while keeping its glyph transform and
   expect(original.frame.width).toBe(200)
 })
 
+it('sizes an embedded page viewport while retaining proportional visual scaling with Shift', () => {
+  const page: FreeObjectTarget = { ...target('page', 100, 100), resizeMode: 'viewport' }
+  const gesture = new FreeTransformGesture({ mode: 'resize', handle: 'se', targets: [page],
+    pointer: { x: 120, y: 120 }, surfaceToPointer: IDENTITY_MATRIX })
+  const point = { x: 130, y: 140 }
+  expect(gesture.update(point).edits).toMatchObject([{ type: 'frame.set', frame: {
+    width: 30, height: 40, transform: [1, 0, 0, 1, 100, 100] } }])
+  expect(gesture.update(point, { shift: true }).edits).toMatchObject([{ type: 'frame.set', frame: {
+    width: 20, height: 20, transform: [2, 0, 0, 2, 100, 100] } }])
+})
+
 it('retains explicit visual scaling and multi-object scaling for text targets', () => {
   const original: FreeObjectTarget = { ...target('text', 100, 100), resizeMode: 'box' }
   const explicit = new FreeTransformGesture({ mode: 'resize', resizeMode: 'scale', handle: 'e', targets: [original],

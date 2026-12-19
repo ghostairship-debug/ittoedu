@@ -17,10 +17,15 @@ export interface FreeObjectTarget {
   parent: ComponentContainer
   ancestors: string[]
   preserveAspectRatio: boolean
-  resizeMode?: 'scale' | 'box'
+  resizeMode?: 'scale' | 'box' | 'viewport'
   stroke?: { points: GeometryPoint[]; width: number }
 }
 export interface FreeBounds { left: number; top: number; right: number; bottom: number; width: number; height: number }
+
+function resizeMode(key: string | undefined, flow: boolean): FreeObjectTarget['resizeMode'] {
+  if (key === 'guoling.html-program') return 'viewport'
+  if (key === 'guoling.text' || flow) return 'box'
+}
 
 /** When the live viewport or a camera owns placement, measure its mapping.
  * An input ACK can change the author frame before paint. Remove only the
@@ -35,7 +40,7 @@ export function measuredFreeTarget(project: CourseProjectV10, id: string, elemen
   const key = componentDefinitionBuiltinKey(project.definitions[instance.definitionId])
   return { instanceId: id, frame: instance.frame, parentToSurface: multiplyMatrices(matrix, invertMatrix(rendered)),
     parent, ancestors, ordinaryGroup: key === 'guoling.group' && !instance.container, preserveAspectRatio: key === 'guoling.image',
-    ...(key === 'guoling.text' || instance.container?.kind === 'flow' ? { resizeMode: 'box' as const } : {}) }
+    resizeMode: resizeMode(key, instance.container?.kind === 'flow') }
 }
 
 /** Derived from the one author tree. No measured DOM bounds become author frames. */
@@ -51,7 +56,7 @@ export function freeSurfaceTargets(project: CourseProjectV10, surfaceId: string)
       if (instance.frame) result.push({ instanceId: id, frame: instance.frame, parentToSurface: matrix, parent,
         ancestors, preserveAspectRatio: key === 'guoling.image' && imageData?.preserveAspectRatio !== false,
         ...(key === 'guoling.group' && !instance.container ? { ordinaryGroup: true } : {}),
-        ...(key === 'guoling.text' || instance.container?.kind === 'flow' ? { resizeMode: 'box' as const } : {}),
+        resizeMode: resizeMode(key, instance.container?.kind === 'flow'),
         ...(shape?.success && (shape.data.shapeType === 'line' || shape.data.shapeType === 'elbow-arrow') ? {
           stroke: { points: resolveNativeLinePoints(shape.data.lineGeometry, instance.frame.width, instance.frame.height, shape.data.shapeType), width: shape.data.style.borderWidth } } : {}) })
       if (!instance.container) visit(instance.childIds ?? [], { kind: 'instance', instanceId: id },

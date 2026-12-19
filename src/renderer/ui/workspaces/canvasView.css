@@ -27,7 +27,7 @@
 /* A moving iframe has its own pointer capture. During editing the page
    reads its paint, but keeps the whole gesture in page coordinates. */
 [data-program-viewport="edit"] [data-component-spatial-world] iframe,
-[data-program-viewport="edit"][data-flow-dragging] iframe {
+[data-program-viewport="edit"][data-object-dragging] iframe {
   pointer-events: none !important;
 }
 .workspace .canvas-stage-stack {

@@ -276,7 +276,7 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
     } : null, runtime.surfaceId)
   }
   const releaseObjectPointer = ({ host, pointerId }: NonNullable<typeof objectPointer.current>) => {
-    host?.removeAttribute('data-flow-dragging')
+    host?.removeAttribute('data-object-dragging')
     if (host?.hasPointerCapture?.(pointerId)) host.releasePointerCapture(pointerId)
   }
   const cancelObjectPointer = () => {
@@ -367,7 +367,9 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
       else {
         pointer.host = viewport.current ?? undefined
         pointer.host?.setPointerCapture?.(pointer.pointerId)
-        if (pointer.flowDrag) pointer.host?.setAttribute('data-flow-dragging', '')
+        // A handle starts on the outer canvas. A sibling iframe can otherwise
+        // consume the move and release even after gotpointercapture.
+        if (fromHandle || pointer.flowDrag) pointer.host?.setAttribute('data-object-dragging', '')
         moveObjectPointer(pointer.latest, pointer)
       }
     }).catch(error => { cancelObjectPointer(); state().setError(String(error)) })
@@ -537,7 +539,11 @@ function ProgramWorkspace({ rootInstanceId, expandRegion, onSelectImageAsset, on
       }} report={message => state().setError(message)}>
       <button type="button" onClick={() => runtime.selectInstances([rootInstanceId])}>选择程序</button>
       {canvasMode === 'edit' && expandRegion}
-      {canvasMode === 'edit' && <ProgramEditHint documentId={runtime.documentId} rootId={rootInstanceId} spot={authorInteraction.selectedSpot} />}
+      {canvasMode === 'edit' && (movable && selectedTargets.length === 1
+        ? <span role="status" className="program-edit-hint">{selectedTargets[0]?.resizeMode === 'viewport'
+          ? '已选整件，拖边线移位，拉角调整网页大小，Shift 等比缩放'
+          : '已选整件，拖动选框边线移位，拉动角点缩放'}</span>
+        : <ProgramEditHint documentId={runtime.documentId} rootId={rootInstanceId} spot={authorInteraction.selectedSpot} />)}
     </CourseNavigationControls>
     <div ref={viewport} data-program-viewport={canvasMode} style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }}
       onDragOver={event => {
