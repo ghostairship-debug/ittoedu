@@ -5558,99 +5558,123 @@ export class ExecutionEngine {
       if (delivery.kind === 'program') {
         // Use the same observed file, authoring records, merge and undo
         // transaction that handle an explicit edit of this program member.
+        // Pin a related group to the current candidate. The coordinator
+        // still merges each edit from the revision actually sent.
+        let expected: ExecutionToolRecord['hostExpectedDocument']
+        if ('operations' in delivery.change) {
+          const { documentId } = record.input.documents[0]
+          const { epoch, revision } = await this.options.registry.get(documentId).drainIdentity()
+          expected = { documentId, epoch, revision }
+        }
         const edit = await this.executeHost(active, ordinaryPageEdit, requestId, {
           name: 'project.apply', input: delivery.change,
-        }, userSteeringCount(record))
-        if (committedFact(edit.call.name, edit.result)) record.status = 'completed'
+        }, userSteeringCount(record), undefined, expected)
+        const fact = contentApplyFact(edit.call.name, edit.result)
+        if (committedFact(edit.call.name, edit.result) && fact?.usability !== 'partial' && fact?.usability !== 'unusable')
+          record.status = 'completed'
         else {
           record.status = 'partial'
           const reason = edit.result?.kind === 'error' ? edit.result.message
-            : contentApplyFact(edit.call.name, edit.result)?.diagnostics[0]?.message
+            : fact?.diagnostics[0]?.message
           record.remainingGoal = [reason || '工程内网页修改未确认，已保留完整回复。']
         }
         return true
       }
       const { documentId, revision } = delivery.document
       const session = this.options.registry.get(documentId)
-      let observed = active.pageAtSend ?? session.readRevision(revision)
-      if (!observed) throw new ExecutionStopReason('target-conflict', '发送时的版本已不可用，修改保留在回复中。')
-      let { target: range, source: content, document: expected } = delivery
-      if (range.kind === 'source-asset' && observed.model.kind === 'text') {
-        const current = await session.drain()
-        const member = range.path
-        const entry = observed.binding
-        const workspaceRoot = record.input.workspaceRoot
-        const conflict = (message: string) => {
-          record.status = 'partial'
-          record.remainingGoal = [message + '，已保留当前稿，完整修改见回复。']
-          return true
-        }
-        if (current.epoch !== observed.epoch || current.model.kind !== 'text' || entry.kind !== current.binding.kind
-          || current.binding.kind === 'file' && (entry.kind !== 'file' || entry.path !== current.binding.path))
-          return conflict('网页位置已变化')
-        const base = new TextDecoder('utf-8', { ignoreBOM: true }).decode(observed.model.resources.assets[member])
-        let local = base
-        let external: { path: string; expectedVersion: string } | undefined
-        if (entry.kind === 'file') {
-          if (!workspaceRoot || !this.options.files?.pageSource || current.revision !== revision)
-            return conflict('网页或引用位置已变化')
-          const filename = path.resolve(path.dirname(entry.path), member)
-          const opened = await this.options.files.pageSource({ runId: record.runId, workspaceRoot,
-            permission: active.permission, readOnlyRoots: active.readOnlyRoots }, filename, true).catch(() => undefined)
-          if (!opened) return conflict('无法打开所引用的源文件')
-          local = opened.source
-          external = { path: filename, expectedVersion: opened.version }
-        } else if (current.revision !== revision) {
-          const file = pageSources(current.model.source, current.model.resources).files.find(file => file.path === member)
-          if (!file) return conflict('网页引用已变化')
-          local = file.text
-          observed = current
-          expected = { documentId, epoch: current.epoch, revision: current.revision }
-        }
-        if (local !== base) {
-          const plan = planDocumentSourceMerge(base, local, content)
-          if (plan.conflicts.length) return conflict('回复与手改涉及同一处')
-          content = mergedDocumentSource(plan)
-        }
-        if (content === local) { record.status = 'completed'; return true }
-        if (external) {
-          // A bound sidecar has its own document session. Its exact document
-          // version prevents a closed tab from falling through to a disk write.
-          const edit = await this.executeHost(active, ordinaryPageEdit, requestId, {
-            name: 'file.write', input: { mode: 'replace', ...external, content },
-          }, userSteeringCount(record))
-          if (serviceToolOutcome(edit.call.name, edit.result)?.status !== 'draft-applied')
-            return conflict(edit.result?.kind === 'error' ? edit.result.message : '源文件修改未确认')
-          record.status = 'completed'
-          return true
-        }
+      const basis = active.pageAtSend ?? session.readRevision(revision)
+      if (!basis) throw new ExecutionStopReason('target-conflict', '发送时的版本已不可用，修改保留在回复中。')
+      const conflict = (message: string) => {
+        record.status = 'partial'
+        record.remainingGoal = [message + '，完整修改见回复。']
+        return true
       }
-      const whole = delivery.target.kind === 'markdown-range' && observed.model.kind === 'text'
-        && delivery.target.from === 0 && delivery.target.to === observed.model.source.length
-      // Merge independent changes against what the model actually saw. Leave the
-      // runtime and manual overrides to the same gateway as every other rewrite.
-      // Only a whole-document grant can cover the new length of the page.
-      if (whole && observed.model.kind === 'text' && record.input.documents[0].writable.some(t => t.kind === 'document')) {
-        const current = await session.drain()
-        if (current.epoch === observed.epoch && current.revision !== revision && current.model.kind === 'text') {
-          const local = htmlAuthorRead(current.model.source).source
-          const plan = planDocumentSourceMerge(htmlAuthorRead(observed.model.source).source, local, content)
-          if (plan.conflicts.length) {
-            record.status = 'partial'
-            record.remainingGoal = ['回复与手改涉及同一处，已保留当前稿，完整修改见回复。']
-            return true
+      const operations: { name: 'text.replace'; input: { target: string; content: string } }[] = []
+      const scripts: { path: string; expectedVersion: string; content: string }[] = []
+      let expected: ExecutionToolRecord['hostExpectedDocument']
+      for (const part of [delivery, ...(delivery.related ?? [])]) {
+        let observed = basis
+        let { target: range, source: content } = part
+        let version = delivery.document
+        if (range.kind === 'source-asset' && observed.model.kind === 'text') {
+          const current = await session.drain()
+          const member = range.path
+          const entry = observed.binding
+          const workspaceRoot = record.input.workspaceRoot
+          if (current.epoch !== observed.epoch || current.model.kind !== 'text' || entry.kind !== current.binding.kind
+            || current.binding.kind === 'file' && (entry.kind !== 'file' || entry.path !== current.binding.path))
+            return conflict('网页位置已变化')
+          const base = new TextDecoder('utf-8', { ignoreBOM: true }).decode(observed.model.resources.assets[member])
+          let local = base
+          let external: { path: string; expectedVersion: string } | undefined
+          if (entry.kind === 'file') {
+            if (!workspaceRoot || !this.options.files?.pageSource || current.revision !== revision)
+              return conflict('网页或引用位置已变化')
+            const filename = path.resolve(path.dirname(entry.path), member)
+            const opened = await this.options.files.pageSource({ runId: record.runId, workspaceRoot,
+              permission: active.permission, readOnlyRoots: active.readOnlyRoots }, filename, true).catch(() => undefined)
+            if (!opened) return conflict('无法打开所引用的源文件')
+            local = opened.source
+            external = { path: filename, expectedVersion: opened.version }
+          } else if (current.revision !== revision) {
+            const file = pageSources(current.model.source, current.model.resources).files.find(file => file.path === member)
+            if (!file) return conflict('网页引用已变化')
+            local = file.text
+            observed = current
+            version = { documentId, epoch: current.epoch, revision: current.revision }
           }
-          content = mergedDocumentSource(plan)
-          if (content === local) { record.status = 'completed'; return true }
-          observed = current
-          range = { kind: 'markdown-range', from: 0, to: current.model.source.length }
-          expected = { documentId, epoch: current.epoch, revision: current.revision }
+          if (local !== base) {
+            const plan = planDocumentSourceMerge(base, local, content)
+            if (plan.conflicts.length) return conflict('回复与手改涉及同一处')
+            content = mergedDocumentSource(plan)
+          }
+          if (content === local) continue
+          if (external) {
+            scripts.push({ ...external, content })
+            continue
+          }
         }
+        const whole = range.kind === 'markdown-range' && observed.model.kind === 'text'
+          && range.from === 0 && range.to === observed.model.source.length
+        // Merge independent changes against what the model actually saw. Leave the
+        // runtime and manual overrides to the same gateway as every other rewrite.
+        // Only a whole-document grant can cover the new length of the page.
+        if (whole && observed.model.kind === 'text' && record.input.documents[0].writable.some(t => t.kind === 'document')) {
+          const current = await session.drain()
+          if (current.epoch === observed.epoch && current.revision !== revision && current.model.kind === 'text') {
+            const local = htmlAuthorRead(current.model.source).source
+            const plan = planDocumentSourceMerge(htmlAuthorRead(observed.model.source).source, local, content)
+            if (plan.conflicts.length) {
+              record.status = 'partial'
+              record.remainingGoal = ['回复与手改涉及同一处，已保留当前稿，完整修改见回复。']
+              return true
+            }
+            content = mergedDocumentSource(plan)
+            if (content === local) continue
+            observed = current
+            range = { kind: 'markdown-range', from: 0, to: current.model.source.length }
+            version = { documentId, epoch: current.epoch, revision: current.revision }
+          }
+        }
+        const target = await this.options.gateway.issueTarget(record.runId, documentId, range, { observed })
+        operations.push({ name: 'text.replace', input: { target, content } })
+        if (whole || range.kind === 'source-asset') expected = version
       }
-      const target = await this.options.gateway.issueTarget(record.runId, documentId, range, { observed })
-      const edit = await this.executeHost(active, ordinaryPageEdit, requestId, {
-        name: 'text.replace', input: { target, content },
-      }, userSteeringCount(record), undefined, whole || range.kind === 'source-asset' ? expected : undefined)
+      // Bound files keep their own undo histories and stay unsaved. Plan
+      // every edit before writing any of them, with the exact open version.
+      for (const [index, script] of scripts.entries()) {
+        const id = delivery.related ? ordinaryPageEdit + ':script:' + index : ordinaryPageEdit
+        const edit = await this.executeHost(active, id, requestId, {
+          name: 'file.write', input: { mode: 'replace', ...script },
+        }, userSteeringCount(record))
+        if (serviceToolOutcome(edit.call.name, edit.result)?.status !== 'draft-applied')
+          return conflict(edit.result?.kind === 'error' ? edit.result.message : '源文件修改未确认')
+      }
+      if (!operations.length) { record.status = 'completed'; return true }
+      // A draft's scripts and its entry share one document transaction.
+      const edit = await this.executeHost(active, ordinaryPageEdit, requestId,
+        operations.length === 1 ? operations[0] : { name: 'batch', input: { operations } },
+        userSteeringCount(record), undefined, expected)
       if (committedFact(edit.call.name, edit.result)) record.status = 'completed'
       else {
         record.status = 'partial'

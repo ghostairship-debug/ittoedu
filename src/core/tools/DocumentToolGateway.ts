@@ -2535,8 +2535,8 @@ export class DocumentToolGateway implements ToolGateway {
       return documentDigest({ call, hostTaskTargets })
     }
     if (expectedDocument === undefined) return documentDigest(call)
-    const input = call.input as { intent?: unknown; pages?: unknown } | null
-    const assembly = call.name === 'project.apply' && (input?.intent === 'program.set'
+    const input = call.input as { intent?: unknown; pages?: unknown; operations?: unknown } | null
+    const assembly = call.name === 'project.apply' && (input?.intent === 'program.set' || Array.isArray(input?.operations)
       || input?.intent === 'surface.add' && Array.isArray(input.pages)
         && input.pages.every(page => page?.kind === 'slide' && typeof page.content === 'string' && page.from === undefined))
     if ((!assembly && !['file.save', 'document.export', 'batch', 'text.replace'].includes(call.name)) || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
@@ -4479,7 +4479,7 @@ export class DocumentToolGateway implements ToolGateway {
       if (isSourceDocumentModel(model) && mutation.name === 'text.format' && target.kind === 'html-author-field')
         throw new ToolError('unsupported-operation', 'HTML 文字字段不提供会影响父元素的范围格式；本次未应用。请使用 HTML 元素样式编辑，或在独立原生文本框中设置范围格式。')
       if (mutation.name === 'text.replace' && target.kind === 'source-asset' && model.kind === 'text'
-        && snapshot.binding.kind === 'untitled' && expectedDocument && mutations.length === 1) {
+        && snapshot.binding.kind === 'untitled' && expectedDocument) {
         model = await applyPlanned({ type: 'markdown.replace', source: model.source,
           resources: replacePageSource(model.resources, target.path, mutation.input.content) })
         finalTargets.push(target)

@@ -140,7 +140,7 @@ it.each(['inline', 'module', 'review', 'concurrent', 'conflict'])('edits a GLX p
   expect(session.read().model).toMatchObject({ project: { instances: { [id]: { data: { ...data, html: before } } } } })
 })
 
-it.each(['inline', 'module', 'html', 'ambiguous', 'question', 'conflict', 'reflow', 'reported'])('follows the selected program caption through an ordinary reply (%s)', async mode => {
+it.each(['inline', 'module', 'html', 'ambiguous', 'question', 'conflict', 'reflow', 'reported', 'joint-glx', 'joint-html'])('follows the selected program caption through an ordinary reply (%s)', async mode => {
   await loadBuiltinComponentSource('guoling.html-program')
   const project = createBlankProgramProject(), id = project.rootIds[0]!
   const name = '路口'
@@ -149,7 +149,8 @@ let n=0
 function draw(){document.querySelector("h2").textContent=places[n].title}
 document.getElementById("next").onclick=()=>{n=(n+1)%places.length;draw()}
 draw()`
-  const module = mode === 'module' || mode === 'reported'
+  const joint = mode === 'joint-glx' || mode === 'joint-html'
+  const module = mode === 'module' || mode === 'reported' || mode === 'joint-glx'
   const html = '<!doctype html><html><body><h2></h2><button id="next">走</button>' + (module
     ? '<script type="module" src="places.js"></script>' : '<script>' + code + '</script>') + '</body></html>'
   const data = { html, ...(module && { modules: { 'places.js': code } }) }
@@ -157,8 +158,10 @@ draw()`
   const binding = { kind: 'dom' as const, baseline: name, textIndex: 0,
     path: [{ tag: 'body', index: 1 }, { tag: 'h2', index: 0 }] }
   const field = { kind: 'text' as const, authorKey: 'sign', binding, initialValue: name }
-  const standalone = mode === 'html' || mode === 'ambiguous'
+  const standalone = mode === 'html' || mode === 'ambiguous' || mode === 'joint-html'
+  const updatedDraw = 'function draw(){document.querySelector("h2").textContent=places[n].title;document.title=places[n].title}'
   const answer = mode === 'question' ? '可以考虑把地点写得再具体些。'
+    : joint ? '~~~html\n<h2>南桥 &amp; 河畔</h2>\n~~~\n\n~~~js\n' + updatedDraw + '\n~~~'
     : mode === 'reported' ? '我已经把这行字换成了「南桥 & 河畔」。'
     : mode === 'ambiguous' ? '~~~text\n南桥\n~~~' : '<h2>南桥 &amp; 河畔</h2>'
   const rename = (text: string, value: string) => text.replace('id:"s",title:"路口"', 'id:"s",title:"' + value + '"')
@@ -181,7 +184,8 @@ draw()`
   expect(requests[0].tools).toBeUndefined()
   const current = documents.registry.get(documentId).read()
   const changed = mode !== 'question' && mode !== 'ambiguous'
-  const next = (value: string) => changed ? rename(value, mode === 'conflict' ? '手改' : '南桥 & 河畔') : value
+  const next = (value: string) => changed ? rename(joint ? value.replace(/function draw\(\).*?}/, updatedDraw) : value,
+    mode === 'conflict' ? '手改' : '南桥 & 河畔') : value
   expect(current.model).toMatchObject(standalone ? { source: next(html) } : { project: { instances: {
     [id]: { data: { html: next(local), ...(module && { modules: { 'places.js': next(code) } }) } },
   } } })
@@ -412,6 +416,79 @@ it.each([false, true])('preserves an unrelated active manuscript when the answer
   expect(result.tools).toEqual([])
   expect(documents.registry.get(documentId).read()).toMatchObject({ revision, model: { source } })
   expect(documents.registry.list().some(item => item.model.kind === 'text' && item.model.source === answer)).toBe(!picked)
+})
+
+it.each(['project', 'classic', 'draft', 'files', 'alternatives', 'conflict', 'unrelated'])('receives related source fragments in one ordinary answer (%s)', async mode => {
+  const concurrent = mode === 'conflict' || mode === 'unrelated'
+  const glx = mode === 'project' || mode === 'classic' || concurrent
+  const html = '<html><body><h1 id="label">按次</h1><p>手改说明</p><script '
+    + (mode === 'project' || concurrent ? 'type="module" ' : '') + 'src="cost.js"></script></body></html>'
+  const code = 'const rate=15; function total(n){return n*rate}'
+  const fn = 'function total(n){return (n-1)*rate}'
+  const block = '~~~js\n' + fn + '\n~~~'
+  const answer = (mode === 'alternatives' ? '~~~js\nfunction total(n){return n*10}\n~~~'
+    : '~~~html\n<h1 id="label">首次免费</h1>\n~~~') + '\n\n' + block
+  const local = mode === 'conflict' ? html.replace('按次', '手改价目') : html.replace('手改说明', '再改说明')
+  const { send, requests, workspace, documents } = await fixture([answer], 'unsupported', async () => {
+    if (!concurrent) return
+    const command = captureComponentOperation(project, [{ type: 'data.set', instanceId: id, path: ['html'], value: local }])
+    await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human',
+      operationId: randomUUID(), mutation: { type: 'command', command } })
+  })
+  await loadBuiltinComponentSource('guoling.html-program')
+  const project = createBlankProgramProject(), id = project.rootIds[0]!
+  const resources = { assets: {}, components: {} }
+  const path = join(workspace.rootPath, 'order.html'), module = join(workspace.rootPath, 'cost.js')
+  if (mode === 'files') {
+    await writeFile(path, html)
+    await writeFile(module, code)
+  } else if (glx) {
+    project.instances[id]!.data = { html, modules: { 'cost.js': code } }
+  }
+  const doc = mode === 'files' ? await documents.open(path) : glx
+    ? await documents.internalAPI.create({ kind: 'course-v10', project, resources }, '活动.glx')
+    : await documents.internalAPI.create({ kind: 'text', source: html,
+      resources: { assets: { 'cost.js': new TextEncoder().encode(code) }, components: {} } }, '活动.html')
+  const { documentId, epoch, revision } = doc
+  const session = documents.registry.get(documentId)
+  const run = await send('第一回免费，修改标题和实际收费。', {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+  }, mode === 'conflict' ? 'partial' : 'completed')
+  expect(requests).toHaveLength(1)
+  expect(requests[0].tools).toBeUndefined()
+  const current = session.read()
+  if (mode === 'alternatives') {
+    expect(current).toMatchObject({ revision, undoDepth: 0 })
+    return
+  }
+  if (mode === 'conflict') {
+    expect(current).toMatchObject({ undoDepth: 1, model: { project: { instances: {
+      [id]: { data: { html: local, modules: { 'cost.js': code } } },
+    } } } })
+    return
+  }
+  expect(current.undoDepth, JSON.stringify(run.tools.map(t => t.result)).slice(0, 320)).toBe(concurrent ? 2 : 1)
+  const before = concurrent ? local : html
+  const source = before.replace('按次', '首次免费'), script = 'const rate=15; ' + fn
+  if (mode === 'files') {
+    expect(current.model).toMatchObject({ source })
+    const owner = await documents.open(module)
+    expect(documents.registry.get(owner.documentId).read()).toMatchObject({ dirty: true, model: { source: script } })
+    expect(await readFile(path, 'utf8')).toBe(html)
+    expect(await readFile(module, 'utf8')).toBe(code)
+  } else {
+    const page = mode === 'classic' ? source.replace(' src="cost.js">', '>' + script) : source
+    expect(current.model).toMatchObject(glx
+      ? { project: { instances: { [id]: { data: { html: page, modules: { 'cost.js': script } } } } } }
+      : { source, resources: { assets: { 'cost.js': new TextEncoder().encode(script) } } })
+    await session.execute({ documentId, epoch, baseRevision: current.revision, actor: 'human',
+      operationId: randomUUID(), mutation: { type: 'undo' } })
+    const restored = session.read()
+    expect(restored.undoDepth).toBe(concurrent ? 1 : 0)
+    expect(restored.model).toMatchObject(glx
+      ? { project: { instances: { [id]: { data: { html: before, modules: { 'cost.js': code } } } } } }
+      : doc.model)
+  }
 })
 
 it('maps a natural function reply to the open script of a saved page, retaining uncommitted data', async () => {

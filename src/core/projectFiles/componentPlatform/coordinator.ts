@@ -755,7 +755,7 @@ export class ComponentProjectFileCoordinator {
   }
 
   /** Advance only values explained by this run's durable command; never absorb unread human edits. */
-  acknowledge(runId: string, documentId: string, epoch: string, revision: number, command: ComponentOperationBatch): void {
+  acknowledge(runId: string, documentId: string, epoch: string, revision: number | undefined, command: ComponentOperationBatch): void {
     const reads = this.reads.get(runId)
     if (!reads) return
     const driver = new CourseV10Driver()
@@ -764,7 +764,9 @@ export class ComponentProjectFileCoordinator {
       if (seen.snapshot.documentId !== documentId || seen.snapshot.epoch !== epoch || seen.unavailable) continue
       if (!projected.has(seen.snapshot)) {
         try {
-          const projectedRevision = Math.max(revision, seen.snapshot.revision)
+          // A candidate contains just our earlier edits. Only a committed
+          // receipt may advance the observation to a new session revision.
+          const projectedRevision = revision === undefined ? seen.snapshot.revision : Math.max(revision, seen.snapshot.revision)
           const model = driver.withRevision(driver.apply(seen.snapshot.model,
             captureComponentOperation(seen.snapshot.model.project, command.edits)), projectedRevision)
           if (model.kind !== 'course-v10') throw new Error('工程格式已变化')
@@ -1176,7 +1178,8 @@ export class ComponentProjectFileCoordinator {
   }
 
   private async applyFiles(runId: string, operationId: string, requestDigest: string,
-    input: { project?: string; operations: z.infer<typeof contentApplyFileSchema>[] }): Promise<ToolResult> {
+    input: { project?: string; operations: z.infer<typeof contentApplyFileSchema>[] },
+    preparedDocument?: ComponentProjectSnapshot): Promise<ToolResult> {
     if (!this.host.applyBatch) return failure('service-unavailable', '当前宿主没有同批工程内容规划服务。')
     const prepared: { baseline: ComponentProjectSnapshot; request: ContentApplyRequest; path: string; file: ComponentProjectFile }[] = []
     const outcomes: ToolResult[] = []
@@ -1192,7 +1195,7 @@ export class ComponentProjectFileCoordinator {
         data: { ...(result.kind === 'error' ? { commit: 'not_committed', usability: 'unusable', delivery: 'not_requested', insertedIds: [] } : {}),
           ...data, ...facts, ...(diagnostics.length ? { diagnostics } : {}) } }
     }
-    const current = await this.host.document(runId, input.project, 'write')
+    const current = preparedDocument ?? await this.host.document(runId, input.project, 'write')
     for (const [operationIndex, operation] of input.operations.entries()) {
       let captured: ReturnType<ComponentProjectFileCoordinator['captureFile']>
       try { captured = this.captureFile(runId, current, operation.path, false, input.project) }
@@ -1218,7 +1221,9 @@ export class ComponentProjectFileCoordinator {
       ? [{ level: 'error' as const, code: result.code, message: result.message, repairable: true,
         ...(result.data && typeof result.data === 'object' ? Object.fromEntries(Object.entries(result.data)
           .filter(([key]) => ['operationIndex', 'tool', 'path', 'inputField', 'phase'].includes(key))) : {}) }] : [])
-    if (!prepared.length) return { kind: 'read', data: { commit: 'not_committed', operationId, usability: 'unusable', delivery: 'not_requested',
+    // A host-prepared reply changes one work. Never combine a new unit
+    // with a rejected calculation, even when preparation fails before planning.
+    if (!prepared.length || preparedDocument && preparationDiagnostics.length) return { kind: 'read', data: { commit: 'not_committed', operationId, usability: 'unusable', delivery: 'not_requested',
       diagnostics: preparationDiagnostics, insertedIds: [], operations: outcomes } }
     // Project only this batch's successful edits onto old observations; current unread human values stay unread.
     const planning = new ComponentProjectFileCoordinator(this.host)
@@ -1226,8 +1231,12 @@ export class ComponentProjectFileCoordinator {
     const inputs = this.computedMembers.get(runId)
     if (inputs) planning.computedMembers.set(runId, inputs)
     const items: ComponentProjectFileBatchItem[] = prepared.map((item, index) => ({ ...item,
-      acknowledge: command => planning.acknowledge(runId, item.baseline.documentId, item.baseline.epoch, item.baseline.revision, command),
-      ...(item.file.authorSource || item.file.sourceFile || item.file.programMember ? { reprepare: async (candidate: ComponentProjectSnapshot) => {
+      ...(preparedDocument && { required: true, requireBaselineRevision: true }),
+      acknowledge: command => planning.acknowledge(runId, item.baseline.documentId, item.baseline.epoch, undefined, command),
+      ...(item.file.authorSource || item.file.sourceFile || item.file.programMember
+        || item.file.kind === 'html' && prepared.slice(0, index).some(other => other.file.webModule
+          && other.file.target?.kind === 'instance' && item.file.target?.kind === 'instance'
+          && other.file.target.instanceId === item.file.target.instanceId) ? { reprepare: async (candidate: ComponentProjectSnapshot) => {
         let refreshed: { baseline: ComponentProjectSnapshot; request: ContentApplyRequest } | undefined
         const operation = input.operations[positions[index]!]!
         const result = await planning.execute(runId, operationId, requestDigest, 'project.apply', { ...operation, project: input.project },
@@ -1557,7 +1566,7 @@ export class ComponentProjectFileCoordinator {
           ...(end < file.content.length ? { nextOffset: end } : {}) })
       }
       const parsedInput = componentProjectFileSchemas['project.apply'].parse(raw)
-      if ('operations' in parsedInput) return this.applyFiles(runId, operationId, requestDigest, parsedInput)
+      if ('operations' in parsedInput) return this.applyFiles(runId, operationId, requestDigest, parsedInput, preparedDocument)
       const current = preparedDocument ?? await this.host.document(runId, parsedInput.project, 'write')
       const scope = this.host.scope?.(runId, parsedInput.project, current)
       const seen = this.reads.get(runId)?.get(fileKey(current.documentId, parsedInput.path, scope))

@@ -1,20 +1,9 @@
 import { parse, type AnyNode } from 'acorn'
 import { documentSourceReplacement, type SourceEdit } from '../../../shared/document/sourceMerge'
+import { replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
 import { scripts, syntax } from '../../../shared/html/programRouteSyntax'
 import { indexHtmlElements, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import type { PageSource } from '../../../shared/html/pageSources'
-
-// An explanation containing an example or several alternatives isn't a single
-// replacement. Inspect the answer itself, never the wording of the request.
-function singleBlock(answer: string) {
-  // A single space is meaningful as the final context line of a raw diff.
-  const raw = answer.replace(/\r\n?/g, '\n').replace(/^\n+|\n+$/g, '')
-  const open = /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.exec(raw)
-  if (!open) return raw
-  const body = raw.slice(open[0].length)
-  const close = new RegExp('^ {0,3}' + open[1][0] + '{' + open[1].length + ',}[ \\t]*$', 'm').exec(body)
-  if (close && close.index + close[0].length === body.length) return body.slice(0, close.index - 1)
-}
 
 function namedFunction(node: AnyNode) {
   if (node.type === 'FunctionDeclaration' && node.id) return { name: node.id.name, expression: node }
@@ -23,40 +12,42 @@ function namedFunction(node: AnyNode) {
     return { name: node.id.name, expression: node.init }
 }
 
-type PageEdit = SourceEdit & { member?: PageSource }
+export type PageEdit = SourceEdit & { member?: PageSource; context?: Location[] }
 
-function functionChange(source: string, code: string, files: PageSource[]): PageEdit | undefined {
+function functionChanges(source: string, code: string, files: PageSource[]): PageEdit[] | undefined {
   if (/<\/script[\s/>]/i.test(code)) return
   const body = parse(code, { ecmaVersion: 'latest', sourceType: 'module' }).body
-  const statement = body[0]
-  if (!statement || body.slice(1).some(other => other.type !== 'EmptyStatement')) return
-  const declaration = statement.type === 'ExportNamedDeclaration' || statement.type === 'ExportDefaultDeclaration'
-    ? statement.declaration : statement
-  if (!declaration) return
-  const incoming = declaration.type === 'VariableDeclaration'
-    ? declaration.declarations.length === 1 && namedFunction(declaration.declarations[0]) : namedFunction(declaration)
-  if (!incoming) return
-
   const related = new Map(files.filter(file => file.script).flatMap(file =>
     scripts(file.text, 'module').inputs.map(script => [script, file] as const)))
   const tree = syntax([...scripts(source).inputs.filter(input => !input.attribute), ...related.keys()])
-  const matches = tree.nodes.flatMap(node => {
-    const fn = namedFunction(node)
-    return fn?.name === incoming.name ? [fn.expression] : []
-  })
-  const original = matches[0]
-  if (matches.length !== 1 || original.type !== incoming.expression.type) return
-  const script = tree.script(original)
-  const member = related.get(script)
-  const before = tree.source(original)
-  const newline = /\r\n?|\n/.exec(before)?.[0] ?? /\r\n?|\n/.exec(member?.text ?? source)?.[0] ?? '\n'
-  const text = code.slice(incoming.expression.start, incoming.expression.end).replace(/\n/g, newline)
-  if (before === text) return
-  // Recheck in the actual lexical context, keeping export, the declarator,
-  // sibling variables and surrounding comments in their original source.
-  parse(script.code.slice(0, original.start) + text + script.code.slice(original.end),
-    { ecmaVersion: 'latest', sourceType: script.module ? 'module' : 'script' })
-  return { from: script.offset + original.start, to: script.offset + original.end, text, member }
+  const changes: PageEdit[] = []
+  for (const statement of body) {
+    if (statement.type === 'EmptyStatement') continue
+    const declaration = statement.type === 'ExportNamedDeclaration' || statement.type === 'ExportDefaultDeclaration'
+      ? statement.declaration : statement
+    if (!declaration) return
+    const incoming = declaration.type === 'VariableDeclaration'
+      ? declaration.declarations.length === 1 && namedFunction(declaration.declarations[0]) : namedFunction(declaration)
+    if (!incoming) return
+    const matches = tree.nodes.flatMap(node => {
+      const fn = namedFunction(node)
+      return fn?.name === incoming.name ? [fn.expression] : []
+    })
+    const original = matches[0]
+    if (matches.length !== 1 || original.type !== incoming.expression.type) return
+    const script = tree.script(original)
+    const member = related.get(script)
+    const before = tree.source(original)
+    const newline = /\r\n?|\n/.exec(before)?.[0] ?? /\r\n?|\n/.exec(member?.text ?? source)?.[0] ?? '\n'
+    const text = code.slice(incoming.expression.start, incoming.expression.end).replace(/\n/g, newline)
+    if (before === text) continue
+    // Recheck in the actual lexical context, keeping export, the declarator,
+    // sibling variables and surrounding comments in their original source.
+    parse(script.code.slice(0, original.start) + text + script.code.slice(original.end),
+      { ecmaVersion: 'latest', sourceType: script.module ? 'module' : 'script' })
+    changes.push({ from: script.offset + original.start, to: script.offset + original.end, text, member })
+  }
+  if (changes.length) return changes
 }
 
 function unifiedChange(source: string, patch: string, filename: string): SourceEdit | undefined {
@@ -178,18 +169,81 @@ export function continuesPage(before: string, after: string) {
   return false
 }
 
-/** Produce a candidate against the sent page only. The caller owns authority,
- * conflict handling against current edits, and the document transaction. */
-export function ordinarySourceChange(source: string, answer: string, filename: string, selection?: Location, files: PageSource[] = []): PageEdit | undefined {
-  const code = singleBlock(answer)
-  if (!code) return
-  if (/^(?:diff --git |--- )/.test(code)) {
-    const path = /^--- ([^\t\n]+)/m.exec(code)?.[1]
-    const member = files.find(file => file.path === path || 'a/' + file.path === path)
-    if (!member) return unifiedChange(source, code, filename)
-    const edit = unifiedChange(member.text, code, member.path)
-    return edit && { ...edit, member }
+function diffChange(source: string, code: string, filename: string, files: PageSource[]): PageEdit | undefined {
+  const path = /^--- ([^\t\n]+)/m.exec(code)?.[1]
+  const member = files.find(file => file.path === path || 'a/' + file.path === path)
+  if (!member) return unifiedChange(source, code, filename)
+  const edit = unifiedChange(member.text, code, member.path)
+  return edit && { ...edit, member }
+}
+
+/** Resolve each fragment on the sent revision. Never interpret competing
+ * answers to the same range as a sequence of edits. */
+export function ordinarySourceChanges(source: string, answer: string, filename: string, selection?: Location, files: PageSource[] = [],
+  selectedCaption?: (fragment: string) => PageEdit | undefined | null) {
+  const blocks = [...replyCodeBlocks(answer)]
+  if (!blocks.length) blocks.push({ source: answer, language: '', start: 0, end: answer.length })
+  const changes: PageEdit[] = []
+  let cursor = 0
+  for (const block of blocks) {
+    const heading = answer.slice(cursor, block.start).trim().replace(/^#{1,6}\s+/, '')
+      .replace(/[：:]$/, '').replace(/^[`*]+|[`*]+$/g, '').replace(/^\.\//, '')
+    const path = /\.(?:html?|[cm]?js|css)$/i.test(block.language) ? block.language.replace(/^\.\//, '') : ''
+    if (heading && path && path !== heading) return
+    const name = heading || path
+    const member = name && files.find(file => file.path === name)
+    if (name && !member && name !== filename) return
+    const candidates = member ? [member] : name ? [] : files
+    // A single space can be the final context line of a unified diff.
+    const code = block.source.replace(/\r\n?/g, '\n').replace(/^\n+|\n+$/g, '')
+    // A dynamic heading in one fragment still refers to the selected
+    // record, even if another fragment changes an unrelated calculation.
+    const caption = selectedCaption?.(answer.slice(block.start, block.end))
+    if (caption === null) return
+    if (caption) {
+      if (name && name !== (caption.member?.path ?? filename)) return
+      changes.push(caption)
+    } else if (/^(?:diff --git |--- )/.test(code)) {
+      for (const patch of code.split(/\n(?=diff --git )/)) {
+        const change = diffChange(source, patch, filename, candidates)
+        if (!change || name && (change.member?.path ?? filename) !== name) return
+        changes.push(change)
+      }
+    } else if (code.trimStart().startsWith('<')) {
+      if (member) return
+      const change = elementChange(source, code.trim(), selection)
+      if (!change) return
+      changes.push(change)
+    } else {
+      try {
+        const edits = functionChanges(member ? '' : source, code, candidates)
+        if (!edits) return
+        changes.push(...edits)
+      } catch { return }
+    }
+    cursor = block.end
   }
-  if (code.trimStart().startsWith('<')) return elementChange(source, code.trim(), selection)
-  try { return functionChange(source, code, files) } catch { return }
+  if (answer.slice(cursor).trim()) return
+  const grouped = new Map<string, PageEdit[]>()
+  for (const change of changes) {
+    const path = change.member?.path ?? filename
+    const parts = grouped.get(path) ?? []
+    if (parts.some(other => other.from === change.from || other.from < change.to && change.from < other.to)) return
+    parts.push(change)
+    grouped.set(path, parts)
+  }
+  // One change per file. Preserve every intervening character from the
+  // manuscript even when two functions in that file were returned apart.
+  return [...grouped.values()].map(parts => {
+    parts.sort((a, b) => a.from - b.from)
+    const first = parts[0]
+    if (parts.length === 1) return first
+    const before = first.member?.text ?? source
+    let text = first.text, to = first.to
+    for (const next of parts.slice(1)) {
+      text += before.slice(to, next.from) + next.text
+      to = next.to
+    }
+    return { from: first.from, member: first.member, to, text }
+  })
 }

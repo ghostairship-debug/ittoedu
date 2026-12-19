@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { ordinarySourceChange } from '../../src/main/workbench/execution/ordinarySourceChange'
+import { ordinarySourceChanges } from '../../src/main/workbench/execution/ordinarySourceChange'
+
+function ordinarySourceChange(...args: Parameters<typeof ordinarySourceChanges>) {
+  const edits = ordinarySourceChanges(...args)
+  return edits?.length === 1 ? edits[0] : undefined
+}
 
 function apply(source: string, answer: string) {
   const edit = ordinarySourceChange(source, answer, 'pages/展览.html')
@@ -7,6 +12,38 @@ function apply(source: string, answer: string) {
 }
 
 describe('ordinary JavaScript replacement', () => {
+  it('maps multiple declarations without demanding a fence or a file label', () => {
+    const member = { path: 'src/fee.js', text: 'export function fee(){return 15}', script: true }
+    const page = '<script>function unit(){return "元"}\n// 手改\nlet n=2; function seats(){return n}</script>'
+    const changes = ordinarySourceChanges(page,
+      'function seats(){return n+1}\nfunction fee(){return 22}\nfunction unit(){return "元/人"}', 'a.html', undefined, [member])
+    expect(changes).toHaveLength(2)
+    const [entry, fee] = changes!
+    expect(page.slice(0, entry.from) + entry.text + page.slice(entry.to))
+      .toBe(page.replace('元', '元/人').replace('return n', 'return n+1'))
+    expect(fee).toMatchObject({ member, from: 7, to: member.text.length, text: 'function fee(){return 22}' })
+  })
+
+  it('respects a supplied path even on a single block and rejects a competing destination', () => {
+    const members = ['one.js', 'two.js'].map(path => ({ path, text: 'const run = () => 1', script: true }))
+    const answer = '~~~js\nconst run = () => 2\n~~~'
+    const locate = (reply: string) => ordinarySourceChanges('', reply, 'page.html', undefined, members)
+    expect(locate(answer)).toBeUndefined()
+    expect(locate('### `two.js`\n' + answer)).toMatchObject([{ member: members[1], text: '() => 2' }])
+    expect(locate('### one.js\n' + answer.replace('~~~js', '~~~two.js'))).toBeUndefined()
+    expect(locate('~~~other.js\nconst run = () => 2\n~~~')).toBeUndefined()
+  })
+
+  it('applies an ordinary multi-file diff only where the old lines match', () => {
+    const file = { path: 'b.js', text: 'let n=10\r\n', script: true }
+    const delta = (name: string, old: string, next: string) =>
+      `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n-${old}\n+${next}`
+    const patch = delta('a.html', '<b>1</b>', '<b>2</b>') + '\n' + delta(file.path, 'let n=10', 'let n=20')
+    const receive = (input: string) => ordinarySourceChanges('<b>1</b>', input, 'a.html', undefined, [file])
+    expect(receive(patch)).toMatchObject([{ text: '<b>2</b>' }, { member: file, text: 'let n=20\r\n' }])
+    expect(receive(patch.replace('n=10', 'n=0'))).toBeUndefined()
+  })
+
   it('edits a nested function at its source span, leaving markup, examples and neighbouring code alone', () => {
     const before = 'function shift(n) { return /[}]/.test(n) ? 0 : n }'
     const after = 'function shift(n) {\n  return n + 2\n}'

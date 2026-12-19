@@ -21,7 +21,7 @@ import type { ComponentAuthorField } from '../../../shared/contracts/component-p
 import { webAuthorChanges } from '../../../core/course/webAuthorContent'
 import { projectEntryDirectory } from '../../../core/projectFiles/componentPlatform'
 import { programAuthorFiles } from './programSelectionContext'
-import { continuesPage, ordinarySourceChange } from './ordinarySourceChange'
+import { continuesPage, ordinarySourceChanges, type PageEdit } from './ordinarySourceChange'
 import { reportedTextChange } from './reportedTextChange'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 
@@ -45,9 +45,11 @@ export function copiedPages(tool: ExecutionToolRecord): string[] {
   return data.operation.items?.flatMap(item => item.status === 'success' && item.targetPath && /\.html?$/i.test(item.targetPath)
     ? [item.targetPath] : []) ?? []
 }
+type ProgramChange = { path: string } & ({ content: string } | { edits: { old: string; new: string }[] })
+type PageReplacement = { source: string; target: ToolTarget }
 export type OrdinaryDelivery = { kind: 'chat' | 'applied' } | { kind: 'draft'; source: string } | { kind: 'file'; paths: string[] }
-  | { kind: 'program'; change: { path: string } & ({ content: string } | { edits: { old: string; new: string }[] }) }
-  | { kind: 'replace'; source: string; target: ToolTarget; document: NonNullable<ExecutionToolRecord['hostExpectedDocument']> }
+  | { kind: 'program'; change: ProgramChange | { operations: ProgramChange[] } }
+  | ({ kind: 'replace'; related?: PageReplacement[]; document: NonNullable<ExecutionToolRecord['hostExpectedDocument']> } & PageReplacement)
 
 function pageName({ binding }: DocumentSnapshot) {
   return binding.kind === 'file' ? path.basename(binding.path) : binding.suggestedName
@@ -214,6 +216,30 @@ function captionEdit(value: string, origin: CaptionOrigin, files: PageSource[]) 
   return { from, to, text: next.slice(from, to + next.length - file.text.length), member }
 }
 
+function sourceChanges(source: string, reply: string, name: string, files: PageSource[],
+  location?: { from: number; to: number }, caption?: { origin: CaptionOrigin | null; binding: NonNullable<ComponentAuthorField['binding']> }) {
+  return ordinarySourceChanges(source, reply, name, location, files, caption && (fragment => {
+    const label = selectedCopy(fragment, caption.binding, false)
+    if (label === undefined) return
+    if (!caption.origin) return null
+    const edit = captionEdit(label, caption.origin, files)
+    return edit ? { ...edit, context: caption.origin.context } : null
+  }))
+}
+
+function projectChange(current: string, path: string, edit: PageEdit): ProgramChange {
+  // If a literal repeats, retain the unique source of its property or
+  // record, so an unrelated manual edit can still merge on that revision.
+  for (const { from, to } of [edit, ...(edit.context ?? [])]) {
+    const old = current.slice(from, to)
+    if (old && current.indexOf(old) === from && current.lastIndexOf(old) === from) {
+      const text = current.slice(from, edit.from) + edit.text + current.slice(edit.to, to)
+      return { path, edits: [{ old, new: text }] }
+    }
+  }
+  return { path, content: current.slice(0, edit.from) + edit.text + current.slice(edit.to) }
+}
+
 function unwrappedPage(reply: string) {
   const raw = reply.trim()
   return /^(`{3,}|~{3,})(?:html?)?[ \t]*\r?\n([\s\S]+?)\r?\n\1$/i.exec(raw)?.[2] ?? raw
@@ -256,20 +282,19 @@ function pageEdit(input: ExecutionStart, snapshot: DocumentSnapshot, reply: stri
   }
   const location = selected?.kind === 'html-author-field' && selected.source
     ? authorPageRange(view, selected.source) : undefined
-  const label = caption !== undefined && selected?.kind === 'html-author-field'
-    ? selectedCopy(reply, selected.record.binding, false) : undefined
-  const change = label ? caption && captionEdit(label, caption, files)
-    : ordinarySourceChange(source, reply, pageName(snapshot), location, files)
-  if (change) {
-    const { from, to, text, member } = change
-    if (member) {
-      const target = { kind: 'source-asset' as const, path: member.path }
-      if (allowed(target)) return { target, source: member.text.slice(0, from) + text + member.text.slice(to) }
-      return
+  const changes = sourceChanges(source, reply, pageName(snapshot), files, location,
+    caption !== undefined && selected?.kind === 'html-author-field' ? { origin: caption, binding: selected.record.binding } : undefined)
+  if (changes?.length) {
+    const replacements: PageReplacement[] = []
+    for (const change of changes) {
+      const { from, to, text, member } = change
+      const target: ToolTarget = member ? { kind: 'source-asset', path: member.path }
+        : { kind: 'markdown-range', ...rawPageRange(view, change) }
+      if (!allowed(target)) return
+      replacements.push({ target, source: member ? member.text.slice(0, from) + text + member.text.slice(to) : text })
     }
-    const target = { kind: 'markdown-range' as const, ...rawPageRange(view, change) }
-    if (allowed(target) && text !== source.slice(from, to)) return { source: text, target }
-    return
+    const [first, ...related] = replacements
+    return { ...first, ...(related.length && { related }) }
   }
   if (!selected || !allowed(selected)) return
   if (selected.kind === 'markdown-range' && input.contentOutput?.htmlElement) {
@@ -336,28 +361,18 @@ export function ordinaryDelivery(record: ExecutionRunRecord, reply: string | nul
         const isolated = unwrappedPage(reply)
         return isolated.trim() === page.trim() ? { kind: 'program', change: { content: page, path: paths.get(name)! } } : chat
       }
-      const label = caption && selectedCopy(reply, caption.binding, false)
       const target = program.selected
       if (!caption && target?.authorField?.kind === 'text' && location) {
         const copy = reportedTextChange(reply, target.authorField.initialValue)
         if (copy) return { kind: 'replace', source: copy, target, document: { documentId, epoch, revision } }
       }
-      const edit = label ? caption?.origin && captionEdit(label, caption.origin, files)
-        : ordinarySourceChange(source, reply, name, location, files)
-      if (!edit) return chat
-      const current = edit.member?.text ?? source
-      const path = paths.get(edit.member?.path ?? name)!
-      // If the literal repeats elsewhere use its own property or record to
-      // anchor the local rebase. Never substitute the first matching string.
-      const contexts = label && caption?.origin ? caption.origin.context : []
-      for (const { from, to } of [edit, ...contexts]) {
-        const old = current.slice(from, to)
-        if (old && current.indexOf(old) === from && current.lastIndexOf(old) === from) {
-          const text = current.slice(from, edit.from) + edit.text + current.slice(edit.to, to)
-          return { kind: 'program', change: { path, edits: [{ old, new: text }] } }
-        }
-      }
-      return { kind: 'program', change: { path, content: current.slice(0, edit.from) + edit.text + current.slice(edit.to) } }
+      const changes = sourceChanges(source, reply, name, files, location, caption)
+      if (!changes?.length) return chat
+      // The entry can incorporate a local classic script during preparation.
+      // Give it the new source from this answer, never the previous script.
+      changes.sort((a, b) => Number(!!b.member) - Number(!!a.member))
+      const operations = changes.map(edit => projectChange(edit.member?.text ?? source, paths.get(edit.member?.path ?? name)!, edit))
+      return { kind: 'program', change: operations.length === 1 ? operations[0] : { operations } }
     }
     const edit = pageEdit(input, snapshot, reply)
     if (edit?.target === null) return { kind: 'draft', source: edit.source }
