@@ -171,7 +171,7 @@ export class AgentFileText {
     }
     if (current.source === next) return { data: { path: filename, operationId, status: 'unchanged', beforeVersion: current.version,
       afterVersion: current.version, saved: true, dirty: false } }
-    const rewritten = /\.html?$/i.test(filename) ? reconcileHtmlRewrite(current.source, next) : undefined
+    const rewritten = /\.html?$/i.test(filename) ? reconcileHtmlRewrite(current.source, next, edit ?? 'replace-file') : undefined
     const bytes = Buffer.from(rewritten?.source ?? next, 'utf8'), temporary = path.join(path.dirname(filename), `.${path.basename(filename)}.${randomUUID()}.tmp`)
     const originalStat = await fs.lstat(filename)
     if (!originalStat.isFile() || originalStat.isSymbolicLink()) throw new Error('目标不是普通文件')

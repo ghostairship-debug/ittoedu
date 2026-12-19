@@ -57,6 +57,40 @@ function expectRewritten(source: string) {
   expect(headings(source)).toEqual([{ text: '新标题 & 问题', color: 'teal', translate: expect.stringMatching(/42px.*8px/) }])
 }
 
+it.each([
+  { returned: '\n  旧标题 \t', visible: '老师的标题', conflict: false },
+  { returned: '讨论题', visible: '老师的标题', conflict: true },
+  { returned: '旧标题 · 第二场', visible: '老师的标题 · 第二场', conflict: false },
+  { returned: '老师的标题', visible: '老师的标题', conflict: false },
+])('merges an ordinary whole-page response over unsaved edits ($returned)', async ({ returned, visible, conflict }) => {
+  const { host, path, context } = await fixture(original)
+  const { documentId, epoch, revision } = await host.open(path)
+  const session = host.registry.get(documentId)
+  expect(await session.execute({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: authored } } })).toMatchObject({ status: 'applied' })
+  const target = { kind: 'markdown-range' as const, from: 0, to: authored.length }
+  await host.tools.beginRun({ runId: context.runId, actor: 'agent', documents: [{ documentId, writable: [target] }],
+    contentOutput: { kind: 'content', documentId, target } })
+  const content = page(`<p>先思考</p><h1 id="title">${returned}</h1>`)
+  const result = await host.tools.execute(context.runId, randomUUID(), { name: 'text.replace', input: { content } })
+  expect(result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+  const updated = sourceOf(session.read())
+  expect(updated).toContain(`<p>先思考</p><h1 id="title">${returned}</h1>`)
+  expect(readHtmlAuthoringRecords(updated).heading.binding.baseline).toBe(returned)
+  expect(headings(updated)).toEqual([{ text: visible, color: 'teal', translate: expect.stringMatching(/42px.*8px/) }])
+  if (result.kind !== 'document-operation') throw new Error('Expected HTML revision')
+  if (conflict) expect(result.advisories).toContainEqual(expect.objectContaining({
+    code: 'authoring-preserved', message: expect.stringMatching(/title.*手改/),
+  }))
+  else expect(result.advisories ?? []).toEqual([])
+  if (returned === visible) expect(readHtmlAuthoringRecords(updated).heading.overrides).not.toHaveProperty('text')
+  expect(session.read()).toMatchObject({ dirty: true, undoDepth: 2 })
+  expect(await readFile(path, 'utf8')).toBe(original)
+  await host.internalAPI.save(documentId)
+  const cold = new DocumentHostService(join(context.workspaceRoot, 'cold-journal'))
+  expect(headings(sourceOf(await cold.open(path)))).toEqual(headings(updated))
+})
+
 it('keeps the unsaved position and style through an open-file rewrite, undo and redo', async () => {
   const { host, path, context } = await fixture(original)
   const { documentId } = await host.open(path)
@@ -106,6 +140,18 @@ it('refreshes the existing title binding when file.patch changes just the closed
   expectRewritten(sourceOf(await host.open(path)))
 })
 
+it('keeps a manual title when even an explicit file replacement only adds a trailing space', async () => {
+  const heading = readHtmlAuthoringRecords(authored).heading
+  const source = patchHtmlAuthoringRecords(original, { heading: { ...heading, binding: { ...heading.binding,
+    path: [{ tag: 'body', index: 1 }, { tag: 'h1', index: 0, attributes: { id: 'title' } }] } } })
+  const { host, path, context } = await fixture(source)
+  const content = page('<h1 id="title">旧标题 </h1>')
+  await host.agentFiles.execute(context, 'file.write', { path, mode: 'replace', content }, randomUUID())
+  const saved = await readFile(path, 'utf8')
+  expect(readHtmlAuthoringRecords(saved).heading.binding.baseline).toBe('旧标题 ')
+  expect(headings(saved)).toEqual([{ text: '老师的标题', color: 'teal', translate: expect.stringMatching(/42px.*8px/) }])
+})
+
 it('maps the open title range through both its local patch and the regenerated author records', async () => {
   const { host, path, context } = await fixture(authored)
   const { documentId } = await host.open(path)
@@ -123,6 +169,27 @@ it('maps the open title range through both its local patch and the regenerated a
   expect(session.read().undoDepth).toBe(1)
   const mapped = mapAcknowledgedRange(range, changes)
   expect(updated.slice(mapped.from, mapped.to)).toBe(newText)
+})
+
+it.each(['line', 'document'])('distinguishes unchanged patch context from a whole-page edit (%s)', async scope => {
+  const line = '\n<h1 id="title" data-cw-author-key="heading">旧标题</h1>\n'
+  const draft = patchHtmlAuthoringRecords(page(line), readHtmlAuthoringRecords(authored))
+  const { host, path, context } = await fixture(original)
+  const { documentId, epoch, revision } = await host.open(path)
+  const session = host.registry.get(documentId)
+  await session.execute({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: draft } } })
+  await host.tools.beginRun({ runId: context.runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  const oldText = scope === 'line' ? line : draft
+  const result = await host.agentFiles.execute(context, 'file.patch', { path, oldText,
+    newText: oldText.replace(line, line.replace('旧标题', '讨论题')) }, randomUUID())
+  expect(result.data).toMatchObject({ status: 'applied', dirty: true })
+  expect(sourceOf(session.read())).toContain(line.replace('旧标题', '讨论题'))
+  const expected = [{ text: scope === 'line' ? '讨论题' : '老师的标题', color: 'teal', translate: expect.stringMatching(/42px.*8px/) }]
+  expect(headings(sourceOf(session.read()))).toEqual(expected)
+  await host.internalAPI.save(documentId)
+  const cold = new DocumentHostService(join(context.workspaceRoot, 'cold-journal'))
+  expect(headings(sourceOf(await cold.open(path)))).toEqual(expected)
 })
 
 it('retains the region, class and data identity after an ordinary id replaces a software anchor', async () => {

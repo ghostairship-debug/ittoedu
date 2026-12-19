@@ -2651,7 +2651,7 @@ export class DocumentToolGateway implements ToolGateway {
       const handle = this.capturedHandle(input.runId, input.snapshot, input.target, false)
       return this.applyCanonicalMutations(input.runId, operationId, requestDigest,
         [{ name: 'text.replace', input: { target: 'host-source-operation', content: input.content } }], input.call.input,
-        { handle, assertActive: input.assertActive })
+        { handle, assertActive: input.assertActive, replaceFile: input.call.name === 'file.write' })
     })
   }
 
@@ -3706,7 +3706,7 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   private async applyCanonicalMutations(runId: string, operationId: string, requestDigest: string,
-    mutations: BatchMutationCall[], captureInput: unknown, sourceOperation?: { handle: Handle; assertActive?: () => void },
+    mutations: BatchMutationCall[], captureInput: unknown, sourceOperation?: { handle: Handle; assertActive?: () => void; replaceFile: boolean },
     expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
     const reflow=mutations.find(mutation=>mutation.name==='object.layout'&&mutation.input.intent.kind==='reflow')
     if(reflow?.name==='object.layout'&&reflow.input.intent.kind==='reflow'){
@@ -4481,7 +4481,8 @@ export class DocumentToolGateway implements ToolGateway {
         throw new ToolError('unsupported-operation', '此文档工具不支持当前修改')
       const before = model.source
       const html = /\.html?$/i.test(snapshot.binding.kind === 'file' ? snapshot.binding.path : snapshot.binding.suggestedName)
-      const rewritten = html ? reconcileHtmlRewrite(before, before.slice(0, target.from) + mutation.input.content + before.slice(target.to)) : undefined
+      const rewritten = html ? reconcileHtmlRewrite(before, before.slice(0, target.from) + mutation.input.content + before.slice(target.to),
+        sourceOperation?.replaceFile ? 'replace-file' : target) : undefined
       model = await applyPlanned(rewritten?.changes.length ? { type: 'markdown.replace', source: rewritten.source }
         : { type: 'markdown.splice', from: target.from, to: target.to, text: mutation.input.content })
       const splice = { from: target.from, to: target.to, inserted: mutation.input.content.length }
