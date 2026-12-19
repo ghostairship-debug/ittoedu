@@ -574,7 +574,10 @@ const programActions = new Set(['project.read', 'project.apply', 'file.read', 'f
 const programApply = z.union([projectFileToolSchemas['project.edit'].extend({ finish: z.boolean().optional() }),
   ...projectFileToolSchemas['project.write'].options])
 const programText = z.strictObject({ target: z.string().min(1), content: z.string(), finish: z.boolean().optional() })
-const programPreview = viewObserveInputSchema.options[0].pick({ target: true, detail: true, viewport: true, purpose: true })
+const programPreview = z.union([
+  viewObserveInputSchema.options[0].pick({ target: true, detail: true, viewport: true, purpose: true }),
+  viewObserveInputSchema.options[1].pick({ path: true, project: true, detail: true, viewport: true, purpose: true }),
+])
 function programEditingTools(tools: ModelToolDefinition[], selection: readonly ToolTarget[], scripts: boolean, active?: ActiveRun,
   base = active?.programEdit, routes = active?.programRoutes, readOnly = active?.permission === 'read-only') {
   const expanded = (name: string) => active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? '')
@@ -602,7 +605,7 @@ function programEditingTools(tools: ModelToolDefinition[], selection: readonly T
     if (expanded(tool.name)) return tool
     if (tool.name === 'view.observe') return { ...tool,
       inputSchema: z.toJSONSchema(programPreview) as ModelJsonObject,
-      description: '用文档 target 在隔离窗口试运行当前稿。默认返回画面和控件，detail=state 只取状态和控件。已知连续操作可按需加载 view.check。' }
+      description: '隔离试运行当前稿。用页面 path 从该页开始，或用文档 target 从入口开始。默认含截图，detail=state 只取状态和控件。' }
     if (tool.name === 'workflow') return structuredClone(existingDeliveryTool)
     if (tool.name === 'project.apply') return { ...tool,
       inputSchema: z.toJSONSchema(z.union([...programApply.options, ...(base ? [selectionApply(base)] : []),
@@ -614,7 +617,7 @@ function programEditingTools(tools: ModelToolDefinition[], selection: readonly T
         + '自由源码用已有片段的 path 和 edits:[{old,new}]，old 唯一。整份用 content 或 from，多文件可展开工具。只需此次修改时加 finish:true。' }
     if (tool.name === 'text.replace') return { ...tool, inputSchema: z.toJSONSchema(programText) as ModelJsonObject,
       description: '改所选的一处文案。target 用该项的 writableTarget，content 只放替换后的完整文字。单处文字已是全部任务时加 finish:true，软件按应用回执结束。' }
-    if (tool.name === 'project.read') return { ...tool, description: '按 path 读当前工程文件，含未保存修改。query 按原文定位，full=true 请求全文，nextOffset 续同一次读取。换查询或改后直接跳到指定 offset 须加 refresh:true。无需先列目录。' }
+    if (tool.name === 'project.read') return { ...tool, description: '按 path 读当前稿，含未存修改。path="pages" 查页名、id 和路径。query 定位原文，full=true 读全文，nextOffset 续读。换查询或改后直接跳到指定 offset 须加 refresh:true。' }
     return tool
   })
 }

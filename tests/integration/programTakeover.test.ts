@@ -112,7 +112,11 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source', 'try', 'm
       if (handoff) calls.push({ id: 'deliver', name: 'workflow', argumentsText: JSON.stringify({
         action: 'start', delivery: { target: ref.target, saveAs: '公演.glx' } }) })
     } else if (mode === 'try') {
-      expect(request.tools?.filter(t => t.name.startsWith('view.')).map(t => t.name)).toEqual(['view.observe'])
+      const previews = request.tools?.filter(t => t.name.startsWith('view.'))
+      expect(previews?.map(t => t.name)).toEqual(['view.observe'])
+      expect(previews?.[0]?.inputSchema).toMatchObject({
+        anyOf: [{ required: ['target'] }, { required: ['path'] }],
+      })
     } else if (mode === 'moved') {
       const reply = request.messages.find(m => m.role === 'tool' && m.tool_call_id === 'edit')
       expect(JSON.parse(String(reply?.content))).toMatchObject({ kind: 'error', code: 'target-conflict' })

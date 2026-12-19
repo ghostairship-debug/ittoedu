@@ -43,7 +43,14 @@ it('adds, names, reorders and removes observed mixed pages through the public Ga
     await tool('project.read', { path: flowPath }); committed(await tool('project.apply', { path: flowPath, intent: 'surface.title', title: '讲义改名' }))
     expect(componentSurfaces((await current()).project)[1]).toMatchObject({ id: flowId, title: '讲义改名' })
     flowPath = await pagePath(flowId); spatialPath = await pagePath(spatialId)
-    await tool('project.list', {}); await tool('project.read', { path: spatialPath })
+    await tool('project.list', {})
+    const lookup = await tool('project.read', { path: 'pages', query: '讲义改名', limit: 1 })
+    if (lookup.kind !== 'read') throw new Error('Expected a page lookup')
+    const { matches } = lookup.data as { matches: Array<{ excerpt: string }> }
+    // The excerpt starts on the path line and may include the next page.
+    const [entry] = matches[0].excerpt.split('}')
+    expect(JSON.parse(`{${entry}}`)).toMatchObject({ path: flowPath, title: '讲义改名', id: flowId })
+    await tool('project.read', { path: spatialPath })
     committed(await tool('project.apply', { path: spatialPath, intent: 'surface.move', before: flowPath }))
     model = await current(); expect(componentSurfaces(model.project).map(surface => surface.id)).toEqual([firstId, spatialId, flowId]); expect(model.snapshot.undoDepth).toBe(4)
     flowPath = await pagePath(flowId); await tool('project.read', { path: flowPath })

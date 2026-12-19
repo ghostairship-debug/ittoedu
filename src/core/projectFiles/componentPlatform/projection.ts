@@ -381,7 +381,11 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
       : requested.target.kind === 'container' && JSON.stringify(requested.target.container) === JSON.stringify(target.container)))
   const layouts = componentProjectLayoutViewports(project), defaultViewport = layouts.fallback
   const files: ComponentProjectFile[] = [{ path: 'pages', kind: 'framework',
-    content: json({ pages: componentSurfaces(project).map((surface, index) => ({ path: `${surfacePath(surface.title, index)}.json`, title: surface.title, kind: surface.kind })) }),
+    // Custom navigation uses the surface identity. A page's position in this list
+    // need not be its position among roots (which can include standalone programs).
+    content: json({ pages: componentSurfaces(project).map((surface, index) => ({
+      path: `${surfacePath(surface.title, index)}.json`, title: surface.title, id: surface.id, kind: surface.kind,
+    })) }),
     summary: `${componentSurfaces(project).length} 个页面`,
     note: '页面框架目录。surface.add 新增页面；现存页面路径可用 surface.move、surface.remove、surface.title，before 选择本次列出的页面路径，省略即末尾。身份与编号由软件维护。' }]
   files.push(deferredFile({ path: 'project.json', kind: 'framework', binding: { kind: 'project-settings' },
