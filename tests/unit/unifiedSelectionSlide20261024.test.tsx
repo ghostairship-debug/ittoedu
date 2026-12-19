@@ -135,6 +135,34 @@ function spot(geometry: boolean): ComponentAuthorSpot {
       geometry: { frame: bounds, parentToInstance: [1, 0, 0, 1, 0, 0], author: {}, boxInsets: { width: 0, height: 0 } } } : {}) }
 }
 
+it('scrolls the visible paper through the slide hit plane without selecting or editing it', async () => {
+  const f = await mount()
+  const plane = f.workspace.querySelector<HTMLElement>('[data-slide-authoring-hit-plane]')!
+  const stage = plane.parentElement!, cover = f.ui.container.querySelector('[data-component-render="source"]')!
+  const paper = document.createElement('div'), paragraph = document.createElement('p')
+  paper.dataset.flowPaperScroll = 'true'
+  paper.append(paragraph)
+  f.ui.getByTestId('canvas-stage').append(paper)
+  Object.defineProperties(paper, { clientHeight: { value: 200 }, scrollHeight: { value: 600, writable: true } })
+  painted = x => x < 400 ? [plane, paragraph, paper] : [plane, cover, paragraph, paper]
+  const wheel = (deltaY: number, options: WheelEventInit = {}) =>
+    fireEvent.wheel(plane, { clientX: 300, clientY: 140, deltaY, cancelable: true, ...options })
+  expect(wheel(120, { clientX: 450 })).toBe(true)
+  expect(wheel(120)).toBe(false)
+  expect(paper.scrollTop).toBe(120)
+  wheel(-100, { ctrlKey: true })
+  expect(screen.getByLabelText('画布缩放比例')).toHaveTextContent('110%')
+  const top = stage.style.top
+  wheel(-120)
+  expect(paper.scrollTop).toBe(0)
+  expect(stage.style.top).toBe(top)
+  Object.defineProperty(paper, 'scrollHeight', { value: 200 })
+  wheel(120)
+  expect(stage.style.top).not.toBe(top)
+  expect(f.h.bridge.read().selectedInstanceIds).toEqual([])
+  expect(f.h.first.read().undoDepth).toBe(0)
+})
+
 it('hands a realm whole-object double-click to its explicit editor without starting a pointer gesture', async () => {
   const f = await mount(), edit = vi.fn((event: Event) => event.preventDefault())
   f.workspace.addEventListener('course-object-edit', edit)

@@ -178,6 +178,25 @@ function SlideInstance({ id, project, surfaceId, preview, ports, renderRoots, cl
 const emptyPreview = (): SlideWorkspaceAuthoringResult => ({ preview: {}, guides: [], marquee: null })
 const controls = '.canvas-mode-switch,.canvas-view-bar,.command-menu,.selection-quick-bar,.text-edit-overlay,.text-edit-toolbar,[data-component-professional-editor],[data-inline-flow],.document-block-handle'
 const outsideStage = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest(controls))
+
+/** Keep the hit plane for first-drag selection. Only the content directly
+ * under it can consume a wheel, and only while its paper can still move. */
+function scrollPreviewPaper(event: WheelEvent): boolean {
+  const plane = event.target
+  if (!(plane instanceof Element) || !plane.hasAttribute('data-slide-authoring-hit-plane')
+    || event.buttons || event.shiftKey || event.altKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return false
+  const hit = plane.ownerDocument.elementsFromPoint(event.clientX, event.clientY).find(node => node !== plane)
+  for (let paper = hit?.closest<HTMLElement>('[data-flow-paper-scroll]'); paper;
+    paper = paper.parentElement?.closest<HTMLElement>('[data-flow-paper-scroll]')) {
+    if (paper.scrollHeight <= paper.clientHeight) continue
+    const top = paper.scrollTop
+    const unit = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? paper.clientHeight : 1
+    paper.scrollTop += event.deltaY * unit
+    if (paper.scrollTop !== top) return true
+  }
+  return false
+}
+
 const wholeNativeKey = (key: string | null | undefined) =>
   ['guoling.text', 'guoling.formula', 'guoling.table', 'guoling.chart', 'guoling.image'].includes(key ?? '')
 const spotKey = (spot: ComponentAuthorSpot) => `${spot.instanceId}:${spot.authorKey ?? spot.id}:${JSON.stringify(spot.scope ?? {})}`
@@ -446,14 +465,15 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     return ports.registerObservation?.(snapshot.surfaceId, { readZoom: () => viewRef.current.zoom, setZoom, reset: resetView })
   }, [ports.registerObservation, snapshot.surfaceId, setZoom, resetView])
   useEffect(() => { ports.navigationChanged?.() }, [view.zoom, ports.navigationChanged])
-  const wheel = useRef({ view, stageTransform, mode: snapshot.canvasMode }); wheel.current = { view, stageTransform, mode: snapshot.canvasMode }
+  const wheel = useRef({ view, stageTransform, hand }); wheel.current = { view, stageTransform, hand }
   useEffect(() => {
     const element = workspaceRef.current
     if (!element) return
-    const zoomByWheel = (event: WheelEvent) => {
+    const onWheel = (event: WheelEvent) => {
       const current = wheel.current
       if (outsideStage(event.target)) return
       if (event.ctrlKey || event.metaKey) { event.preventDefault(); setZoom(current.view.zoom + (event.deltaY < 0 ? 0.1 : -0.1)); return }
+      if (!current.hand && !space.current && !pan.current && scrollPreviewPaper(event)) { event.preventDefault(); return }
       const range = stageViewportPanRange(current.stageTransform)
       const sideways = event.shiftKey && !event.deltaX, dx = sideways ? event.deltaY : event.deltaX, dy = sideways ? 0 : event.deltaY
       const x = range.x && dx ? Math.max(range.x.min, Math.min(range.x.max, current.view.x - dx)) : current.view.x
@@ -461,8 +481,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       if (x === current.view.x && y === current.view.y) return
       event.preventDefault(); setView(previous => ({ ...previous, x, y }))
     }
-    element.addEventListener('wheel', zoomByWheel, { passive: false })
-    return () => element.removeEventListener('wheel', zoomByWheel)
+    element.addEventListener('wheel', onWheel, { passive: false })
+    return () => element.removeEventListener('wheel', onWheel)
   }, [Boolean(project), setZoom])
   const resolveNativeEditorTarget = (instanceId: string) => {
     const current = latest.current.ports.read()
