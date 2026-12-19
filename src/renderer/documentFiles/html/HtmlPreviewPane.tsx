@@ -16,6 +16,7 @@ import { HtmlPreviewController, type HtmlPreviewGesture, type HtmlSelectedTarget
 import type { HtmlTextDrafts } from './htmlTextDrafts'
 import './htmlPreview.css'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
+import { commitProgramEdit, programModules, programTextField } from './htmlProgramSources'
 import { LocalAuthorTransformGesture, type FreeResizeHandle } from '../../componentPlatform/surfaces/slide/freeTransformGesture'
 import { frameToSpaceMatrix, transformPoint } from '../../../core/components/geometry'
 import type { ComponentFrame } from '../../../shared/contracts/component-platform/frame'
@@ -66,6 +67,7 @@ export interface HtmlPreviewPaneProps {
   viewPosition?: { current: { index: number; scroll: number } }
   textDrafts: HtmlTextDrafts
   onInlineDraftChange?(id: number | undefined): void
+  programInput?: { current: (() => Promise<boolean>) | null }
   onUndo(): void
   onRedo(): void
   onSave?(): void
@@ -84,7 +86,7 @@ export interface HtmlPreviewPaneProps {
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
-export function HtmlPreviewPane({ lease, documents, committed, analysis: providedAnalysis, viewPosition, textDrafts, onInlineDraftChange, onUndo, onRedo, onSave, active = true, toolbarLeading,
+export function HtmlPreviewPane({ lease, documents, committed, analysis: providedAnalysis, viewPosition, textDrafts, onInlineDraftChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
   pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, target, onTargetChange, onOpenDocument, onRevealSource }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const frame = useRef<HTMLIFrameElement>(null)
@@ -102,6 +104,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
   const source = committed.model.kind === 'text' ? committed.model.source : ''
   const analysis = useMemo(() => providedAnalysis?.source === source ? providedAnalysis : new HtmlSourceAnalysis(source), [providedAnalysis, source])
   const latestSource = useRef(source)
+  const latestAssets = useRef(committed.model.resources.assets)
   const latestAnalysis = useRef(analysis)
   const history = useRef<ChangeRecord[]>([])
   // An answer can arrive after the author clicks another field. Keep only
@@ -135,9 +138,14 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
       const head = event.type === 'changed' ? event.snapshot : event.head
       if (head.saving) { saving.add(head.documentId); return }
       const { binding } = head
-      if (!saving.delete(head.documentId) || head.saveError || binding.kind !== 'file' || !binding.version) return
+      if (binding.kind !== 'file' || !binding.version) return
       const script = localScripts.find(item => sameWorkspacePath(item.path, binding.path))
       if (!script) return
+      if (event.type !== 'state' && head.undoHead?.actor === 'agent' && head.undoHead.operationId === event.operationId) {
+        setStale(true)
+        return
+      }
+      if (!saving.delete(head.documentId) || head.saveError) return
       setScriptChanges(current => {
         const others = current.filter(item => item.loadId !== loadId || item.name !== script.name)
         return binding.version === script.version ? others : [...others, { loadId, name: script.name }]
@@ -400,6 +408,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
     setModePending(editModeRef.current)
     setEditMode(false)
     latestSource.current = source
+    latestAssets.current = committed.model.resources.assets
     latestAnalysis.current = analysis
     textHits.current.clear()
     history.current = []
@@ -519,6 +528,23 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
 
   useEffect(() => {
     const instance = controller.current
+    // A script, stylesheet or data file can change without touching the entry
+    // HTML. Full snapshots also clone unchanged buffers across IPC.
+    const assets = committed.model.resources.assets
+    const previousAssets = latestAssets.current
+    latestAssets.current = assets
+    if (assets !== previousAssets && (Object.keys(assets).length !== Object.keys(previousAssets).length
+      || Object.entries(assets).some(([name, bytes]) => {
+        const before = previousAssets[name]
+        return before !== bytes && (before?.length !== bytes.length || bytes.some((value, i) => value !== before[i]))
+      }))) {
+      fieldAfterLoad.current = locatingPartialText ? undefined : instance?.fieldForReload()
+      latestSource.current = source
+      latestAnalysis.current = analysis
+      instance?.updateCommitted(committed, analysis)
+      setStale(true)
+      return
+    }
     if (!active) { instance?.updateCommitted(committed, analysis); if (source !== latestSource.current) setStale(true); return }
     if (!instance || source === latestSource.current) { instance?.updateCommitted(committed, analysis); return }
     const previous = latestSource.current
@@ -601,6 +627,13 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
   }, [active, frameReady, target, analysis, committed.revision, lease.loadId])
   useEffect(() => { if (active && stale) refreshPreservingView() }, [active, stale, lease.url])
 
+  const selectedOverrides = selected?.report.authoring && analysis.authoring.authoringRecords[selected.report.authoring.authorKey]?.overrides
+  const dynamic = selected?.report.kind === 'text' && selected.resolved.status === 'editable' && !!selected.resolved.locator.authoring
+  const programField = useMemo(() => {
+    if (!selected || !dynamic || selectedOverrides?.text !== undefined || lease.development?.running) return
+    const html = analysis.authoring.source
+    return programTextField(html, programModules(html, committed, lease), selected.report)
+  }, [selected, dynamic, selectedOverrides?.text, analysis, committed.model, lease])
   const finishInline = (value: string, retainSelection?: boolean): Promise<boolean> => {
     if (inlineSubmitting.current) return inlineSubmitting.current
     const target = selectedTarget.current, broker = controller.current
@@ -617,7 +650,14 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
       if (retainSelection === false) { contentEditingRef.current = false; setContentEditing(false) }
     }
     if (value === target.report.rawText) { complete(); return Promise.resolve(true) }
-    const pending: Promise<boolean> = broker.editText(value, target).then(result => {
+    const field = target.report.handle === selected?.report.handle && programField
+    const write = field ? commitProgramEdit(committed, lease, field.file,
+      { kind: 'field', id: field.id, key: field.key, value }, true).then(result => {
+      if (result.notice) setIssue(result.notice)
+      if (result.reload) setStale(true)
+      return { status: 'applied' as const }
+    }) : broker.editText(value, target)
+    const pending: Promise<boolean> = write.then(result => {
       if (result.status === 'applied' || result.status === 'unchanged') {
         textDrafts.applied(target, inputSource, value)
         if (inlineSubmitting.current === pending) complete()
@@ -646,7 +686,11 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
   const inlineSource = departing?.source ?? source
   const inlineDraft = inlineTarget?.report.kind === 'text' && inlineTarget.resolved.status === 'editable'
     ? textDrafts.find(inlineTarget, inlineSource) : undefined
-  const selectedOverrides = selected?.report.authoring && analysis.authoring.authoringRecords[selected.report.authoring.authorKey]?.overrides
+  useLayoutEffect(() => {
+    if (!programInput || !programField || !inlineDraft) return
+    programInput.current = () => inlineComposing ? Promise.resolve(false) : finishInlineRef.current(inlineDraft.value)
+    return () => { programInput.current = null }
+  }, [programInput, programField, inlineDraft, inlineComposing])
   // A style or geometry override alone still allows a source-backed text edit.
   const displayOnly = selected?.report.kind === 'text' && selected.resolved.status === 'editable'
     && (Boolean(selected.resolved.locator.authoring) || selectedOverrides?.text !== undefined)
@@ -860,7 +904,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
               cursor: handleCursor(handle), touchAction: 'none' }} />)}
         </div>}
         {selected && quickBar && active && (editMode || contentEditing) && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
-          partialSource={locatingPartialText} displayOnly={displayOnly}
+          partialSource={locatingPartialText} displayOnly={displayOnly && !programField} programField={programField?.key}
           key={selected.report.handle} onOpenDocument={onOpenDocument && ((path, value) => {
             if (value !== undefined && selectedTarget.current?.report.handle === selected.report.handle)
               appliedJsx.current = { report: selected.report, value }
@@ -896,6 +940,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
       </div>
       {structureMounted && <Suspense fallback={structureOpen && active ? <p role="status">正在加载结构与样式…</p> : null}>
         <HtmlStructureEditor committed={committed} lease={lease} analysis={analysis} active={active && structureOpen} target={target ?? null}
+          onScriptChange={refreshPreservingView} onOpenDocument={onOpenDocument}
           onTargetChange={(value, node, path) => {
             controller.current?.clearSelection()
             targetPublisher.current?.(value)

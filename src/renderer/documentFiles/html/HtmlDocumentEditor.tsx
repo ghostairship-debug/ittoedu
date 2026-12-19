@@ -7,7 +7,7 @@ import { useHtmlDevelopmentService } from './HtmlDevelopmentService'
 import { useHtmlPortableExport } from './HtmlPortableExport'
 import { HtmlTableChart } from './HtmlTableChart'
 import { hasAnimationControls, setAnimationControls } from './htmlAnimationControls'
-import { commitHtmlSource } from './commitHtmlSource'
+import { commitHtmlSource, currentScript } from './commitHtmlSource'
 import { HtmlTextDrafts } from './htmlTextDrafts'
 import { htmlTargetNode, type HtmlEditingTarget, type HtmlSourceSelection } from './htmlEditingTarget'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
@@ -25,6 +25,7 @@ export interface HtmlDocumentEditorProps {
   onRedo(): void
   onSave?(): void
   onPendingDraftChange?(dirty: boolean): void
+  onPendingScriptsChange?(names: string[]): void
   documentActions?: ReactNode
   onTargetSource?(target: HtmlSourceSelection | null): void
   documents?: DocumentHostAPI
@@ -33,22 +34,40 @@ export interface HtmlDocumentEditorProps {
 }
 
 export interface HtmlDocumentEditorHandle extends PlainTextDocumentEditorHandle {
+  saveScripts(): Promise<boolean>
   flush(): { ready: boolean; source: string; sourceChangeHints?: Array<{ from: number; to: number; inserted: number }> }
   prepare(): Promise<{ ready: boolean; source: string; issue?: string; sourceChangeHints?: Array<{ from: number; to: number; inserted: number }> }>
 }
 
 /** HTML is still one canonical text document. The preview lease is a view of its committed source. */
-export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocumentEditorProps>(function HtmlDocumentEditor({ tabId, active = true, committed, source, onDraft, onUndo, onRedo, onSave, onPendingDraftChange, documentActions, onTargetSource, documents, onOpenDocument, onOpenModel }, ref) {
+export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocumentEditorProps>(function HtmlDocumentEditor({ tabId, active = true, committed, source, onDraft, onUndo, onRedo, onSave, onPendingDraftChange, onPendingScriptsChange, documentActions, onTargetSource, documents, onOpenDocument, onOpenModel }, ref) {
   const committedSource = committed.model.kind === 'text' ? committed.model.source : ''
   const latestSource = useRef(source); latestSource.current = source
   const latestCommittedSource = useRef(committedSource); latestCommittedSource.current = committedSource
   const [mode, setMode] = useState<'preview' | 'source'>('preview')
   const [previewLease, setLease] = useState<HtmlPreviewLease | null>(null)
+  useEffect(() => {
+    onPendingScriptsChange?.(previewLease?.openScripts?.filter(script => script.dirty).map(script => script.name) ?? [])
+  }, [previewLease?.openScripts, onPendingScriptsChange])
+  useEffect(() => {
+    if (!previewLease?.openScripts?.some(script => script.dirty)) return
+    return (documents ?? window.desktopAPI?.documents)?.subscribe(event => {
+      if (event.type === 'closed') return
+      const head = event.type === 'changed' ? event.snapshot : event.head
+      if (head.dirty || head.saving || head.saveError) return
+      const saved = previewLease.openScripts?.find(script => script.documentId === head.documentId
+        && script.epoch === head.epoch && script.revision === head.revision && script.dirty)
+      if (saved) setLease(existing => existing?.openScripts?.includes(saved)
+        ? { ...existing, openScripts: existing.openScripts.map(script => script === saved ? { ...script, dirty: false } : script) }
+        : existing)
+    })
+  }, [documents, previewLease?.openScripts])
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [viewIssue, setViewIssue] = useState<string | null>(null)
   const [recoveryIssue, setRecoveryIssue] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
   const sourceEditor = useRef<PlainTextDocumentEditorHandle>(null)
+  const programInput = useRef<(() => Promise<boolean>) | null>(null)
   const composing = useRef(false)
   const latestRevision = useRef(committed.revision); latestRevision.current = committed.revision
   const [target, setTarget] = useState<HtmlEditingTarget | null>(null)
@@ -86,6 +105,8 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const pendingSource = () => sourceEditor.current?.flush() ?? { ready: true, source: latestSource.current }
   const prepare = async () => {
     const captured = inputOwner.current
+    if (programInput.current && !await programInput.current())
+      return { ready: false, source: latestSource.current, issue: '程序数据尚未应用，已保留输入。' }
     for (;;) {
       if (composing.current) return { ready: false, source: latestSource.current, issue: '请先完成当前文字输入。' }
       const current = pendingSource(), drafts = textDrafts.read(), revision = latestRevision.current
@@ -112,6 +133,17 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     const sourceChangeHints: Array<{ from: number; to: number; inserted: number }> = []
     const prepared = textDrafts.prepare(current.source, sourceChangeHints)
     return prepared.ready && sourceChangeHints.length ? { ...prepared, sourceChangeHints } : prepared
+  }, saveScripts: async () => {
+    if (!previewLease?.openScripts?.length) return true
+    setViewIssue(null)
+    try {
+      for (const script of previewLease.openScripts) {
+        if (!script.dirty || !(await currentScript(previewLease, script)).dirty) continue
+        const saved = await (documents ?? window.desktopAPI.documents!).save(script.documentId)
+        if (saved.dirty) throw new Error(script.name + ' 仍有未保存的修改。')
+      }
+      return true
+    } catch (error) { setViewIssue(error instanceof Error ? error.message : String(error)); return false }
   }, clearSelection: () => { sourceEditor.current?.clearSelection(); window.getSelection()?.removeAllRanges(); selectTarget(null) },
     revealRange: range => {
       if (range.revision !== committed.revision || source !== committedSource) return false
@@ -119,7 +151,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       setMode('source')
       sourceEditor.current?.revealRange(range)
       return true
-    } }), [source, textDrafts, recovery, committed.revision, onTargetSource])
+    } }), [source, textDrafts, recovery, committed.revision, onTargetSource, previewLease, documents])
 
   const binding = committed.binding
   const documentId = committed.documentId
@@ -271,7 +303,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     </details>}
     <div className="html-document-editor__preview" hidden={mode !== 'preview'}>
       {lease ? <HtmlPreviewPane onOpenDocument={onOpenDocument} lease={lease} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
-        documents={documents} target={target} onTargetChange={selectTarget} onInlineDraftChange={setInlineDraftId}
+        documents={documents} target={target} onTargetChange={selectTarget} onInlineDraftChange={setInlineDraftId} programInput={programInput}
         onRevealSource={address => { selectTarget({ revision, source: address }); setViewIssue(null); setMode('source') }}
         onUndo={onUndo} onRedo={onRedo} onSave={onSave} toolbarLeading={viewControls}
         pendingSourceDraft={source !== committedSource} onReloadRequest={() => reloadPreview.current?.()}

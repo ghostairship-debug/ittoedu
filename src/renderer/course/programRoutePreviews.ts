@@ -9,9 +9,9 @@ type Element = DefaultTreeAdapterTypes.Element
 
 // Use the same cursor and literals as page reordering. Project direct text
 // writes only. No program creation, event dispatch or call to the renderer.
-export function routeTextPreviews(html: string): ProgramLocation[] {
-  const plan = analyzeProgramRoutes(html)
-  if (!plan?.pageReads?.length) return []
+export function routeTextBindings(html: string, module?: string) {
+  const plan = analyzeProgramRoutes(module ?? html, module === undefined ? 'html' : 'module')
+  if (!plan?.pageReads?.length) return
   const { ast, pages, pageReads } = plan
   const constants = new Map<string, AnyNode>()
   for (const node of ast.nodes) {
@@ -23,8 +23,8 @@ export function routeTextPreviews(html: string): ProgramLocation[] {
   const targets = new Map<string, { part: AuthorScenePart; elementPath: number[] } | null>()
   function visit(node: Element, path: number[], elementPath: number[]) {
     const tag = node.tagName, id = node.attrs.find(a => a.name === 'id')?.value ?? ''
-    for (const key of id ? [tag, '#' + id] : [tag])
-      if (!targets.has(key)) targets.set(key, node.childNodes.some(child => 'tagName' in child) ? null : { part: { tag, id, path }, elementPath })
+    const hit = node.childNodes.some(child => 'tagName' in child) ? null : { part: { tag, id, path }, elementPath }
+    for (const key of id ? [tag, '#' + id] : [tag]) if (!targets.has(key)) targets.set(key, hit)
     let index = 0
     node.childNodes.forEach((child, i) => {
       if ('tagName' in child) visit(child, [...path, i], [...elementPath, index++])
@@ -32,7 +32,7 @@ export function routeTextPreviews(html: string): ProgramLocation[] {
   }
   const root = parse(html).childNodes.find((n): n is Element => n.nodeName === 'html')
   const body = root?.childNodes.find((n): n is Element => n.nodeName === 'body')
-  if (!body) return []
+  if (!body) return
   visit(body, [], [])
   const writes = new Map<AuthorScenePart, { key: string; elementPath: number[] }>()
   for (const node of ast.nodes) {
@@ -47,9 +47,16 @@ export function routeTextPreviews(html: string): ProgramLocation[] {
     const arg = string(lookup.arguments[0]), fn = property(method, computed)
     const target = arg && targets.get(fn === 'getElementById' ? '#' + arg : fn === 'querySelector' ? arg : '')
     if (!target || !/^(?:h[1-6]|p|output|span|strong|div|main|small)$/.test(target.part.tag)) continue
-    if (writes.has(target.part)) return []
+    if (writes.has(target.part)) return
     writes.set(target.part, { key, elementPath: target.elementPath })
   }
+  return { ast, pages, writes }
+}
+
+export function routeTextPreviews(html: string): ProgramLocation[] {
+  const bindings = routeTextBindings(html)
+  if (!bindings) return []
+  const { ast, pages, writes } = bindings
   const result: ProgramLocation[] = []
   for (const page of pages) {
     const preview: AuthorScenePart[] = [], texts: ProgramLocationText[] = []

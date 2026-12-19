@@ -14,7 +14,7 @@ import type { HtmlSelectedTarget } from './htmlPreviewController'
 
 export interface HtmlSelectionToolbarHandle { toggleFormat(format: TextFormatShortcut): void }
 
-export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, partialSource, displayOnly, style, onEdit, onStyle, onOpenDocument, onInspect, prepareTarget, commands }: {
+export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, partialSource, displayOnly, programField, style, onEdit, onStyle, onOpenDocument, onInspect, prepareTarget, commands }: {
   target: HtmlSelectedTarget
   committed: DocumentSnapshot
   lease: HtmlPreviewLease
@@ -24,6 +24,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   composing: boolean
   partialSource?: boolean
   displayOnly: boolean
+  programField?: string
   style: Record<string, string | undefined>
   onEdit(): void
   onInspect?(): void
@@ -51,9 +52,9 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   } }))
   return <SelectionQuickBar anchor={anchor} bounds={bounds} label="HTML 对象快捷工具条"
     selectionKey={`${committed.documentId}:${committed.epoch}:${target.report.handle}`}>
-    <QuickBarLabel>{editing && displayOnly
+    <QuickBarLabel>{programField ? '程序数据 · ' + programField : editing && displayOnly
       ? <span style={{ display: 'inline-block', verticalAlign: 'middle', lineHeight: '15px' }}>
-        这里只改显示。要改数据，<br />选中后请 AI 改源码。
+        这里只改显示。可在「结构与样式」<br />查看程序数据。
       </span>
       : editing ? '内容编辑' : target.report.kind === 'text' ? '文字对象' : '图片对象'}</QuickBarLabel>
     <fieldset disabled={busy || composing} style={{ display: 'contents' }}>

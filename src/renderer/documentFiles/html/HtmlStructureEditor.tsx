@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { type HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
@@ -9,9 +9,9 @@ import { htmlNodePath, htmlTargetNode, type HtmlEditingTarget } from './htmlEdit
 import type { HtmlTargetReport } from './htmlPreviewController'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import { ProgramStructureEditors, type ProgramSection } from '../../ui/ProgramStructureEditors'
-import { editProgramStructure, type ProgramStructureEdit } from '../../../shared/html/programStructure'
-import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
-import { commitHtmlSource } from './commitHtmlSource'
+import { inspectProgramStructure, type ProgramStructureEdit } from '../../../shared/html/programStructure'
+import { currentScript, type OpenScript } from './commitHtmlSource'
+import { commitProgramEdit, programModules } from './htmlProgramSources'
 
 export interface HtmlStructureEditorProps {
   committed: DocumentSnapshot
@@ -19,6 +19,8 @@ export interface HtmlStructureEditorProps {
   lease: HtmlPreviewLease
   pendingDraft?: boolean
   beforeSourceEdit?(): Promise<boolean>
+  onScriptChange?(): void
+  onOpenDocument?(path: string): Promise<void>
   loading?: boolean
   active?: boolean
   target?: HtmlEditingTarget | null
@@ -31,7 +33,8 @@ function nodeLabel(node: HtmlSourceNode): string {
 }
 
 /** Controls are projections of the committed source. Every application returns to its existing Main transaction. */
-export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft = false, beforeSourceEdit, loading = false, active = true, target, onTargetChange }: HtmlStructureEditorProps) {
+export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft = false, beforeSourceEdit, loading = false,
+  active = true, target, onTargetChange, onScriptChange, onOpenDocument }: HtmlStructureEditorProps) {
   const displayedAnalysis = useRef(analysis)
   if (active) displayedAnalysis.current = analysis
   const source = displayedAnalysis.current.source
@@ -126,27 +129,49 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
   useEffect(() => { if (active) grapes.current?.project(source, lease.url, structure) }, [active, source, committed.documentId, committed.epoch, committed.revision, lease.url, structure])
   useEffect(() => { if (active) grapes.current?.select(selectedKey) }, [active, selectedKey])
   const programs: ProgramSection[] = []
-  if (tab === 'data') {
-    const { authoring: { source: html }, program: { routes, lists } } = displayedAnalysis.current
+  const programFiles = useMemo(() => {
+    if (tab !== 'data' || !active) return []
+    const html = analysis.authoring.source
+    const modules = programModules(html, committed, lease)
+    return [{ path: '', text: html, info: analysis.program }, ...modules
+      .map(file => ({ ...file, info: inspectProgramStructure(file.text, 'module') }))]
+  }, [tab, active, analysis, committed.binding.kind, committed.model.resources, lease])
+  const scriptAction = async (script: OpenScript, type: 'undo' | 'redo' | 'save') => {
+    if (!editable) return
+    setBusy(true); setIssue(null)
+    try {
+      const api = window.desktopAPI.documents!
+      const { documentId, epoch, revision } = script
+      await currentScript(lease, script)
+      if (type === 'save') await api.save(documentId)
+      else {
+        const result = await api.dispatch({ documentId, epoch, baseRevision: revision,
+          actor: 'human', operationId: crypto.randomUUID(), mutation: { type } })
+        if ('message' in result) throw new Error(result.message)
+      }
+      if (type !== 'save') onScriptChange?.()
+    } catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
+    finally { setBusy(false) }
+  }
+  for (const { path, text: html, info: { routes, lists } } of programFiles) {
     const change = async (edit: ProgramStructureEdit) => {
       if (!editable || edit.kind === 'cell') return false
       setBusy(true)
       setIssue(null)
       try {
         if (beforeSourceEdit && !await beforeSourceEdit()) throw new Error('请先保留正在编辑的文字。')
-        const next = editProgramStructure(html, edit)
-        if (next === undefined) throw new Error('这处改动无法定位到当前网页，原稿已保留。')
-        const rewrite = reconcileHtmlRewrite(source, next)
-        await commitHtmlSource(committed, rewrite.source)
-        if (rewrite.notice) setIssue(rewrite.notice)
+        const result = await commitProgramEdit(committed, lease, { path, text: html }, edit)
+        if (result.reload) onScriptChange?.()
+        if (result.notice) setIssue(result.notice)
         return true
       } catch (error) {
         setIssue(error instanceof Error ? error.message : String(error))
         return false
       } finally { setBusy(false) }
     }
-    if (routes) programs.push({ key: 'pages', html, routes, change })
-    for (const list of lists) programs.push({ key: 'data:' + list.key, html, list, change })
+    const caption = path && ' · ' + path
+    if (routes) programs.push({ key: path + ':pages', html, routes, change, caption })
+    for (const list of lists) programs.push({ key: path + ':data:' + list.key, html, list, change, caption })
   }
   const applyJson = () => {
     if (!data) return
@@ -239,6 +264,19 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
         <pre>{rule.declarations}</pre>{styleForm(true)}</> : <p>没有可定位的内联样式规则。外部 CSS 请在其源码文件中编辑。</p>}
     </>}
     <div hidden={tab !== 'data'}>
+      {lease.openScripts?.map(script => {
+        const file = lease.localScripts?.find(item => item.name === script.name)
+        if (!file || !script.dirty && !script.undoDepth && !script.redoDepth) return null
+        return <fieldset key={script.documentId} disabled={!editable}>
+          <legend>{script.name}{script.dirty ? ' · 未保存' : ' · 已保存'}</legend>
+          <div className="html-structure-editor__actions">
+            <button type="button" disabled={!script.undoDepth} onClick={() => void scriptAction(script, 'undo')}>撤销脚本修改</button>
+            <button type="button" disabled={!script.redoDepth} onClick={() => void scriptAction(script, 'redo')}>重做脚本修改</button>
+            <button type="button" disabled={!script.dirty} onClick={() => void scriptAction(script, 'save')}>保存脚本</button>
+            {onOpenDocument && <button type="button" onClick={() => void onOpenDocument(file.path)}>打开源码</button>}
+          </div>
+        </fieldset>
+      })}
       <ProgramStructureEditors sources={programs} blocked={!editable} onIssue={setIssue} />
     </div>
     {tab === 'data' && <>

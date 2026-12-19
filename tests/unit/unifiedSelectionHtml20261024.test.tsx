@@ -132,7 +132,7 @@ it('explains the display-only edit only while editing a generated label and keep
     expect(test.view.queryByText(/这里只改显示/)).toBeNull()
     await test.receive({ event: 'targets', intent: 'edit', targets: [generated] })
     const bar = test.view.getByRole('toolbar', { name: 'HTML 对象快捷工具条' })
-    expect(bar).toHaveTextContent('这里只改显示。要改数据，选中后请 AI 改源码。')
+    expect(bar).toHaveTextContent('这里只改显示。可在「结构与样式」查看程序数据。')
     const input = test.view.getByRole('textbox', { name: '编辑此处文字' })
     input.textContent = '小满'
     fireEvent.input(input)

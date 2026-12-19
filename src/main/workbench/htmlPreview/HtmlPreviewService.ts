@@ -325,6 +325,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     let rootRealPath = '', entryRealPath = ''
     let collectResources: ActiveLease['collectResources'], readDraftResource: ActiveLease['readDraftResource']
     const openedSources = new Map<string, Uint8Array>()
+    const openedDocuments = new Map<string, DocumentSnapshot>()
     let readLocalFiles: ReturnType<typeof createHtmlPreviewResourceCollector>['localFiles'] | undefined
     if (binding.kind === 'file') {
       rootRealPath = await fs.realpath(path.dirname(binding.path))
@@ -333,7 +334,11 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       if (!stat.isFile() || !isContainedPath(rootRealPath, entryRealPath)) throw new Error('HTML preview entry is outside its folder')
       const collect = createHtmlPreviewResourceCollector((source, root) =>
         this.options.readCapturedHtmlPreviewSources?.(snapshot.documentId, source, root) ?? Promise.resolve(undefined),
-        this.options.readOpenedSource && { read: this.options.readOpenedSource, files: openedSources })
+        this.options.readOpenedSource && { read: async filename => {
+          const document = await this.options.readOpenedSource!(filename)
+          if (document) openedDocuments.set(filename, document)
+          return document
+        }, files: openedSources })
       collectResources = source => collect(source, rootRealPath)
       readLocalFiles = collect.localFiles
     } else {
@@ -359,6 +364,12 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     }
     const resourceSources = await collectResources(snapshot.model.source, snapshot)
     const localFiles = development?.status.running ? undefined : await readLocalFiles?.()
+    const openScripts = localFiles?.localScripts?.flatMap(({ name, path }) => {
+      const opened = openedDocuments.get(path)
+      if (!openedSources.has(path) || opened?.model.kind !== 'text') return []
+      const { documentId, epoch, revision, dirty, undoDepth, redoDepth } = opened
+      return [{ name, documentId, epoch, revision, dirty, undoDepth, redoDepth, source: opened.model.source }]
+    })
     const resourceUrls = [...new Set(resourceSources.map(source => source.url))]
     const ownerNow = this.currentOwner()
     const snapshotNow = await this.options.readDocument(request.documentId)
@@ -379,6 +390,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       revision: snapshot.revision, bindingVersion: htmlPreviewBindingVersion(binding),
       loadId: draft ? draft.public.loadId : randomUUID(), url: draft ? draft.public.url : htmlPreviewFileUrl(token, entryName),
       ...localFiles,
+      ...(openScripts?.length && { openScripts }),
       ...(development && { development: development.status }),
     }
     this.policy.replacePreviewLease({ leaseId: lease.leaseId, connectOrigins: [], remoteAssetUrls: resourceUrls }, current.owner)
