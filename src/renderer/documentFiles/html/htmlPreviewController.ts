@@ -34,6 +34,7 @@ export interface HtmlPreviewControllerEvents {
   beforeTargetChange?(target: HtmlSelectedTarget | null): Promise<boolean>
   onGesture?(gesture: HtmlPreviewGesture, target: HtmlSelectedTarget): void
   onImageDrag?(origin: HtmlImageDragOrigin, cancelled?: boolean): void
+  onImageFileDrag?(point: { x: number; y: number } | null, file?: File | null): void
 }
 
 // Unedited DOM fields get new author keys on each load. Require the page's
@@ -93,7 +94,9 @@ export class HtmlPreviewController {
       this.recordsSource = snapshot.model.source
       this.iframe.contentWindow?.postMessage({ type: 'html-preview.authoring-records', loadId: this.lease.loadId, records }, '*')
     }
-    if (changed && this.editMode) this.iframe.contentWindow?.postMessage({ type: 'html-preview.refresh-targets', loadId: this.lease.loadId }, '*')
+    // During a local edit the snapshot can precede the live DOM anchor patch.
+    // Only edit() can request an up-to-date measurement after that patch.
+    if (changed && this.editMode && !this.writing) this.iframe.contentWindow?.postMessage({ type: 'html-preview.refresh-targets', loadId: this.lease.loadId }, '*')
     // After a precise text patch the same frame observes and re-resolves
     // its current selection. Clearing it here would discard that observation.
     if (changed && !(patchedText && this.editMode) && !this.writing && this.selected && (this.selected.resolved.status !== 'editable'
@@ -116,6 +119,7 @@ export class HtmlPreviewController {
     if (message.event === 'ready') { this.lastSeq = -1; this.reloading = false; this.events.onReady(message.sectionCount, message.sectionsAmbiguous) }
     if (message.event === 'element-probes') this.inspections.get(message.requestId)?.(message.probes)
     if (this.visible && message.event === 'image-drag') this.events.onImageDrag?.(message.origin, message.cancelled)
+    if (this.visible && message.event === 'image-file-drag') this.events.onImageFileDrag?.(message.point, message.file)
     if (message.event === 'inspection-lost') this.events.onInspectionLost?.()
     if (message.event === 'diagnostics') this.events.onDiagnostics?.(message.messages)
     if (message.event === 'page') this.events.onPage(message.pageIndex, message.perPageScroll)

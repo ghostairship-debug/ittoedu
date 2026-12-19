@@ -510,6 +510,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
       },
       onGesture(gesture, target) { handleGestureRef.current(gesture, target) },
       onImageDrag(origin, cancelled) { imageDrop.fromPreview.current(origin, cancelled) },
+      onImageFileDrag(point, file) { imageDrop.fileDrag.current(point, file) },
     })
     controller.current = instance
     return () => { instance.dispose(); if (controller.current === instance) controller.current = null }
@@ -801,6 +802,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
     </div>
     {ambiguous && <span className="html-preview-pane__notice" role="status">分页结构不明确，按连续页面预览。</span>}
     {responsiveNotice && <p role="status" className="html-preview-pane__notice">{responsiveNotice}</p>}
+    {issue && <p role="alert" className="html-preview-pane__notice">{issue}</p>}
     {(modeIssue || !frameReady) && <p role={modeIssue ? 'alert' : 'status'} className="html-preview-pane__notice">
       {modeIssue ?? '正在连接预览…'}
       <button type="button" onClick={refreshPreservingView}>重新连接预览</button>
@@ -901,6 +903,5 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
           pendingDraft={pendingSourceDraft} beforeSourceEdit={async () => !retainedDrafts.length || await preserveTextDrafts?.() === true} loading={!frameReady} />
       </Suspense>}
     </div>
-    {issue && <p role="alert" className="html-preview-pane__notice">{issue}</p>}
   </div>
 }

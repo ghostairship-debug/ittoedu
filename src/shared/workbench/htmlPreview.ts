@@ -250,6 +250,9 @@ export type HtmlPreviewResponse<T extends HtmlPreviewRequest> =
  * untrusted page output that only ever produces editor-side UI state.
  */
 export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
+  z.object({ event: z.literal('image-file-drag'), protocol: z.literal(1), leaseId: id, loadId: id, seq: revision,
+    point: z.object({ x: coordinate, y: coordinate }).strict().nullable(),
+    file: z.custom<File>(value => typeof File !== 'undefined' && value instanceof File).nullable().optional() }).strict(),
   z.object({ event: z.literal('image-drag'), protocol: z.literal(1), leaseId: id, loadId: id,
     seq: revision, origin: z.object({ x: coordinate, y: coordinate, pointerId: revision, image: htmlElementProbeSchema }).strict().nullable(),
     cancelled: z.boolean().optional() }).strict(),

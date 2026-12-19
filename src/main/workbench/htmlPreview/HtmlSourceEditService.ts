@@ -191,10 +191,22 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       const emptyText = request.change.kind === 'text' && request.change.value === '' && Boolean(described)
       let authoring = resolvedRecord.locator.authoring ?? ((request.change.kind === 'geometry' || ownsValue || independentTextStyle || emptyText) ? described : undefined)
       if (authoring) {
+        // The preview moves the whole text block through one bound run. Writing
+        // another transform on a sibling run makes both records translate the
+        // same element on every DOM refresh. Keep the hit for text and the ACK.
+        const block = request.change.kind === 'geometry' && request.change.geometry.textBlock
+          ? record.report.geometry?.textBlock : undefined
+        const otherRun = block && block.authorKey !== authoring.authorKey
+        if (otherRun) {
+          authoring = { authorKey: block.authorKey, record: sourceRecords[block.authorKey]
+            ?? { kind: 'text', binding: block.binding, scope: block.scope, overrides: {} } }
+        }
         let authorSource = source
         let anchoredBinding = false
         const changes: Array<{ from: number; to: number; inserted: number }> = []
-        if ((request.change.kind === 'geometry' || emptyText) && !resolvedRecord.locator.authoring) {
+        // A different run may live in a sibling inline element. Its source
+        // locator cannot be used to stamp the block owner's DOM anchor.
+        if (!otherRun && (request.change.kind === 'geometry' || emptyText) && !resolvedRecord.locator.authoring) {
           const steps = authoring.record.binding.path
           if (!steps.length) return { status: 'rejected', reason: 'not-editable' }
           const locator = resolvedRecord.locator
@@ -220,7 +232,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         const previous = records[authoring.authorKey]
         let current = previous ? { ...previous, ...(anchoredBinding ? { binding: authoring.record.binding } : {}) } : authoring.record
         const call = record.report.jsxCall
-        if (!current.binding.jsxLiteral && call?.reactKey && call.count === 1 && context.jsxMaps && current.kind === 'text') {
+        if (!otherRun && !current.binding.jsxLiteral && call?.reactKey && call.count === 1 && context.jsxMaps && current.kind === 'text') {
           const literal = await locateJsxText(context.rootRealPath, context.jsxMaps, { call,
             value: record.report.rawText, tag: record.report.domPath.at(-1)?.name ?? '' })
           if (literal && !literal.declaration)

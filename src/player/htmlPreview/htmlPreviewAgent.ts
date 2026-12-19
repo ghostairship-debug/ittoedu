@@ -790,6 +790,24 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   syncDocuments()
   doc.addEventListener('load', childLoaded, true)
   const elementDrag = createElementDragPreview()
+  // Chromium keeps a native drag that entered this frame here through drop.
+  // Let the page's own drop controls handle their input first.
+  const imageFileDrag = (event: DragEvent) => {
+    const transfer = event.dataTransfer
+    if (!visible || !event.isTrusted || !transfer?.types.includes('Files')) return
+    if (event.type === 'dragleave') { send({ event: 'image-file-drag', point: null }); return }
+    if (event.defaultPrevented || event.target instanceof Element && event.target.closest('input,textarea,[contenteditable]')
+      || ![...transfer.items].some(item => item.kind === 'file' && item.type.startsWith('image/'))) return
+    event.preventDefault()
+    transfer.dropEffect = 'copy'
+    const point = { x: event.clientX, y: event.clientY }
+    if (event.type === 'drop') {
+      send({ event: 'image-file-drag', point, file: transfer.files.length === 1 ? transfer.files[0] : null })
+    } else send({ event: 'image-file-drag', point })
+  }
+  win.addEventListener('dragover', imageFileDrag)
+  win.addEventListener('dragleave', imageFileDrag)
+  win.addEventListener('drop', imageFileDrag)
   // Do not start an OS drag from a sandboxed frame. Chromium can leave
   // input captured in that frame after the drop moves the original node.
   let imagePress: number | undefined
@@ -1061,6 +1079,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (inputWindow.__cwHtmlPreviewInputOwner === inputOptions) Reflect.deleteProperty(inputWindow, '__cwHtmlPreviewInputOwner')
     stopFrameTargets()
     elementDrag.clear()
+    win.removeEventListener('dragover', imageFileDrag)
+    win.removeEventListener('dragleave', imageFileDrag)
+    win.removeEventListener('drop', imageFileDrag)
     win.removeEventListener('pointerdown', dragImage)
     win.removeEventListener('pointerup', endImageDrag)
     win.removeEventListener('pointercancel', endImageDrag)

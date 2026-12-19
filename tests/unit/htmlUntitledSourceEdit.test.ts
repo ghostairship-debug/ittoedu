@@ -72,6 +72,29 @@ it('edits text, styles, geometry and images in one untitled HTML session and und
   }
 })
 
+it('keeps one block transform across drags on different lines and still edits the hit line', async () => {
+  const { edit, current } = await draft('<html><body><p>起点<br>终点</p></body></html>')
+  const path = [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }]
+  const line = (textIndex: number, rawText: string) => ({ ...paragraph, handle: `run-${textIndex}`, rawText,
+    bindingStatus: 'bound' as const, authoring: { authorKey: `line-${textIndex}`, record: { kind: 'text' as const, overrides: {},
+      binding: { kind: 'dom' as const, path, textIndex, baseline: rawText } } } })
+  const first = line(0, '起点'), second = line(1, '终点')
+  const move = { textBlock: true, translateX: 80 } as const
+  expect(await edit(first, { kind: 'geometry', geometry: move })).toMatchObject({ status: 'applied' })
+  const binding = readHtmlAuthoringRecords(current())['line-0']!.binding
+  const target: Parameters<typeof edit>[0] = { ...second, geometry: {
+    frame: { width: 100, height: 48, transform: [1, 0, 0, 1, 80, 0] }, parentToInstance: [1, 0, 0, 1, 0, 0],
+    boxInsets: { width: 0, height: 0 }, author: move, textBlock: { authorKey: 'line-0', binding, runIndex: 1 },
+  } }
+  expect(await edit(target, { kind: 'geometry', geometry: { textBlock: true, translateY: -20 } }))
+    .toMatchObject({ status: 'applied', patch: { handle: second.handle, value: '终点' } })
+  expect(readHtmlAuthoringRecords(current())).toEqual({
+    'line-0': { kind: 'text', binding, overrides: { geometry: { ...move, translateY: -20 } } },
+  })
+  expect(await edit(second, { kind: 'text', value: '终点站' })).toMatchObject({ status: 'applied' })
+  expect(current()).toContain('起点<br>终点站</p>')
+})
+
 it('applies source commands only to the current draft version and epoch', async () => {
   const source = '<p>原文</p>'
   const { service, context, current } = await draft(source)

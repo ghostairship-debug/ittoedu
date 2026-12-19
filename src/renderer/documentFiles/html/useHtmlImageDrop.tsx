@@ -14,7 +14,7 @@ import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 
 type Point = { x: number; y: number }
 type Move = { node: HtmlSourceNode; rect: HtmlElementProbe['rect']; grab: Point; start: Point }
-type Guide = { point: Point; move?: Move; paragraph?: { rect: HtmlElementProbe['rect']; side: 'left' | 'right' } }
+type Guide = { point: Point; move?: Move; blocked?: boolean; paragraph?: { rect: HtmlElementProbe['rect']; side: 'left' | 'right' } }
 export type ImageChange = { beforeSource: string; afterSource: string; image: { forward: PlacedImagePatch; reverse: PlacedImagePatch } }
 
 function movingImage(node: HtmlSourceNode | undefined, rect: Move['rect'], start: Point): Move | undefined {
@@ -45,7 +45,7 @@ function imageChange(analysis: HtmlSourceAnalysis, move: Move | undefined, place
   return { beforeSource: analysis.source, afterSource: result.source, image: { forward, reverse } }
 }
 
-/** Both the file tree and the page's own image use the same viewport hit,
+/** All image sources use the same viewport hit,
  * displayed guide and document transaction. Never accept markup from a frame. */
 export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, view, scroll, record, issue }: {
   enabled: boolean; frame: RefObject<HTMLIFrameElement | null>; broker: RefObject<HtmlPreviewController | null>
@@ -100,9 +100,9 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
     setGuide({ point, move })
     void locate(point).then(paragraph => {
       if (serial.current === id) setGuide({ point, move, paragraph })
-    }).catch(() => { if (serial.current === id) setGuide(undefined) })
+    }).catch(() => { if (serial.current === id) setGuide({ point, move, blocked: true }) })
   }
-  const apply = async (point: Point, move?: Move, transfer?: DataTransfer) => {
+  const apply = async (point: Point, move?: Move, transfer?: DataTransfer | File) => {
     const current = broker.current
     reset()
     if (!current || point.x < 0 || point.y < 0 || point.x >= view.width || point.y >= view.height) return
@@ -156,6 +156,14 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
     hostPoint.current = undefined
     if (move) setDrag({ ...move, pointerId: origin.pointerId })
   }
+  const fileDrag = useRef<(point: Point | null, file?: File | null) => void>(() => {})
+  fileDrag.current = (point, file) => {
+    if (!enabled || drag) return
+    if (!point) { reset(); return }
+    if (file === undefined) preview(point)
+    else if (file === null) { reset(); issue('请一次拖入一张图片。') }
+    else void apply(point, undefined, file)
+  }
   const local = (event: { currentTarget: Element; clientX: number; clientY: number }) => {
     const box = event.currentTarget.getBoundingClientRect()
     return { x: (event.clientX - box.left) / view.scale, y: (event.clientY - box.top) / view.scale }
@@ -175,7 +183,7 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
   const p = guide?.paragraph, move = guide?.move
   const x = p ? p.rect.x + (p.side === 'right' ? p.rect.width : 0) : (guide?.point.x ?? 0) - (move?.grab.x ?? 0)
   const y = p ? p.rect.y : (guide?.point.y ?? 0) - (move?.grab.y ?? 0)
-  return { gesture, fromPreview, overlay: enabled && <>
+  return { gesture, fromPreview, fileDrag, overlay: enabled && <>
     {drag && <div className="html-image-drop" style={{ left: view.left, top: view.top, width: view.width * view.scale, height: view.height * view.scale }}
       onPointerMove={event => {
         if (drag === 'tree' || drag.pointerId !== event.pointerId || !event.isTrusted) return
@@ -193,7 +201,7 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
       onDragOver={receive} onDrop={receive} onDragLeave={() => { serial.current++; setGuide(undefined) }} />}
     {guide && <div className="html-image-drop-guide" style={{ left: view.left + x * view.scale, top: view.top + y * view.scale,
       width: p ? 3 : move ? move.rect.width * view.scale : 10, height: p ? p.rect.height * view.scale : move ? move.rect.height * view.scale : 10 }}>
-      <span>{p ? p.side === 'left' ? '随文靠左' : '随文靠右' : '自由放置'}</span>
+      <span>{guide.blocked ? '此处无法随文插入' : p ? p.side === 'left' ? '随文靠左' : '随文靠右' : '自由放置'}</span>
     </div>}
   </> }
 }
