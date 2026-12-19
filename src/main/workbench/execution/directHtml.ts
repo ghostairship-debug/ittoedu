@@ -73,11 +73,13 @@ async function selectedAssets(attachments: InputContext['attachments'], material
     const name = win32.basename(snapshot.name)
     const rep = directHtmlRepresentation(snapshot, reference)
     if (names) {
-      // A reference kept on the host may satisfy an explicit image path.
-      // It is neither an inline model input nor a directory-wide grant.
-      const held = reference.delivery === 'source' && reference.role === 'reference' && !reference.region
-        && !snapshot.derivedFrom && reference.representationId === 'original-image'
-        && snapshot.representations.some(item => item.id === reference.representationId && item.kind === 'image')
+      // Resolve actual dependencies against the submitted originals. Keep
+      // text out of the image directory and never expand an extracted range
+      // to its entire file. Reading still happens only on a real reference.
+      const selected = reference.role === 'reference' && !reference.region && !snapshot.derivedFrom
+        && snapshot.representations.find(item => item.id === reference.representationId)
+      const held = selected && (selected.kind === 'image' && selected.id === 'original-image'
+        || selected.kind === 'text' && selected.id === 'original-text' && reference.delivery !== 'source')
       const previous = names.get(name)
       if (previous === undefined) names.set(name, rep || held ? reference : null)
       else if (previous?.attachmentId !== snapshot.id) names.set(name, null)
@@ -251,11 +253,8 @@ export async function collectPageFiles(source: string, attachments: InputContext
   // Resolve a named dependency only when this reply actually references it.
   // Older chat files never populate a directory or disambiguate a new upload.
   let history: Promise<NamedReferences> | undefined
-  const namedFile = async (path: string) => {
-    const name = path.replace(/^assets\//, '')
-    if (!fromChat || name.includes('/')) return
-    if (names.has(name)) return names.get(name)
-    if (!earlier) return
+  const earlierFile = async (name: string) => {
+    if (!fromChat || name.includes('/') || !earlier) return
     history ??= earlier().then(async refs => {
       const owners: NamedReferences = new Map()
       await selectedAssets(refs, materials, true, owners)
@@ -267,8 +266,13 @@ export async function collectPageFiles(source: string, attachments: InputContext
     if (results.has(path)) return results.get(path)
     const companion = companions.get(path)
     if (companion) return new TextEncoder().encode(companion.source)
-    if (!files.has(path) && submitted && Object.hasOwn(submitted.assets, path)) return submitted.assets[path]
-    const file = files.get(path) ?? await namedFile(path)
+    const name = path.replace(/^assets\//, '')
+    // A current selection (including a collision) shadows an older page's
+    // same-named resource. Only look further back when neither supplies it.
+    const current = files.get(path) ?? names.get(name)
+    if (current === null) return
+    if (!current && submitted && Object.hasOwn(submitted.assets, path)) return submitted.assets[path]
+    const file = current ?? await earlierFile(name)
     const selected = file ?? dataFiles.get(path)
     if (!selected || !materials) return
     try {

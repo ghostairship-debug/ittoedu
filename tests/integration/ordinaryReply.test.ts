@@ -413,6 +413,59 @@ it.each([
   expect(await office.bindWorking(path)).toEqual(draft)
 })
 
+it('takes stylesheet and imported modules from the selected originals when an answer links them', async () => {
+  const html = '<!doctype html><html><head><link rel="stylesheet" href="base.css"></head><body>'
+    + '<button>两张票</button><output></output><script type="module" src="./app.js"></script></body></html>'
+  const files = {
+    'app.js': 'import {price} from "./rate.js";document.querySelector("button").onclick=()=>document.querySelector("output").textContent=price*2',
+    'rate.js': 'export const price = 12',
+    'base.css': 'button{color:darkcyan}',
+  }
+  const { send, requests, service, workspace, documents } = await fixture([html, 'const price = 18'])
+  const attachments = await Promise.all(Object.entries({ ...files, 'other.js': 'throw Error()' }).map(async ([name, data]) => {
+    const snapshot = await service.attachments.receiveBytes({ name, bytes: Buffer.from(data), source: { kind: 'workspace' } })
+    return { attachmentId: snapshot.id, representationId: 'original-text', role: 'reference' as const }
+  }))
+  await writeFile(join(workspace.rootPath, 'rate.js'), 'export const price = 987')
+  await send('沿用附件的样式和双人计价，写一个可以点的演示网页。', { attachments })
+  expect(requests[0].tools).toBeUndefined()
+  const [draft] = documents.registry.list()
+  const { documentId, epoch, revision } = draft
+  const sources = () => Object.fromEntries(Object.entries(documents.registry.get(documentId).read().model.resources.assets)
+    .map(([name, bytes]) => [name, new TextDecoder().decode(bytes)]))
+  expect(sources()).toEqual(files)
+  await send('单价改为十八。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  expect(requests).toHaveLength(2)
+  expect(requests[1].tools).toBeUndefined()
+  expect(sources()).toEqual({ ...files, 'rate.js': 'export const price = 18' })
+  expect(await readFile(join(workspace.rootPath, 'rate.js'), 'utf8')).toBe('export const price = 987')
+})
+
+it.each([{ prices: [18] }, { prices: [18, 24] }])('uses new attachments before the old page for a new draft ($prices)', async ({ prices }) => {
+  const old = '<!doctype html><html><body><h1>同城寄件</h1><output></output><script src="rate.js"></script></body></html>'
+  const page = '<!doctype html><html><head><title>渡船</title></head><body><h1>往返船票</h1>'
+    + '<section><output></output></section><script src="rate.js"></script></body></html>'
+  const { send, service, documents } = await fixture([old, page])
+  const script = (n: number) => 'document.querySelector("output").textContent=' + n
+  const attachment = async (n: number) => {
+    const snapshot = await service.attachments.receiveBytes({ name: 'rate.js', bytes: Buffer.from(script(n)), source: { kind: 'paste' } })
+    return { attachmentId: snapshot.id, representationId: 'original-text', role: 'reference' as const }
+  }
+  await send('按计价文件做寄件价目页。', { attachments: [await attachment(12)] })
+  const [{ documentId, epoch, revision }] = documents.registry.list()
+  await send('另做一页渡船票价，用新附的计价文件。', {
+    attachments: await Promise.all(prices.map(attachment)), documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+  }, prices.length === 1 ? 'completed' : 'partial')
+  const all = documents.registry.list()
+  expect(all).toHaveLength(2)
+  const previous = all.find(d => d.documentId === documentId)!
+  expect(previous.revision).toBe(revision)
+  expect(new TextDecoder().decode(previous.model.resources.assets['rate.js'])).toBe(script(12))
+  const assets = all.find(d => d.documentId !== documentId)!.model.resources.assets
+  if (prices.length === 1) expect(new TextDecoder().decode(assets['rate.js'])).toBe(script(18))
+  else expect(assets).toEqual({})
+})
+
 it('collects the real script and stylesheet of an ordinary multi-block answer without a second request', async () => {
   const page = '<!doctype html><html><head><link rel="stylesheet" href="./site.css"></head>'
     + '<body><button>开始</button><script type="module" src="src/app.js"></script></body></html>'
