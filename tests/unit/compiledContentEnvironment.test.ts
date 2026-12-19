@@ -21,6 +21,38 @@ function activateBlockingPrograms(output: ReturnType<typeof compilePublishedWebP
   for (const program of output.classicPrograms) if (program.kind === 'blocking') Function(`return (${program.factorySource})`)()(shared)
 }
 
+it('keeps full HTML document insets and content width aligned with the native frame while fragments stay flush', async () => {
+  const bundle = await build({ stdin: { contents: "export { createCompiledContentEnvironment } from './src/player/componentPlatform/compiledContentEnvironment'", resolveDir: process.cwd(), loader: 'ts' },
+    bundle: true, write: false, format: 'iife', globalName: 'CompiledProbe', platform: 'browser', target: 'es2022' })
+  const browser = await chromium.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    await page.setContent('<!doctype html><style>iframe,main{display:block;width:320px;height:180px;border:0}</style><iframe></iframe><main></main>')
+    await page.addScriptTag({ content: bundle.outputFiles[0].text })
+    const observed = await page.evaluate(() => {
+      const frame = document.querySelector('iframe')!, root = document.querySelector('main')!
+      const context = { root, instance: { id: 'insets' }, scope: { isActive: () => true, events: { emit() {} } } }
+      const measure = (body: HTMLElement, x = 0, y = 0) => {
+        const rect = body.querySelector('button')!.getBoundingClientRect()
+        return [rect.left - x, rect.top - y, rect.width, body.offsetHeight, body.parentElement!.clientHeight]
+      }
+      return ['', 'body{margin:12px 18px}', 'body{margin:0;height:100%}', 'html,body{height:100%;margin:0}', 'fragment'].map(css => {
+        const fullDocument = css !== 'fragment'
+        const html = '<!doctype html><style>' + (fullDocument ? css : '') + '</style><button style="display:block;width:100%;height:24px">Go</button>'
+        const doc = frame.contentDocument!
+        doc.open(); doc.write(html); doc.close()
+        const env = (window as any).CompiledProbe.createCompiledContentEnvironment(context, { html, css: '', fullDocument })
+        const origin = root.getBoundingClientRect()
+        const result = { native: measure(doc.body), compiled: measure(env.root, origin.left, origin.top) }
+        env.dispose()
+        return result
+      })
+    })
+    for (const layout of observed.slice(0, -1)) expect(layout.compiled).toEqual(layout.native)
+    expect(observed.at(-1)!.compiled).toEqual([0, 0, 320, 180, 180])
+  } finally { await browser.close() }
+})
+
 it('loads provided runtime modules lazily in the original Root and native child context', async () => {
   const source = (target:string) => `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:">
     <script type="importmap">${JSON.stringify({imports:{chosen:`./${target}/known.js`}})}</script>

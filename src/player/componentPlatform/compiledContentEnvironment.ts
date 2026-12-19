@@ -129,10 +129,11 @@ export function createCompiledContentEnvironment(context: ComponentRuntimeContex
   const projectLayout = (mode: ReturnType<NonNullable<ComponentRuntimeContext['layout']>['read']>['mode'] | undefined): void => {
     const natural = mode === 'flow-content'
     host.style.height = natural ? 'auto' : '100%'
-    // Defaults come before authored styles; the existing layout port supplies the viewport/natural-height semantics.
-    // The nested html in a shadow tree isn't a document root. Keep body margins
-    // inside it just as the browser does for a top-level document.
-    baseStyle.textContent = `html{${content?.fullDocument ? 'display:flow-root;' : ''}width:100%;height:${natural ? 'auto' : '100%'};box-sizing:border-box}body{margin:0;height:${natural ? 'auto' : '100%'};min-height:${natural ? '0' : '100%'};box-sizing:border-box}`
+    // A complete page owns its body, including browser defaults. Contain its margins
+    // inside the shadow tree. Only fragments use the component's edge-to-edge body.
+    baseStyle.textContent = content?.fullDocument
+      ? `:where(html){display:flow-root;${natural ? '' : 'min-height:100%'}}`
+      : `html{width:100%;height:${natural ? 'auto' : '100%'};box-sizing:border-box}body{margin:0;height:${natural ? 'auto' : '100%'};min-height:${natural ? '0' : '100%'};box-sizing:border-box}`
   }
   projectLayout(context.layout?.read().mode)
   const releaseLayout = context.layout?.subscribe(layout => { if (active()) { projectLayout(layout.mode); stageLayout?.refresh() } })
