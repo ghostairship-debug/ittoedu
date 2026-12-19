@@ -53,6 +53,9 @@ export async function prepareWorkspaceProgram({ html, siblingFiles, instance, as
   if (!instance.data || typeof instance.data !== 'object' || Array.isArray(instance.data)) throw new Error('当前对象没有可编辑的 HTML 数据。')
   const previous = instance.data, data: JsonObject = { ...previous }
   const { prepared, records: incoming } = await prepareHtmlAuthoring(html, siblingFiles, randomUUID, undefined, true)
+  // Rebuilding the same portable entry must not reactivate a caption that
+  // the project is still waiting for the author to place.
+  for (const key of Object.keys(instance.authoring?.unplacedCaptions ?? {})) delete incoming[key]
   includeLocalCssSources(prepared, previous.css)
   const diagnostics = prepared.diagnostics.filter(issue => issue.level !== 'info')
   const notices = [...new Set(diagnostics.map(issue => issue.message))]
@@ -93,7 +96,8 @@ export async function prepareWorkspaceProgram({ html, siblingFiles, instance, as
   }
 
   // Keep locally authored resource tokens, not every image from every earlier revision.
-  const retained = [typeof previous.css === 'string' ? previous.css : '', JSON.stringify(records)]
+  const retained = [typeof previous.css === 'string' ? previous.css : '', JSON.stringify(records),
+    JSON.stringify(instance.authoring?.unplacedCaptions ?? {})]
   for (const [token, id] of Object.entries(priorBindings)) {
     if (!Object.hasOwn(bindings, token) && retained.some(text => text.includes(token))) bindings[token] = id
   }

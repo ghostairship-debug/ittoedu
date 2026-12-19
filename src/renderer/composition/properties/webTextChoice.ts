@@ -7,9 +7,9 @@ import type { AuthorFieldPropertiesContext } from '../../ui/properties/AuthorFie
 /** A matching address offers a choice. Only the author's selection reattaches the edit. */
 export function webTextChoice(instance: ComponentInstance | undefined | null, field: ComponentAuthorField,
   apply: (prepare: (current: ComponentInstance | null) => ComponentEdit[]) => void): AuthorFieldPropertiesContext['textChoice'] {
-  const records = instance?.authoring?.records
+  const records = instance?.authoring?.records ?? {}
   const { authorKey, binding } = field
-  if (!instance || !records || field.kind !== 'text' || field.bindingStatus !== 'bound'
+  if (!instance || field.kind !== 'text' || field.bindingStatus !== 'bound'
     || !authorKey || !binding || binding.textSlot || binding.context?.length) return
   const applied = Boolean(records[authorKey])
   const matches = applied ? [authorKey] : Object.keys(records).filter(key => {
@@ -20,6 +20,31 @@ export function webTextChoice(instance: ComponentInstance | undefined | null, fi
       && equalComponentValue(prior.binding.path, binding.path)
       && (prior.binding.textIndex ?? 0) === (binding.textIndex ?? 0)
   })
+  // A moved caption can have a different parent. The user's click supplies
+  // the address, never a surviving occurrence of the old words.
+  if (!matches.length) {
+    const waiting = instance.authoring?.unplacedCaptions ?? {}
+    const candidates = Object.entries(waiting).filter(([, prior]) => prior.kind === 'text'
+      && prior.overrides.text !== undefined && prior.binding.path.at(-1)?.tag === binding.path.at(-1)?.tag
+      && equalComponentValue(prior.scope ?? {}, field.scope ?? {}))
+    if (!candidates.length) return
+    return { source: binding.baseline, applied: false,
+      unplaced: candidates.map(([key, prior]) => ({ key, local: prior.overrides.text! })),
+      choose: (_, key) => apply(current => {
+        const prior = key && waiting[key]
+        const pending = current?.authoring?.unplacedCaptions
+        if (!key || !prior || !current || !pending || !equalComponentValue(pending[key], prior)
+          || current.authoring?.records?.[authorKey] || !equalComponentValue(current.data, instance.data))
+          throw new Error('网页已经更新，请重新选择文字。')
+        const next = { ...pending }
+        delete next[key]
+        const active = { ...current.authoring?.records, [authorKey]: { ...prior, binding } }
+        return [
+          { type: 'authoring.set', instanceId: current.id, path: ['unplacedCaptions'], value: next as unknown as JsonValue },
+          { type: 'authoring.set', instanceId: current.id, path: ['records'], value: active as unknown as JsonValue },
+        ]
+      }) }
+  }
   const key = matches[0]
   if (matches.length !== 1 || !key) return
   const previous = records[key]!

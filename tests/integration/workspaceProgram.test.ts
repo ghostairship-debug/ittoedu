@@ -10,11 +10,33 @@ import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform
 import { createEsbuildComponentCompiler } from '../../src/main/workbench/contentApply/compilation/esbuildComponentCompiler'
 import { prepareWorkspaceProgram } from '../../src/main/workbench/contentApply/workspaceProgram'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
-import type { ComponentInstance } from '../../src/shared/contracts/component-platform'
+import type { ComponentInstance, JsonValue } from '../../src/shared/contracts/component-platform'
 
 const bytes = (source: string) => new TextEncoder().encode(source)
 const svg = (color: string) => bytes(`<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle cx="6" cy="6" r="6" fill="${color}"/></svg>`)
 const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
+
+it('keeps an unplaced caption in the saved project without reapplying it from a portable entry', async () => {
+  const project = createBlankCourseProjectV10()
+  project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
+  const pending = { title: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'h1', index: 0 }],
+    baseline: '上午' }, overrides: { text: '加场', style: { color: 'green' } } } } satisfies JsonValue
+  const html = '<section><h1>下午</h1></section><h1>上午</h1>'
+  const instance: ComponentInstance = { id: 'page', definitionId: WEB_DEFINITION.id, data: { html, css: '' } }
+  project.instances.page = instance
+  project.instances[project.rootIds[0]].childIds = [instance.id]
+  const driver = new CourseV10Driver()
+  const saved = driver.apply({ kind: 'course-v10', project, resources: { assets: {}, components: {} } },
+    captureComponentOperation(project, [{ type: 'authoring.set', instanceId: instance.id, path: ['unplacedCaptions'],
+      value: pending }]))
+  const opened = driver.load(driver.serialize(saved))
+  if (opened.kind !== 'course-v10') throw new Error('重开工程类型错误')
+  const current = opened.project.instances.page
+  expect(current.authoring?.unplacedCaptions).toEqual(pending)
+  const entry = patchHtmlAuthoringRecords(html, current.authoring!.unplacedCaptions!)
+  const rebuilt = await prepareWorkspaceProgram({ instance: current, html: entry, siblingFiles: new Map(), assetVersions: {} })
+  expect(rebuilt.edits.some(edit => edit.type === 'authoring.set' && edit.path[0] === 'records')).toBe(false)
+})
 
 it('installs a captured program and refreshes same-name files on the same canvas instance through offline publication', async () => {
   const project = createBlankCourseProjectV10()

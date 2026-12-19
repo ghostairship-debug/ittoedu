@@ -45,6 +45,7 @@ const programCamera = { id, title: z.string(), zoom: finite.positive() }
 const programDirectory = z.strictObject({ entry: documentRelativePathSchema, version: id, adopted: id.optional(),
   files: z.array(z.strictObject({ path: documentRelativePathSchema, assetId: id })) })
 export const componentAuthoringSchema = z.object({ records: componentAuthorRecordsSchema.optional(),
+  unplacedCaptions: componentAuthorRecordsSchema.optional(),
   programLink: workspaceSourceLink.extend({ paths: z.array(documentRelativePathSchema), adopted: id,
     managedAssetIds: z.array(id).optional() }).optional(),
   programOriginal: programDirectory.optional(),

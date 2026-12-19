@@ -19,7 +19,8 @@ export interface AuthorFieldPropertiesContext {
   readonly program?: { html: string; field: ComponentAuthorField; change(html: string): Promise<void>; onStale(): void }
   readonly readout?: { allStates: boolean; change(allStates: boolean): void }
   readonly textChoice?: { source: string; local?: string; presentation?: { caption: string; label: string }
-    applied: boolean; choose(local: boolean): void }
+    unplaced?: { key: string; local: string }[]
+    applied: boolean; choose(local: boolean, key?: string): void }
   readonly commands: { edit(): void; selectOwner(): void }
 }
 
@@ -63,7 +64,11 @@ export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPr
       <h3 className="property-title"><Icon size={14} />{context.label}</h3>
       {choice && <>
         <p className="property-hint">源码文字 · {choice.source}</p>
-        {choice.presentation ? <>
+        {choice.unplaced ? choice.unplaced.map(({ key, local }) => <div key={key}>
+          <p className="property-hint">待恢复的手改 · {local}</p>
+          <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)}
+            onClick={() => choice.choose(true, key)}>在此处恢复手改</button>
+        </div>) : choice.presentation ? <>
           <p className="property-hint">此前文字 · {choice.presentation.caption}</p>
           <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)}
             onClick={() => choice.choose(false)}>在此处恢复{choice.presentation.label}</button>

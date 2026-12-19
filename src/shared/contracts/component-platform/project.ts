@@ -125,6 +125,8 @@ export function workbookProgramLinks([first, ...others]: WorkbookProgram[]) {
 /** Persistent author changes belong to the instance, independently of its business data or renderer. */
 export interface ComponentAuthoring {
   records?: Record<string, ComponentAuthorRecord>
+  /** A returned component no longer identifies these edits. Only a canvas selection can reattach them. */
+  unplacedCaptions?: Record<string, ComponentAuthorRecord>
   resourceBindings?: Record<string, string>
   programBookmarks?: ProgramBookmark[]
   programCameras?: ProgramCamera[]

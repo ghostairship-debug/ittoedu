@@ -11,7 +11,8 @@ import { canvasCaptions, programJsxLabels } from './programJsxText'
 import type { ComponentAuthoring } from '../../shared/contracts/component-platform'
 
 type TextRebinding = { key: string; from: string; to: string }
-export type CopyEdit = { path: string; before?: string; next: string; rebindings?: TextRebinding[] }
+export type CopyEdit = { path: string; before?: string; next: string; rebindings?: TextRebinding[]
+  unplaced?: { key: string; from: string }[] }
 export type CopyComparison = {
   path: string; before?: string; plan: DocumentSourceMerge; changedSnapshot: boolean; selected: boolean
   rebindings?: TextRebinding[]
@@ -143,6 +144,12 @@ export function resolvedCopyEdits(rows: CopyComparison[], notices: string[] = []
         const edit = edits.find(edit => edit.path === path)!
         edit.rebindings ??= []
         edit.rebindings.push({ key, from, to })
+      } else if (old.length === 1 && before.length === 1 && before[0]!.sole) {
+        // The old text can now belong to a second element at the old address.
+        // Keep the edit in the project without replaying it on that element.
+        const edit = edits.find(edit => edit.path === path)!
+        ;(edit.unplaced ??= []).push({ key, from })
+        notices.push('「' + from + '」在新组件中的位置无法确定。手改「' + text + '」暂存于工程。合回后选中新位置，在属性中点「在此处恢复手改」。')
       } else notices.push('「' + from + '」在新组件中的位置无法确定。合回后请核对画布手改「' + text + '」是否仍显示。')
     }
   }

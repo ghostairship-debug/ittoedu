@@ -224,13 +224,25 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         : { edits: [{ type: 'data.set' as const, instanceId: id, path: ['html'], value: edits[0]!.next }],
             readPaths: [['instances', id, 'authoring']], notices: [] }
       const rebindings = edits.flatMap(edit => edit.rebindings ?? [])
-      if (rebindings.length) editProgramRecords(result.edits, target.project.instances[id]!, records => {
+      const unplaced = edits.flatMap(edit => edit.unplaced ?? [])
+      const instance = target.project.instances[id]!
+      if (rebindings.length || unplaced.length) editProgramRecords(result.edits, instance, records => {
         for (const { key, from, to } of rebindings) {
           const record = records[key]
           if (!record || record.binding.baseline === to) continue
           if (record.kind !== 'text' || record.binding.baseline !== from)
             throw new Error('画布文字的原文已变化，请核对当前稿。')
           records[key] = { ...record, binding: { ...record.binding, baseline: to } }
+        }
+        if (unplaced.length) {
+          const waiting = { ...instance.authoring?.unplacedCaptions }
+          for (const { key, from } of unplaced) {
+            const prior = instance.authoring?.records?.[key]
+            if (!prior || prior.binding.baseline !== from) throw new Error('画布文字的原文已变化，请核对当前稿。')
+            waiting[key] = prior
+            delete records[key]
+          }
+          result.edits.push({ type: 'authoring.set', instanceId: id, path: ['unplacedCaptions'], value: waiting as unknown as JsonValue })
         }
       })
       await commitEmbeddedEdits(kernel, { ...target, activeStateId: null }, result.edits, result.readPaths)
