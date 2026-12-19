@@ -60,6 +60,7 @@ function selectedTextChange(before: string, after: string, selected: HtmlSelecte
 
 export interface HtmlPreviewPaneProps {
   lease: HtmlPreviewLease
+  liveDraft?: { current: { loadId: string; revision: number } | null }
   documents?: DocumentHostAPI
   committed: DocumentSnapshot
   analysis?: HtmlSourceAnalysis
@@ -86,7 +87,7 @@ export interface HtmlPreviewPaneProps {
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
-export function HtmlPreviewPane({ lease, documents, committed, analysis: providedAnalysis, viewPosition, textDrafts, onInlineDraftChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
+export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, textDrafts, onInlineDraftChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
   pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, target, onTargetChange, onOpenDocument, onRevealSource }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const frame = useRef<HTMLIFrameElement>(null)
@@ -621,6 +622,14 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
     textHits.current.clear()
     instance.updateCommitted(committed, analysis, patchedText)
   }, [committed, source, active])
+
+  // Patches and undo need no resource requests. Main's most recent file
+  // read may therefore predate the revision reconciled by this live frame.
+  useEffect(() => {
+    if (!liveDraft || lease.bindingVersion !== 0 || !active || !frameReady || stale || latestSource.current !== source) return
+    liveDraft.current = { loadId: lease.loadId, revision: committed.revision }
+    return () => { liveDraft.current = null }
+  }, [liveDraft, active, frameReady, stale, lease.loadId, lease.bindingVersion, source, committed.revision])
 
   useEffect(() => {
     const element = frame.current

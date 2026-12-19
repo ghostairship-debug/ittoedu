@@ -152,6 +152,7 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
     epoch: id,
     expectedBindingVersion: bindingVersion,
     tabId: id,
+    liveDraft: z.object({ loadId: id, revision }).strict().optional(),
   }).strict(),
   /** Idempotent release; releasing an unknown or already-released lease succeeds. */
   z.object({ type: z.literal('html-preview.release'), leaseId: id, tabId: id }).strict(),

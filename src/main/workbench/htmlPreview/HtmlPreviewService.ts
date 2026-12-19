@@ -383,11 +383,14 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       old.binding.kind === 'untitled' && old.tabId === request.tabId && !old.missingDraftResource
       && old.webContentsId === current.frame.webContentsId && sameOwner(old.owner, current.owner)
       && old.public.documentId === snapshot.documentId && old.public.epoch === snapshot.epoch
-      && old.snapshot.model.kind === 'text' && old.snapshot.model.source === source)
+      && (old.public.revision === snapshot.revision && old.snapshot.model.kind === 'text' && old.snapshot.model.source === source
+        || request.liveDraft?.loadId === old.public.loadId && request.liveDraft.revision === snapshot.revision))
     const token = draft ? draft.token : randomBytes(32).toString('hex')
     const lease: HtmlPreviewLease = {
       leaseId: draft ? draft.public.leaseId : randomUUID(), documentId: snapshot.documentId, epoch: snapshot.epoch,
-      revision: snapshot.revision, bindingVersion: htmlPreviewBindingVersion(binding),
+      // The script was loaded at the original revision. A live text patch
+      // cannot stand in for running the new source in automation.
+      revision: draft ? draft.public.revision : snapshot.revision, bindingVersion: htmlPreviewBindingVersion(binding),
       loadId: draft ? draft.public.loadId : randomUUID(), url: draft ? draft.public.url : htmlPreviewFileUrl(token, entryName),
       ...localFiles,
       ...(openScripts?.length && { openScripts }),

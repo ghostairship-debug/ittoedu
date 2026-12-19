@@ -69,6 +69,32 @@ it('serves the current untitled source and its own relative files without lookin
   } finally { vi.restoreAllMocks(); service.dispose() }
 })
 
+it.each(['current', 'stale', 'other-frame'])('hands off the patched frame on first save only at its current revision (%s)', async mode => {
+  const { snapshot, service, open } = fixture()
+  const folder = await fs.mkdtemp(path.join(tmpdir(), 'html-live-save-'))
+  try {
+    snapshot.model = { kind: 'text', source: '<p>开场</p>', resources: { assets: {}, components: {} } }
+    const draft = await open()
+    snapshot.model.source = '<p>改后</p>'
+    snapshot.revision++
+    const entry = path.join(folder, 'index.html')
+    await fs.writeFile(entry, snapshot.model.source)
+    snapshot.binding = { kind: 'file', path: entry, version: null, bindingVersion: 1 }
+    service.releaseChangedBinding(snapshot)
+    const saved = await service.open({ type: 'html-preview.open', documentId: 'doc', epoch: 'epoch', tabId: 'tab',
+      expectedBindingVersion: 1, liveDraft: { loadId: mode === 'other-frame' ? 'other' : draft.loadId,
+        revision: mode === 'stale' ? draft.revision : snapshot.revision } })
+    if (mode !== 'current') expect(saved.loadId).not.toBe(draft.loadId)
+    else {
+      expect(saved).toMatchObject({ loadId: draft.loadId, leaseId: draft.leaseId, revision: draft.revision, bindingVersion: 1 })
+      await expect(service.automationContext(saved.leaseId, saved.loadId, snapshot.revision)).rejects.toThrow('源码版本已变化')
+    }
+  } finally {
+    service.dispose()
+    await fs.rm(folder, { recursive: true, force: true })
+  }
+})
+
 it.each([false, true])('first save resolves files beside the entry, renewing a frame with missing resources: %s', async missing => {
   const { snapshot, service, open } = fixture()
   const folder = await fs.mkdtemp(path.join(tmpdir(), 'html-first-save-'))

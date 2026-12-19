@@ -173,6 +173,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const service = useHtmlDevelopmentService(lease, tabId, active, composing, serviceChanged)
   // The tab owns the live frame across first save. Main replaces obsolete loads on open.
   const openedLease = useRef<HtmlPreviewLease | null>(null)
+  const liveDraft = useRef<{ loadId: string; revision: number } | null>(null)
   useEffect(() => () => {
     const opened = openedLease.current
     openedLease.current = null
@@ -201,7 +202,9 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
           const openingRevision = requestedRevision
           requestedRevision = null
           try {
-            const value = await files({ type: 'html-preview.open', documentId, epoch, expectedBindingVersion: bindingVersion, tabId })
+            const draft = bindingVersion && openedLease.current?.bindingVersion === 0 ? liveDraft.current : null
+            const value = await files({ type: 'html-preview.open', documentId, epoch, expectedBindingVersion: bindingVersion, tabId,
+              ...(draft && { liveDraft: draft }) })
             if (live) {
               openedLease.current = value
               setPreviewError(null)
@@ -302,7 +305,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       </label>)}
     </details>}
     <div className="html-document-editor__preview" hidden={mode !== 'preview'}>
-      {lease ? <HtmlPreviewPane onOpenDocument={onOpenDocument} lease={lease} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
+      {lease ? <HtmlPreviewPane onOpenDocument={onOpenDocument} lease={lease} liveDraft={liveDraft} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
         documents={documents} target={target} onTargetChange={selectTarget} onInlineDraftChange={setInlineDraftId} programInput={programInput}
         onRevealSource={address => { selectTarget({ revision, source: address }); setViewIssue(null); setMode('source') }}
         onUndo={onUndo} onRedo={onRedo} onSave={onSave} toolbarLeading={viewControls}
