@@ -24,13 +24,13 @@ const report = { handle: 'title', kind: 'text' as const, domPath: [{ name: 'html
   geometry: { frame: { width: 100, height: 20, transform: [1, 0, 0, 1, 10, 20] as [number, number, number, number, number, number] },
     parentToInstance: [2, 0, 0, 2, 0, 0] as [number, number, number, number, number, number], author: {}, boxInsets: { width: 0, height: 0 } } }
 
-async function pane(commitDuringStyleResolve = false) {
+async function pane(commitDuringStyleResolve = false, source = '<html><body><p id="title">Hello</p></body></html>') {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  const source = '<html><body><p id="title">Hello</p></body></html>', driver = new TextDriver()
+  const driver = new TextDriver()
   const session = await DocumentSession.create({ documentId: 'doc', epoch: 'epoch', model: driver.load(new TextEncoder().encode(source)),
     binding: { kind: 'file', path: 'sample.html', version: null, bindingVersion: 1 } }, driver,
     { async append() {}, async save(input) { return input.binding as Extract<typeof input.binding, { kind: 'file' }> } })
-  const lease = { leaseId: 'lease', documentId: 'doc', epoch: 'epoch', revision: 0, bindingVersion: 1, loadId: 'load', url: 'about:blank' }
+  let lease = { leaseId: 'lease', documentId: 'doc', epoch: 'epoch', revision: 0, bindingVersion: 1, loadId: 'load', url: 'about:blank' }
   const service = new HtmlSourceEditService({ async readDocument() { return session.read() }, execute: op => session.execute(op), withFileAccess: work => work() })
   const context = () => ({ lease, tabId: 'tab', entryRealPath: 'sample.html', rootRealPath: '.', bindingPath: 'sample.html', snapshot: session.read() })
   const previous = window.desktopAPI, requests: string[] = []
@@ -45,7 +45,7 @@ async function pane(commitDuringStyleResolve = false) {
     }
     return response
   } })
-  const props = { lease, committed: session.read(), tabId: 'tab', textDrafts: new HtmlTextDrafts(), onUndo() {}, onRedo() {} }
+  const props = { lease, committed: session.read(), tabId: 'tab', textDrafts: new HtmlTextDrafts(), onUndo() {}, onRedo() {}, onReloadRequest: vi.fn() }
   const view = render(createElement(HtmlPreviewPane, props))
   const iframe = view.getByTitle('HTML 预览') as HTMLIFrameElement
   Object.defineProperty(iframe, 'offsetWidth', { configurable: true, value: 400 }); Object.defineProperty(iframe, 'offsetHeight', { configurable: true, value: 200 })
@@ -53,15 +53,54 @@ async function pane(commitDuringStyleResolve = false) {
   const posted = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
   let seq = 0
   const receive = (data: Record<string, unknown>) => act(async () => { window.dispatchEvent(new MessageEvent('message', {
-    source: iframe.contentWindow, data: { protocol: 1, leaseId: 'lease', loadId: 'load', ...(data.event === 'ready' ? {} : { seq: ++seq }), ...data } })) })
+    source: iframe.contentWindow, data: { protocol: 1, leaseId: lease.leaseId, loadId: lease.loadId, ...(data.event === 'ready' ? {} : { seq: ++seq }), ...data } })) })
   await receive({ event: 'ready', sectionCount: 0, sectionsAmbiguous: false })
   const mode = () => posted.mock.calls.map(call => call[0]).filter(value => value.type === 'html-preview.edit-mode').at(-1)!
   await receive({ event: 'edit-mode-ready', requestId: mode().requestId, enabled: false })
   fireEvent.click(view.getByRole('button', { name: '编辑' }))
   await receive({ event: 'edit-mode-ready', requestId: mode().requestId, enabled: true })
   return { view, session, requests, posted, receive, updateCommitted() { view.rerender(createElement(HtmlPreviewPane, { ...props, committed: session.read() })) },
+    async reload() {
+      expect(props.onReloadRequest).toHaveBeenCalledTimes(1)
+      lease = { ...lease, leaseId: 'next-lease', loadId: 'next-load', revision: session.read().revision }
+      view.rerender(createElement(HtmlPreviewPane, { ...props, lease, committed: session.read() }))
+      await receive({ event: 'ready', sectionCount: 0, sectionsAmbiguous: false })
+      await receive({ event: 'edit-mode-ready', requestId: mode().requestId, enabled: true })
+    },
     restore() { view.unmount(); Reflect.set(window, 'desktopAPI', previous) } }
 }
+
+it.each(['restore', 'new click', 'ambiguous'])('reconciles the live generated field after an external source edit (%s)', async scenario => {
+  const source = '<button data-gate="east"></button><button data-gate="west"></button><script>const east = 20</script>'
+  const test = await pane(false, source)
+  const caption = (gate: string, handle: string) => ({ ...report, handle, scriptCreated: true,
+    authoring: { authorKey: handle + '-key', record: { ...report.authoring.record, binding: { ...report.authoring.record.binding,
+      path: [{ tag: 'button', index: 0, attributes: { 'data-gate': gate } }, { tag: 'strong', index: 0 }] } } } })
+  try {
+    await test.receive({ event: 'targets', intent: 'select', targets: [caption('east', 'original')] })
+    await test.receive({ event: 'targets', intent: 'select', targets: [caption('west', 'latest')] })
+    expect(workbenchSelection.getManual('doc')?.targets).toMatchObject([{ authorKey: 'latest-key' }])
+    await test.session.execute({ documentId: 'doc', epoch: 'epoch', operationId: 'external', baseRevision: 0, actor: 'agent',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: source.replace('20', '19') } } })
+    test.updateCommitted()
+    expect(workbenchSelection.getManual('doc')).toBeNull()
+    await test.reload()
+    const east = caption('east', 'other'), west = caption('west', 'reloaded')
+    await test.receive({ event: 'edit-targets', scanId: 'scan', targets: [east] })
+    expect(test.view.queryByLabelText('HTML 对象选框')).toBeNull()
+    if (scenario === 'new click') await test.receive({ event: 'targets', intent: 'select', targets: [east] })
+    await test.receive({ event: 'edit-targets', scanId: 'scan', targets: scenario === 'ambiguous'
+      ? [west, caption('west', 'duplicate')] : [west] })
+    if (scenario === 'ambiguous') {
+      expect(workbenchSelection.getManual('doc')).toBeNull()
+      expect(test.view.queryByLabelText('HTML 对象选框')).toBeNull()
+    } else {
+      expect(test.view.getByLabelText('HTML 对象选框')).toBeTruthy()
+      expect(workbenchSelection.getManual('doc')).toMatchObject({ revision: 1,
+        targets: [{ authorKey: scenario === 'new click' ? 'other-key' : 'reloaded-key' }] })
+    }
+  } finally { test.restore() }
+})
 
 it('selects without input, edits only on explicit edit intent and Escape retains its frame and target', async () => {
   const test = await pane()

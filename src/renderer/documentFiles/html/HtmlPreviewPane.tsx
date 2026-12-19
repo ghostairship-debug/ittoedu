@@ -111,6 +111,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
   const localView = useRef({ index: 0, scroll: 0 })
   const view = viewPosition ?? localView
   const restoreAfterLoad = useRef<{ index: number; scroll: number } | null>(view.current.index || view.current.scroll ? view.current : null)
+  const fieldAfterLoad = useRef<HtmlSelectedTarget['report'] | undefined>(undefined)
   const editModeRef = useRef(false)
   const [selected, setSelected] = useState<HtmlSelectedTarget | null>(null)
   const [inspectedText, setInspectedText] = useState<HtmlSelectedTarget | null>(null)
@@ -150,7 +151,8 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
   const [contentEditing, setContentEditing] = useState(false)
   // Locating a source caret or a short range can highlight a much larger
   // text node. Only the full field is eligible for a whole-field rewrite.
-  const sourceSelection = target?.revision === committed.revision && target.source?.kind === 'text' ? target.source : undefined
+  const sourceSelection = selected?.resolved.status === 'editable' && target?.revision === selected.resolved.locator.revision
+    && target.source?.kind === 'text' ? target.source : undefined
   const span = selected?.resolved.status === 'editable' ? selected.resolved.locator.valueSpan : undefined
   const locatingPartialText = sourceSelection && (sourceSelection.from !== span?.start || sourceSelection.to !== span?.end)
   const textSelection = inspectedText ?? (editMode && !contentEditing && !locatingPartialText ? selected : null)
@@ -447,7 +449,8 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
         setPageCount(count); setAmbiguous(isAmbiguous); setStale(false)
         setFrameReady(true)
         setModePending(editModeRef.current)
-        instance.setEditMode(editModeRef.current)
+        instance.setEditMode(editModeRef.current, activeRef.current && !resume ? fieldAfterLoad.current : undefined)
+        fieldAfterLoad.current = undefined
         if (resume && editModeRef.current && lease.development?.currentDraft)
           instance.resumeSourceText(resume.report, resume.value)
         const restore = restoreAfterLoad.current
@@ -559,7 +562,12 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
           history.current.push({ revision: committed.revision, beforeSource: previous, afterSource: source,
             beforeValue: exact.beforeValue, patch: exact.patch })
           if (history.current.length > 100) history.current.shift()
-        } else setStale(true)
+        } else {
+          // Capture the live selection before updateCommitted retires the old
+          // revision. The author may have moved on since an AI request began.
+          fieldAfterLoad.current = locatingPartialText ? undefined : instance.fieldForReload()
+          setStale(true)
+        }
       }
     }
     latestSource.current = source

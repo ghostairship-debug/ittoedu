@@ -6,6 +6,7 @@ import {
 import { htmlPreviewBindingVersion, htmlPreviewTargetReportSchema } from '../../../shared/workbench/htmlPreview'
 import type { z } from 'zod'
 import { readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
+import { equalComponentValue } from '../../../shared/componentValue'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import type { PlacedImagePatch } from '../../../shared/workbench/htmlPreview'
 
@@ -35,6 +36,15 @@ export interface HtmlPreviewControllerEvents {
   onImageDrag?(origin: HtmlImageDragOrigin, cancelled?: boolean): void
 }
 
+// Unedited DOM fields get new author keys on each load. Require the page's
+// unambiguous binding, including its context, scope and original value.
+function sameReloadedField(before: HtmlTargetReport, after: HtmlTargetReport): boolean {
+  const left = before.authoring?.record, right = after.authoring?.record
+  return !!left && !!right && after.bindingStatus === 'bound' && before.kind === after.kind
+    && before.rawText === after.rawText && before.scriptCreated === after.scriptCreated
+    && equalComponentValue(left.scope ?? {}, right.scope ?? {}) && equalComponentValue(left.binding, right.binding)
+}
+
 /** Renderer broker. The opaque page only reports observations; all writes go through Main. */
 export class HtmlPreviewController {
   private revision: number
@@ -45,6 +55,7 @@ export class HtmlPreviewController {
   private reloading = false
   private reloadFrameLoaded = false
   private selected: HtmlSelectedTarget | null = null
+  private resumeField?: HtmlTargetReport
   private resumeText?: { report: HtmlTargetReport; value: string }
   private contentEditing = false
   private writing = 0
@@ -75,6 +86,7 @@ export class HtmlPreviewController {
     if (snapshot.documentId !== this.lease.documentId || snapshot.epoch !== this.lease.epoch) return
     this.bindingVersion = htmlPreviewBindingVersion(snapshot.binding)
     const changed = snapshot.revision > this.revision
+    if (changed) this.resumeField = undefined
     this.revision = Math.max(this.revision, snapshot.revision)
     if (snapshot.model.kind === 'text' && snapshot.model.source !== this.recordsSource) {
       const records = analysis?.source === snapshot.model.source ? analysis.authoring.authoringRecords : readHtmlAuthoringRecords(snapshot.model.source)
@@ -189,6 +201,7 @@ export class HtmlPreviewController {
     return true
   }
   clearSelection(): void {
+    this.resumeField = undefined
     this.requestSerial++
     this.select(null)
   }
@@ -209,17 +222,23 @@ export class HtmlPreviewController {
       ...(expectedText === undefined ? {} : { expectedText }) }, '*')
   }
 
+  fieldForReload(): HtmlTargetReport | undefined {
+    if (!this.editMode || this.contentEditing || this.selected?.resolved.status !== 'editable'
+      || this.selected.report.bindingStatus !== 'bound') return
+    if (this.resolvingSelection && this.resolvingSelection.handle !== this.selected.report.handle) return
+    return this.selected.report
+  }
+
   beginReload(): void {
     this.reloading = true
     this.cancelInspections()
     this.reloadFrameLoaded = false
     this.lastSeq = -1
-    this.requestSerial += 1
     this.modeRequest = null
     this.modeSerial++
     this.pendingConfirmation = null
     this.recordsSource = undefined
-    this.select(null)
+    this.clearSelection()
   }
 
   frameLoaded(): void {
@@ -229,7 +248,7 @@ export class HtmlPreviewController {
 
   setVisibility(visible: boolean, bottomInset?: number): void {
     this.visible = visible
-    if (!visible) { this.cancelInspections(); this.requestSerial++; this.pendingConfirmation = null }
+    if (!visible) { this.cancelInspections(); this.requestSerial++; this.pendingConfirmation = null; this.resumeField = undefined }
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.visibility', loadId: this.lease.loadId, active: visible, bottomInset }, '*')
   }
 
@@ -241,8 +260,9 @@ export class HtmlPreviewController {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.restore', loadId: this.lease.loadId, index, scroll }, '*')
   }
 
-  setEditMode(enabled: boolean): void {
+  setEditMode(enabled: boolean, resumeField?: HtmlTargetReport): void {
     this.resumeText = undefined
+    this.resumeField = enabled ? resumeField : undefined
     const requestId = crypto.randomUUID()
     this.modeRequest = { requestId, enabled }
     this.editMode = enabled
@@ -325,11 +345,21 @@ export class HtmlPreviewController {
         || revision !== this.revision || response.revision !== revision) return
       this.iframe.contentWindow?.postMessage({ type: 'html-preview.confirm-targets', loadId: this.lease.loadId, scanId,
         handles: response.targets.filter(target => target.status === 'editable').map(target => target.handle) }, '*')
+      const prior = this.resumeField
+      if (prior) {
+        const matches = targets.filter(report => sameReloadedField(prior, report))
+        if (!matches.length) return
+        this.resumeField = undefined
+        const report = matches[0]!
+        const resolved = response.targets.find(target => target.handle === report.handle)
+        if (matches.length === 1 && resolved?.status === 'editable') this.select({ report, resolved })
+      }
     } catch { /* Discovery cannot block the existing click-to-resolve editor. */ }
   }
 
   private async resolve(targets: HtmlTargetReport[], intent?: 'select' | 'edit', probes?: HtmlElementProbe[]): Promise<void> {
     this.resumeText = undefined
+    this.resumeField = undefined
     const serial = ++this.requestSerial
     if (targets.length !== 1) {
       if (this.events.beforeTargetChange && await this.events.beforeTargetChange(null) === false || serial !== this.requestSerial) return
