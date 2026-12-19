@@ -122,7 +122,8 @@ it('edits the received untitled web page in place from the human revision', asyn
   for (const body of bodies.slice(1)) {
     expect(names(body)).toContain(wire('text.replace'))
     expect(names(body)).not.toContain('workflow')
-    expect(names(body)).not.toContain(wire('file.patch'))
+    expect(parameters(body, 'file.patch')).toMatchObject({ properties: { target: {}, oldText: {}, newText: {} } })
+    expect(parameters(body, 'file.patch')).not.toHaveProperty('properties.path')
     expect(JSON.stringify(body.messages)).toContain('校园开放日')
   }
   expect(documents.registry.list()).toMatchObject([{ documentId, dirty: true, model: { source: updated }, undoDepth: current.undoDepth + 1 }])
@@ -329,6 +330,72 @@ const describeWithCode = {
 }
 
 const makePage = '请读排期.txt，做一张能点击的报名网页，附上说明，先留着编辑，不写盘。'
+it('patches an untitled page from its current handle without resending the whole work', async () => {
+  const { documents, send, bodies, workspace } = await desktop((body, i) => {
+    if (!i) return page
+    if (i === 1) return { name: 'file.patch', input: { target: frozenPage(body).target,
+      oldText: '<h1>', newText: '<h1 style="color:blue;text-decoration:underline">' } }
+    return '标题已更新。'
+  })
+  await send('做一页开放日网页。')
+  const [{ documentId, epoch, revision }] = documents.registry.list()
+  const human = page.replace('开放日', '校园开放日')
+  await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+  const session = documents.registry.get(documentId), before = session.read()
+  const run = await send('把标题改为蓝色并加下划线。', {
+    documents: [{ documentId, epoch, revision: before.revision, writable: [{ kind: 'document' }] }],
+  })
+  expect(names(bodies[1])).toContain(wire('file.patch'))
+  expect(run.tools).toMatchObject([{ call: { name: 'text.replace', input: { content: '<h1 style="color:blue;text-decoration:underline">' } },
+    result: { kind: 'document-operation', result: { status: 'applied', documentId } } }])
+  expect(session.read()).toMatchObject({ revision: before.revision + 1, undoDepth: before.undoDepth + 1,
+    model: { source: human.replace('<h1>', '<h1 style="color:blue;text-decoration:underline">') } })
+  expect(await readdir(workspace.rootPath)).toEqual([])
+})
+
+it('keeps the draft target after discovery and does not insert the same prefix twice', async () => {
+  let target = ''
+  const { documents, send, bodies } = await desktop((body, i) => {
+    if (!i) return page
+    if (i === 1) {
+      target = frozenPage(body).target
+      return { name: 'tools.load', input: { names: ['file.patch'] } }
+    }
+    if (i <= 3) return { name: 'file.patch', input: { target, oldText: '<h1', newText: '<h1 style="color:blue"' } }
+    return '核对标题。'
+  })
+  await send('做一页开放日网页。')
+  const [{ documentId, epoch, revision, undoDepth }] = documents.registry.list()
+  const run = await send('把标题改为蓝色。', {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+  })
+  expect(JSON.stringify(parameters(bodies[2], 'file.patch'))).toContain('"target"')
+  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'error', code: 'target-conflict' })
+  expect(documents.registry.get(documentId).read()).toMatchObject({ revision: revision + 1, undoDepth: undoDepth + 1,
+    model: { source: page.replace('<h1', '<h1 style="color:blue"') } })
+})
+
+it('holds the actual page write grant when application requires prior confirmation', async () => {
+  const { documents, send, bodies } = await desktop((body, i) => {
+    if (!i) return page
+    if (i === 1) return { name: 'tools.load', input: { names: ['file.patch', 'text.replace'] } }
+    if (i === 2) return { name: 'file.patch', input: { target: frozenPage(body).target, oldText: '9 席', newText: '18 席' } }
+    return page.replace('9 席', '18 席')
+  })
+  await send('做一页开放日网页。')
+  const [{ documentId, epoch, revision, undoDepth }] = documents.registry.list()
+  const run = await send('请把实报改为 18 等我确认再改。', {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+  })
+  expect(run.input.permission).toBe('read-only')
+  expect(names(bodies[1])).not.toContain(wire('file.patch'))
+  expect(names(bodies[1])).not.toContain(wire('text.replace'))
+  // A lookup may describe an operation. It cannot grant a writable handle.
+  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'error' })
+  expect(documents.registry.get(documentId).read()).toMatchObject({ revision, undoDepth, model: { source: page } })
+})
+
 function frozenPage(body: Body) {
   const message = body.messages.find(m => m.role === 'system' && String(m.content).startsWith('本次固定文档'))
   const content = String(message?.content)

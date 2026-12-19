@@ -12,6 +12,13 @@ const inQuotation = (prefix: string) => /(?:“[^”\n]*|‘[^’\n]*|「[^」\n
 
 // A selected text has a narrower scope than a whole draft.
 const editRestriction = /(?:^|[，。；！,;!\s])(?:请)?(?:不要|别|先不|不用|不必)(?:直接)?(?:改动?|修改|替换|写回|应用)(?:原文|原稿|选区)?(?=$|[，。；！,;!\s])/
+const quotedCopy = /“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"\n]*"|(?<!\w)'[^'\n]*'(?!\w)/gu
+
+// An explicit approval prerequisite applies to tool calls as well as
+// automatic adoption. A prerequisite for saving alone is not an edit veto.
+export function editAwaitsApproval(instruction: string) {
+  return /(?:之?前\s*先问我|等我确认(?:后)?\s*再\s*(?:改|修|应用|写回))/.test(instruction.replace(quotedCopy, '""'))
+}
 
 /** A discussion can withhold an edit, never grant one. Both the inline
  * button and the ordinary composer use the user's unmodified instruction. */
@@ -120,7 +127,7 @@ function requestedObject(step: string): Output {
 function requestedOutput(instruction: string, names: readonly string[], bound = false): 'work' | 'replace' | 'chat' | 'continue' {
   // Mask filenames and quoted copy before separating actions. Protecting a
   // source does not prohibit a new work. Prohibiting save still allows a draft.
-  let delivery = instruction.replace(/“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"\n]*"|(?<!\w)'[^'\n]*'(?!\w)/gu, '""').toLowerCase()
+  let delivery = instruction.replace(quotedCopy, '""').toLowerCase()
   for (const name of names) if (path.extname(name)) delivery = delivery.replaceAll(name.toLowerCase(), '""')
   // A restriction can precede a placement verb (仅贴到回复中) or follow
   // the channel (在回复中即可).
@@ -216,7 +223,7 @@ function requestedOutput(instruction: string, names: readonly string[], bound = 
 /** The same commission authorizes both the implicit whole-page tool target
  * and adoption of a plain answer. Neither can be granted by a later read. */
 export function requestsDraftEdit(instruction: string) {
-  return !workspaceDestinations(instruction).length && requestedOutput(instruction, [], true) === 'replace'
+  return !editAwaitsApproval(instruction) && !workspaceDestinations(instruction).length && requestedOutput(instruction, [], true) === 'replace'
 }
 
 /** A read-shaped result is not enough: file writes have that shape too. */

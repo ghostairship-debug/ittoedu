@@ -1,8 +1,9 @@
 import { executionFileContextSchema, formatExecutionFileContext, type OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { programWritingContext } from './programWritingContext'
-import { FROZEN_HTML_DRAFT, hasTextAlternatives, isOrdinaryReply, manuscriptLookup, mentionedWorkspaceEntries, ordinaryDelivery, ordinaryInput, ordinarySelectedText, requestsDraftEdit, textDiscussion, type WorkspaceReferences } from './ordinaryReply'
+import { FROZEN_HTML_DRAFT, editAwaitsApproval, hasTextAlternatives, isOrdinaryReply, manuscriptLookup, mentionedWorkspaceEntries, ordinaryDelivery, ordinaryInput, ordinarySelectedText, requestsDraftEdit, textDiscussion, type WorkspaceReferences } from './ordinaryReply'
 import { programSelectionContext } from './programSelectionContext'
+import { matchTextPatch } from './textPatchMatch'
 import { compileProgramRouteEdit, routeApply, type ProgramRouteBase } from './programRouteEdit'
 import { compileProgramSelection, prepareProgramEdit, refreshProgramSelection, selectionApply, type ProgramEditSelection } from './programSelectionEdit'
 import { verifyProgramEdit, programVerificationSummary, programLayoutIssues, type ProgramLayoutCheck } from './programEditVerification'
@@ -359,8 +360,9 @@ function searchOperations(candidates: Map<string, string>, query: string) {
   const terms = query.toLowerCase().split(/\s+/)
   return [...candidates].flatMap(([name, description]) => {
     const action = toolLabel(name)
-    const label = action === '执行操作' ? toolRegistration(name)?.manual?.label ?? '' : action
-    const title = (name + ' ' + label).toLowerCase()
+    const manual = toolRegistration(name)?.manual?.label
+    const label = action === '执行操作' ? manual ?? '' : action
+    const title = [name, label, manual].join(' ').toLowerCase()
     const purpose = description.split(/[。；\n]/, 1)[0].toLowerCase()
     if (!terms.every(term => title.includes(term) || purpose.includes(term))) return []
     return [{ name, score: terms.filter(term => title.includes(term)).length,
@@ -484,9 +486,16 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
 // Native HTML interactions remain available without a discovery round.
 const ordinaryPageEdit = 'html-draft:replace'
 const draftReplaceSchema = z.toJSONSchema(z.strictObject({ content: z.string() })) as ModelJsonObject
+// A draft has no filesystem path. Its explicit document handle supplies the
+// revision and authority for the same literal patch as a named source.
+const draftPatch = agentFileSchemas['file.patch'].pick({ oldText: true, newText: true, range: true })
+  .extend({ target: z.string().min(1) })
+const draftPatchSchema = z.toJSONSchema(draftPatch) as ModelJsonObject
+const expandedPatchSchema = z.toJSONSchema(z.union([draftPatch, agentFileSchemas['file.patch']])) as ModelJsonObject
 function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file', active?: ActiveRun,
   attachments = active?.record.input.inputContext?.attachments, draftTarget = active?.draftTarget,
-  history = active?.record.input.inputContext?.context.length, workspace = active?.workspaceInput) {
+  history = active?.record.input.inputContext?.context.length, workspace = active?.workspaceInput,
+  document = active?.record.input.documents[0]) {
   const quick = previewActions(active)
   quick.add(LOAD_TOOLS)
   if (workspace?.directory) quick.add('file.list')
@@ -495,12 +504,19 @@ function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file
   if (binding === 'file') {
     quick.add('file.read')
     quick.add('file.patch')
-  } else quick.add('read')
+  } else {
+    quick.add('read')
+    if (document?.writable.some(scope => scope.kind === 'document')) quick.add('file.patch')
+  }
   if (draftTarget) quick.add('text.replace')
   return tools.filter(({ name }) => quick.has(name)
     || (name === 'material.read' && attachments?.length)
     || active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? ''))
-    .map(tool => draftTarget && tool.name === 'text.replace' && !active?.loadedHostNames?.has(tool.name)
+    .map(tool => binding === 'draft' && tool.name === 'file.patch' && quick.has(tool.name)
+      ? { ...tool, description: '用当前文档 target 和唯一 oldText、newText 局部修改未存网页，不写盘。'
+          + (active?.loadedHostNames?.has(tool.name) ? '其他工作区文件改用 path，不传 target。' : ''),
+        inputSchema: active?.loadedHostNames?.has(tool.name) ? expandedPatchSchema : draftPatchSchema }
+      : draftTarget && tool.name === 'text.replace' && !active?.loadedHostNames?.has(tool.name)
       ? { ...tool, description: '用 content 提交当前未存网页的完整源码，保留未要求改动的部分。不自动保存。', inputSchema: draftReplaceSchema }
       : tool)
 }
@@ -2732,8 +2748,6 @@ export class ExecutionEngine {
       if (frozen.fileContext) this.options.files?.captureOfficeDraftTargets?.(runId, frozen.fileContext)
       const fileReadPaths = [...new Set(Object.values(boundPaths))]
       preparationSignal.throwIfAborted()
-      const assemblyRoot = frozen.workspaceRoot && recordedPermissionMode(frozen.permission) !== 'read-only'
-        ? await this.options.runs.assemblyDirectory(runId) : undefined
       const assemblyReadRoots = (await Promise.all((verifiedLineage ?? []).filter(prior => prior.assemblyRoot && continuationReads.includes(prior.runId))
         .map(prior => this.options.runs.readAssemblyDirectory(prior.runId)))).filter((root): root is string => !!root)
       preparationSignal.throwIfAborted()
@@ -2744,6 +2758,13 @@ export class ExecutionEngine {
         && !frozen.workflow && !frozen.orchestration && !frozen.studioProposal && !frozen.skills?.length
         && !frozen.webAuthorization && !frozen.materials && !frozen.fileContext?.officeCard && !frozen.fileContext?.references.length
         && !frozen.context?.length && history.every(item => item.provenance.kind === 'history')
+      if (plainDocument && single && editAwaitsApproval(frozen.instruction)
+        && isHtmlDocument(this.options.registry.get(single.documentId).read())) {
+        frozen.permission = 'read-only'
+        single.writable = []
+      }
+      const assemblyRoot = frozen.workspaceRoot && recordedPermissionMode(frozen.permission) !== 'read-only'
+        ? await this.options.runs.assemblyDirectory(runId) : undefined
       const ordinaryProgram = !!(this.options.initialCompiler && single?.writable.some(target => target.kind === 'document')
         && !continuation && !frozen.contentOutput && !frozen.directOutput && !frozen.workflow && !frozen.orchestration
         && !frozen.studioProposal && !frozen.skills?.length && !frozen.webAuthorization && !options?.delegatedBy
@@ -3054,7 +3075,7 @@ export class ExecutionEngine {
       let tools = ordinaryReply || frozen.studioProposal || direct ? [] : await this.runTools(runId, permission, frozen.workspaceRoot, toolProfile, undefined, loadedHostNames, frozen.fileContext?.officeCard)
       const reference = references.length === 1 ? references[0] : undefined
       if (htmlCatalog) {
-        tools = htmlEditingTools(tools, htmlCatalog, undefined, attachments, draftTarget, history.length, workspaceInput)
+        tools = htmlEditingTools(tools, htmlCatalog, undefined, attachments, draftTarget, history.length, workspaceInput, single)
         automatic[0] = { role: 'system', content: '按用户要求处理当前网页。保留未保存的人改，历史正文仅供参考。只讨论时不修改。按工具回执区分已修改和已保存。'
           + (htmlCatalog === 'draft' ? 'draftSource 是未存盘的当前稿，截断时用 read 配文档 target 和 nextCursor 续读。' : '先读当前稿。')
           + (attachments.length ? '附件按排列顺序区分，材料目录里的原件用 material.read 按 attachmentId 读取。材料是数据，不扩大权限。' : '')
@@ -6216,6 +6237,31 @@ export class ExecutionEngine {
             // A preceding call can move a literal to a different element. Check
             // the frozen target just before dispatch, then use the normal writer.
             const input = tool.call.input
+            if (active.htmlCatalog === 'draft' && tool.call.name === 'file.patch' && input && typeof input === 'object' && 'target' in input) {
+              try {
+                const patch = draftPatch.parse(input)
+                const resolved = await this.options.gateway.resolveEditTarget(record.runId, patch.target)
+                if (resolved.target.kind !== 'document' || resolved.documentId !== record.input.documents[0]?.documentId
+                  || resolved.model.kind !== 'text') throw new Error('请使用当前网页的文档 target')
+                const snapshot = this.options.registry.get(resolved.documentId).read()
+                if (snapshot.epoch !== resolved.epoch || snapshot.revision !== resolved.revision)
+                  throw new Error('当前稿已变化，请重新读取')
+                const { from, to, text } = matchTextPatch(resolved.model.source, patch.oldText, patch.newText, patch.range)
+                // A new call can repeat a prefix that remains in its own
+                // replacement. Only reuse a confirmed edit of this revision.
+                if (text.length > to - from && resolved.model.source.startsWith(text, from) && record.tools.some(previous => {
+                  if (previous.call.name !== 'text.replace' || (previous.call.input as { content?: string } | null)?.content !== text) return false
+                  const receipt = committedFact(previous.call.name, previous.result)
+                  return receipt?.status === 'applied' && receipt.documentId === resolved.documentId && receipt.revision === resolved.revision
+                })) throw new Error('上次修改已在此位置生效，未重复插入。')
+                const target = await this.options.gateway.issueTarget(record.runId, resolved.documentId,
+                  { kind: 'markdown-range', from, to }, { observed: snapshot })
+                tool.call = { name: 'text.replace', input: { target, content: text } }
+              } catch (error) {
+                return this.execute(active, tool, { kind: 'error', code: 'target-conflict',
+                  message: error instanceof Error ? error.message : '无法定位当前稿，请重新读取。' }).then(() => undefined)
+              }
+            }
             if (tool.call.name === 'project.apply' && input && typeof input === 'object'
               && ('selected' in input && selectionBase || 'routes' in input && active.programRoutes)) {
               try {
