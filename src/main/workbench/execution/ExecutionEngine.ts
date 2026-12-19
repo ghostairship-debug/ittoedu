@@ -220,6 +220,7 @@ interface ActiveRun {
   deliveredReplies?: Map<string, string>
   openingCatalog?: boolean
   htmlCatalog?: 'draft' | 'file'
+  htmlFileAtSend?: { documentId: string; path: string; revision: number; target: string }
   /** Same source as the sent document, including the software-owned edits
    * deliberately omitted from the model's author view. */
   copySource?: string
@@ -3782,7 +3783,7 @@ export class ExecutionEngine {
     const { record } = active, label = toolLabel(USER_QUESTION_TOOL)
     const parsed = userQuestionInputSchema.safeParse(tool.call.input)
     let view = parsed.success ? userQuestionView(parsed.data) : undefined
-    if (view && tool.origin === 'host' && (record.input.directOutput === 'text' || active.htmlCatalog === 'draft')) view.compareText = true
+    if (view && tool.origin === 'host' && (record.input.directOutput === 'text' || active.htmlCatalog)) view.compareText = true
     const draftHandles: Array<{ handle: string; documentId: string }> = []
     let draftFailure: ToolResult | undefined
     if (tool.state !== 'returned' && !active.stopped && parsed.success && parsed.data.currentDraft) {
@@ -4359,6 +4360,12 @@ export class ExecutionEngine {
       + JSON.stringify(workflowFacts) } : undefined
     active.forceCompaction = false
     const currentDocuments = await this.options.gateway.currentDocumentFacts(record.runId)
+    if (active.htmlCatalog === 'file') {
+      const page = record.input.documents[0]
+      const observed = page?.writable.some(scope => scope.kind === 'document')
+        && currentDocuments.find(doc => doc.documentId === page.documentId)
+      active.htmlFileAtSend = observed && 'path' in observed ? observed : undefined
+    }
     const settled = await this.settlementRecord(record)
     const remaining = executionCompletionIssues(settled)
     const remainingSignature = completionIssueSignature(remaining)
@@ -5569,7 +5576,7 @@ export class ExecutionEngine {
   private async compareText(active: ActiveRun, requestId: string, callId: string, original: string, current: string, proposed: string) {
     // Omit unchanged markup surrounding a single text node only for display.
     // Changes to markup itself must remain visible in the comparison.
-    if (active.htmlCatalog === 'draft') {
+    if (active.htmlCatalog) {
       const rows = [original, current, proposed].map(value => /^(<[^<>]+>)([^<>]+)(<\/[^<>]+>)$/u.exec(value))
       const [base, human, suggestion] = rows
       if (base && human && suggestion && rows.every(row => row?.[1] === base[1] && row[3] === base[3])) {
@@ -5585,6 +5592,20 @@ export class ExecutionEngine {
     })
     const answer = choice.result?.kind === 'read' ? choice.result.data as ReturnType<typeof answerForModel> : undefined
     if (answer?.status === 'answered') return answer.selected[0]?.index === 1 ? 'apply' : 'keep'
+  }
+
+  /** A named page uses file.patch even when its user is editing it. Only
+   * rebase concurrent edits to the actual page in this request. Other files,
+   * writes based on an explicit version and sequential edits use the file service. */
+  private concurrentHtmlPatch(active: ActiveRun, input: unknown) {
+    const page = active.htmlFileAtSend, root = active.record.input.workspaceRoot
+    if (!page || !root || active.permission === 'read-only' || active.readOnlyRoots.some(dir => isInsideRoot(dir, page.path))) return
+    const patch = agentFileSchemas['file.patch'].safeParse(input).data
+    if (!patch || patch.expectedVersion !== undefined || path.relative(page.path, path.resolve(root, patch.path))) return
+    const session = this.options.registry.get(page.documentId)
+    if (session.read().revision === page.revision ||
+      !session.committedChangesSince(page.revision).some(change => change.runId !== active.record.runId)) return
+    return { ...patch, target: page.target }
   }
 
   /** Bind the literal to the sent revision first. A later occurrence at a
@@ -5605,7 +5626,9 @@ export class ExecutionEngine {
           const receipt = committedFact(previous.call.name, previous.result)
           return receipt?.status === 'applied' && receipt.documentId === resolved.documentId && receipt.revision === resolved.revision
         })) throw new Error('上次修改已在此位置生效，未重复插入。')
-        return { target, text }
+        const { from, to } = resolved.target
+        return { target, text, range: { from, to }, current: resolved.model.source.slice(from, to),
+          version: `document:${resolved.documentId}:${resolved.epoch}:${resolved.revision}` }
       } catch (error) {
         if (!(error instanceof ToolError) || error.code !== 'target-conflict') throw error
         const draft = await gateway.prepareQuestionDraft(runId, target).catch(() => undefined)
@@ -6505,16 +6528,22 @@ export class ExecutionEngine {
             if (tool.call.name === 'file.patch') patchGroup ??= tool.callId
             else patchGroup = undefined
             const input = tool.call.input
-            if (active.htmlCatalog === 'draft' && tool.call.name === 'file.patch' && input && typeof input === 'object' && 'target' in input) {
+            if (active.htmlCatalog && tool.call.name === 'file.patch' && input && typeof input === 'object') {
               try {
-                const patch = await this.prepareDraftPatch(active, tool, draftPatch.parse(input))
-                if (userSteeringCount(record) > steeringAtDispatch) { await this.cancelUnstartedForSteering(active, tool); return }
-                if (patch.kept !== undefined) {
-                  const notice = patch.alreadyPresent ? '当前稿已是建议内容。' : '用户选择保留现句，请勿重复修改。'
-                  await this.skipUnstarted(active, tool, 'kept-current', notice, { applied: false, current: patch.kept, notice })
-                  return
+                const file = this.concurrentHtmlPatch(active, input)
+                const edit = file ?? (active.htmlCatalog === 'draft' && 'target' in input ? draftPatch.parse(input) : undefined)
+                if (edit) {
+                  const patch = await this.prepareDraftPatch(active, tool, edit)
+                  if (userSteeringCount(record) > steeringAtDispatch) { await this.cancelUnstartedForSteering(active, tool); return }
+                  if (patch.kept !== undefined) {
+                    const notice = patch.alreadyPresent ? '当前稿已是建议内容。' : '用户选择保留现句，请勿重复修改。'
+                    await this.skipUnstarted(active, tool, 'kept-current', notice, { applied: false, current: patch.kept, notice })
+                    return
+                  }
+                  tool.call = file ? { name: 'file.patch', input: { path: file.path, oldText: patch.current, newText: patch.text,
+                    range: patch.range, expectedVersion: patch.version } }
+                    : { name: 'text.replace', input: { target: patch.target, content: patch.text } }
                 }
-                tool.call = { name: 'text.replace', input: { target: patch.target, content: patch.text } }
               } catch (error) {
                 return this.execute(active, tool, { kind: 'error', code: 'target-conflict',
                   message: error instanceof Error ? error.message : '无法定位当前稿，请重新读取。' }).then(() => undefined)

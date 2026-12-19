@@ -567,21 +567,28 @@ it('undoes consecutive patches from one reply together, separate from the human 
   expect(session.read().model).toMatchObject({ source: changed })
 })
 
-it.each(['unrelated', 'keep', 'apply'] as const)('binds a pending patch to the original span while editing (%s)', async mode => {
+it.each(['file', 'untitled'].flatMap(binding => ['unrelated', 'keep', 'apply'].map(mode => ({ binding, mode }))))(
+  'binds a pending patch to the original span while editing ($binding, $mode)', async ({ binding, mode }) => {
   const title = '<h1>开放日</h1>', proposed = '<h1>晚间开放日</h1>'
   const edit = mode === 'unrelated' ? { oldText: '9 席', newText: '12 席' } : { oldText: title, newText: proposed }
   const human = page.replace(title, '<h1>周五手改</h1>')
-  const { documents, send, service, conversationId, bodies } = await desktop(async (body, i) => {
-    if (!i) return page
-    if (i === 1) {
+  const named = binding === 'file', filename = '报名页.html'
+  const { documents, workspace, send, service, conversationId, bodies } = await desktop(async (body, i) => {
+    if (!i && !named) return page
+    if (i === (named ? 0 : 1)) {
       const [draft] = documents.registry.list()
       await documents.internalAPI.dispatch({ documentId: draft.documentId, epoch: draft.epoch, baseRevision: draft.revision,
         operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
-      return { name: 'file.patch', input: { target: frozenPage(body).target, ...edit } }
+      const source = named ? { path: './' + filename } : { target: frozenPage(body).target }
+      return { name: 'file.patch', input: { ...source, ...edit } }
     }
     return mode === 'keep' ? '按你的选择保留标题。' : '修改完成。'
   })
-  await send('做一页开放日网页。')
+  const path = join(workspace.rootPath, filename)
+  if (named) {
+    await writeFile(path, page)
+    await documents.internalAPI.open(path)
+  } else await send('做一页开放日网页。')
   const [{ documentId, epoch, revision, undoDepth }] = documents.registry.list()
   const pending = send(mode === 'unrelated' ? '把名额改为 12 席。' : '帮我润色标题。', {
     documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
@@ -599,7 +606,11 @@ it.each(['unrelated', 'keep', 'apply'] as const)('binds a pending patch to the o
     await service.engine.answer({ runId: question.runId!, callId: question.itemId, answer: { choices: [mode === 'keep' ? 0 : 1] } })
   }
   const run = await pending
-  expect(bodies).toHaveLength(3)
+  expect(bodies).toHaveLength(named ? 2 : 3)
+  if (named) {
+    expect(run.tools[0].call.name).toBe('file.patch')
+    expect(await readFile(path, 'utf8')).toBe(page)
+  }
   const expected = mode === 'unrelated' ? human.replace('9 席', '12 席') : mode === 'keep' ? human : page.replace(title, proposed)
   expect(session.read()).toMatchObject({ model: { source: expected }, undoDepth: undoDepth + (mode === 'keep' ? 1 : 2) })
   if (mode === 'keep') expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { applied: false, current: '<h1>周五手改</h1>' } })
