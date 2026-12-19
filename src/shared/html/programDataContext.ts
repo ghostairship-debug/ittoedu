@@ -51,13 +51,19 @@ function excerpt(block: SourceBlock, span: Pick<Node, 'start' | 'end'>, focus: N
     place: place.slice(0, 120), status: status + (start > span.start || end < span.end ? '（节选）' : '') }
 }
 
-function findProgramData(blocks: readonly SourceBlock[], fields: readonly ComponentAuthorField[]) {
+type FieldAddress = Pick<ComponentAuthorField, 'kind' | 'binding' | 'scope'>
+
+function findProgramData(blocks: readonly SourceBlock[], fields: readonly FieldAddress[]) {
   const probes = fields.flatMap(field => {
     if (field.kind !== 'text') return []
     const { binding, scope } = field
     if (!binding || scope?.['document:path'] || scope?.['html:frame']) return []
     const keys = new Set(Object.entries(scope ?? {}).filter(([name]) => /^(?:dom:\d+:data-|react:)/.test(name))
       .map(([, value]) => value.trim()).filter(Boolean))
+    // The hit path also retains custom data attributes on enclosing controls.
+    // These are search clues only, never authority to write a particular row.
+    for (const step of binding.path) for (const [name, value] of Object.entries(step.attributes ?? {}))
+      if (name.startsWith('data-') && !name.startsWith('data-cw-') && value.trim()) keys.add(value.trim())
     const control = binding.path.findLast(step => step.tag === 'button' && step.attributes?.value)
     if (control?.attributes?.value) keys.add(control.attributes.value)
     const caption = binding.baseline.trim()
@@ -83,7 +89,7 @@ function findProgramData(blocks: readonly SourceBlock[], fields: readonly Compon
   for (const block of blocks) {
     if (block.css || !block.text.trim()) continue
     const { text } = block
-    const visit = (node: AnyNode, statement: Node, scope: Node, owner = '', key?: string, call?: string) => {
+    const visit = (node: AnyNode, statement: Node, scope: Node, owner = '', property?: Extract<AnyNode, { type: 'Property' }>, call?: string) => {
       if (node.type === 'BlockStatement') scope = node
       if (node.type === 'FunctionDeclaration' || node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression') {
         if (node.end - node.start <= 1400) consumers.push({ block, node })
@@ -100,6 +106,7 @@ function findProgramData(blocks: readonly SourceBlock[], fields: readonly Compon
           aliases.push({ block, node, name: owner, source: text.slice(node.init.start, node.init.end) })
         statement = node
       } else if (node.type.endsWith('Statement') && node.type !== 'BlockStatement') statement = node
+      const key = property && fieldName(property.key, property.computed)
       if (key) owner = [owner, key].filter(Boolean).join('.')
       if (node.type === 'ObjectExpression') {
         const fields = node.properties.flatMap(p => {
@@ -118,7 +125,8 @@ function findProgramData(blocks: readonly SourceBlock[], fields: readonly Compon
           if (candidates.length && candidates[0]!.score > score) continue
           if (candidates.length && candidates[0]!.score < score) candidates.length = 0
           if (candidates.length >= 4) continue
-          const hit = excerpt(block, node, visible?.node ?? identity?.node ?? node, owner || '对象',
+          // Keep the distinguishing key in the patchable source even when two values are identical.
+          const hit = excerpt(block, property && key && keys.has(key) ? property : node, visible?.node ?? identity?.node ?? node, owner || '对象',
             keyed ? '与选区标识同值的数据候选' : '与显示文字同值的数据候选')
           candidates.push({ score, hit, block, node, caption, names: fields.map(f => f.name),
             matched: fields.filter(f => f === identity || f === visible).map(f => f.name) })
@@ -131,7 +139,7 @@ function findProgramData(blocks: readonly SourceBlock[], fields: readonly Compon
       for (const child of Object.values(node)) {
         if (Array.isArray(child)) { for (const part of child) if (part?.type) visit(part, statement, scope, owner, undefined, call) }
         else if (child?.type) visit(child, statement, scope, owner,
-          node.type === 'Property' && child === node.value ? fieldName(node.key, node.computed) : undefined, call)
+          node.type === 'Property' && child === node.value ? node : undefined, call)
       }
     }
     try {
@@ -149,14 +157,21 @@ function findProgramData(blocks: readonly SourceBlock[], fields: readonly Compon
   return { rows, captionMatches, declarations, uses, consumers, functions, aliases }
 }
 
-/** Keep each same-value location separate. A person must inspect the surrounding
- * record and pick the literal to change. Never bind by caption or by row order. */
-export function programValueLocations(html: string, field: ComponentAuthorField) {
+function inlineCandidates(html: string, field: FieldAddress) {
   const file = { path: 'index.html', text: html, kind: 'html' as const }
   const blocks = scanHtmlSource(html).tokens.flatMap(token => token.kind === 'raw-text' && token.rawKind === 'script'
     ? [{ file, start: token.span.start, text: html.slice(token.span.start, token.span.end), css: false }] : [])
-  const candidates = findProgramData(blocks, [field])?.rows[0] ?? []
-  return candidates.flatMap(({ node, block, caption, hit }) => {
+  return findProgramData(blocks, [field])?.rows[0] ?? []
+}
+
+export function programRecordExcerpts(html: string, field: FieldAddress) {
+  return inlineCandidates(html, field).map(({ hit: { place, status, text } }) => ({ place, status, text }))
+}
+
+/** Keep each same-value location separate. A person must inspect the surrounding
+ * record and pick the literal to change. Never bind by caption or by row order. */
+export function programValueLocations(html: string, field: ComponentAuthorField) {
+  return inlineCandidates(html, field).flatMap(({ node, block, caption, hit }) => {
     if (node.type !== 'ObjectExpression') return []
     return node.properties.flatMap(p => {
       if (p.type !== 'Property' || p.kind !== 'init' || p.value.type !== 'Literal') return []

@@ -148,6 +148,28 @@ it.each(['请只将选中场次的实际容量改到 19，保留其他内容。'
   expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true, model: { source: source.replace('a:20', 'a:19') } })
 })
 
+it('offers the selected record from the current script for a direct edit without sending the whole page', async () => {
+  const oldText = 'alto: {title:"导览",duration:45}'
+  const newText = oldText.replace('45', '35')
+  const { send, requests, workspace, documents } = await fixture([
+    { name: 'file.patch', input: { path: 'audio.html', oldText, newText } }, '已改。'])
+  const path = join(workspace.rootPath, 'audio.html')
+  const source = '<body><button data-channel="alto"><span>导览</span></button>'
+    + '<script>const audio = {bass: {title:"导览",duration:45},' + oldText + '}; play(audio)</script></body>'
+  await writeFile(path, source)
+  const { documentId, epoch, revision } = await documents.open(path)
+  const target: HtmlAuthorFieldTarget = { kind: 'html-author-field', field: 'text', authorKey: 'local',
+    record: { kind: 'text', overrides: {}, binding: { kind: 'dom', baseline: '导览', textIndex: 0,
+      path: [{ tag: 'body', index: 0 }, { tag: 'button', index: 0, attributes: { 'data-channel': 'alto' } }, { tag: 'span', index: 0 }] } } }
+  await send('这条音轨改成35秒', {
+    documents: splitComposerReferences([{ documentId, epoch, revision, writable: [{ kind: 'document' }], selection: [target] }]),
+  })
+  const first = String(requests[0].messages[1].content)
+  expect(first).toContain(JSON.stringify(oldText))
+  expect(first).not.toMatch(/bass|play\(audio\)/)
+  expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true, model: { source: source.replace(oldText, newText) } })
+})
+
 it('keeps the full current page and its history available without a workflow during local changes', async () => {
   const page = '<!doctype html><html><body><button>溪边线 9 席</button></body></html>'
   const { send, requests, workspace, documents } = await fixture(['可以。', { name: 'file.read', input: { path: 'index.html' } },
