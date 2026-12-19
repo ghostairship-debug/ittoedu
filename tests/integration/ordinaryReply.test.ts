@@ -421,13 +421,14 @@ it('takes stylesheet and imported modules from the selected originals when an an
     'rate.js': 'export const price = 12',
     'base.css': 'button{color:darkcyan}',
   }
-  const { send, requests, service, workspace, documents } = await fixture([html, 'const price = 18'])
+  const { send, requests, service, workspace, documents } = await fixture([html, 'const price = 18', '原来十二元，目前十八元。'])
   const attachments = await Promise.all(Object.entries({ ...files, 'other.js': 'throw Error()' }).map(async ([name, data]) => {
     const snapshot = await service.attachments.receiveBytes({ name, bytes: Buffer.from(data), source: { kind: 'workspace' } })
     return { attachmentId: snapshot.id, representationId: 'original-text', role: 'reference' as const }
   }))
   await writeFile(join(workspace.rootPath, 'rate.js'), 'export const price = 987')
-  await send('沿用附件的样式和双人计价，写一个可以点的演示网页。', { attachments })
+  const instruction = '沿用附件的样式和双人计价，写一个可以点的演示网页。'
+  const first = await send(instruction, { attachments })
   expect(requests[0].tools).toBeUndefined()
   const [draft] = documents.registry.list()
   const { documentId, epoch, revision } = draft
@@ -437,7 +438,19 @@ it('takes stylesheet and imported modules from the selected originals when an an
   await send('单价改为十八。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
   expect(requests).toHaveLength(2)
   expect(requests[1].tools).toBeUndefined()
+  const history = (turn: number) => JSON.stringify(requests[turn].messages)
+  expect(history(1)).toContain(instruction)
+  expect(history(1)).toContain('throw Error()')
+  for (const text of Object.values(files)) expect(history(1).split(JSON.stringify(text).slice(1, -1))).toHaveLength(2)
   expect(sources()).toEqual({ ...files, 'rate.js': 'export const price = 18' })
+  await send('原附件写的单价和现在分别是多少？', { permission: 'read-only',
+    documents: [{ documentId, epoch, revision: documents.registry.get(documentId).read().revision, writable: [] }] })
+  expect(requests[2].tools).toBeUndefined()
+  expect(history(2)).toContain('export const price = 12')
+  expect(history(2)).toContain('export const price = 18')
+  expect(history(2).split(files['base.css'])).toHaveLength(2)
+  expect(first.initialPayload?.explicitAttachments).toHaveLength(4)
+  expect(JSON.stringify(first.messages)).toContain('附件正文开始')
   expect(await readFile(join(workspace.rootPath, 'rate.js'), 'utf8')).toBe('export const price = 987')
 })
 

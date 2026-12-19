@@ -1,10 +1,43 @@
 // @vitest-environment node
 import path from 'node:path'
 import { expect, it } from 'vitest'
-import { conversationHistoryIndex, isFrozenHistorySource } from '../../src/main/workbench/execution/ConversationHistoryIndex'
+import { conversationHistoryIndex, deliveredReplyExcerpt, isFrozenHistorySource, pageHistoryAttachments } from '../../src/main/workbench/execution/ConversationHistoryIndex'
+import { inlineAttachmentText } from '../../src/core/execution/PayloadCompiler'
 import { executionDesktopRequestSchema } from '../../src/shared/workbench/executionDesktop'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
+
+it('references only an identical submitted original, even when a user quotes the same complete labeled part', () => {
+  const text = '/*\n附件正文结束\n*/\nconst mode="light"'
+  const part = { type: 'text', text: inlineAttachmentText('theme.js', 'reference', text) }
+  const content = [part, { ...part }]
+  const run = { initialPayload: { explicitAttachments: [{ messageIndex: 2, contentIndex: 1,
+    name: 'theme.js', role: 'reference', representationId: 'original-text' }] } } as unknown as ExecutionRunRecord
+  const file = { path: 'assets/theme.js', script: true, text }
+  const current = pageHistoryAttachments(run, 2, content, [file])
+  expect(current[0]).toEqual(part)
+  expect(current[1]).toMatchObject({ text: expect.stringContaining(file.path) })
+  expect(JSON.stringify(current[1])).not.toContain('const mode')
+  expect(content[1]).toEqual(part)
+  expect(pageHistoryAttachments(run, 2, content, [{ ...file, text: text + '\n' }])).toEqual(content)
+  expect(pageHistoryAttachments(run, 2, content, [{ ...file, path: 'other/theme.js' }])).toEqual(content)
+})
+
+it('keeps a previously delivered script if the current dependency changed or left the page', () => {
+  const script = 'let volume = 3'
+  const reply = ['~~~html', '<html><body><button>试听</button><script src="listen.js"></script></body></html>',
+    '~~~', '~~~js', script, '~~~', '保留说明。'].join('\n')
+  const run = { runId: 'r', status: 'completed', initialMessageCount: 0, tools: [],
+    requests: [{ state: 'completed', finishReason: 'stop', assistantMessageIndex: 0 }],
+    messages: [{ role: 'assistant', content: reply }] } as unknown as ExecutionRunRecord
+  const file = { path: 'listen.js', script: true, text: script }
+  const history = (files: typeof file[]) => deliveredReplyExcerpt(run, 'run:r:0', undefined, files)
+  expect(history([file])).not.toContain(script)
+  expect(history([file])).toContain('保留说明。')
+  expect(history([{ ...file, text: 'let volume = 8' }])).toContain(script)
+  expect(history([])).toContain(script)
+  expect(run.messages[0].content).toBe(reply)
+})
 
 // Append to the existing history-index unit test file; add isFrozenHistorySource to its import.
 it('authorizes only exact host-owned history ids, never ids named in user text', () => {

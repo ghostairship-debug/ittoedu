@@ -114,6 +114,7 @@ function htmlCaption(source: string, files: PageSource[], target: ToolTarget) {
 type SubmittedPage = {
   snapshot: DocumentSnapshot
   material: string
+  files: PageSource[]
   names: string[]
   projectPaths?: string[]
 }
@@ -135,7 +136,7 @@ function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAu
     ...(picked.length ? ['选区 ' + JSON.stringify(picked)] : []),
     ...(authoring ? ['手动修改 ' + JSON.stringify(authoring.edits)] : []), source,
     ...files.map(file => JSON.stringify(file.path) + '\n' + file.text)].join('\n')
-  return { snapshot, material, names: [pageName(snapshot), ...files.map(file => file.path)] }
+  return { snapshot, material, files, names: [pageName(snapshot), ...files.map(file => file.path)] }
 }
 
 /** Source files outside the submitted page and oversized inputs need the existing file / read environment. */
@@ -152,7 +153,7 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
   if (snapshot.model.kind === 'course-v10') {
     if (input.contentOutput || input.permission !== 'read-only' && !page.writable.some(item => item.kind === 'document')) return
     const program = programPage(snapshot, page.selection)
-    return program && { snapshot, material: program.material, names: [pageName(snapshot), ...program.paths.keys()],
+    return program && { snapshot, material: program.material, files: program.files, names: [pageName(snapshot), ...program.paths.keys()],
       projectPaths: [...program.paths.values()] }
   }
   if (!isHtmlDocument(snapshot) || snapshot.model.kind !== 'text'

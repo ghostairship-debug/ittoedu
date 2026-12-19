@@ -7,7 +7,7 @@ import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, copiedPages, hasTextAlternatives,
 import { programSelectionContext } from './programSelectionContext'
 import { htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
 import { planDocumentSourceMerge, mergedDocumentSource } from '../../../shared/document/sourceMerge'
-import { pageSources } from '../../../shared/html/pageSources'
+import { pageSources, type PageSource } from '../../../shared/html/pageSources'
 import { programRecordExcerpts } from '../../../shared/html/programDataContext'
 import { matchTextPatch } from './textPatchMatch'
 import { compileProgramRouteEdit, routeApply, type ProgramRouteBase } from './programRouteEdit'
@@ -56,7 +56,7 @@ import { executionContentOutputSchema } from '../../../shared/workbench/executio
 import type { AttachmentService } from '../attachments/AttachmentService'
 import { projectExecutionContext, contextMessageId, contextSourceIndex, projectImagesForTextModel, initialHistorySources, ContextProjectionMetadata, projectCurrentToolResult, executionContextCapabilityProfile, executionContextToolProfile, toolResultSource } from './ExecutionContextProjection'
 import { contextReadSchema, contextReadTool, readContextMessage } from './ContextReadTool'
-import { deliveredReplyExcerpt, isFrozenHistorySource } from './ConversationHistoryIndex'
+import { deliveredReplyExcerpt, isFrozenHistorySource, pageHistoryAttachments } from './ConversationHistoryIndex'
 import { DisplayEventBuffer } from './DisplayEventBuffer'
 import { appendObservationModelMessages, type ObservationModelInput } from './observationModelInput'
 import { isViewObservationTool, viewObserveInputSchema } from '../../../shared/workbench/viewObservation'
@@ -2682,7 +2682,7 @@ export class ExecutionEngine {
       ? this.options.registry.get(frozen.documents[0].documentId).read() : undefined
     const runId = this.id()
     const manuscript = submitted && await ordinaryPage(frozen, submitted, runId, this.options.files)
-    const pageHistory = manuscript && await this.pageHistory(frozen, manuscript.material)
+    const pageHistory = manuscript && await this.pageHistory(frozen, manuscript.material, manuscript.files)
     const page = !!pageHistory
     const ordinary = desktop && ordinaryInput(frozen)
     let standalone = !!page || !!ordinary
@@ -3014,7 +3014,7 @@ export class ExecutionEngine {
           }
           const prior = await this.read(origin.runId)
           if (!prior || prior.input.conversationId !== frozen.conversationId || !editedHere && !ordinaryInput(prior.input, true)) continue
-          const excerpt = deliveredReplyExcerpt(prior, provenance.id, file, pageAtSend?.model.resources)
+          const excerpt = deliveredReplyExcerpt(prior, provenance.id, file, pageAtSend && manuscript?.files)
           if (excerpt) deliveredReplies.set(provenance.id, excerpt)
         }
         const draftSource = htmlCatalog === 'draft' && (!pickedSource || permission === 'read-only' || writable.some(entry => entry.kind === 'document'))
@@ -5489,7 +5489,7 @@ export class ExecutionEngine {
   /** Use the submitted representation of prior text materials, not a new
    * read of a potentially changed file. Missing or non-text inputs retain
    * the existing paged read environment. */
-  private async pageHistory(input: ExecutionStart, material: string) {
+  private async pageHistory(input: ExecutionStart, material: string, files?: readonly PageSource[]) {
     const messages: ModelChatMessage[] = []
     const attachmentIds = new Set<string>()
     for (const { provenance, message } of input.inputContext?.context ?? []) {
@@ -5514,7 +5514,7 @@ export class ExecutionEngine {
           || run.input.inputContext?.attachments.some(item => item.delivery === 'source')
           || !sent.content.every(part => part && typeof part === 'object' && !Array.isArray(part)
             && part.type === 'text' && typeof part.text === 'string')) return
-        messages.push({ role: sent.role, content: sent.content })
+        messages.push({ role: sent.role, content: pageHistoryAttachments(run, origin.index, sent.content, files) })
         for (const item of run.input.inputContext?.attachments ?? []) attachmentIds.add(item.attachmentId)
       }
     }

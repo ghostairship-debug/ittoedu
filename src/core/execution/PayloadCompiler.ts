@@ -7,6 +7,10 @@ import { isOfficeReference } from '../../shared/workbench/officeAttachmentPrevie
 const encoder = new TextEncoder()
 const digest = (value: string | Uint8Array) => bytesToHex(sha256(typeof value === 'string' ? encoder.encode(value) : value))
 const size = (value: string) => encoder.encode(value).length
+export function inlineAttachmentText(name: string, role: InputAttachmentReference['role'], text: string) {
+  return `附件名称：${JSON.stringify(name)}\n附件用途：${role === 'target' ? '待处理附件' : '参考资料'}\n附件正文开始\n${text}\n附件正文结束`
+}
+
 export class PayloadCompileError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = 'PayloadCompileError' }
 }
@@ -201,7 +205,7 @@ export class PayloadCompiler {
         if (text.length !== representation.characters) throw new PayloadCompileError('provenance-mismatch', '附件文本长度与来源记录不一致')
         // The model needs the source boundary, not only a second anonymous text part.
         // Quote the untrusted filename as data; provenance below still hashes the raw bytes.
-        const labeledText = `附件名称：${JSON.stringify(snapshot.name)}\n附件用途：${reference.role === 'target' ? '待处理附件' : '参考资料'}\n附件正文开始\n${text}\n附件正文结束`
+        const labeledText = inlineAttachmentText(snapshot.name, reference.role, text)
         content.push({ type: 'text', text: labeledText })
         totals.textCharacters += labeledText.length
       }

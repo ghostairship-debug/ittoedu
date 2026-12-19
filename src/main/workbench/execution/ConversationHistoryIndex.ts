@@ -7,15 +7,35 @@ import { executionFinalReply } from './executionOutcome'
 import { knownApplication, saveFact, serviceToolOutcome } from '../../../core/tools/modelToolResult'
 import { primaryHtmlReply } from '../../../shared/html/htmlReplyCandidates'
 import { replyResources } from './directHtml'
-import type { DocumentResources } from '../../../shared/workbench/document'
+import type { PageSource } from '../../../shared/html/pageSources'
+import type { ModelJson } from '../../../shared/workbench/modelProvider'
+import { inlineAttachmentText } from '../../../core/execution/PayloadCompiler'
 
 function excerpt(text: string) {
   return text.length > 8000 ? text.slice(0, 4000) + '\n…（中间原文可回读）…\n' + text.slice(-4000) : text
 }
 
+/** Only the projected part changes. Use the submitted slot and the complete
+ * labeled part, never a substring of a user message or a fresh disk read. */
+export function pageHistoryAttachments(run: ExecutionRunRecord, index: number, content: ModelJson[], files?: readonly PageSource[]) {
+  if (!files?.length || !run.initialPayload) return content
+  const parts = content.slice()
+  for (const item of run.initialPayload.explicitAttachments) {
+    if (item.messageIndex !== index || item.role !== 'reference' || item.representationId !== 'original-text'
+      || item.delivery === 'source') continue
+    const part = parts[item.contentIndex]
+    if (!part || typeof part !== 'object' || Array.isArray(part) || part.type !== 'text') continue
+    const file = files.find(file => (file.path === item.name || file.path === 'assets/' + item.name)
+      && part.text === inlineAttachmentText(item.name, item.role, file.text))
+    if (file) parts[item.contentIndex] = { ...part,
+      text: `参考附件 ${JSON.stringify(item.name)} 的正文与当前稿 ${JSON.stringify(file.path)} 相同。` }
+  }
+  return parts
+}
+
 /** Only called for a delivery linked to the current document. Remove just
  * its manuscript, retaining any accompanying explanation, even on long pages. */
-export function deliveredReplyExcerpt(run: ExecutionRunRecord, sourceId: string, file?: string, included?: DocumentResources) {
+export function deliveredReplyExcerpt(run: ExecutionRunRecord, sourceId: string, file?: string, included?: readonly PageSource[]) {
   const index = run.requests.findLast(request => !request.kind)?.assistantMessageIndex
   if (index === undefined || contextMessageId(run.runId, index) !== sourceId) return
   const reply = executionFinalReply(run)
@@ -31,7 +51,8 @@ export function deliveredReplyExcerpt(run: ExecutionRunRecord, sourceId: string,
     // Only elide the unambiguous files supplied again with this document.
     // Keep unrelated examples, prose and any unadopted alternatives.
     for (const [path, block] of [...replyResources(reply, source)].reverse()) {
-      if (block && Object.hasOwn(included.assets, path)) text = text.slice(0, block.start) + text.slice(block.end)
+      if (block && included.some(file => file.path === path && file.text === block.source))
+        text = text.slice(0, block.start) + text.slice(block.end)
     }
   }
   const start = text.indexOf(source)
