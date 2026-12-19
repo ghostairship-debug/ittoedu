@@ -1,15 +1,82 @@
-import { parse, type AnyNode } from 'acorn'
+import type { AnyNode } from 'acorn'
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import type { ComponentAuthorRecord } from '../../shared/contracts/component-platform/runtime'
 import { createHtmlSourceLocator } from '../../shared/html/htmlSourceLocator'
+import { isFunction, property, scripts, string, syntax, type Syntax } from '../../shared/html/programRouteSyntax'
 
 type Element = DefaultTreeAdapterTypes.Element
 const attr = (node: Element, name: string) => node.attrs.find(a => a.name === name)?.value
 const idOf = (node: Element) => attr(node, 'id')
 const children = (node: Element) => node.childNodes.filter((n): n is Element => 'tagName' in n)
-const nameOf = (n: AnyNode) => n.type === 'Identifier' ? n.name : n.type === 'Literal' && typeof n.value === 'string' ? n.value : ''
 const inTextBranch = (n: AnyNode): string[] => n.type === 'ConditionalExpression'
   ? [...inTextBranch(n.consequent), ...inTextBranch(n.alternate)] : n.type === 'Literal' && typeof n.value === 'string' ? [n.value] : []
+
+/** Follow lexical aliases and simple return values to the lookup itself. A
+ * helper can take any number of arguments, or return no element at all. */
+function repaintLookup(ast: Syntax) {
+  const changed = new Set<AnyNode>()
+  const globalName = (node?: AnyNode) => node?.type === 'Identifier' && ast.bindingAt(node, node.name) === undefined ? node.name : undefined
+  for (const node of ast.nodes) {
+    const target = node.type === 'AssignmentExpression' ? node.left : node.type === 'UpdateExpression' ? node.argument : null
+    if (target?.type === 'Identifier') {
+      const id = ast.bindingAt(target, target.name)
+      if (id) changed.add(id)
+    }
+  }
+  function lookup(target: AnyNode, params = new Map<AnyNode, AnyNode>(), calls = new Set<AnyNode>()): { key: string; selector: boolean } | undefined {
+    function resolve(node?: AnyNode): AnyNode | undefined {
+      const seen = new Set<AnyNode>()
+      while (node?.type === 'Identifier') {
+        const id = ast.bindingAt(node, node.name)
+        if (!id) break
+        if (changed.has(id) || seen.has(id)) return
+        seen.add(id)
+        const owner = ast.parent(id)
+        if (params.has(id)) node = params.get(id)
+        else if (owner?.type === 'VariableDeclarator') node = owner.init ?? undefined
+        else if (owner?.type === 'FunctionDeclaration' && owner.id === id) node = owner
+        else break
+      }
+      return node
+    }
+    const call = resolve(target)
+    if (call?.type !== 'CallExpression' || calls.has(call)) return
+    calls.add(call)
+    const fn = resolve(call.callee)
+    if (isFunction(fn)) {
+      if (fn.async || fn.generator) return
+      const body = fn.body
+      const last = body.type === 'BlockStatement' ? body.body.at(-1) : undefined
+      const result = body.type !== 'BlockStatement' ? body
+        : last?.type === 'ReturnStatement' && body.body.slice(0, -1).every(n => n.type === 'VariableDeclaration') ? last.argument : null
+      if (!result) return
+      const args = new Map(params)
+      fn.params.forEach((param, i) => { if (param.type === 'Identifier' && call.arguments[i]) args.set(param, call.arguments[i]) })
+      return lookup(result, args, calls)
+    }
+    if (fn?.type !== 'MemberExpression') return
+    const method = property(fn.property, fn.computed)
+    if (method !== 'querySelector' && method !== 'getElementById') return
+    const arg = string(resolve(call.arguments[0]))
+    if (!arg) return
+    const root = resolve(fn.object)
+    const page = globalName(root) === 'document' || root?.type === 'MemberExpression'
+      && property(root.property, root.computed) === 'document'
+      && ['window', 'globalThis', 'self'].includes(globalName(root.object) ?? '')
+    const selector = method === 'querySelector' && !arg.startsWith('#')
+    // A container parameter can scope a conditional descendant label. The
+    // caller still checks its baseline and unique parent, never an arbitrary ID.
+    if (!page) {
+      if (!root || method !== 'querySelector') return
+      const id = root.type === 'Identifier' && ast.bindingAt(root, root.name)
+      const owner = id ? ast.parent(id) : undefined
+      const container = selector && isFunction(owner) && owner.params.some(param => param === id)
+      if (!container && !lookup(root, params, calls)) return
+    }
+    return { key: method === 'querySelector' && !selector ? arg.slice(1) : arg, selector }
+  }
+  return lookup
+}
 
 /** This is only evidence that changing initial markup can be ineffective.
  * A script literal never grants a write. Use the actual labelled DOM location
@@ -17,44 +84,26 @@ const inTextBranch = (n: AnyNode): string[] => n.type === 'ConditionalExpression
 export function webTextRepaint(document: DefaultTreeAdapterTypes.Document, source: string) {
   const direct = new Map<string, Set<string>>(), bySelector = new Map<string, Set<string>>()
   const ids = new Map<string, number>()
-  const lookups = new Map<string, AnyNode>()
-  const scan = (n: AnyNode) => {
-    if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init?.type === 'CallExpression') {
-      lookups.set(n.id.name, n.init)
-    }
-    if (n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression' &&
-      ['textContent','innerText','innerHTML'].includes(nameOf(n.left.property))) {
-      const target = n.left.object
-      const object = target.type === 'Identifier' ? lookups.get(target.name) : target
-      if (object?.type === 'CallExpression' && object.arguments[0]?.type === 'Literal' && typeof object.arguments[0].value === 'string') {
-        const arg = object.arguments[0].value
-        const selector = object.callee.type === 'MemberExpression' && nameOf(object.callee.property) === 'querySelector'
-        const map = selector && !arg.startsWith('#') ? bySelector : direct
-        const key = selector && arg.startsWith('#') ? arg.slice(1) : arg
-        if (!map.has(key)) map.set(key, new Set())
-        for (const text of inTextBranch(n.right)) map.get(key)!.add(text)
-      }
-    }
-    for (const value of Object.values(n)) {
-      if (Array.isArray(value)) { for (const child of value) if (child?.type) scan(child) }
-      else if (value?.type) scan(value)
-    }
-  }
   const visit = (n: DefaultTreeAdapterTypes.Node) => {
     if ('tagName' in n) {
       const id = idOf(n)
       if (id) ids.set(id, (ids.get(id) ?? 0) + 1)
-      if (n.tagName === 'script') {
-        lookups.clear()
-        const text = n.childNodes.map(child => 'value' in child ? child.value : '').join('')
-        if (/\b(?:textContent|innerText|innerHTML)\b/.test(text)) try {
-          scan(parse(text, { ecmaVersion: 'latest', sourceType: attr(n, 'type') === 'module' ? 'module' : 'script' }))
-        } catch { /* Unparsed programs keep their normal runtime and canvas editing. */ }
-      }
     }
     if ('childNodes' in n) n.childNodes.forEach(visit)
   }
-  if (/<script\b/i.test(source)) visit(document)
+  if (/\b(?:textContent|innerText|innerHTML)\b/.test(source)) {
+    const ast = syntax(scripts(source).inputs), lookup = repaintLookup(ast)
+    for (const n of ast.nodes) {
+      if (n.type !== 'AssignmentExpression' || n.left.type !== 'MemberExpression'
+        || !['textContent', 'innerText', 'innerHTML'].includes(property(n.left.property, n.left.computed) ?? '')) continue
+      const destination = lookup(n.left.object)
+      if (!destination) continue
+      const { key, selector } = destination, map = selector ? bySelector : direct
+      if (!map.has(key)) map.set(key, new Set())
+      for (const text of inTextBranch(n.right)) map.get(key)!.add(text)
+    }
+    if (direct.size || bySelector.size) visit(document)
+  }
   const locator = createHtmlSourceLocator(source)
   return (node: DefaultTreeAdapterTypes.TextNode) => {
     const parent = node.parentNode
