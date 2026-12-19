@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
+import type { ProgramDraftReader } from './htmlImport/workspaceProgramFiles'
 import { createHash } from 'node:crypto'
 import { strFromU8, unzipSync } from 'fflate'
 import { imageSourceAssetId } from '../../core/course/embeddedImage'
@@ -280,10 +281,14 @@ async function inspectLinks(files: WorkspaceFiles, workspaceId: string, entryId:
 }
 
 export async function readWorkspaceProgramSource(files: WorkspaceFiles, workspaceId: string,
-  request: Extract<WorkspaceLinksRequest['request'], { action: 'program' }>, excludeRoots?: readonly string[]): Promise<WorkspaceProgramSource> {
+  request: Extract<WorkspaceLinksRequest['request'], { action: 'program' }>, excludeRoots?: readonly string[],
+  readDraft?: ProgramDraftReader): Promise<WorkspaceProgramSource> {
   const { readWorkspaceProgramFiles } = await import('./htmlImport/workspaceProgramFiles.js')
+  if (request.includeDrafts && (!readDraft || request.commit || request.instance?.authoring?.programLink))
+    throw new Error('请从当前工作空间嵌入独立副本，关联网页和历史版本只采用已保存的内容。')
   try {
-    const source = await readWorkspaceProgramFiles(files, workspaceId, request.path, request.commit, undefined, excludeRoots)
+    const source = await readWorkspaceProgramFiles(files, workspaceId, request.path, request.commit, undefined, excludeRoots,
+      request.includeDrafts ? readDraft : undefined)
     const { paths, version } = source, notices = source.notices ?? []
     if (!request.instance || request.current === version && request.instance.authoring?.programOriginal?.version === version)
       return { paths, version, notices }
@@ -324,7 +329,8 @@ export async function readWorkspaceProgramSource(files: WorkspaceFiles, workspac
   }
 }
 
-export async function operateWorkspaceLinks(files: WorkspaceFiles, { workspaceId, request }: WorkspaceLinksRequest) {
+export async function operateWorkspaceLinks(files: WorkspaceFiles, { workspaceId, request }: WorkspaceLinksRequest,
+  readDraft?: ProgramDraftReader) {
   const root = files.registeredRoot(workspaceId)
   await files.resolveEntry(workspaceId, root.rootEntryId)
   switch (request.action) {
@@ -332,7 +338,7 @@ export async function operateWorkspaceLinks(files: WorkspaceFiles, { workspaceId
     case 'workbooks': return listWorkspaceSources(files, workspaceId, 'xlsx')
     case 'project-workbooks': return listProjectWorkbooks(files, workspaceId, request.commit)
     case 'sources': return listWorkspaceSources(files, workspaceId, request.format)
-    case 'program': return readWorkspaceProgramSource(files, workspaceId, request)
+    case 'program': return readWorkspaceProgramSource(files, workspaceId, request, undefined, readDraft)
     case 'read': return readWorkspaceSource(files, workspaceId, request.path, request.workbookFrom, request.embedded, request.commit)
     case 'inspect': return inspectLinks(files, workspaceId, request.entryId)
   }

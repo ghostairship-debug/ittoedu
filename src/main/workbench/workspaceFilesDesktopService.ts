@@ -8,6 +8,8 @@ import { UserFacingError } from '../../shared/errors'
 import type { WorkspaceFiles } from './WorkspaceFiles'
 import { operateWorkspaceVersions } from './workspaceVersions'
 import { operateWorkspaceLinks } from './workspaceLinks'
+import type { ProgramDraftReader } from './htmlImport/workspaceProgramFiles'
+import { isSourceDocumentModel } from '../../shared/workbench/document'
 import { operateWorkspaceOfficeLinks } from './office/workspaceOfficeLinks'
 import { createBlankCourseProjectV10 } from '../../core/course/createCourseProjectV10'
 import { isHtmlPreviewRequest, type HtmlPreviewHost } from '../../shared/workbench/htmlPreview'
@@ -32,7 +34,8 @@ export class WorkspaceFilesDesktopService {
   private readonly watchers = new Map<string, { leases: Set<string>; close(): void }>()
   private readonly preparedCourses = new Map<string, { input: string; bytes?: Uint8Array; result?: WorkspaceOperationResult }>()
   private previewHost: HtmlPreviewHost | null = null
-  constructor(private readonly files: WorkspaceFiles, private readonly relocateConversationHomes?: RelocateConversationHomes) { this.operate.subscribe = this.subscribe }
+  constructor(private readonly files: WorkspaceFiles, private readonly relocateConversationHomes?: RelocateConversationHomes,
+    private readonly readDraft?: ProgramDraftReader) { this.operate.subscribe = this.subscribe }
   /** Inject the HTML preview service (B2). Until then preview requests fail closed. */
   attachHtmlPreview(host: HtmlPreviewHost) { this.previewHost = host }
   async assertAuthorizedPath(filename: string): Promise<string> {
@@ -175,7 +178,7 @@ export class WorkspaceFilesDesktopService {
     }
     switch (input.type) {
       case 'workspace-versions': return operateWorkspaceVersions(this.files, input)
-      case 'workspace-links': return operateWorkspaceLinks(this.files, input)
+      case 'workspace-links': return operateWorkspaceLinks(this.files, input, this.readDraft)
       case 'workspace-office-links': return operateWorkspaceOfficeLinks(this.files, input)
       case 'watch': return this.watch(input.workspaceId, input.watchId)
       case 'unwatch': return this.unwatch(input.workspaceId, input.watchId)
@@ -271,6 +274,9 @@ async function service() {
     await execution.conversations.relocateHomes({ workspaceId: source.workspace.workspaceId,
       changes: input.changes.map(change => ({ from: change.from, to: change.to,
         ...(change.targetWorkspaceId && target ? { targetWorkspaceId: target.workspace.workspaceId } : {}) })) })
+  }, async filename => {
+    const snapshot = await documentHost().readOpenedSource(filename)
+    return snapshot?.dirty && isSourceDocumentModel(snapshot.model) ? snapshot.model.source : undefined
   }))
 }
 export async function authorizeWorkspaceFilesRoot(directory: string) { return (await service()).authorizeRoot(directory) }

@@ -17,7 +17,8 @@ import { commitEmbeddedEdits } from './embeddedOffice'
 export { isLinkableProgram, localProgramVersion } from '../../core/course/embeddedProgram'
 
 export async function readProgram(files: WorkspaceFilesAPI, workspaceId: string, path: string,
-  instance?: ComponentInstance, assets: Record<string, Uint8Array> = {}, options: { current?: string; overwrite?: boolean; commit?: string } = {}) {
+  instance?: ComponentInstance, assets: Record<string, Uint8Array> = {},
+  options: { current?: string; overwrite?: boolean; commit?: string; includeDrafts?: true } = {}) {
   return files({ type: 'workspace-links', workspaceId, request: { action: 'program', path, ...options,
     ...(instance && { instance, assetVersions: boundAssets(instance, assets), ...priorProgramFiles(instance, assets) }) } })
 }
@@ -39,7 +40,8 @@ export function workspaceProgramPlacement(target: CapturedCourseTarget): CourseI
 }
 
 export async function insertWorkspaceProgram(kernel: EditorStoreKernel, target: CapturedCourseTarget,
-  input: { workspaceId: string; directory: string; path: string; mode: 'live' | 'manual' | 'embed'; placement?: CourseInsertionOptions }) {
+  input: { workspaceId: string; directory: string; path: string; mode: 'live' | 'manual' | 'embed'; placement?: CourseInsertionOptions;
+    includeDrafts?: boolean }) {
   const files = window.desktopAPI?.workspaceFiles
   if (!files || (!target.surfaceId && !target.rootInstanceId) || target.activeStateId) throw new Error('请打开工作空间并选择画布母版。')
   const placement = input.placement ?? workspaceProgramPlacement(target)
@@ -50,7 +52,8 @@ export async function insertWorkspaceProgram(kernel: EditorStoreKernel, target: 
   } else await checkLinkTarget(kernel, target, files, root, workspaceId)
   const id = 'program_' + nanoid()
   const initial: ComponentInstance = { id, definitionId: HTML_PROGRAM_DEFINITION.id, name: path.split('/').at(-1), data: { html: '' } }
-  const source = await readProgram(files, workspaceId, path, initial)
+  const source = await readProgram(files, workspaceId, path, initial, {},
+    input.mode === 'embed' && input.includeDrafts ? { includeDrafts: true } : {})
   const { instance, edits } = planProgramAdoption(target, initial, {
     input: input.mode === 'embed' ? undefined : { path, mode: input.mode }, source,
   })

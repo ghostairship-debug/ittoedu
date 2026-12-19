@@ -6,6 +6,7 @@ import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSource
 import { captureCourseInsertionTarget, mediaAuthoringError, type CourseInsertionOptions } from '../media/commitCourseMediaAuthoring'
 import type { EditorStoreKernel } from '../store/editorStoreKernel'
 import { insertWorkspaceProgram, workspaceProgramPlacement } from './embeddedProgram'
+import { focusPathKey } from '../workbench/officeFocus'
 
 const message = (reason: unknown) => reason instanceof Error ? reason.message : String(reason)
 
@@ -45,12 +46,16 @@ export function WorkspaceProgramDialog({ kernel, target, selected, placement, in
     return () => { active = false }
   }, [directory, files, selected])
 
-  async function insert() {
+  const root = directory && focusPathKey(directory).replace(/\/$/, '') + '/'
+  const canUseDrafts = mode === 'embed' && root && path && workspace.workbookTabs?.tabs.some(tab =>
+    tab.kind === 'document' && tab.dirty && tab.path && focusPathKey(tab.path).startsWith(root))
+
+  async function insert(includeDrafts = false) {
     if (!directory || !list || !path || busy) return
     setBusy(true)
     setIssue('')
     try {
-      await insertWorkspaceProgram(kernel, target, { directory, workspaceId: list.workspaceId, path, mode, placement })
+      await insertWorkspaceProgram(kernel, target, { directory, workspaceId: list.workspaceId, path, mode, placement, includeDrafts })
       close()
     } catch (reason) { setIssue(message(reason)); setBusy(false) }
   }
@@ -84,7 +89,9 @@ export function WorkspaceProgramDialog({ kernel, target, selected, placement, in
               <option value="embed">仅嵌入副本</option>
             </select>
           </label>
-          <p className="modal__message">只采用已保存的内容。网页中的脚本会运行，请选择可信的文件。</p>
+          <p className="modal__message">{canUseDrafts
+            ? '当前稿会带上入口和所用源码中尚未保存的修改，原文件保持不变。'
+            : '只采用已保存的内容。'}网页中的脚本会运行，请选择可信的文件。</p>
           <p className="modal__message">工程会保留入口和实际读取的本地依赖，可在「工程原件与关联」取出采用时的源码。</p>
           <p className="modal__message">{mode === 'embed' ? '以后修改原文件不会影响这个副本。'
             : mode === 'live' ? '保存网页或依赖的修改会重新加载网页，投票、答题等进度可能重置。现场演示可选「手动刷新」。'
@@ -95,9 +102,12 @@ export function WorkspaceProgramDialog({ kernel, target, selected, placement, in
     </div>
     <div className="modal__actions">
       <button type="button" className="secondary-button" disabled={busy} onClick={close}>取消</button>
-      <button type="button" className="primary-button" disabled={busy || !path} onClick={() => void insert()}>
-        {busy ? '正在插入…' : mode === 'embed' ? '插入副本' : '插入并关联'}
+      <button type="button" className={canUseDrafts ? 'secondary-button' : 'primary-button'} disabled={busy || !path} onClick={() => void insert()}>
+        {busy ? '正在插入…' : canUseDrafts ? '插入已保存版' : mode === 'embed' ? '插入副本' : '插入并关联'}
       </button>
+      {canUseDrafts && <button type="button" className="primary-button" disabled={busy} onClick={() => void insert(true)}>
+        插入当前稿副本
+      </button>}
     </div>
   </dialog>, document.body)
 }

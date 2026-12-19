@@ -6,6 +6,7 @@ import { expect, it } from 'vitest'
 import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
 import { operateWorkspaceVersions } from '../../src/main/workbench/workspaceVersions'
 import { readWorkspaceProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
+import { readWorkspaceProgramSource } from '../../src/main/workbench/workspaceLinks'
 
 async function scene(home: string, sources: Record<string, string>) {
   const root = join(home, '方案'), store = join(home, '历史')
@@ -31,8 +32,30 @@ async function scene(home: string, sources: Record<string, string>) {
     request: { action: 'create', name: '试用稿', entryIds: await Promise.all(names.map(entryId)) } }, store)
   const restore = (commit: string) => operateWorkspaceVersions(files, { type: 'workspace-versions', workspaceId,
     request: { action: 'restore', commit } }, store)
-  return { root, put, capture, save, restore }
+  return { root, files, workspaceId, put, capture, save, restore }
 }
+
+it('embeds the open entry and its newly referenced draft script together without changing the saved version', async ({ onTestFinished }) => {
+  const home = await mkdtemp(join(tmpdir(), 'program-open-copy-'))
+  onTestFinished(() => rm(home, { recursive: true, force: true }))
+  const path = '轮值/index.html'
+  const { files, workspaceId, root } = await scene(home, {
+    [path]: '<h1>今天</h1><script src="today.js"></script>', '轮值/today.js': 'window.step = 1',
+    '轮值/week.js': 'window.step = 4', '别班/week.js': 'window.step = 3',
+  })
+  const draft = '<h1>本周</h1><script src="week.js"></script>'
+  const sources = new Map([[join(root, path), draft], [join(root, '轮值/week.js'), 'window.step = 2']])
+  const readDraft = async (filename: string) => sources.get(filename)
+  const request = { action: 'program' as const, path,
+    instance: { id: 'page', definitionId: 'web', data: { html: '' } } }
+  const copy = await readWorkspaceProgramSource(files, workspaceId, { ...request, includeDrafts: true }, undefined, readDraft)
+  expect(copy.data).toMatchObject({ html: expect.stringContaining('本周') })
+  expect(copy.original?.files.map(file => [file.path, new TextDecoder().decode(file.bytes)]))
+    .toEqual([['index.html', draft], ['week.js', 'window.step = 2']])
+  const saved = await readWorkspaceProgramSource(files, workspaceId, request, undefined, readDraft)
+  expect(saved.data).toMatchObject({ html: expect.stringContaining('今天') })
+  expect(saved.original?.files.map(file => file.path)).toEqual(['index.html', 'today.js'])
+})
 
 it('captures Vite root JSON imports, unused source modules and lock files without unrelated root data', async ({ onTestFinished }) => {
   const home = await mkdtemp(join(tmpdir(), 'vite-reference-'))

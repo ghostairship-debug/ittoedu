@@ -16,6 +16,8 @@ interface ProgramSource {
   entries(directory: string): Promise<{ name: string; directory: boolean }[]>
 }
 
+export type ProgramDraftReader = (filename: string) => Promise<string | undefined>
+
 const key = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name
 
 function workspacePath(name: string) {
@@ -125,7 +127,7 @@ async function captureProgram(entry: string, source: ProgramSource) {
 /** Git capture can supply its already read entry. Every local lookup still
  * follows the workspace and restored-copy boundaries. */
 export async function readProgramDiskFiles(root: RegisteredWorkspaceRoot, path: string, storageRoot?: string,
-  entryBytes?: Uint8Array, excludeRoots?: readonly string[]) {
+  entryBytes?: Uint8Array, excludeRoots?: readonly string[], readDraft?: ProgramDraftReader) {
   async function diskPath(name: string) {
     const filename = await resolveSource(root.resolvedPath, name)
     if (excludeRoots?.some(folder => {
@@ -139,7 +141,11 @@ export async function readProgramDiskFiles(root: RegisteredWorkspaceRoot, path: 
   return captureProgram(path, {
     async read(name) {
       const filename = await diskPath(name)
-      return name === path && entryBytes ? entryBytes : readFile(filename)
+      if (name === path && entryBytes) return entryBytes
+      // Use the same input for dependency discovery, rendering and the
+      // editable original. Only consult drafts inside the resolved workspace.
+      const draft = await readDraft?.(filename)
+      return draft === undefined ? readFile(filename) : new TextEncoder().encode(draft)
     },
     async entries(directory) {
       return (await readdir(directory === '.' ? root.resolvedPath : await diskPath(directory), { withFileTypes: true }))
@@ -151,11 +157,11 @@ export async function readProgramDiskFiles(root: RegisteredWorkspaceRoot, path: 
 /** A historical entry and all of its dependencies share one manifest.
  * There is deliberately no live-disk fallback for a missing versioned file. */
 export async function readWorkspaceProgramFiles(files: WorkspaceFiles, workspaceId: string, path: string,
-  commit?: string, storageRoot?: string, excludeRoots?: readonly string[]) {
+  commit?: string, storageRoot?: string, excludeRoots?: readonly string[], readDraft?: ProgramDraftReader) {
   if (commit === undefined) {
     const root = files.registeredRoot(workspaceId)
     await files.resolveEntry(workspaceId, root.rootEntryId)
-    return readProgramDiskFiles(root, path, storageRoot, undefined, excludeRoots)
+    return readProgramDiskFiles(root, path, storageRoot, undefined, excludeRoots, readDraft)
   }
   return readVersionProgramFiles(await openWorkspaceVersion(files, workspaceId, commit, storageRoot), path)
 }

@@ -26,6 +26,7 @@ export const workspaceLinksRequestSchema = z.strictObject({
     z.strictObject({ action: z.literal('read'), path: documentRelativePathSchema, workbookFrom: z.array(z.string().min(1)).optional(),
       embedded: embeddedWorkbookOriginSchema.optional(), commit: z.string().regex(/^[0-9a-f]{40}$/).optional() }),
     z.strictObject({ action: z.literal('program'), path: documentRelativePathSchema.refine(name => workspaceFormatMatches(name, 'html')),
+      includeDrafts: z.literal(true).optional(),
       commit: z.string().regex(/^[0-9a-f]{40}$/).optional(), instance: componentInstanceSchema.optional(),
       priorFiles: z.record(id, z.custom<Uint8Array>(value => value instanceof Uint8Array)).optional(),
       assetVersions: z.record(id, z.string()).optional(), current: z.string().optional(), overwrite: z.boolean().optional() }),
