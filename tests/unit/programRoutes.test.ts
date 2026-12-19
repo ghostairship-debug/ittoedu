@@ -79,6 +79,41 @@ it('translates separate lookups once, even when the page or cursor is captured a
   expect(result).toContain('data[here]')
 })
 
+it('follows actual index inputs across calls, preserving fixed callers and already reordered rows', () => {
+  let code = `const rows=[{id:'a', value:2},{id:'b', value:4},{id:'c', value:6}]
+    const answers=[2,4,6], prices=[10,20,30], projection=rows.map(row=>row.value)
+    const pair = slot => [answers[slot], prices.at(slot)]
+    const widget = { at(position){return position} }
+    let pos=0
+    function read(){return [rows.at(pos).id, answers.at(pos), projection.at(pos), pair(pos), pair(1), widget.at(pos)]}
+    function next(){pos++; return read()}
+    function fixed(){pos=1; return read()}`
+  const order = (ids: string[]) => {
+    code = applyProgramRouteEdit(code, { kind: 'order', ids }, 'module')!
+    return Function(code + '\nreturn {next,fixed}')()
+  }
+  const ui = order(['a','c','b'])
+  expect(ui.next()).toEqual(['c', 6, 6, [6,30], [4,20], 1])
+  expect(ui.fixed()).toEqual(['b', 4, 4, [4,20], [4,20], 2])
+  expect(order(['a','b','c']).next()).toEqual(['b', 4, 4, [4,20], [4,20], 1])
+  expect(code).toContain('answers.at(pos), projection.at(pos), pair(pos)')
+})
+
+it('uses the cursor’s actual navigation table when another column also has unique keys', () => {
+  const code = `const values=['2','4','6'], labels=['one','two','three']
+    let i=0
+    function read(){return [labels[i], values.at(i)]}
+    function next(){i=(i+1)%labels.length; return read()}
+    function second(){i=1; return read()}`
+  const result = applyProgramRouteEdit(code, { kind: 'order', ids: ['one', 'three', 'two'] }, 'module')!
+  const ui = Function(result + '\nreturn {next,second}')()
+  expect(ui.next()).toEqual(['three', '6'])
+  expect(ui.second()).toEqual(['two', '4'])
+  expect(inspectProgramRoutes(code.replace('i=(i+1)%labels.length', 'i++'), 'module')).toBeUndefined()
+  expect(inspectProgramRoutes(code + '\nfunction prev(){i=(i-1)%values.length}', 'module')).toBeUndefined()
+  expect(inspectProgramRoutes(code + "\nconst other=['A','B']; let j=0; function step(){j++;return other[j]}", 'module')).toBeUndefined()
+})
+
 it('keeps endpoints positional and translates only the page uses of a constant', () => {
   const html = '<script>' + [
     "const steps=['A','B','C']; let i=0; const b=1;",

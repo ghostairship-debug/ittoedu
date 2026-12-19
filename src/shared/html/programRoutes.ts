@@ -43,9 +43,10 @@ function insidePage(page: Page, node: AnyNode, ast: Syntax) {
   return ast.script(page.node) === ast.script(node) && page.node.start < node.start && node.end <= page.node.end
 }
 type Condition = ProgramRoutes['conditions'][number] & { node: AnyNode; fields?: (GuardField & { node: AnyNode })[] }
+type IndexUse = { node: AnyNode; index: AnyNode; owner?: string }
 export interface RoutePlan {
   pageReads?: AnyNode[]
-  ordinalUses?: Extract<AnyNode, { type: 'MemberExpression' }>[]
+  ordinalUses?: IndexUse[]
   name: string
   pages: Page[]
   fixed: FixedAction[]
@@ -251,6 +252,7 @@ function edgeComparison(test: Extract<AnyNode, { type: 'BinaryExpression' }>, in
  * A captured index, in contrast, still denotes the same position. */
 function routeOrigins(ast: Syntax) {
   const initializers = new Map<string, AnyNode>()
+  const assigned = new Set<string>()
   for (const node of ast.nodes) {
     if (node.type !== 'VariableDeclarator' || !node.init) continue
     const binding = ast.ref(node.id)
@@ -259,7 +261,7 @@ function routeOrigins(ast: Syntax) {
   for (const node of ast.nodes) {
     if (node.type !== 'AssignmentExpression' && node.type !== 'UpdateExpression') continue
     const binding = ast.ref(node.type === 'AssignmentExpression' ? node.left : node.argument)
-    if (binding) initializers.delete(binding)
+    if (binding) { initializers.delete(binding); assigned.add(binding) }
   }
   function origin(node: AnyNode, rows: boolean): string | undefined {
     const seen = new Set<string>()
@@ -277,7 +279,58 @@ function routeOrigins(ast: Syntax) {
       node = init
     }
   }
-  return { table: (node: AnyNode) => origin(node, true), position: (node: AnyNode) => origin(node, false) }
+  return { table: (node: AnyNode) => origin(node, true), position: (node: AnyNode) => origin(node, false), assigned }
+}
+
+// A helper can take a slot both from the page cursor and from independent
+// callers. Translate the argument at the actual call, never the shared body.
+// Only a parameter used exclusively for indexing has this interpretation.
+function lookupArguments(ast: Syntax, indices: IndexUse[], assigned: Set<string>) {
+  const { nodes, parent, ref } = ast
+  const parameters = new Map<AnyNode, { callee: string; slot: number; reads: Set<AnyNode>; owners: Set<string> }>()
+  for (const { index, owner } of indices) {
+    if (!owner || index.type !== 'Identifier') continue
+    const param = ast.bindingAt(index, index.name)
+    if (!param) continue
+    const fn = parent(param)
+    if (!isFunction(fn)) continue
+    const slot = fn.params.findIndex(item => item === param)
+    if (slot < 0) continue
+    const decl = parent(fn)
+    const id = fn.type === 'FunctionDeclaration' ? fn.id : decl?.type === 'VariableDeclarator' ? decl.id : undefined
+    const callee = id && ref(id)
+    if (!callee || assigned.has(callee)) continue
+    const input = parameters.get(param) ?? { callee, slot, reads: new Set<AnyNode>(), owners: new Set<string>() }
+    input.reads.add(index)
+    input.owners.add(owner)
+    parameters.set(param, input)
+  }
+  if (!parameters.size) return []
+  const calls = new Map<string, Extract<AnyNode, { type: 'CallExpression' }>[]>()
+  for (const node of nodes) {
+    if (node.type === 'CallExpression') {
+      const callee = ref(node.callee)
+      if (callee) {
+        const items = calls.get(callee) ?? []
+        items.push(node)
+        calls.set(callee, items)
+      }
+    }
+    if (node.type !== 'Identifier') continue
+    const target = parent(node)
+    if (target?.type === 'MemberExpression' && target.property === node && !target.computed) continue
+    const param = ast.bindingAt(node, node.name)
+    if (param && node !== param && !parameters.get(param)?.reads.has(node)) parameters.delete(param)
+  }
+  const args: IndexUse[] = []
+  for (const { callee, slot, owners } of parameters.values()) {
+    for (const node of calls.get(callee) ?? []) {
+      const index = node.arguments[slot]
+      if (!index || node.arguments.slice(0, slot).some(arg => arg.type === 'SpreadElement')) continue
+      for (const owner of owners) args.push({ node, index, owner })
+    }
+  }
+  return args
 }
 
 /** Follow the concrete page read, its cursor writes and any direct setter
@@ -291,18 +344,27 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
 
 export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
   const { nodes, ref, parent, enclosing, key, source } = ast
-  const { table, position } = routeOrigins(ast)
+  const { table, position, assigned } = routeOrigins(ast)
   const arrays = nodes.filter((n): n is VariableDeclarator => n.type === 'VariableDeclarator'
     && n.id.type === 'Identifier' && n.init?.type === 'ArrayExpression')
-  const accesses = new Map<string, Extract<AnyNode, { type: 'MemberExpression' }>[]>()
+  const arrayIds = new Set(arrays.map(list => ref(list.id)).filter(Boolean))
+  type Member = Extract<AnyNode, { type: 'MemberExpression' }>
+  const indices = new Map<Member, IndexUse>()
+  const accesses = new Map<string, Member[]>()
   for (const node of nodes) if (node.type === 'MemberExpression') {
     const owner = table(node.object)
+    const call = parent(node)
+    if (owner && arrayIds.has(owner) && property(node.property, node.computed) === 'at'
+      && call?.type === 'CallExpression' && call.callee === node && call.arguments[0])
+      indices.set(node, { node: call, index: call.arguments[0], owner })
+    else if (node.computed) indices.set(node, { node, index: node.property, owner })
     if (owner) {
       const items = accesses.get(owner) ?? []
       items.push(node)
       accesses.set(owner, items)
     }
   }
+  let allIndices: IndexUse[] | undefined
   const assignments = nodes.filter(n => n.type === 'AssignmentExpression' || n.type === 'UpdateExpression')
   const calls = nodes.filter(n => n.type === 'CallExpression')
   const constants = new Map<string, number>()
@@ -315,12 +377,14 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
   // Translate the individual lookup or destination at its use site. A shared
   // constant can also be an amount, an answer or the index of another array.
   const indexOf = (node: AnyNode) => number(node) ?? (node.type === 'Identifier' ? constants.get(ref(node) ?? '') : undefined)
-  const candidates: RoutePlan[] = []
+  const candidates: { cursor: string; drives: boolean; plan: RoutePlan }[] = []
   for (const list of arrays) {
     const identity = ref(list.id)
     if (!identity) continue
     const reads = accesses.get(identity)
-    if (!reads?.some(m => m.computed && ref(m.property))) continue
+    if (!reads) continue
+    const lookups = reads.flatMap(node => indices.get(node) ?? [])
+    if (!lookups.some(use => ref(use.index))) continue
     const lookupKeys = new Set(reads.flatMap(read => {
       const use = parent(read)
       const field = use && lookup(use, ast)?.key
@@ -329,7 +393,7 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
     if (lookupKeys.size > 1) continue
     const records = pagesOf(list, ast, [...lookupKeys][0])
     if (!records) continue
-    const cursors = new Set(reads.filter(m => m.computed).map(m => position(m.property)).filter(Boolean))
+    const cursors = new Set(lookups.map(use => position(use.index)).filter(Boolean))
     for (const cursor of cursors) {
       if (!cursor) continue
       const writes = assignments.filter(a => ref(a.type === 'AssignmentExpression' ? a.left : a.argument) === cursor)
@@ -345,6 +409,7 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
       const scopes = new Set<AnyNode>()
       let issue: string | undefined
       let relative = false
+      let drives = false
       const pin = (node: AnyNode) => {
         const index = indexOf(node)
         if (index !== undefined && pages[index]) pinned.set(node, pages[index].id)
@@ -352,7 +417,7 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
       const movements = new Map<AnyNode, number>()
       const destinations = new Set([cursor])
       const parameters = new Set<string>()
-      const length = (node: AnyNode) => node.type === 'MemberExpression' && ref(node.object) === identity
+      const length = (node: AnyNode) => node.type === 'MemberExpression' && table(node.object) === identity
         && property(node.property, node.computed) === 'length'
       const link = (action: AnyNode, target: AnyNode, numeric: boolean) => {
         const index = indexOf(target)
@@ -376,6 +441,7 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
           return
         }
         if (indexed && expr.type === 'BinaryExpression' && expr.operator === '%' && length(expr.right)) {
+          drives = true
           const input = expr.left
           if (input.type === 'BinaryExpression' && input.operator === '+' && length(input.right))
             return route(action, input.left)
@@ -386,9 +452,12 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
           && ref(expr.callee.object) === identity) {
           const method = property(expr.callee.property, expr.callee.computed)
           const arg = expr.arguments[0]
-          if (method === 'indexOf' && identityField === '' && arg) return route(action, arg, false)
           const match = lookup(expr, ast)
-          if (match && match.key === identityField) return route(action, match.value, false)
+          const target = method === 'indexOf' && identityField === '' ? arg : match?.key === identityField ? match?.value : undefined
+          if (target) {
+            drives = true
+            return route(action, target, false)
+          }
         }
         // A named function assigning the cursor from a parameter owns that
         // parameter in its local comparisons and in direct callers only.
@@ -432,14 +501,15 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
         } else issue = '页码更新包含其他计算'
       }
       if (!relative && !fixed.length) continue
-      for (const node of reads) {
-        if (node.computed && !destinations.has(position(node.property) ?? '')) {
-          const index = node.property
+      for (const { node, index } of lookups) {
+        if (!destinations.has(position(index) ?? '')) {
           if (indexOf(index) !== undefined) pin(index)
           else if (index.type !== 'BinaryExpression' || !['+', '-'].includes(index.operator)
             || ref(index.left) !== cursor || number(index.right) !== 1)
             issue = '无法确认 ' + source(node) + ' 读取的是固定页还是相对位置'
         }
+      }
+      for (const node of reads) {
         const use = parent(node)
         const method = property(node.property, node.computed)
         if (use?.type === 'AssignmentExpression' && use.left === node || use?.type === 'CallExpression'
@@ -487,16 +557,21 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
       // The cursor will denote a new position. Keep every use of that position
       // outside the moved list addressing its original slot. No assumption
       // about the ownership, length or other readers of the indexed object.
-      const ordinalUses = nodes.filter((node): node is Extract<AnyNode, { type: 'MemberExpression' }> =>
-        node.type === 'MemberExpression' && node.computed && destinations.has(position(node.property) ?? '')
-        && table(node.object) !== identity)
+      if (!allIndices) {
+        allIndices = [...indices.values()]
+        const arrayReads = allIndices.filter(use => use.owner && arrayIds.has(use.owner))
+        allIndices.push(...lookupArguments(ast, arrayReads, assigned))
+      }
+      const ordinalUses = [...new Map(allIndices
+        .filter(use => use.owner !== identity && destinations.has(position(use.index) ?? ''))
+        .map(use => [use.index, use])).values()]
       // Inserting a row changes the array length. It is only independent if
       // the page owns its data and no parallel table relies on that ordinal.
       if (!issue && !structureIssue) {
         const alias = nodes.find(n => n.type === 'VariableDeclarator' && n.init && ref(n.init) === identity
           || n.type === 'AssignmentExpression' && ref(n.right) === identity)
         const initial = nodes.find(n => n.type === 'VariableDeclarator' && ref(n.id) === cursor)
-        const shared = ordinalUses[0] ?? alias
+        const shared = ordinalUses[0]?.node ?? alias
         if (shared) structureIssue = '页面还与 ' + source(shared) + ' 共用位置，请在源码中调整页数。'
         else if (initial?.type !== 'VariableDeclarator' || !initial.init || indexOf(initial.init) === undefined)
           structureIssue = '初始页由程序计算，请在源码中调整页数。'
@@ -516,12 +591,21 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
           }
         }
       }
-      candidates.push({ name: source(list.id), pageReads: reads.filter(m => m.computed && ref(m.object) === identity && position(m.property) === cursor),
-        ordinalUses, fixed, conditions, pinned, pages, orderIssue: issue, structureIssue, lastIndex })
+      const pageReads = reads.flatMap(node => {
+        const read = indices.get(node)
+        return read && ref(node.object) === identity && position(read.index) === cursor ? [read.node] : []
+      })
+      candidates.push({ cursor, drives, plan: { name: source(list.id), pageReads,
+        ordinalUses, fixed, conditions, pinned, pages, orderIssue: issue, structureIssue, lastIndex } })
     }
   }
-  candidates.push(...dispatchRoutes(ast))
-  return candidates.length === 1 ? { ...candidates[0], ast } : undefined
+  // A companion column may also contain unique strings or records. Reading
+  // it with a cursor does not own a route whose destination or wraparound is
+  // computed from another table. Never resolve ties across distinct cursors.
+  const bound = new Set(candidates.filter(c => c.drives).map(c => c.cursor))
+  const plans = candidates.filter(c => c.drives || !bound.has(c.cursor)).map(c => c.plan)
+  plans.push(...dispatchRoutes(ast))
+  return plans.length === 1 ? { ...plans[0], ast } : undefined
 }
 
 export function inspectProgramRoutes(html: string, kind: 'html' | 'module' = 'html'): ProgramRoutes | undefined {
@@ -666,11 +750,10 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
   }
   if (orders.length && plan.ordinalUses?.length) {
     const positions = ids.map(id => pages.findIndex(page => page.id === id))
-    for (const access of plan.ordinalUses) {
-      const { object, property } = access
+    for (const { node: access, index: property } of plan.ordinalUses) {
       // Compose consecutive permutations in ordinary JS. Returning to the
       // original order removes the indirection, including after reopening.
-      const offsets = object.type === 'ArrayExpression' && object.elements.map(number)
+      const offsets = access.type === 'MemberExpression' && access.object.type === 'ArrayExpression' && access.object.elements.map(number)
       const mapped = offsets && offsets.length === pages.length && positions.every(index => offsets.includes(index))
       const order = mapped ? positions.map(index => offsets[index]) : positions
       const key = ast.source(property)
