@@ -645,6 +645,10 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
   const inlineSource = departing?.source ?? source
   const inlineDraft = inlineTarget?.report.kind === 'text' && inlineTarget.resolved.status === 'editable'
     ? textDrafts.find(inlineTarget, inlineSource) : undefined
+  const selectedOverrides = selected?.report.authoring && analysis.authoring.authoringRecords[selected.report.authoring.authorKey]?.overrides
+  // A style or geometry override alone still allows a source-backed text edit.
+  const displayOnly = selected?.report.kind === 'text' && selected.resolved.status === 'editable'
+    && (Boolean(selected.resolved.locator.authoring) || selectedOverrides?.text !== undefined)
   const visibleDraftId = active && !departing && !issue ? inlineDraft?.id : undefined
   useLayoutEffect(() => {
     onInlineDraftChange?.(visibleDraftId)
@@ -853,15 +857,14 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
               cursor: handleCursor(handle), touchAction: 'none' }} />)}
         </div>}
         {selected && quickBar && active && (editMode || contentEditing) && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
-          partialSource={locatingPartialText}
+          partialSource={locatingPartialText} displayOnly={displayOnly}
           key={selected.report.handle} onOpenDocument={onOpenDocument && ((path, value) => {
             if (value !== undefined && selectedTarget.current?.report.handle === selected.report.handle)
               appliedJsx.current = { report: selected.report, value }
             return onOpenDocument(path)
           })} commands={selectionCommands} target={selected} committed={committed} lease={lease} {...quickBar} editing={contentEditing} composing={inlineComposing}
           onInspect={picked && canInspect ? () => { controller.current?.clearSelection(); setPicked(picked) } : undefined}
-          style={{ ...selected.report.textStyle, ...selected.report.authoring?.record.overrides.style,
-            ...analysis.authoring.authoringRecords[selected.report.authoring?.authorKey ?? '']?.overrides.style }}
+          style={{ ...selected.report.textStyle, ...selected.report.authoring?.record.overrides.style, ...selectedOverrides?.style }}
           onEdit={() => contentEditing ? finishContentEditing() : controller.current?.beginContentEditing()} prepareTarget={prepareSelectedTarget}
           onStyle={async patch => { const target = await prepareSelectedTarget(); return controller.current!.editStyle(patch, target) }} />}
         {inlineTarget?.report.kind === 'text' && inlineTarget.resolved.status === 'editable' && inlineBox && active && <div data-component-professional-editor="" aria-hidden={departing ? true : undefined}

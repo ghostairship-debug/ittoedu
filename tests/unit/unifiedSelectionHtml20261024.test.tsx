@@ -122,6 +122,29 @@ it('selects without input, edits only on explicit edit intent and Escape retains
   } finally { test.restore() }
 })
 
+it('explains the display-only edit only while editing a generated label and keeps its data source unchanged', async () => {
+  const source = '<p id="title"></p><script>const names = ["小米"]; title.textContent = names[0]</script>'
+  const test = await pane(false, source)
+  const generated = { ...report, rawText: '小米', scriptCreated: true, authoring: { ...report.authoring,
+    record: { ...report.authoring.record, binding: { ...report.authoring.record.binding, baseline: '小米' } } } }
+  try {
+    await test.receive({ event: 'targets', intent: 'select', targets: [generated] })
+    expect(test.view.queryByText(/这里只改显示/)).toBeNull()
+    await test.receive({ event: 'targets', intent: 'edit', targets: [generated] })
+    const bar = test.view.getByRole('toolbar', { name: 'HTML 对象快捷工具条' })
+    expect(bar).toHaveTextContent('这里只改显示。要改数据，选中后请 AI 改源码。')
+    const input = test.view.getByRole('textbox', { name: '编辑此处文字' })
+    input.textContent = '小满'
+    fireEvent.input(input)
+    await act(async () => { fireEvent.keyDown(input, { key: 'Escape' }) })
+    await waitFor(() => expect(test.view.queryByText(/这里只改显示/)).toBeNull())
+    const saved = test.session.read().model
+    if (saved.kind !== 'text') throw new Error('text')
+    expect(saved.source).toContain('const names = ["小米"]')
+    expect(readHtmlAuthoringRecords(saved.source)['title-key'].overrides.text).toBe('小满')
+  } finally { test.restore() }
+})
+
 it('uses the shared HTML quick bar and opens AI on the current text after pending input is committed', async () => {
   const test = await pane()
   const unregister = workbenchSelection.register('doc', async () => test.session.read())
@@ -156,6 +179,7 @@ it('formats an independent HTML text box and retains its selected handle when co
     expect(test.view.getByRole('button', { name: '编辑文字' })).toBeTruthy()
     fireEvent.click(test.view.getByRole('button', { name: '编辑文字' }))
     await waitFor(() => expect(test.view.getByRole('textbox', { name: '编辑此处文字' })).toBeTruthy())
+    expect(test.view.queryByText(/这里只改显示/)).toBeNull()
     expect(test.session.read().undoDepth).toBe(1)
   } finally { test.restore() }
 })

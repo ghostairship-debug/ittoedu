@@ -104,7 +104,17 @@ it.each([true, false])('anchors the quick bar to the clicked internal author tar
     expect(anchor.left).toBeCloseTo(373.82); expect(anchor.top).toBeCloseTo(233.99); expect(anchor.width).toBeCloseTo(48.24); expect(anchor.height).toBeCloseTo(24.09)
     const bar = placeQuickBar(anchor, { left: 235, top: 212.53, right: 980, bottom: 680 }, { width: 201.52, height: 34 }, 8, 34)
     expect(bar.placement).toBe('below'); expect(bar.top).toBeGreaterThan(anchor.top + anchor.height)
-    await act(async () => { fireEvent.doubleClick(workspace, { clientX: x, clientY: y }) }); expect(open).toHaveBeenCalledTimes(1)
+    // The double-click supersedes the second press before its async hit returns.
+    // Moving to the toolbar with the button up must not continue a selection drag.
+    const hover = () => fireEvent.pointerMove(workspace, { pointerId: 8, buttons: 0, clientX: bar.left, clientY: bar.top })
+    await act(async () => {
+      fireEvent.pointerDown(workspace, { pointerId: 8, button: 0, clientX: x, clientY: y })
+      fireEvent.pointerUp(workspace, { pointerId: 8, button: 0, clientX: x, clientY: y })
+      fireEvent.doubleClick(workspace, { clientX: x, clientY: y })
+      expect(hover()).toBe(true)
+    })
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(hover()).toBe(true)
     expect(h.first.read().undoDepth).toBe(0); expect(h.bridge.read().project).toEqual(project)
   } finally {
     cleanup(); h.bridge.dispose(); if (capture) Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', capture); else delete (HTMLElement.prototype as Partial<HTMLElement>).setPointerCapture

@@ -4,8 +4,10 @@ import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
 import { createV10StoreHost, deferred } from '../helpers/courseV10StoreHost'
 import { readAuthorSourceText } from '../../src/core/components/authoring/sourceAuthorText'
 import { TEXT_DEFINITION } from '../../src/components/text/adapters'
+import { HTML_PROGRAM_DEFINITION } from '../../src/components/web/data'
 import { createTextComponentData, textComponentDataSchema } from '../../src/components/text/data'
 import { CanvasPlainTextEditor } from '../../src/renderer/ui/CanvasPlainTextEditor'
+import { ProfessionalContentEditor } from '../../src/renderer/ui/workspaces/ProfessionalContentEditor'
 import { authorFieldTextData, nativeTextSpotFromElement } from '../../src/renderer/authoring/professionalContentFields'
 import { createInitialSlideOwnedState, createSlideAuthoringSlice, hasSlideContentDraftChanges, projectWithSlideContentDraft } from '../../src/renderer/store/slices/slideAuthoringSlice'
 import type { ComponentAuthorSpot, CourseProjectV10, JsonValue } from '../../src/shared/contracts/component-platform'
@@ -69,6 +71,41 @@ it('retains source typing and IME in the draft and reloads once at completion', 
   await h.slice.commitTextEdit()
   expect(h.operations).toHaveLength(1)
   expect(h.model().project.instances.text.data).toEqual({ html: '<p>final &amp; kept</p><p>neighbor</p>' })
+})
+
+it.each(['dynamic', 'source'])('shows the actual write scope before typing in a %s web field', async mode => {
+  const p = project(true), dynamic = mode === 'dynamic'
+  p.definitions.custom = { ...HTML_PROGRAM_DEFINITION, id: 'custom' }
+  const html = dynamic ? '<p></p><script>document.querySelector("p").textContent=17</script>' : '<p>17</p>'
+  const binding = { kind: 'dom' as const, path: [{ tag: 'p', index: 0 }], textIndex: 0, baseline: '17' }
+  p.instances.text.data = { html }
+  if (!dynamic) p.instances.text.authoring = { records: { label: { kind: 'text', binding, overrides: { style: { color: 'red' } } } } }
+  const h = await createV10StoreHost(p); fixtures.push(h)
+  let owned = createInitialSlideOwnedState()
+  const slice = createSlideAuthoringSlice(h.kernel, { read: () => owned, patch: next => { owned = { ...owned, ...next } } })
+  await slice.beginSlideSpotEdit({ id: 'label', instanceId: 'text', mountGeneration: 1, kind: 'text', initialValue: '17',
+    localBounds: frame, authorKey: 'label', binding, bindingStatus: 'bound', ...(dynamic
+      ? { fieldScope: 'authoring' as const, dataPath: ['records', 'label', 'overrides', 'text'] }
+      : { sourceRegion: { kind: 'data' as const, path: ['html'], start: 3, end: 5, encoding: 'html-text' as const } }) })
+  const host = document.createElement('div'); document.body.append(host)
+  try {
+    const editor = () => <ProfessionalContentEditor project={h.model().project} draft={owned.slideContentEdit!} target={() => host}
+      update={() => {}} updateSpot={slice.updateSlideSpotDraft} commit={slice.commitTextEdit} cancel={slice.cancelTextEdit}
+      undo={() => {}} redo={() => {}} report={message => { throw new Error(message) }} />
+    const ui = render(editor())
+    if (dynamic) expect(ui.getByText(/只改显示/)).toHaveTextContent(/请 AI 改源码.*HTML 内容/)
+    else expect(ui.getByText('改字可能重置互动进度')).toBeVisible()
+    expect(h.operations).toHaveLength(0)
+    const input = ui.getByRole('textbox', { name: '编辑此处文字' })
+    input.textContent = '18'
+    fireEvent.input(input)
+    ui.rerender(editor())
+    fireEvent.click(ui.getByRole('button', { name: '完成编辑' }))
+    await waitFor(() => expect(owned.slideContentEdit).toBeNull())
+    const item = h.model().project.instances.text
+    expect(item.data).toEqual({ html: dynamic ? html : '<p>18</p>' })
+    expect(item.authoring?.records?.label.overrides.text).toBe(dynamic ? '18' : undefined)
+  } finally { host.remove() }
 })
 
 it('opens a collapsed caret, commits ordinary Escape and resolves native slots by exact path', async () => {

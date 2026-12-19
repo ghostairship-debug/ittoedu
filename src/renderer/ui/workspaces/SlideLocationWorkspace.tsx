@@ -233,7 +233,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     instanceToSurface: AffineMatrix; frame?: ComponentFrame; geometry?: ReturnType<AuthorSpotTransformGesture['update']>['geometry']; moved: boolean;
     preview?: SlideWorkspacePorts['previewAuthorSpot'] } | null>(null)
   const suppressSpotClick = useRef(false)
-  const plainSpotPointer = useRef<{ id: number; ended: boolean; resolved: boolean; latest: { x: number; y: number; shiftKey: boolean; altKey: boolean } } | null>(null)
+  const plainSpotPointer = useRef<{ id: number; ended: boolean; latest: { x: number; y: number; shiftKey: boolean; altKey: boolean } } | null>(null)
   const nativeInlinePress = useRef<NativeInlinePress | null>(null)
   const nativeInlineClick = useRef<NativeInlinePress | null>(null)
   const realmPointer = useRef<{ id: number; context: string; ended: boolean; latest: { x: number; y: number; shiftKey: boolean; altKey: boolean }; advance?: (end: boolean) => void } | null>(null)
@@ -1010,7 +1010,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         if (!selectedHandle && !outerHandle && !(event.target instanceof Element && event.target.closest('[data-line-handle],[data-controller-selection]'))) {
           stop(event); suppressSpotClick.current = true
           const start = { x: event.clientX, y: event.clientY, additive: event.shiftKey, altKey: event.altKey }
-          const pending = { id: event.pointerId, ended: false, resolved: false,
+          const pending = { id: event.pointerId, ended: false,
             latest: { x: event.clientX, y: event.clientY, shiftKey: event.shiftKey, altKey: event.altKey } }, owner = event.currentTarget
           plainSpotPointer.current = pending; owner.setPointerCapture(event.pointerId)
           const visibleHit = resolveVisibleAt(client)
@@ -1026,11 +1026,12 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
             return activate ? { ...inline, activate } : null
           }).catch(() => null) }
           void visibleHit.then(async visible => {
-            if (plainSpotPointer.current !== pending || !sameInputContext(intended) || latest.current.ports.read().contentEdit) return
-            pending.resolved = true
+            if (plainSpotPointer.current !== pending) return
+            // A double click can open text input before this hit resolves. Retire the press even then.
+            plainSpotPointer.current = null
+            if (!sameInputContext(intended) || latest.current.ports.read().contentEdit) return
             const hud = visible && hudTargets.find(target => target.instanceId === visible.instanceId)
             if (hud) {
-              plainSpotPointer.current = null
               ports.select([hud.instanceId])
               if (componentIsLocked(project, hud.instanceId)) return
               const captured = captureGestureTarget(), geometry = controllerGeometry.current
@@ -1046,14 +1047,14 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
             }
             const targets = listSlideWorkspaceHitTargets(state()), leaf = visible && targets.find(value => value.instanceId === visible.instanceId)
             const spot = leaf && spotFromHit(visible, at)
-            if (visible?.authorKey && !spot) { plainSpotPointer.current = null; return }
+            if (visible?.authorKey && !spot) return
             const now = latest.current.ports.read()
             const intent = visible && resolveGroupSelectionIntent(project, surface.id, visible.instanceId)
             const levelId = intent?.instanceId
             workspaceRef.current?.dispatchEvent(new CustomEvent('program-canvas-pick', { bubbles: true,
               detail: !start.additive && levelId === visible?.instanceId ? visible : null }))
             const target = levelId ? targets.find(value => value.instanceId === levelId) : undefined
-            if (levelId && !target) { plainSpotPointer.current = null; ports.select([levelId]); return }
+            if (levelId && !target) { ports.select([levelId]); return }
             const builtin = leaf && componentDefinitionBuiltinKey(project.definitions[project.instances[leaf.instanceId]?.definitionId])
             const wholeNative = wholeNativeKey(builtin)
             if (spot && !wholeNative && target?.instanceId === leaf?.instanceId && !start.additive && ports.selectAuthorSpot) {
@@ -1065,10 +1066,10 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
                 if (pending.ended) finishInternalGesture(pending.latest, { shift: pending.latest.shiftKey, alt: pending.latest.altKey })
                 else updateInternalGesture(pending.latest, { shift: pending.latest.shiftKey, alt: pending.latest.altKey })
               }
-              plainSpotPointer.current = null; return
+              return
             }
             // Apply grouping only after identifying the front leaf; a previous sibling selection never wins.
-            plainSpotPointer.current = null; pointer.current = pending.ended ? null : pending.id
+            pointer.current = pending.ended ? null : pending.id
             setPreview(authoring.current!.pointerDown(start, mapping(), undefined, target ? { kind: 'object', instanceId: target.instanceId, activeGroupId: now.activeGroupId ?? null } : { kind: 'blank', activeGroupId: now.activeGroupId ?? null }))
             gestureContext.current = pointerContext(latest.current.ports.read())
             if (pending.ended) setPreview(await authoring.current!.pointerUp(pending.latest, mapping()))
@@ -1173,7 +1174,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       setPreview(authoring.current!.pointerDown({ x: event.clientX, y: event.clientY, additive: event.shiftKey, altKey: event.altKey }, mapping(), handle ?? undefined))
     }}
     onPointerMoveCapture={event => {
-      if (plainSpotPointer.current?.id === event.pointerId) {
+      if (plainSpotPointer.current?.id === event.pointerId && !plainSpotPointer.current.ended) {
         stop(event); plainSpotPointer.current.latest = { x: event.clientX, y: event.clientY, shiftKey: event.shiftKey, altKey: event.altKey }
         const draft = latest.current.ports.read().contentEdit
         if (draft?.authorSpot) event.currentTarget.dispatchEvent(new CustomEvent('component-author-selection', { bubbles: true,
@@ -1228,7 +1229,6 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         stop(event); const pending = plainSpotPointer.current; pending.ended = true
         pending.latest = { x: event.clientX, y: event.clientY, shiftKey: event.shiftKey, altKey: event.altKey }
         event.currentTarget.releasePointerCapture(event.pointerId)
-        if (pending.resolved) plainSpotPointer.current = null
         return
       }
       if (internalGesture.current?.pointerId === event.pointerId) {
