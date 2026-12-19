@@ -8,6 +8,8 @@ import type { OfficeDocumentSnapshot } from '../../../shared/workbench/officeDoc
 import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
 import type { EmbeddedDesignSnapshot } from '../../composition/embeddedDesign'
 import { WorkbookCellPicker, worksheetChoices } from '../../documentFiles/office/WorkbookCellPicker'
+import { OfficeSession, originalWorkbookTarget } from '../workspaces/EmbeddedOfficeEditor'
+import type { OriginalWorkbookTarget } from '../workspaces/EmbeddedWorkbookEditor'
 import '../../documentFiles/office/officeFieldDialog.css'
 
 export interface EmbeddedDesignFieldsContext {
@@ -38,6 +40,7 @@ function LayerDialog({ context, close }: { context: EmbeddedDesignFieldsContext;
   const list = useId()
   const [revision, reload] = useState(0)
   const [design, setDesign] = useState<EmbeddedDesignSnapshot>()
+  const [workbook, setWorkbook] = useState<OriginalWorkbookTarget>()
   const [selected, select] = useState('')
   const [selection, mark] = useState<{ start: number; text: string }>()
   const [bookId, choose] = useState(books.length === 1 ? books[0].assetId : '')
@@ -100,7 +103,7 @@ function LayerDialog({ context, close }: { context: EmbeddedDesignFieldsContext;
   }
   return <dialog className="office-field-dialog" aria-label="关联内嵌 Excel"
     ref={node => { if (node && !node.open) node.showModal() }} onKeyDown={e => e.stopPropagation()}
-    onCancel={e => { e.preventDefault(); if (!busy) close() }}>
+    onCancel={e => { e.preventDefault(); if (!busy && !workbook) close() }}>
     <header><Link2 size={18} /><strong>图层文字关联内嵌 Excel</strong>
       <button type="button" aria-label="重新读取" disabled={busy} onClick={() => { report(''); notify(''); reload(n => n + 1) }}>
         <RefreshCw size={15} /></button>
@@ -118,6 +121,11 @@ function LayerDialog({ context, close }: { context: EmbeddedDesignFieldsContext;
         {layer.locked && <p>此图层已锁定。{ref ? '断开不会改写图层文字。' : '请先在设计画板内解锁。'}</p>}
         {ref ? <>
           <p>工程内 · {origin?.name ?? '工作簿不可用'} · {ref.sheet}!{ref.cell}</p>
+          {origin && window.desktopAPI?.embeddedWorkbook && <button type="button" onClick={() => {
+            report(''); notify('')
+            try { setWorkbook(originalWorkbookTarget(ref)) }
+            catch (reason) { report(message(reason)) }
+          }}>编辑原表 · {ref.sheet}!{ref.cell}</button>}
           <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
             {old && !modified ? <>{old.prefix}<mark>{old.lastValue}</mark>{old.suffix}</> : layer.text}
           </div>
@@ -161,5 +169,6 @@ function LayerDialog({ context, close }: { context: EmbeddedDesignFieldsContext;
       {layer && (ref || selecting) && <button type="button" disabled={busy || !ref && !(selection?.text && preview?.value)}
         onClick={() => void apply()}>{ref ? <><Unlink2 size={13} />断开</> : '关联所选文字'}</button>}
     </footer>
+    {workbook && <OfficeSession target={workbook} close={() => { setWorkbook(undefined); reload(n => n + 1) }} />}
   </dialog>
 }

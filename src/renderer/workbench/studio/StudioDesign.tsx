@@ -23,6 +23,7 @@ export interface EmbeddedStudioDesignProps {
   board: DesignBoard
   workspaceId?: string
   initialSelection?: string[]
+  textLayerAction?(layerId: string): ReactNode
   disabled?: boolean
   onChange(board: DesignBoard, historyGroup?: string): void
   canUndo?: boolean
@@ -554,6 +555,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
             <input aria-label="图层名称" {...textField('name:' + single.id, single.name, name => patch({ name }, 'name'))}/>
             {single.type === 'text' && <>
               <textarea ref={textInput} rows={2} maxLength={layerTextLimit} aria-label="图层文字" {...textField('text:' + single.id, single.text, text => patch({ text }, 'text'))}/>
+              {embedded?.textLayerAction?.(single.id)}
               {overflow && <div className="design-overflow">
                 <span role="status">{overflow === 'corner' ? '文字靠近圆角，可能被裁切。可减小圆角或调整对齐。'
                   : '文字超出图层，导出会裁切。'}{overflow === 'manual' && '可增大宽高或减小字号。'}</span>

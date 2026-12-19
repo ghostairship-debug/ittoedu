@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { invertMatrix, transformPoint, type GeometryPoint } from '../../../core/components/geometry'
+import type { OfficeCellReference } from '../../../shared/contracts/component-platform/project'
 import { componentClientMatrix } from '../../../player/components/runtime/componentClientMatrix'
 import { commitEmbeddedDesign, extractEmbeddedDesign, readEmbeddedDesign } from '../../composition/embeddedDesign'
 import type { EmbeddedOfficeOwner } from '../../composition/embeddedOffice'
@@ -37,8 +38,8 @@ function initialSelection({ point, host }: DesignTarget, board: DesignBoard) {
   return hit ? groupedSelection(board.layers, hit) : []
 }
 
-export function EmbeddedOfficeEditorDesign({ target, close }: {
-  target: DesignTarget & { owner: EmbeddedOfficeOwner }; close(): void
+export function EmbeddedOfficeEditorDesign({ target, close, openWorkbook }: {
+  target: DesignTarget & { owner: EmbeddedOfficeOwner }; close(): void; openWorkbook(ref: OfficeCellReference): void
 }) {
   const { owner, host, instanceId } = target
   const kernel = useEditorStore(state => state.courseKernel)
@@ -114,6 +115,14 @@ export function EmbeddedOfficeEditorDesign({ target, close }: {
   })
   if (!active) return null
   const finish = async () => { if (await flush()) close() }
+  const textLayerAction = (layerId: string) => {
+    const ref = source?.officeCells?.[layerId]
+    if (!ref || !('sheet' in ref) || !window.desktopAPI?.embeddedWorkbook) return
+    return <button type="button" className="secondary-button" title="打开工程内的工作簿" onClick={async () => {
+      try { if (await flush()) openWorkbook(ref) }
+      catch (reason) { report(reason) }
+    }}>编辑原表 · {ref.sheet}!{ref.cell}</button>
+  }
   const history = async (action: 'undo' | 'redo') => {
     if (busy) return
     try {
@@ -151,7 +160,7 @@ export function EmbeddedOfficeEditorDesign({ target, close }: {
       </> : <button type="button" onClick={() => setDiscardPrompt(true)}>放弃本次设计修改…</button>}
     </div>}
     <Suspense fallback={loading}>
-      {board ? <Studio ref={editor} board={board} initialSelection={selection} disabled={busy || refreshing} onChange={change}
+      {board ? <Studio ref={editor} board={board} initialSelection={selection} disabled={busy || refreshing} onChange={change} textLayerAction={textLayerAction}
         canUndo={!!course.undoDepth || !!queue.current.length} canRedo={!!course.redoDepth && !queue.current.length}
         onUndo={() => void history('undo')} onRedo={() => void history('redo')} /> : !error && loading}
     </Suspense>

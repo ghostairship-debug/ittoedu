@@ -14,7 +14,7 @@ import { selectSelectedNodeIds, useEditorStore } from '../store/editorStore'
 import { captureOfficePlacement, useCourseTableSources } from '../composition/XlsxCourseTables'
 import type { WorkspaceSourcePanel } from '../composition/embeddedWorkbookLinks'
 import { EmbeddedOfficeSource } from '../ui/properties/EmbeddedWorkbookPropertiesSource'
-import { embeddedEditorBlockReason, OfficeSession } from '../ui/workspaces/EmbeddedOfficeEditor'
+import { OfficeSession, originalWorkbookTarget } from '../ui/workspaces/EmbeddedOfficeEditor'
 import type { OriginalWorkbookTarget } from '../ui/workspaces/EmbeddedWorkbookEditor'
 import { checkLinkTarget } from '../composition/workspaceLinkTarget'
 import { extractExistingOriginal, placeExistingOriginal } from '../composition/placeExistingOriginal'
@@ -100,11 +100,8 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         if (capturedCourseViewIsCurrent(kernel.readView(), target)) kernel.selectInstances([plan.instanceId], target.surfaceId, target.documentId)
         close()
       } else if (action === 'workbook') {
-        const blocked = embeddedEditorBlockReason(source.id)
-        if (blocked) throw new Error(blocked)
         const area = source.readers.find(reader => reader.areas)?.areas ?? source.views[0]?.areas
-        setWorkbook({ host: null, owner: { documentId, epoch, assetId: source.id },
-          sheet: area?.sheet ?? '', cell: area?.ranges[0]?.split(':')[0].replaceAll('$', '') || 'A1' })
+        setWorkbook(originalWorkbookTarget({ assetId: source.id, sheet: area?.sheet ?? '', cell: area?.ranges[0]?.split(':')[0] || 'A1' }))
       } else if (action === 'edit') {
         setProgramFiles({ target, instanceId: source.id })
       } else if (action === 'choose' || action === 'import') {

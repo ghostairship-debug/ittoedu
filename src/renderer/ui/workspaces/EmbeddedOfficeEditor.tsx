@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { flushSync } from 'react-dom'
 import type { GeometryPoint } from '../../../core/components/geometry'
 import { createComponentReferenceCapture, lockedAssetReader } from '../../../core/components/library/references'
-import { componentContainerForInstance, embeddedSourceId, type ComponentInstance, type OfficeView } from '../../../shared/contracts/component-platform/project'
+import { componentContainerForInstance, embeddedSourceId, type ComponentInstance, type OfficeCellReference, type OfficeView } from '../../../shared/contracts/component-platform/project'
 import type { EmbeddedOfficeSnapshot } from '../../../shared/workbench/embeddedOffice'
 import type { PptxPreviewSnapshot } from '../../../shared/workbench/officePreview'
 import { commitEmbeddedOffice, editEmbeddedOffice, extractEmbeddedOffice, readEmbeddedOffice,
@@ -33,6 +33,14 @@ export function embeddedEditorBlockReason(assetId: string) {
   const surface = componentContainerForInstance(project, locked.id)
   const label = [surface?.title, locked.name || locked.id].filter(Boolean).join(' / ')
   return '“' + label + '”使用这份原件且已锁定。请先解锁该对象或所在分组，再编辑原件。'
+}
+
+/** An original need not have a table placed on the canvas. */
+export function originalWorkbookTarget({ assetId, sheet, cell }: OfficeCellReference): OriginalWorkbookTarget {
+  const blocked = embeddedEditorBlockReason(assetId)
+  if (blocked) throw new Error(blocked)
+  const { documentId, epoch } = useEditorStore.getState().courseView.snapshot!
+  return { host: null, owner: { documentId, epoch, assetId }, sheet, cell: cell.replaceAll('$', '').toUpperCase() }
 }
 
 /** The visible markup is a projection. One click selects the whole placement,
@@ -77,11 +85,15 @@ export function useEmbeddedOfficeEditor(hostFor: (id: string) => HTMLElement | n
 
 export function OfficeSession({ target, close }: { target: Target | OriginalWorkbookTarget; close(): void }) {
   const enterEditor = useCourseTableSources()?.workbooks.enterEditor
+  const [workbook, setWorkbook] = useState<OriginalWorkbookTarget>()
   useLayoutEffect(() => {
     const { documentId, epoch, assetId } = target.owner
     return enterEditor?.(documentId, epoch, assetId)
   }, [enterEditor, target])
-  if ('design' in target) return <EmbeddedOfficeEditorDesign target={target} close={close} />
+  if ('design' in target) return <>
+    <EmbeddedOfficeEditorDesign target={target} close={close} openWorkbook={ref => setWorkbook(originalWorkbookTarget(ref))} />
+    {workbook && <OfficeSession target={workbook} close={() => setWorkbook(undefined)} />}
+  </>
   return 'view' in target
     ? <EmbeddedOfficeEditor target={target} close={close} />
     : <EmbeddedWorkbookEditor target={target} close={close} />

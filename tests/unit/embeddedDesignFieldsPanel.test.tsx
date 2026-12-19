@@ -1,13 +1,91 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { projectEmbeddedWorkbook } from '../../src/main/workbench/office/embeddedWorkbookProjection'
+import { editDesignField, insertEmbeddedDesign, readEmbeddedDesign } from '../../src/renderer/composition/embeddedDesign'
+import { usePropertiesAuthoringBinding } from '../../src/renderer/composition/properties/usePropertiesAuthoringBinding'
+import { useEditorStore } from '../../src/renderer/store/editorStore'
 import { EmbeddedDesignFields, type EmbeddedDesignFieldsContext } from '../../src/renderer/ui/properties/EmbeddedDesignFields'
+import { PropertiesPanelRouter } from '../../src/renderer/ui/properties/PropertiesPanelRouter'
+import { useEmbeddedOfficeEditor } from '../../src/renderer/ui/workspaces/EmbeddedOfficeEditor'
 import { newDesign, newLayer } from '../../src/renderer/workbench/studio/designBoard'
+import * as draw from '../../src/renderer/workbench/studio/designRender'
+import { resourceContentSha256 } from '../../src/shared/resourceContent'
+import { createV10StoreHost } from '../helpers/courseV10StoreHost'
 
 afterEach(() => {
   cleanup()
+  useEditorStore.getState().courseBridge.dispose()
+  vi.unstubAllGlobals(); vi.restoreAllMocks()
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
 })
+
+it('opens the bound cell of an unplaced workbook from the selected poster layer and its field dialog', async ({ onTestFinished }) => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true }, close(this: HTMLDialogElement) { this.open = false },
+  })
+  if (!HTMLElement.prototype.scrollIntoView) {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value() {} })
+    onTestFinished(() => { Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView') })
+  }
+  vi.stubGlobal('desktopAPI', { embeddedWorkbook: projectEmbeddedWorkbook })
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.spyOn(draw, 'renderDesign').mockReturnValue(new Map())
+  vi.spyOn(draw, 'designPng').mockImplementation(async () => new File(['png'], 'board.png', { type: 'image/png' }))
+  const project = createBlankCourseProjectV10()
+  const { bytes } = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create',
+    sheets: [{ name: '说明', rows: [['先选场次']] }, { name: '场次', rows: [['入口', '名额'], ['西门', 16], ['东门', 21]] }] })
+  const workbookVersion = resourceContentSha256(bytes)
+  project.assets.book = { id: 'book', path: 'workbooks/book.xlsx', filename: '报名.xlsx', workbookVersion }
+  const host = await createV10StoreHost(project, { assets: { book: bytes }, components: {} }, false)
+  await useEditorStore.getState().connectCourseDocuments(host.api)
+  const kernel = useEditorStore.getState().courseKernel
+  const layer = newLayer('text', { name: '入口问题', text: '东门 21 人', width: 180, height: 80 })
+  const board = { ...newDesign(), width: 400, height: 240, layers: [layer, newLayer('text', { x: 210, width: 150, text: '登记说明' })] }
+  const id = await insertEmbeddedDesign(kernel, kernel.captureTarget(), { board })
+  await editDesignField(kernel, kernel.captureTarget(), id, { type: 'bind', layerId: layer.id, start: 3, text: '21',
+    assetId: 'book', sheet: '场次', cell: 'B3' }, (await readEmbeddedDesign(kernel, id)).version, workbookVersion)
+  const before = host.first.read().undoDepth
+  function Poster() {
+    const { open, editor } = useEmbeddedOfficeEditor(() => screen.getByTestId('poster'), host.first.documentId)
+    return <div className="canvas-viewport"><div data-testid="poster"
+      onDoubleClick={() => open(host.model().project.instances[id], { x: 80, y: 40 })} />{editor}
+      <PropertiesPanelRouter context={usePropertiesAuthoringBinding({ onReplaceImage() {} })} />
+    </div>
+  }
+  render(<Poster />)
+  const poster = screen.getByTestId('poster')
+  Object.defineProperties(poster, { offsetWidth: { value: 400 }, offsetHeight: { value: 240 } })
+  vi.spyOn(poster, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 240))
+  vi.spyOn(poster.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 720))
+  const openCell = async (value: string) => {
+    const button = await screen.findByRole('button', { name: '编辑原表 · 场次!B3' }, { timeout: 4000 })
+    // The canvas frame needs an observer to mount. Use the grid's jsdom fallback after that.
+    vi.stubGlobal('ResizeObserver', undefined)
+    fireEvent.click(button)
+    const input = await screen.findByLabelText('单元格内容或公式', {}, { timeout: 5000 })
+    expect(screen.getByRole('button', { name: '场次' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('转到单元格')).toHaveValue('B3')
+    expect(input).toHaveValue(value)
+    fireEvent.pointerDown(input)
+    return input
+  }
+  fireEvent.doubleClick(poster)
+  const input = await openCell('21')
+  fireEvent.change(input, { target: { value: '22' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(screen.getByLabelText('图层文字')).toHaveValue('东门 22 人'))
+  fireEvent.click(within(screen.getByTestId('embedded-workbook')).getByText('完成编辑'))
+  await waitFor(() => expect(screen.queryByTestId('embedded-workbook')).toBeNull())
+  fireEvent.click(screen.getByText('完成编辑'))
+  await waitFor(() => expect(screen.queryByTestId('embedded-design')).toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: '关联内嵌 Excel' }))
+  fireEvent.change(await screen.findByLabelText('文字图层'), { target: { value: layer.id } })
+  await openCell('22')
+  expect(host.first.read().undoDepth).toBe(before + 1)
+}, 15000)
 
 it('previews and binds only a selected fragment on a visible text layer and keeps manual text when detaching', async () => {
   Object.assign(HTMLDialogElement.prototype, { showModal(this: HTMLDialogElement) { this.open = true }, close() {} })

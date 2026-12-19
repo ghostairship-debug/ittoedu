@@ -42,7 +42,8 @@ export function EmbeddedOfficeEditorFrame({ host, format, name, finish, extract,
       // A neighboring program forwards its own pointer phases. Its native
       // pointerdown never reaches this window's click-away listener.
       if (event instanceof CustomEvent && event.detail?.phase !== 'start') return
-      if (!(event.target instanceof Element) || element.contains(event.target) || event.target.closest('.selection-quick-bar')) return
+      // A design can open the source workbook over its current layer.
+      if (!(event.target instanceof Element) || element.contains(event.target) || event.target.closest('.selection-quick-bar, .embedded-office-modal')) return
       void latest.current()
     }
     const resize = new ResizeObserver(place), move = new MutationObserver(place)
