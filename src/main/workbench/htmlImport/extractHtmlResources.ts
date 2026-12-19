@@ -84,9 +84,9 @@ const MEDIA_TYPES: Record<string, string> = {
   webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', m4v: 'video/mp4', woff: 'font/woff', woff2: 'font/woff2',
   ttf: 'font/ttf', otf: 'font/otf', eot: 'application/vnd.ms-fontobject', css: 'text/css', js: 'text/javascript',
   mjs: 'text/javascript', json: 'application/json', wasm: 'application/wasm', txt: 'text/plain', html: 'text/html', htm: 'text/html',
-  csv: 'text/csv', glb: 'model/gltf-binary',
+  csv: 'text/csv', glb: 'model/gltf-binary', bin: 'application/octet-stream',
 }
-const FETCH_DATA_TYPES = new Set(['application/json', 'text/csv', 'text/plain', 'model/gltf-binary'])
+const FETCH_DATA_TYPES = new Set(['application/json', 'text/csv', 'text/plain', 'model/gltf-binary', 'application/octet-stream'])
 const RAW_TEXT = new Set(['title', 'textarea', 'noscript'])
 /** Diagnostics of an unproven script that still reach the import result. */
 const reportedReference = (item: ImportDiagnostic) => item.level === 'error' || item.code === 'missing-relative-resource'
@@ -928,7 +928,9 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     const embedded = /^data:([^;,]+);base64,/i.exec(reference)
     if (embedded && FETCH_DATA_TYPES.has(embedded[1].toLowerCase())) return true
     const key = siteDataPath(moduleAsset ? baseDir : sink.fetchBase, reference)
-    if (!key || !FETCH_DATA_TYPES.has(mediaTypeForPath(key))) return false
+    // Unknown extensions also default to octet-stream. Only explicit data
+    // formats are local file references, not arbitrary application endpoints.
+    if (!key || !FETCH_DATA_TYPES.has(MEDIA_TYPES[extensionOf(key)])) return false
     const bytes = siblingResource(sink, siblings, key)
     if (bytes) writeString(target, placeholder(addResource(sink, bytes, mediaTypeForPath(key),
       { kind: 'relative', context: 'js-string', reference })))

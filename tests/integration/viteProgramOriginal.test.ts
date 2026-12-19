@@ -2,9 +2,45 @@
 import { expect, it, vi } from 'vitest'
 import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
 import { buildProgramProjection } from '../../src/main/workbench/htmlImport/viteProgram'
+import { extractHtmlResources } from '../../src/main/workbench/htmlImport/extractHtmlResources'
 
 const confirmBuild = vi.hoisted(() => vi.fn(async () => ({ response: 1 })))
 vi.mock('electron', () => ({ dialog: { showMessageBox: confirmBuild } }))
+
+it('follows Vite entry modules, transitive imports and CSS beyond conventional roots without taking neighbouring files', async () => {
+  const files = new Map(Object.entries({
+    'site/index.html': '<script src="/app/main.ts?v=1" type="module"></script><link href="./theme/screen.css" rel="stylesheet">',
+    'site/package.json': '{"scripts":{"dev":"vite"}}',
+    'site/app/main.ts': 'import { value } from "../lib/settings"; import("./more"); import "./local.css"',
+    'site/app/local.css': '@import "../theme/type.css";',
+    'site/app/more/index.ts': 'export default 2',
+    'site/lib/settings.ts': 'import part from "../parts/a.dat?url"; export const value = part',
+    'site/parts/a.dat': 'data',
+    'site/theme/type.css': 'body { color: blue }',
+    'site/theme/screen.css': 'main { background: url("../art/map%20one.svg") }',
+    'site/art/map one.svg': '<svg/>',
+    'site/public/readings/data.bin': 'binary',
+    'site/src/spare.ts': 'export {}',
+  }))
+  const paths = [...files.keys(), 'site/app/unrelated.ts', 'site/lib/settings.json', 'site/public/.env', 'site/public/private/key.txt', 'other/app/main.ts']
+  const capture = () => readVersionProgramFiles({ paths, read: async name => Buffer.from(files.get(name)!) }, 'site/index.html')
+  const first = await capture()
+  expect(first.paths).toEqual([...files.keys()].filter(name => !name.endsWith('/index.html')).sort())
+  files.set('site/public/readings/data.bin', 'new')
+  expect((await capture()).version).not.toBe(first.version)
+})
+
+it('embeds a Vite public binary response and leaves unknown API endpoints alone', () => {
+  const data = Uint8Array.of(0, 255, 73)
+  const result = extractHtmlResources({
+    html: '<script type="module">fetch("/data.bin").then(r => r.arrayBuffer());fetch("/api/today")</script>',
+    siblingFiles: new Map([['data.bin', data], ['api/today', data]]), portableData: true,
+  })
+  expect(result.localReferences).toEqual(['data.bin'])
+  expect(result.resources).toMatchObject([{ mediaType: 'application/octet-stream', bytes: data }])
+  expect(result.html).toContain('cw-resource:')
+  expect(result.html).toContain('/api/today')
+})
 
 it('captures a nested Vite source revision without running the build or collecting neighbouring files', async () => {
   const files: Record<string, string> = {
