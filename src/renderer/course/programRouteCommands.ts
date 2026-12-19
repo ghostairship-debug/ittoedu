@@ -1,5 +1,5 @@
 import type { WebData } from '../../components/web/data'
-import { webModuleCompilationInput } from '../../components/web/moduleGraph'
+import { programScriptEntries } from '../../core/course/programTextSource'
 import { planProgramMemberEdit, programCanvasEntry } from '../../core/course/embeddedProgramFiles'
 import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import { programCellReadings, selectedProgramCell } from './programCellReadings'
@@ -19,17 +19,8 @@ const inspected = new WeakMap<object, { html: string; routes?: ProgramRoutes; li
 // Follow the same top-level entries as the player. Unused files, iframe entries
 // and generated names for inline modules are not independent author targets.
 function routeModules(data: WebData): RouteModule[] {
-  if (!data.modules) return []
-  let graph
-  // Conflicting normalized file names fail compilation. Keep the rest of
-  // the directory usable while the author resolves that source diagnostic.
-  try { graph = webModuleCompilationInput(data) } catch { return [] }
-  if (!graph) return []
   const modules: RouteModule[] = []
-  const paths = new Set(Object.entries(graph.entries).filter(([key]) => !key.includes(':')).map(([, path]) => path))
-  for (const path of paths) {
-    const text = data.modules[path]
-    if (typeof text !== 'string') continue
+  for (const { path, text } of programScriptEntries(data)) {
     const { routes, lists } = inspectProgramStructure(text, 'module')
     if (routes || lists.length) modules.push({ path, text, routes, lists })
   }

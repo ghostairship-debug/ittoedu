@@ -1,12 +1,12 @@
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
-import type { HtmlTargetReport } from './htmlPreviewController'
 import { pageSources } from '../../../shared/html/pageSources'
 import { editProgramStructure, type ProgramStructureEdit } from '../../../shared/html/programStructure'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
-import { routeTextBindings } from '../../course/programRoutePreviews'
 import { commitHtmlSource } from './commitHtmlSource'
+
+export { programTextField } from '../../../shared/html/programTextBindings'
 
 type Module = { path: string; text: string }
 
@@ -17,25 +17,6 @@ export function programModules(html: string, entry: DocumentSnapshot, lease: Htm
     const text = lease.openScripts?.find(script => script.name === name)?.source ?? files.find(file => file.path === name)?.text
     return text !== undefined ? [{ path: name, text }] : []
   })
-}
-
-/** A rendered string alone cannot locate program data. Resolve the real DOM
- * destination and the indexed read first, then disambiguate its records. */
-export function programTextField(html: string, modules: Module[], report: Pick<HtmlTargetReport, 'domPath' | 'rawText'>) {
-  const body = report.domPath.findIndex(step => step.name === 'body')
-  if (body < 0) return
-  const path = report.domPath.slice(body + 1)
-  const candidates = [{ path: '', text: html }, ...modules].flatMap(file => {
-    const bindings = routeTextBindings(html, file.path ? file.text : undefined)
-    if (!bindings) return []
-    const matches = [...bindings.writes].filter(([part, { elementPath }]) =>
-      part.tag === path.at(-1)?.name && elementPath.length === path.length
-      && elementPath.every((index, i) => index === path[i].index))
-    return matches.flatMap(([, { key }]) => bindings.pages.flatMap(page =>
-      page.fields.some(field => field.key === key && field.value === report.rawText)
-        ? [{ file, id: page.id, key }] : []))
-  })
-  return candidates.length === 1 ? candidates[0] : undefined
 }
 
 /** The data panel and direct canvas edits write through the same source owner. */

@@ -170,8 +170,11 @@ export function programRecordExcerpts(html: string, field: FieldAddress) {
 
 /** Keep each same-value location separate. A person must inspect the surrounding
  * record and pick the literal to change. Never bind by caption or by row order. */
-export function programValueLocations(html: string, field: ComponentAuthorField) {
-  return inlineCandidates(html, field).flatMap(({ node, block, caption, hit }) => {
+export function programValueLocations(html: string, field: ComponentAuthorField, scriptPath?: string) {
+  const candidates = scriptPath
+    ? findProgramData([{ file: { path: scriptPath, text: html, kind: 'js' }, text: html, start: 0, css: false }], [field])?.rows[0] ?? []
+    : inlineCandidates(html, field)
+  return candidates.flatMap(({ node, block, caption, hit }) => {
     if (node.type !== 'ObjectExpression') return []
     return node.properties.flatMap(p => {
       if (p.type !== 'Property' || p.kind !== 'init' || p.value.type !== 'Literal') return []

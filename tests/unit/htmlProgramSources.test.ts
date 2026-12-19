@@ -1,6 +1,9 @@
 import { expect, it } from 'vitest'
 import { programTextField } from '../../src/renderer/documentFiles/html/htmlProgramSources'
 import { editProgramStructure } from '../../src/shared/html/programStructure'
+import { programValueLocations } from '../../src/shared/html/programDataContext'
+import { programTextChange } from '../../src/core/course/programTextSource'
+import type { ComponentAuthorField, ComponentInstance } from '../../src/shared/contracts/component-platform'
 
 const source = `const rows = [
     { id: "r", title: "入场", note: "休息" },
@@ -25,8 +28,27 @@ it('binds a hit to the assigned field in the right file, never just the visible 
   expect(programTextField(html, [file], report(0))).toBeUndefined()
   expect(programTextField(html, [file], report(2))).toBeUndefined()
   expect(programTextField(html, [file, { ...file, path: 'other.js' }], report(1))).toBeUndefined()
+  expect(programTextField(html, [file, { path: 'other.js', text: source.replaceAll('休息', '远行') }], report(1))).toBeUndefined()
   const edited = editProgramStructure(target!.file.text, { kind: 'field', id: target!.id, key: target!.key, value: '茶歇' }, 'module')
   expect(edited).toBe(source.replace('title: "休息"', 'title: "茶歇"'))
+})
+
+it('writes the GLX entry script behind the selected caption and leaves computed or overridden text alone', () => {
+  const script = 'scripts/menu.js'
+  const item: ComponentInstance = { id: 'menu', definitionId: 'web', data: {
+    html: html + '<script type="module" src="scripts/menu.js"></script>',
+    modules: { [script]: source, 'unused.js': source },
+  } }
+  const field: ComponentAuthorField = { kind: 'text', authorKey: 'heading', initialValue: '休息',
+    binding: { kind: 'dom', baseline: '休息', path: report(1).domPath.slice(1).map(({ name, index }) => ({ tag: name, index })) } }
+  expect(programTextChange(item, field, '茶歇')).toEqual({ path: ['modules', script], value: source.replace('title: "休息"', 'title: "茶歇"') })
+  expect(programTextChange(item, { ...field, scope: { 'html:frame': 'sub' } }, '茶歇')).toBeUndefined()
+  expect(programTextChange(item, { ...field, initialValue: '36 元' }, '茶歇')).toBeUndefined()
+  const locations = programValueLocations(source, field, script)
+  expect(locations.map(location => location.value)).toEqual(['休息', '休息', '休息'])
+  expect(locations.every(({ start, end }) => source.slice(start, end) === '"休息"')).toBe(true)
+  item.authoring = { records: { heading: { kind: 'text', binding: field.binding!, overrides: { text: '休息' } } } }
+  expect(programTextChange(item, field, '茶歇')).toBeUndefined()
 })
 
 it('uses the same address after a reorder of an inline program', () => {

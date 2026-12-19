@@ -53,6 +53,8 @@ import { resolveWorkspaceRoute } from '../../ui/workspaces/WorkspaceRouteContext
 import { componentClickNavigationEdits, componentClickNavigationView } from '../../../shared/componentInteractionData'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { authorSpotStyleEdits } from '../../../core/components/authoring/componentAuthorEdits'
+import { programScriptEntries } from '../../../core/course/programTextSource'
+import type { WebData } from '../../../components/web/data'
 import { readRuntimeAuthorSpots } from '../runtime/runtimeLightEditCommands'
 import { componentWorkNavigationScenes } from '../../interactions/componentInteractionAuthoring'
 import { componentEntranceMotionEdits, componentExitMotionEdits, componentMotionPropertiesView } from '../../../shared/componentMotionAuthoring'
@@ -338,6 +340,8 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     const authorKey = selected.field.authorKey
     const binding = (authorKey ? instance?.authoring?.records?.[authorKey]?.binding : undefined) ?? selected.field.binding
     const graphic = authorInlineGraphic(selected.field)
+    const modules = lessonHtml && instance && !instance.authoring?.programLink
+      ? programScriptEntries(instance.data as WebData) : []
     const documentId = read.documentId
     return { kind: 'author-field', draftBindingKey: key, fieldKind: graphic ? 'graphic' : selected.field.kind, trialFigure, lessonPath,
       fill: graphic === 'SVG' && documentId && !disabledReason ? {
@@ -351,12 +355,18 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
       } : undefined,
       program: !disabledReason && !graphic && lessonHtml && selected.field.kind === 'text' && binding?.baseline.trim()
         && !selected.field.scope?.['document:path'] && !selected.field.scope?.['html:frame'] ? {
-        html: lessonHtml, field: { ...selected.field, binding }, onStale: () => report(STALE),
-        change: html => commit(() => {
+        html: lessonHtml, modules, field: { ...selected.field, binding }, onStale: () => report(STALE),
+        change: (html, path) => commit(() => {
           const target = liveTarget(), instanceId = selected.instanceId
-          if (programHtml(editingInstance(target, instanceId)) !== lessonHtml || componentIsLocked(target.editingProject, instanceId))
+          const current = editingInstance(target, instanceId)
+          if (!current || programHtml(current) !== lessonHtml || componentIsLocked(target.editingProject, instanceId))
             throw new Error(STALE)
-          return submit([{ type: 'data.set', instanceId, path: ['html'], value: html }], target)
+          if (path) {
+            const base = modules.find(file => file.path === path)
+            if (!base || current.authoring?.programLink || (current.data as WebData).modules?.[path] !== base.text)
+              throw new Error(STALE)
+          }
+          return submit([{ type: 'data.set', instanceId, path: path ? ['modules', path] : ['html'], value: html }], target)
         }),
       } : undefined,
       textChoice: webTextChoice(instance, selected.field, prepare => run(() => {

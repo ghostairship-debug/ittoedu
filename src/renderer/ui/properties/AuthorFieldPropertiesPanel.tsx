@@ -19,7 +19,8 @@ export interface AuthorFieldPropertiesContext {
   readonly disabledReason: string | null
   readonly trialFigure?: TrialFigureContext
   readonly lessonPath?: LessonPathContext
-  readonly program?: { html: string; field: ComponentAuthorField; change(html: string): Promise<void>; onStale(): void }
+  readonly program?: { html: string; field: ComponentAuthorField; modules?: { path: string; text: string }[]
+    change(html: string, path?: string): Promise<void>; onStale(): void }
   readonly readout?: { allStates: boolean; change(allStates: boolean): void }
   readonly fill?: { documentId: string; selection: Extract<CourseInteractionSelection, { kind: 'author-field' }>
     change(color: string): Promise<void>; onStale(): void }
@@ -30,28 +31,34 @@ export interface AuthorFieldPropertiesContext {
 }
 
 function ProgramValues({ program }: { program: NonNullable<AuthorFieldPropertiesContext['program']> }) {
-  const [lookup, setLookup] = useState<{ html: string; locations: ReturnType<typeof programValueLocations> }>()
-  const { html, field } = program
+  const { html, field, modules = [] } = program
+  const search = () => [{ path: '', text: html }, ...modules].flatMap(file =>
+    programValueLocations(file.text, field, file.path).map(location => ({ ...location, file })))
+  const [lookup, setLookup] = useState<{ html: string; locations: ReturnType<typeof search> }>()
   // The old caption may disappear or match a different record after the edit.
   // Never run that search again until the person asks.
-  const changed = lookup && lookup.html !== html
+  const changed = lookup && (lookup.html !== html || lookup.locations.some(({ file }) =>
+    file.path && !modules.some(m => m.path === file.path && m.text === file.text)))
   const locations = !changed && lookup ? lookup.locations : []
   return <>
     <button type="button" className="secondary-button" aria-expanded={!!lookup}
-      onClick={() => setLookup(lookup ? undefined : { html, locations: programValueLocations(html, field) })}>
+      onClick={() => setLookup(lookup ? undefined : { html, locations: search() })}>
       {lookup ? '收起源码数据' : '查找同值的源码数据'}
     </button>
     {changed ? <p className="property-hint" role="status">源码已更新。请试运行核对结果，继续修改时重新点选画面。</p>
       : lookup && <p className="property-hint">{locations.length
       ? '同值不一定是来源。请核对记录，再改对应的值。修改会影响程序，请试运行确认。'
-      : '未找到相同值的数据项。可选中此处让 AI 核对实际来源。'}</p>}
-    {locations.map(location => <PropertyDraftFieldBoundary key={location.start} fieldKey={['html', String(location.start), location.label]}>
+      : '未找到相同值的数据项。程序计算出的结果可在「页序」核对原始数据。'}</p>}
+    {locations.map(location => <PropertyDraftFieldBoundary key={location.file.path + ':' + location.start}
+      fieldKey={[location.file.path || 'html', String(location.start), location.label]}>
+      {location.file.path && <small>{location.file.path}</small>}
       <code style={{ display: 'block', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
-        {location.before}<mark>{html.slice(location.start, location.end)}</mark>{location.after}
+        {location.before}<mark>{location.file.text.slice(location.start, location.end)}</mark>{location.after}
       </code>
       <BufferedInput label={location.label} value={location.value}
         type={typeof location.value === 'number' ? 'number' : 'text'} preserveWhitespace={typeof location.value === 'string'}
-        onCommit={next => program.change(writeProgramValue(html, location, typeof location.value === 'number' ? Number(next) : next))} />
+        onCommit={next => program.change(writeProgramValue(location.file.text, location,
+          typeof location.value === 'number' ? Number(next) : next), location.file.path || undefined)} />
     </PropertyDraftFieldBoundary>)}
   </>
 }

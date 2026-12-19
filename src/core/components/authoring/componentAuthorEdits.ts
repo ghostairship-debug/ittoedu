@@ -10,6 +10,7 @@ import { equalComponentValue } from '../../../shared/componentValue'
 import { locateHtmlAuthorRecordSource } from '../../../shared/html/htmlSourceLocator'
 import { imageDataSchema, replaceImageSource } from '../../../components/image/data'
 import { applyTrialFieldEdit } from '../../course/trialAuthorField'
+import { programTextChange } from '../../course/programTextSource'
 
 const authorHtmlScans = new WeakMap<object, { source: string; scan: HtmlSourceScan }>()
 
@@ -248,6 +249,10 @@ export function authorSpotEdits(project: CourseProjectV10, spot: ComponentAuthor
       return prepareWebAuthoringRecordEdits(project, spot, {})
     }
     if (typeof value !== 'string') throw new Error('此处需要文字或图片地址')
+    if (spot.kind === 'text') {
+      const change = programTextChange(instance, spot, value)
+      if (change) return withCurrentBinding([{ type: 'data.set', instanceId: instance.id, ...change }])
+    }
     return prepareWebAuthoringRecordEdits(project, spot, spot.kind === 'text' ? { text: value } : { src: value })
   }
   if (spot.sourceRegion?.kind !== 'implementation' || implementation?.kind !== 'source' || !implementation.workspace)

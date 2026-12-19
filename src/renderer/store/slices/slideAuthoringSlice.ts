@@ -39,6 +39,7 @@ export interface SlideContentEdit {
   authorSpot?: ComponentAuthorSpot
   spotText?: string
   displayOnlyText?: boolean
+  programText?: boolean
   /** Rich fields keep their original content value; no synthetic text-component data enters the author model. */
   spotValue?: JsonValue
   historyGroup?: string
@@ -56,6 +57,13 @@ function writesTextOverride(spot: ComponentAuthorSpot, edits: ComponentEdit[]): 
   const path = ['records', spot.authorKey, 'overrides', 'text']
   return edits.some(edit => edit.type === 'authoring.set' && edit.path.every((key, index) => key === path[index])
     && typeof authorSpotValue(edit.value, path.slice(edit.path.length)) === 'string')
+}
+function editsProgramText(spot: ComponentAuthorSpot, edits: ComponentEdit[]) {
+  return !!spot.binding && !spot.sourceRegion && edits.some(op =>
+    op.type === 'data.set' && (op.path[0] === 'modules' || op.path[0] === 'html'))
+}
+function changesSource(edit: SlideContentEdit) {
+  return !!(edit.authorSpot?.sourceRegion || edit.programText)
 }
 export function hasSlideContentDraftChanges(edit: SlideContentEdit): boolean {
   return edit.data !== edit.originalData && !equalComponentValue(edit.data, edit.originalData) || edit.frame !== undefined || Boolean(edit.implementation)
@@ -204,13 +212,14 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
     if (typeof spot.initialValue !== 'string' && !authorFieldRichContent(spot.initialValue)) { report('请使用此对象的专业内容编辑器'); return null }
     const instance = target.editingProject.instances[spot.instanceId]
     if (!instance || componentIsLocked(target.editingProject, spot.instanceId)) return null
-    let displayOnlyText: boolean
-    try { displayOnlyText = writesTextOverride(spot, authorSpotEdits(target.editingProject, spot, spot.initialValue, target.resources)) }
+    let changes: ComponentEdit[]
+    try { changes = authorSpotEdits(target.editingProject, spot, spot.initialValue, target.resources) }
     catch (error) { report(error); return null }
     plainGroup = undefined
     const data = structuredClone(instance.data)
     const edit: SlideContentEdit = { instanceId: instance.id, definitionId: instance.definitionId, target,
-      data, originalData: data, composing: false, source: 'canvas', authorSpot: structuredClone(spot), displayOnlyText,
+      data, originalData: data, composing: false, source: 'canvas', authorSpot: structuredClone(spot),
+      displayOnlyText: writesTextOverride(spot, changes), programText: editsProgramText(spot, changes),
       spotValue: structuredClone(spot.initialValue), ...(typeof spot.initialValue === 'string' ? { spotText: spot.initialValue } : {}) }
     contentSession = {}
     ports.patch({ slideContentEdit: edit }); return edit
@@ -230,7 +239,7 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
     const input = { spotValue: value, ...(typeof value === 'string' ? { spotText: value } : {}), composing: composing ?? edit.composing, resumeRequired, historyGroup,
       rangeProjection: rangeProjection ?? (equalComponentValue(value, edit.spotValue ?? edit.spotText) ? edit.rangeProjection : undefined), commitError: resumed ? undefined : edit.commitError }
     // Source-backed input stays in its existing draft/overlay. Compile it once at a reliable completion boundary.
-    if (edit.recoveryBlocked || edit.authorSpot.sourceRegion) {
+    if (edit.recoveryBlocked || changesSource(edit)) {
       publishContentDraft(edit, { ...edit, ...input })
       return
     }
@@ -307,7 +316,7 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
       const record = authorSpot.authorKey && target.editingProject.instances[accepted.instanceId].authoring?.records?.[authorSpot.authorKey]
       const acceptedValue = accepted.spotValue ?? accepted.spotText ?? authorSpot.initialValue
       authorSpot = { ...authorSpot, initialValue: acceptedValue,
-        ...(record ? { binding: structuredClone(record.binding) } : authorSpot.sourceRegion && authorSpot.binding && typeof acceptedValue === 'string'
+        ...(record ? { binding: structuredClone(record.binding) } : changesSource(accepted) && authorSpot.binding && typeof acceptedValue === 'string'
           ? { binding: { ...authorSpot.binding, baseline: acceptedValue } } : {}),
         ...(authorSpot.sourceRegion && before !== undefined && after !== undefined
           ? { sourceRegion: { ...authorSpot.sourceRegion, end: authorSpot.sourceRegion.end + after.length - before.length } } : {}) }
@@ -326,7 +335,7 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
     // A canvas click and the resulting blur can publish two draft objects for
     // the same source range. Only the first writer may use that baseline.
     // The commit loop picks up later input after advanceContentDraft rebases it.
-    const key = edit.authorSpot?.sourceRegion ? edit.target : edit
+    const key = changesSource(edit) ? edit.target : edit
     const existing = pendingCommits.get(key)
     if (existing) return existing
     const issue = draftIssue(edit)
@@ -419,7 +428,7 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
         if (successor && (keepOpen || successor !== edit) && successor.instanceId === edit.instanceId && successor.target === edit.target) {
           advanceContentDraft(edit, successor, acceptedContentInputTarget({ target: edit.target, command: acceptedCommand }))
         }
-        if (edit.implementation || edit.authorSpot?.sourceRegion?.encoding)
+        if (edit.implementation || edit.authorSpot?.sourceRegion?.encoding || edit.programText)
           kernel.setFeedback({ statusMessage: '已更新源码。若需重新加载，互动进度可能重置。' })
       }
       if (!keepOpen && ports.read().slideContentEdit === edit) ports.patch({ slideContentEdit: null })
@@ -434,11 +443,11 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
     const session = contentSession
     if (inputCommit?.session === session) return inputCommit.pending
     const current = ports.read().slideContentEdit
-    if (!current || current.composing || current.authorSpot?.sourceRegion) return Promise.resolve()
+    if (!current || current.composing || changesSource(current)) return Promise.resolve()
     const pending = (async () => {
       while (contentSession === session) {
         const edit = ports.read().slideContentEdit
-        if (!edit || edit.composing || edit.authorSpot?.sourceRegion || !hasSlideContentDraftChanges(edit) && !layoutPreparations.has(edit)) return
+        if (!edit || edit.composing || changesSource(edit) || !hasSlideContentDraftChanges(edit) && !layoutPreparations.has(edit)) return
         await applyContentDraft(true)
       }
     })()
@@ -507,7 +516,7 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
       const previous = ports.read().slideContentEdit
       const implementation = instance.implementationOverride ?? target.editingProject.definitions[instance.definitionId]?.implementation
       let data = structuredClone(instance.data), authorSpot = saved.authorSpot && structuredClone(saved.authorSpot)
-      let frame = saved.frame, desiredImplementation = saved.implementation, authoring = saved.authoring, displayOnlyText = false
+      let frame = saved.frame, desiredImplementation = saved.implementation, authoring = saved.authoring, displayOnlyText = false, programText = false
       try {
         if (authorSpot) {
           const value = saved.spotValue ?? saved.spotText ?? authorSpot.initialValue
@@ -543,6 +552,7 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
           }
           const operations = authorSpotEdits(target.editingProject, authorSpot, value, target.resources)
           displayOnlyText = writesTextOverride(authorSpot, operations)
+          programText = editsProgramText(authorSpot, operations)
           for (const operation of operations) if (operation.type === 'data.set') data = dataWithSpotEdit(data, operation)
         } else data = rebaseSlideContentData(saved.originalData, saved.rangeProjection
           ? json(remapDocumentData(saved.originalData, saved.data, { rangeProjection: saved.rangeProjection })) : saved.data, instance.data,
@@ -576,7 +586,7 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
         ...(desiredImplementation ? { implementation: structuredClone(desiredImplementation) } : {}),
         ...(authoring ? { authoring: structuredClone(authoring) } : {}),
         ...(saved.rangeProjection ? { rangeProjection: structuredClone(saved.rangeProjection) } : {}),
-        ...(authorSpot ? { authorSpot, displayOnlyText, spotText: saved.spotText, spotValue: saved.spotValue, historyGroup: saved.historyGroup } : {}),
+        ...(authorSpot ? { authorSpot, displayOnlyText, programText, spotText: saved.spotText, spotValue: saved.spotValue, historyGroup: saved.historyGroup } : {}),
         source: saved.source, composing: false, resumeRequired: saved.composing } })
       return 'adopted'
     },

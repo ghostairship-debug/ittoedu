@@ -158,7 +158,7 @@ export function ProfessionalContentEditor(props: ProfessionalContentEditorProps)
     .filter(([key, value]) => value && !['background-color', 'width', 'transform', 'transform-origin', 'fill'].includes(key))
     .map(([key, value]) => `${key}:${value!.replace(/[{};]/g, '')}!important`).join(';')}}` : ''
   const plainActions = !richData && draft.authorSpot && <PlainTextActions
-    web={kind === 'guoling.html-program' || kind === 'guoling.web'} displayOnly={draft.displayOnlyText}
+    web={kind === 'guoling.html-program' || kind === 'guoling.web'} displayOnly={draft.displayOnlyText} program={draft.programText}
     selectAll={() => plain.current?.selectAll()} complete={() => needsRetention ? reportCommit() : plain.current?.complete()} />
   return <>{createPortal(<div ref={root} data-component-professional-editor="" data-author-field-identity={draft.authorSpot ? identity : undefined} className="text-edit-overlay"
     data-professional-presentation={presentationId}
@@ -202,13 +202,15 @@ export function ProfessionalContentEditor(props: ProfessionalContentEditorProps)
   </>
 }
 
-function PlainTextActions({ web, displayOnly, selectAll, complete }: { web: boolean; displayOnly?: boolean; selectAll(): void; complete(): void }) {
+function PlainTextActions({ web, displayOnly, program, selectAll, complete }: {
+  web: boolean; displayOnly?: boolean; program?: boolean; selectAll(): void; complete(): void
+}) {
   return <>
     <QuickBarLabel>{!web ? '纯文本' : displayOnly
       ? <span style={{ display: 'inline-block', verticalAlign: 'middle', lineHeight: '15px', whiteSpace: 'normal' }}>
-        这里只改显示，可能重置互动进度。<br />改数据可在「属性」查找同值，或请 AI 改源码。
+        这里只改显示，可能重置互动进度。<br />可在「属性」核对源码数据。
       </span>
-      : '改字可能重置互动进度'}</QuickBarLabel>
+      : program ? '修改程序数据，可能重置互动进度' : '改字可能重置互动进度'}</QuickBarLabel>
     <QuickBarButton label="全选文字" text="全选" onClick={selectAll} />
     <QuickBarButton label="完成编辑" text="完成" onClick={complete} />
   </>
