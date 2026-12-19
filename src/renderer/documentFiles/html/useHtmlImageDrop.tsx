@@ -13,7 +13,8 @@ import { resolveHtmlProbe } from './htmlRegionTargets'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 
 type Point = { x: number; y: number }
-type Move = { node: HtmlSourceNode; rect: HtmlElementProbe['rect']; grab: Point; start: Point }
+type Move = { rect: HtmlElementProbe['rect']; grab: Point; start: Point }
+  & ({ node: HtmlSourceNode; inlineKey?: undefined } | { node?: undefined; inlineKey: string })
 type ParagraphDrop = { rect: HtmlElementProbe['rect']; side: 'left' | 'right' }
   & ({ paragraph: HtmlSourceNode } | { target: HtmlTargetReport })
 type Guide = { point: Point; move?: Move; pending?: boolean; blocked?: boolean; paragraph?: ParagraphDrop }
@@ -36,7 +37,7 @@ function imageChange(analysis: HtmlSourceAnalysis, move: Move | undefined, place
   const state = (source: HtmlSourceAnalysis, n: HtmlSourceNode) => ({
     attributes: n.attributes, path: htmlNodePath(source.structure.roots, n.key)!,
   })
-  const before = move && state(analysis, move.node), after = state(next, node)
+  const before = move?.node && state(analysis, move.node), after = state(next, node)
   const forward: PlacedImagePatch = { before, after }, reverse: PlacedImagePatch = { before: after, after: before }
   if ('paragraph' in placement) {
     const p = placement.paragraph, updated = next.nodes.find(n => n.children.includes(node))
@@ -92,6 +93,15 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
   const locate = async (point: Point, move?: Move): Promise<ParagraphDrop | undefined> => {
     const hits = await broker.current?.inspect([point], true)
     const probe = hits?.find(item => item.path.at(-1)?.name === 'p')
+    if (move?.inlineKey) {
+      // A projected image is owned by its paragraph. Changing sides must
+      // neither create a static copy nor overwrite another paragraph's image.
+      const target = probe?.textTarget
+      const owner = target?.geometry?.textBlock?.authorKey ?? target?.authoring?.authorKey
+      if (!probe || !target || target.bindingStatus !== 'bound' || owner !== move.inlineKey)
+        throw new Error('请拖到原段落的左侧或右侧。')
+      return { target, rect: probe.rect, side: point.x < probe.rect.x + probe.rect.width / 2 ? 'left' : 'right' }
+    }
     if (!probe) return
     const paragraph = resolveHtmlProbe(analysis, probe)
     const side = point.x < probe.rect.x + probe.rect.width / 2 ? 'left' : 'right'
@@ -118,18 +128,19 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
     try {
       const y = point.y + scroll.current.scroll
       const [wrap, file] = await Promise.all([locate(point, move), transfer && !move ? readDroppedImage(transfer, media) : undefined])
-      const image = move?.node ?? file
-      if (!image) return
       if (broker.current !== current) return
       focus()
       if (wrap && 'target' in wrap) {
-        if (!file) return
-        const { src, alt, width } = file
+        const inline = move?.inlineKey ? analysis.authoring.authoringRecords[move.inlineKey]?.overrides.inlineImage : file
+        if (!inline) return
+        const { src, alt, width } = inline
         const result = await current.insertInlineImage(wrap.target, committed.revision, { src, alt, width, side: wrap.side })
         if (result.status === 'rejected') throw new Error('未能定位原段落，请重新拖入图片。')
         issue(null)
         return
       }
+      const image = move?.node ?? file
+      if (!image) return
       const scale = file ? Math.min(1, view.width / file.width) : 1
       const placement = wrap ?? {
         x: Math.max(0, Math.round(point.x - (move?.grab.x ?? file!.width * scale / 2))),
@@ -170,7 +181,10 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
     // Chromium can send the final release back to the pressed frame. In
     // that case only use the actual drag position seen by the host overlay.
     if (!origin) { finish(cancelled ? undefined : hostPoint.current); return }
-    const move = movingImage(resolveHtmlProbe(analysis, origin.image), origin.image.rect, origin)
+    const { image: { rect }, inlineKey, x, y } = origin
+    const move = inlineKey && analysis.authoring.authoringRecords[inlineKey]?.overrides.inlineImage
+      ? { inlineKey, start: origin, rect, grab: { x: x - rect.x, y: y - rect.y } }
+      : movingImage(resolveHtmlProbe(analysis, origin.image), rect, origin)
     hostPoint.current = undefined
     if (move) setDrag({ ...move, pointerId: origin.pointerId })
   }

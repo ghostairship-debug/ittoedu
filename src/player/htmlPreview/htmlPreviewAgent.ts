@@ -818,10 +818,11 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       || target.closest('a,button,[role="button"],[draggable],[contenteditable]') || event.defaultPrevented) return
     const { clientX: x, clientY: y } = event
     const image = inspect([{ x, y }], false)[0]
-    if (!image || image.dynamic || image.path.at(-1)?.name !== 'img') return
+    const inlineKey = target.getAttribute('data-cw-inline-image')
+    if (!image || image.dynamic && !inlineKey || image.path.at(-1)?.name !== 'img') return
     event.preventDefault()
     imagePress = event.pointerId
-    send({ event: 'image-drag', origin: { x, y, image, pointerId: event.pointerId } })
+    send({ event: 'image-drag', origin: { x, y, image, pointerId: event.pointerId, ...(inlineKey && { inlineKey }) } })
   }
   const endImageDrag = (event: PointerEvent) => {
     if (imagePress !== event.pointerId || !event.isTrusted) return
