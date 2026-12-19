@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { FitRow } from '../ui/FitRow'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { DocumentHostAPI, DocumentRecoverySummary } from '../../shared/workbench/desktop'
+import { workspaceFormatMatches } from '../../shared/workbench/workspaceLinks'
 import './workspaceRecoveryPanel.css'
 
 type RecoveryAPI = Pick<DocumentHostAPI, 'recoverable' | 'recoverySummaries' | 'restore' | 'discardRecovery' | 'subscribe'>
@@ -17,6 +18,13 @@ export interface WorkspaceRecoveryPanelProps {
 function nameOf(snapshot: DocumentRecoverySummary): string {
   if (snapshot.binding.kind === 'file') return snapshot.binding.path.split(/[\\/]/).pop() || snapshot.binding.path
   return snapshot.name || snapshot.binding.suggestedName
+}
+
+function typeLabel({ kind, binding }: DocumentRecoverySummary): string {
+  if (kind === 'course-v10') return '果铃工程'
+  if (kind !== 'text') return 'Markdown 文档'
+  const filename = binding.kind === 'file' ? binding.path : binding.suggestedName
+  return workspaceFormatMatches(filename, 'html') ? 'HTML 网页' : '纯文本文档'
 }
 
 function recoverySummary(snapshot: DocumentSnapshot): DocumentRecoverySummary {
@@ -166,7 +174,7 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
     <ul>{items.map(item => {
       const id = item.snapshot.documentId, name = nameOf(item.snapshot)
       return <li key={id}>
-        <div><strong>{name}</strong><span>{item.snapshot.kind === 'course-v10' ? '果铃工程' : item.snapshot.kind === 'text' ? '纯文本文档' : 'Markdown 文档'} · {item.restored ? '已恢复，等待打开' : '尚未恢复'}</span>
+        <div><strong>{name}</strong><span>{typeLabel(item.snapshot)} · {item.restored ? '已恢复，等待打开' : '尚未恢复'}</span>
           {item.snapshot.binding.kind === 'file' && <small title={item.snapshot.binding.path}>{item.snapshot.binding.path}</small>}</div>
         {item.snapshot.recoveryUnavailable && <p role="alert">{item.snapshot.recoveryUnavailable}</p>}
         {item.error && <p role="alert">{item.error}</p>}
