@@ -1,21 +1,24 @@
 {
-  "description": "在获授权的预览中顺序检查关键路径。课件用 target/path 指定起点，按 view.observe 进入作者指定的初始状态或句柄绑定的状态。每步 action=click/input，target={label,role?} 精确匹配当前元素。沿用最新 handle 时仅首步可用，外层省略目标和尺寸。expect 优先用实际 locationId/stateId 核对跳转，也可匹配单个观察元素的 text 或控件标签及值。点击请选择能区分操作前后的预期结果。已明确的必要路径用 purpose=required，补充探查用 diagnostic。返回每步动作事实、匹配结果与最后可用画面。目标歧义、失败或明确期望尚无证据时停止。冻结检查使用给定 scope path，导航离开原范围后在下一已授权范围另起检查。",
+  "description": "在获授权的预览中顺序检查关键路径。课件用 target/path 指定起点，按 view.observe 进入作者指定的初始状态或句柄绑定的状态。每步 action=click/input，target={label,role?} 精确匹配当前元素。沿用最新 handle 时仅首步可用，外层省略目标和尺寸。expect 优先用实际 locationId/stateId 核对跳转，也可匹配单个观察元素的 text 或控件标签及值。点击请选择能区分操作前后的预期结果。已明确的必要路径用 purpose=required，补充探查用 diagnostic。返回每步动作事实、匹配结果与最后可用画面。外层 detail=state 全程只查状态，不截图。目标歧义、失败或明确期望尚无证据时停止。冻结检查使用给定 scope path，导航离开原范围后在下一已授权范围另起检查。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
         "additionalProperties": false,
         "properties": {
-          "purpose": {
-            "$ref": "#/$defs/__schema4"
+          "detail": {
+            "$ref": "#/$defs/__schema1"
           },
-          "steps": {
+          "purpose": {
             "$ref": "#/$defs/__schema5"
           },
+          "steps": {
+            "$ref": "#/$defs/__schema6"
+          },
           "target": {
-            "$ref": "#/$defs/__schema8"
+            "$ref": "#/$defs/__schema9"
           },
           "viewport": {
-            "$ref": "#/$defs/__schema1"
+            "$ref": "#/$defs/__schema2"
           }
         },
         "required": [
@@ -25,33 +28,26 @@
         "type": "object"
       },
       "__schema1": {
-        "additionalProperties": false,
-        "properties": {
-          "height": {
-            "$ref": "#/$defs/__schema3"
-          },
-          "width": {
-            "$ref": "#/$defs/__schema2"
-          }
-        },
-        "required": [
-          "width",
-          "height"
-        ],
-        "type": "object"
+        "const": "state",
+        "type": "string"
       },
       "__schema10": {
-        "maxLength": 80,
+        "maxLength": 300,
         "minLength": 1,
         "type": "string"
       },
       "__schema11": {
+        "maxLength": 80,
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema12": {
         "anyOf": [
           {
             "additionalProperties": false,
             "properties": {
               "text": {
-                "$ref": "#/$defs/__schema9"
+                "$ref": "#/$defs/__schema10"
               }
             },
             "required": [
@@ -63,10 +59,10 @@
             "additionalProperties": false,
             "properties": {
               "label": {
-                "$ref": "#/$defs/__schema9"
+                "$ref": "#/$defs/__schema10"
               },
               "role": {
-                "$ref": "#/$defs/__schema10"
+                "$ref": "#/$defs/__schema11"
               },
               "value": {
                 "maxLength": 8192,
@@ -82,12 +78,12 @@
             "additionalProperties": false,
             "properties": {
               "locationId": {
-                "$ref": "#/$defs/__schema9"
+                "$ref": "#/$defs/__schema10"
               },
               "stateId": {
                 "anyOf": [
                   {
-                    "$ref": "#/$defs/__schema9"
+                    "$ref": "#/$defs/__schema10"
                   },
                   {
                     "type": "null"
@@ -102,9 +98,12 @@
           }
         ]
       },
-      "__schema12": {
+      "__schema13": {
         "additionalProperties": false,
         "properties": {
+          "detail": {
+            "$ref": "#/$defs/__schema1"
+          },
           "path": {
             "maxLength": 500,
             "minLength": 1,
@@ -116,13 +115,13 @@
             "type": "string"
           },
           "purpose": {
-            "$ref": "#/$defs/__schema4"
-          },
-          "steps": {
             "$ref": "#/$defs/__schema5"
           },
+          "steps": {
+            "$ref": "#/$defs/__schema6"
+          },
           "viewport": {
-            "$ref": "#/$defs/__schema1"
+            "$ref": "#/$defs/__schema2"
           }
         },
         "required": [
@@ -131,17 +130,20 @@
         ],
         "type": "object"
       },
-      "__schema13": {
+      "__schema14": {
         "additionalProperties": false,
         "properties": {
-          "purpose": {
-            "$ref": "#/$defs/__schema4"
+          "detail": {
+            "$ref": "#/$defs/__schema1"
           },
-          "steps": {
+          "purpose": {
             "$ref": "#/$defs/__schema5"
           },
+          "steps": {
+            "$ref": "#/$defs/__schema6"
+          },
           "viewport": {
-            "$ref": "#/$defs/__schema1"
+            "$ref": "#/$defs/__schema2"
           }
         },
         "required": [
@@ -150,31 +152,47 @@
         "type": "object"
       },
       "__schema2": {
+        "additionalProperties": false,
+        "properties": {
+          "height": {
+            "$ref": "#/$defs/__schema4"
+          },
+          "width": {
+            "$ref": "#/$defs/__schema3"
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "type": "object"
+      },
+      "__schema3": {
         "maximum": 4096,
         "minimum": 240,
         "type": "integer"
       },
-      "__schema3": {
+      "__schema4": {
         "maximum": 4096,
         "minimum": 200,
         "type": "integer"
       },
-      "__schema4": {
+      "__schema5": {
         "enum": [
           "required",
           "diagnostic"
         ],
         "type": "string"
       },
-      "__schema5": {
+      "__schema6": {
         "items": {
-          "$ref": "#/$defs/__schema6"
+          "$ref": "#/$defs/__schema7"
         },
         "maxItems": 12,
         "minItems": 1,
         "type": "array"
       },
-      "__schema6": {
+      "__schema7": {
         "oneOf": [
           {
             "additionalProperties": false,
@@ -184,10 +202,10 @@
                 "type": "string"
               },
               "expect": {
-                "$ref": "#/$defs/__schema11"
+                "$ref": "#/$defs/__schema12"
               },
               "target": {
-                "$ref": "#/$defs/__schema7"
+                "$ref": "#/$defs/__schema8"
               }
             },
             "required": [
@@ -204,10 +222,10 @@
                 "type": "string"
               },
               "expect": {
-                "$ref": "#/$defs/__schema11"
+                "$ref": "#/$defs/__schema12"
               },
               "target": {
-                "$ref": "#/$defs/__schema7"
+                "$ref": "#/$defs/__schema8"
               },
               "value": {
                 "maxLength": 8192,
@@ -223,13 +241,13 @@
           }
         ]
       },
-      "__schema7": {
+      "__schema8": {
         "anyOf": [
           {
             "additionalProperties": false,
             "properties": {
               "handle": {
-                "$ref": "#/$defs/__schema8"
+                "$ref": "#/$defs/__schema9"
               }
             },
             "required": [
@@ -241,10 +259,10 @@
             "additionalProperties": false,
             "properties": {
               "label": {
-                "$ref": "#/$defs/__schema9"
+                "$ref": "#/$defs/__schema10"
               },
               "role": {
-                "$ref": "#/$defs/__schema10"
+                "$ref": "#/$defs/__schema11"
               }
             },
             "required": [
@@ -254,13 +272,8 @@
           }
         ]
       },
-      "__schema8": {
-        "maxLength": 256,
-        "minLength": 1,
-        "type": "string"
-      },
       "__schema9": {
-        "maxLength": 300,
+        "maxLength": 256,
         "minLength": 1,
         "type": "string"
       }
@@ -271,10 +284,10 @@
         "$ref": "#/$defs/__schema0"
       },
       {
-        "$ref": "#/$defs/__schema12"
+        "$ref": "#/$defs/__schema13"
       },
       {
-        "$ref": "#/$defs/__schema13"
+        "$ref": "#/$defs/__schema14"
       }
     ],
     "type": "object"

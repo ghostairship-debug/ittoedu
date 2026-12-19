@@ -5,6 +5,7 @@ import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseP
 import { HtmlActionService, type PublishedActionPreviewPort, type PublishedActionTarget } from '../../src/main/workbench/observation/HtmlActionService'
 import type { HtmlActionFramePort, PublishedActionAutomationContext } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
+import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
 import type { ViewObservationSnapshot } from '../../src/shared/workbench/viewObservation'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
@@ -254,6 +255,71 @@ function complete(request: ModelRequest, name?: string, input?: unknown): Extrac
     assistant: { role: 'assistant', content: name ? '' : '已核对当前值并结束验证', ...(name ? { tool_calls: calls.map(call => ({
       id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
 }
+
+it('keeps GLX state-only actions on the running preview without sending current or superseded pixels', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'view-state-')), f = fixture()
+  const host = new DocumentHostService(path.join(directory, 'documents'))
+  const requests: ModelRequest[] = []
+  let engine: ExecutionEngine | undefined, captures = 0
+  try {
+    const session = await host.internalAPI.create(f.snapshot.model, 'view.glx')
+    Object.assign(f.snapshot, session)
+    const capture = f.frames.capture
+    f.frames.capture = async (...args) => { captures++; return capture(...args) }
+    const views = new ViewObservationService({ snapshot: host.internalAPI.read, images: f.images,
+      captureIsolated: async () => { throw new Error('Expected the persistent interactive preview') },
+      observeInteractive: ({ runId, identity, projectId, ...options }) =>
+        f.service.observePublished(runId, { identity: { ...identity, projectId }, ...options }) })
+    host.tools.configureHostServices({ observations: {
+      observe: input => views.observe(input), actionIdentity: runId => f.service.publishedIdentity(runId),
+      click: input => f.service.clickPublished(input.runId, input), input: input => f.service.inputPublished(input.runId, input),
+      readResource: input => views.readResource(input), stopRun: runId => f.service.stopRun(runId),
+    } })
+    const latest = (request: ModelRequest) => JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content)).data
+    const provider: ModelProvider = { async *stream(request) {
+      requests.push(request)
+      const [{ target }] = JSON.parse(String(request.messages[1]!.content).split('：')[1]!)
+      switch (requests.length) {
+        case 1: yield complete(request, 'view.observe', { target }); break
+        case 2: yield complete(request, 'view.click', { handle: latest(request).elements[0].handle, detail: 'state' }); break
+        case 3: yield complete(request, 'view.input', { handle: latest(request).elements[1].handle, value: 'kept', detail: 'state' }); break
+        case 4: yield complete(request, 'view.observe', { target, detail: 'state' }); break
+        case 5: yield complete(request, 'view.check', { target, detail: 'state', steps: [
+          { action: 'input', target: { label: 'Power' }, value: '7', expect: { label: 'Power', value: '7' } },
+        ] }); break
+        case 6: yield complete(request, 'view.observe', { target }); break
+        default: yield complete(request)
+      }
+    } }
+    engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
+      runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+    const started = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '试运行并核对实际值', selection,
+      documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
+    const final = await engine.wait(started.runId)
+    expect(final.status).toBe('completed')
+    expect(requests).toHaveLength(7)
+    const first = latest(requests[1]!)
+    expect(JSON.stringify(requests[1]!.messages)).toContain('data:image/png;base64')
+    for (const request of requests.slice(2, 6)) {
+      const state = latest(request)
+      expect(state).toMatchObject({ identity: first.identity, detail: 'state', fullObservationSource: { notice: expect.stringContaining('未截图') } })
+      expect(state.elements[0].handle).not.toBe(first.elements[0].handle)
+      expect(state.image).toBeUndefined()
+      expect(state.quickFacts).toBeUndefined()
+      expect(JSON.stringify(request.messages)).not.toContain('data:image/png;base64')
+    }
+    expect(latest(requests[2]!)).toMatchObject({ actionReceipt: { application: 'applied', observation: 'complete' },
+      generation: 2, structure: ['clicks:1;value:;slider:0'] })
+    expect(latest(requests[4]!).structure).toEqual(['clicks:1;value:kept;slider:0'])
+    expect(latest(requests[5]!).check.status).toBe('passed')
+    expect(latest(requests[6]!)).toMatchObject({ generation: 7, structure: ['clicks:1;value:kept;slider:7'] })
+    expect(JSON.stringify(requests[6]!.messages)).toContain('data:image/png;base64')
+    expect([captures, f.mounts(), f.clicks()]).toEqual([2, 1, 1])
+  } finally {
+    await engine?.shutdown(); f.service.dispose()
+    await rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
+  }
+})
 
 it.each(['measured-mismatch', 'unknown', 'unknown-replay'] as const)('uses the frame result to decide whether the engine may dispatch a new action (%s)', async outcome => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'view-input-outcome-')), f = fixture()

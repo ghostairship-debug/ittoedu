@@ -157,14 +157,14 @@ export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records
         ? projectToolCatalogResult(tool, records, sourceId)! : tool.result, { sourceId })
   if (projected.kind === 'read' && projected.data && typeof projected.data === 'object'
     && (isViewObservationTool(tool.call.name) || isHtmlActionTool(tool.call.name))) {
-    const data = projected.data as { actionReceipt?: import('../../../shared/workbench/toolPorts').ActionReceiptFacts }
+    const data = projected.data as { actionReceipt?: import('../../../shared/workbench/toolPorts').ActionReceiptFacts; detail?: string; image?: unknown }
     const action = data.actionReceipt
     const actionNotice = action?.application === 'applied' && action.observation === 'complete' && action.goal === 'unverified'
       ? '动作已应用，回执包含动作后的观察。请用本次结构与可用画面判断实际目标；只有缺少具体证据或状态随后变化时才补观察。' : ''
-    const stateOnly = tool.call.name === 'html.observe' && tool.result.kind === 'read'
-      && !(tool.result.data as { image?: unknown })?.image
+    const stateOnly = !data.image && (data.detail === 'state' || tool.call.name === 'html.observe')
     projected = { ...projected, data: { ...data, fullObservationSource: { sourceId,
-      notice: stateOnly ? '仅观察文字和控件，未截图。context.read 可回读完整状态；看画布或布局用 html.observe 的 overview。'
+      notice: stateOnly ? '仅观察文字和控件，未截图。context.read 可回读完整状态。看画布或布局用 '
+        + (isViewObservationTool(tool.call.name) ? 'view.observe' : 'html.observe') + ' 的默认截图。'
         : actionNotice + '按来源用 context.read 回读同次完整观察；imageIndexes 显式取回同次原图。历史图和句柄不代表当前活动页。' } } }
   }
   return projected

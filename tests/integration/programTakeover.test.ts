@@ -31,7 +31,7 @@ const selected = { text: '开始体验', style: 'color:teal; &:hover{color:olive
 
 // Exercise the normal provider boundary, source writer, History and actual save path.
 // The deterministic layout port checks integration. Browser measurements are tested separately.
-it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source', 'multi', 'multi-conflict', 'imported'] as const)('edits an existing program from its opening selection (%s)', async mode => {
+it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source', 'try', 'multi', 'multi-conflict', 'imported'] as const)('edits an existing program from its opening selection (%s)', async mode => {
   await loadBuiltinComponentSource('guoling.html-program')
   const dir = await mkdtemp(join(tmpdir(), 'program-takeover-')), workspaceRoot = join(dir, 'workspace')
   onTestFinished(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }))
@@ -46,7 +46,10 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source', 'multi', 
     resolveExportDestination: async () => { throw new Error('No export requested') },
     build: { build: async () => { throw new Error('No export requested') } }, writer: workbenchExportWriter,
   })
-  host.tools.configureHostServices({ deliveries })
+  host.tools.configureHostServices({ deliveries, observations: {
+    observe: async () => { throw new Error('Offering a preview must not run it') },
+    readResource: async () => { throw new Error('Unexpected image') },
+  } })
   const program = createBlankProgramProject(), instanceId = program.rootIds[0]!
   const project = mode === 'imported' ? createBlankCourseProjectV10() : program
   const surfaceId = project.rootIds[0]!
@@ -80,7 +83,8 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source', 'multi', 
       bindingStatus: 'bound', binding: { kind: 'dom', baseline: '试听', textIndex: 0,
         path: [{ tag: 'body', index: 1 }, { tag: 'button', index: id === 'right' ? 2 : 1, attributes: { id, class: 'seat' } }] } })
   })
-  const handoff = mode !== 'draft' && mode !== 'source' && mode !== 'multi'
+  const sourceEdit = mode === 'source' || mode === 'try'
+  const handoff = mode !== 'draft' && !sourceEdit && mode !== 'multi'
   const independent = manual.replace('露天音乐会', '湖畔露天音乐会')
   const late = manual.replace('id="right">试听', 'id="right">现场体验')
   // Move the old, uniquely matching source into a comment. A stale literal patch
@@ -99,13 +103,16 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source', 'multi', 
       if (mode === 'multi' || mode === 'imported') await human(independent)
       if (mode === 'moved') calls.push({ id: 'move', name: 'project.apply',
         argumentsText: JSON.stringify({ path: ref.selection[0].focus.element.path, edits: [move] }) })
-      const edit = mode === 'source' ? { path: ref.selection[0].focus.element.path, edits: [{ old: 'disabled=true', new: 'hidden=true' }] }
+      expect(request.tools?.filter(t => t.name.startsWith('view.'))).toEqual([])
+      const edit = sourceEdit ? { path: ref.selection[0].focus.element.path, edits: [{ old: 'disabled=true', new: 'hidden=true' }] }
         // Handles, not selection order or duplicate labels, determine each destination.
         : multi ? { selected: [{ ...selected, text: '试听左声道', target: objects[1].writableTarget },
           { ...selected, text: '试听右声道', target: objects[0].writableTarget }] } : { selected }
-      calls.push({ id: 'edit', name: 'project.apply', argumentsText: JSON.stringify({ ...edit, ...(!handoff && { finish: true }) }) })
+      calls.push({ id: 'edit', name: 'project.apply', argumentsText: JSON.stringify({ ...edit, ...(!handoff && mode !== 'try' && { finish: true }) }) })
       if (handoff) calls.push({ id: 'deliver', name: 'workflow', argumentsText: JSON.stringify({
         action: 'start', delivery: { target: ref.target, saveAs: '公演.glx' } }) })
+    } else if (mode === 'try') {
+      expect(request.tools?.filter(t => t.name.startsWith('view.')).map(t => t.name)).toEqual(['view.observe'])
     } else if (mode === 'moved') {
       const reply = request.messages.find(m => m.role === 'tool' && m.tool_call_id === 'edit')
       expect(JSON.parse(String(reply?.content))).toMatchObject({ kind: 'error', code: 'target-conflict' })
@@ -126,7 +133,7 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source', 'multi', 
       serializePayload: serializeModelPayload }) })
   onTestFinished(() => engine.shutdown())
   const started = await engine.start({ conversationId: mode, taskId: mode, selection, permission: 'workspace', workspaceRoot,
-    instruction: mode === 'source' ? '点击时把按钮隐藏。' :
+    instruction: sourceEdit ? '点击时把按钮隐藏。' :
       (multi ? '仅选中的两个按钮分别写试听左声道和试听右声道，统一为青色。' : '只调整这个按钮的文字和样式，保留标题。') + (handoff ? '另存为公演.glx。' : ''),
     documents: [{ documentId, epoch, revision: before.revision,
       selection: mode === 'imported' ? [{ kind: 'course-surface', surfaceId }, ...fields] : fields,
@@ -155,10 +162,10 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source', 'multi', 
     return
   }
   expect(ended.status, JSON.stringify(ended.tools)).toBe('completed')
-  expect(ended.requests).toHaveLength(1)
+  expect(ended.requests).toHaveLength(mode === 'try' ? 2 : 1)
   expect(ended.tools.map(t => t.call.name)).toEqual(handoff ? ['project.apply', 'workflow', 'file.save'] : ['project.apply'])
   expect(session.read().undoDepth).toBe(before.undoDepth + (multi ? 2 : 1))
-  if (mode === 'source') {
+  if (sourceEdit) {
     expect(source()).toBe(manual.replace('disabled=true', 'hidden=true'))
     expect(checked).toEqual([])
     return

@@ -189,6 +189,9 @@ export interface ObservationImageResource {
 export interface ObservationClip { x: number; y: number; width: number; height: number }
 export interface ObservationViewport { width: number; height: number }
 
+/** Interactive previews can return the sampled controls without requesting pixels. */
+export type PageObservationResult = Omit<ObservationResult, 'image'> & { image?: ObservationImageResource }
+
 export interface ObservationServicePort {
   /** Host-only immutable candidate capture; never changes a task's interactive preview. */
   observeFrozen?(input: {
@@ -198,10 +201,11 @@ export interface ObservationServicePort {
     frozenCandidate?: import('./viewObservation').FrozenCandidateObservationBinding
     locationId: string
     stateId?: string | null
+    detail?: 'state'
     viewport?: ObservationViewport
     clip?: ObservationClip
     signal?: AbortSignal
-  }): Promise<ObservationResult>
+  }): Promise<PageObservationResult>
   /**
    * Capture the requested page. Reuses the live host only when its identity
    * matches exactly; otherwise loads a frozen Published snapshot in an isolated
@@ -217,16 +221,17 @@ export interface ObservationServicePort {
     locationId: string
     stateId?: string | null
     viewGeneration?: string
+    detail?: 'state'
     /** Rectangle in the original preview viewport's CSS pixels. */
     clip?: ObservationClip
     /** Actual task-owned preview size; never changes the author's viewport. */
     viewport?: ObservationViewport
     signal?: AbortSignal
-  }): Promise<ObservationResult>
+  }): Promise<PageObservationResult>
   /** Runtime-only input in the same isolated observation session, never an author edit. */
   actionIdentity?(runId: string): (ObservationResult['identity'] & { frozenCandidate?: import('./viewObservation').FrozenCandidateObservationBinding }) | null
-  click?(input: { runId: string; operationId: string; handle: string; signal?: AbortSignal }): Promise<ObservationResult>
-  input?(input: { runId: string; operationId: string; handle: string; value: string; signal?: AbortSignal }): Promise<ObservationResult>
+  click?(input: { runId: string; operationId: string; handle: string; detail?: 'state'; signal?: AbortSignal }): Promise<PageObservationResult>
+  input?(input: { runId: string; operationId: string; handle: string; value: string; detail?: 'state'; signal?: AbortSignal }): Promise<PageObservationResult>
   stopRun?(runId: string): Promise<void> | void
   /** Load real bytes for a previously captured observation resource. */
   readResource(input: { runId: string; resourceId: string }): Promise<{ mimeType: string; bytes: Uint8Array }>

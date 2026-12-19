@@ -1935,6 +1935,273 @@
                 },
                 "type": "object"
               },
+              "unplacedCaptions": {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "binding": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "baseline": {
+                          "type": "string"
+                        },
+                        "context": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "path": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "attributes": {
+                                      "additionalProperties": {
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "type": "string"
+                                      },
+                                      "type": "object"
+                                    },
+                                    "index": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "tag": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "tag",
+                                    "index"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "imageSource": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "unresolved": {
+                              "const": true,
+                              "type": "boolean"
+                            },
+                            "version": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "jsxLiteral": {
+                          "const": true,
+                          "type": "boolean"
+                        },
+                        "kind": {
+                          "const": "dom",
+                          "type": "string"
+                        },
+                        "path": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "attributes": {
+                                "additionalProperties": {
+                                  "type": "string"
+                                },
+                                "propertyNames": {
+                                  "type": "string"
+                                },
+                                "type": "object"
+                              },
+                              "index": {
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "tag": {
+                                "minLength": 1,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "tag",
+                              "index"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "textIndex": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "textSlot": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "allStates": {
+                              "type": "boolean"
+                            },
+                            "separator": {
+                              "type": "string"
+                            },
+                            "suffix": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "separator",
+                            "suffix"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "path",
+                        "baseline"
+                      ],
+                      "type": "object"
+                    },
+                    "kind": {
+                      "enum": [
+                        "text",
+                        "image"
+                      ],
+                      "type": "string"
+                    },
+                    "overrides": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "geometry": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "control": {
+                              "const": true,
+                              "type": "boolean"
+                            },
+                            "fractionX": {
+                              "type": "number"
+                            },
+                            "fractionY": {
+                              "type": "number"
+                            },
+                            "height": {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            },
+                            "rotation": {
+                              "type": "number"
+                            },
+                            "scaleX": {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            },
+                            "scaleY": {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            },
+                            "textBlock": {
+                              "const": true,
+                              "type": "boolean"
+                            },
+                            "translateX": {
+                              "type": "number"
+                            },
+                            "translateY": {
+                              "type": "number"
+                            },
+                            "width": {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "inlineImage": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "alt": {
+                              "type": "string"
+                            },
+                            "side": {
+                              "enum": [
+                                "left",
+                                "right"
+                              ],
+                              "type": "string"
+                            },
+                            "src": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "width": {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "src",
+                            "alt",
+                            "side",
+                            "width"
+                          ],
+                          "type": "object"
+                        },
+                        "src": {
+                          "type": "string"
+                        },
+                        "style": {
+                          "additionalProperties": {
+                            "type": "string"
+                          },
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "scope": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "binding",
+                    "overrides"
+                  ],
+                  "type": "object"
+                },
+                "propertyNames": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "object"
+              },
               "workbook": {
                 "additionalProperties": false,
                 "properties": {
@@ -3194,6 +3461,273 @@
                                       "type": "string"
                                     },
                                     "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
+                                  "unplacedCaptions": {
+                                    "additionalProperties": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "binding": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "baseline": {
+                                              "type": "string"
+                                            },
+                                            "context": {
+                                              "items": {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "path": {
+                                                    "items": {
+                                                      "additionalProperties": false,
+                                                      "properties": {
+                                                        "attributes": {
+                                                          "additionalProperties": {
+                                                            "type": "string"
+                                                          },
+                                                          "propertyNames": {
+                                                            "type": "string"
+                                                          },
+                                                          "type": "object"
+                                                        },
+                                                        "index": {
+                                                          "maximum": 9007199254740991,
+                                                          "minimum": 0,
+                                                          "type": "integer"
+                                                        },
+                                                        "tag": {
+                                                          "minLength": 1,
+                                                          "type": "string"
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "tag",
+                                                        "index"
+                                                      ],
+                                                      "type": "object"
+                                                    },
+                                                    "type": "array"
+                                                  },
+                                                  "value": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "path",
+                                                  "value"
+                                                ],
+                                                "type": "object"
+                                              },
+                                              "type": "array"
+                                            },
+                                            "imageSource": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "unresolved": {
+                                                  "const": true,
+                                                  "type": "boolean"
+                                                },
+                                                "version": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "type": "object"
+                                            },
+                                            "jsxLiteral": {
+                                              "const": true,
+                                              "type": "boolean"
+                                            },
+                                            "kind": {
+                                              "const": "dom",
+                                              "type": "string"
+                                            },
+                                            "path": {
+                                              "items": {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "attributes": {
+                                                    "additionalProperties": {
+                                                      "type": "string"
+                                                    },
+                                                    "propertyNames": {
+                                                      "type": "string"
+                                                    },
+                                                    "type": "object"
+                                                  },
+                                                  "index": {
+                                                    "maximum": 9007199254740991,
+                                                    "minimum": 0,
+                                                    "type": "integer"
+                                                  },
+                                                  "tag": {
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "tag",
+                                                  "index"
+                                                ],
+                                                "type": "object"
+                                              },
+                                              "type": "array"
+                                            },
+                                            "textIndex": {
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            "textSlot": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "allStates": {
+                                                  "type": "boolean"
+                                                },
+                                                "separator": {
+                                                  "type": "string"
+                                                },
+                                                "suffix": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "separator",
+                                                "suffix"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          },
+                                          "required": [
+                                            "kind",
+                                            "path",
+                                            "baseline"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        "kind": {
+                                          "enum": [
+                                            "text",
+                                            "image"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "overrides": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "geometry": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "control": {
+                                                  "const": true,
+                                                  "type": "boolean"
+                                                },
+                                                "fractionX": {
+                                                  "type": "number"
+                                                },
+                                                "fractionY": {
+                                                  "type": "number"
+                                                },
+                                                "height": {
+                                                  "exclusiveMinimum": 0,
+                                                  "type": "number"
+                                                },
+                                                "rotation": {
+                                                  "type": "number"
+                                                },
+                                                "scaleX": {
+                                                  "exclusiveMinimum": 0,
+                                                  "type": "number"
+                                                },
+                                                "scaleY": {
+                                                  "exclusiveMinimum": 0,
+                                                  "type": "number"
+                                                },
+                                                "textBlock": {
+                                                  "const": true,
+                                                  "type": "boolean"
+                                                },
+                                                "translateX": {
+                                                  "type": "number"
+                                                },
+                                                "translateY": {
+                                                  "type": "number"
+                                                },
+                                                "width": {
+                                                  "exclusiveMinimum": 0,
+                                                  "type": "number"
+                                                }
+                                              },
+                                              "type": "object"
+                                            },
+                                            "inlineImage": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "alt": {
+                                                  "type": "string"
+                                                },
+                                                "side": {
+                                                  "enum": [
+                                                    "left",
+                                                    "right"
+                                                  ],
+                                                  "type": "string"
+                                                },
+                                                "src": {
+                                                  "minLength": 1,
+                                                  "type": "string"
+                                                },
+                                                "width": {
+                                                  "exclusiveMinimum": 0,
+                                                  "type": "number"
+                                                }
+                                              },
+                                              "required": [
+                                                "src",
+                                                "alt",
+                                                "side",
+                                                "width"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            "src": {
+                                              "type": "string"
+                                            },
+                                            "style": {
+                                              "additionalProperties": {
+                                                "type": "string"
+                                              },
+                                              "propertyNames": {
+                                                "type": "string"
+                                              },
+                                              "type": "object"
+                                            },
+                                            "text": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "type": "object"
+                                        },
+                                        "scope": {
+                                          "additionalProperties": {
+                                            "type": "string"
+                                          },
+                                          "propertyNames": {
+                                            "type": "string"
+                                          },
+                                          "type": "object"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "binding",
+                                        "overrides"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "propertyNames": {
+                                      "minLength": 1,
                                       "type": "string"
                                     },
                                     "type": "object"

@@ -78,8 +78,12 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
         || !Number.isSafeInteger(identity.revision) || !Array.isArray(data.structure) || !Array.isArray(data.diagnostics)
         || !['live', 'isolated-published', 'live-html-preview', 'isolated-html-preview'].includes(String(data.source))) return
       const resourceId = record(image) && image.mimeType === 'image/png' && typeof image.resourceId === 'string' ? image.resourceId : undefined
-      if (!resourceId && (image !== undefined || !String(data.source).endsWith('-html-preview')
-        || typeof identity.loadId !== 'string' || !Number.isSafeInteger(data.generation))) return
+      if (!resourceId) {
+        const stateOnly = data.source === 'isolated-published'
+          ? data.detail === 'state' && typeof identity.viewGeneration === 'string' && typeof identity.locationId === 'string'
+          : String(data.source).endsWith('-html-preview') && typeof identity.loadId === 'string'
+        if (image !== undefined || !stateOnly || !Number.isSafeInteger(data.generation)) return
+      }
       const observation = { index, callId: message.tool_call_id, result, data, identity, resourceId }
       observations.set(index, observation); byCall.set(observation.callId, observation)
     } catch { /* An error, unknown receipt or ordinary authored read cannot retire evidence. */ }

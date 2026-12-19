@@ -1,5 +1,5 @@
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
-import type { ObservationClip, ObservationResult, ObservationServicePort, ObservationViewport } from '../../../shared/workbench/toolPorts'
+import type { ObservationClip, ObservationResult, ObservationServicePort, ObservationViewport, PageObservationResult } from '../../../shared/workbench/toolPorts'
 import sharp from 'sharp'
 import { frozenCandidateObservationBindingSchema, observationEntryState, observationSnapshotMatches, sameFrozenCandidateObservation,
   sameObservationIdentity, sameObservationTarget, type FrozenCandidateObservationBinding,
@@ -20,9 +20,10 @@ export interface ViewObservationServiceOptions {
   /** One persistent Published player owns both the pixels and action handles. */
   observeInteractive?(input: { runId: string; identity: ViewObservationIdentity; snapshot: ViewObservationSnapshot;
     projectId: string; frozenCandidate?: FrozenCandidateObservationBinding;
-    viewport?: ObservationViewport; signal?: AbortSignal }): Promise<ObservationResult>
+    viewport?: ObservationViewport; detail?: 'state'; signal?: AbortSignal }): Promise<PageObservationResult>
 }
 
+type ViewObservationInput = Parameters<ObservationServicePort['observe']>[0]
 export interface FrozenViewObservationInput {
   runId: string
   requestId: string
@@ -32,6 +33,7 @@ export interface FrozenViewObservationInput {
   frozenCandidate?: FrozenCandidateObservationBinding
   locationId: string
   stateId?: string | null
+  detail?: 'state'
   viewport?: ObservationViewport
   clip?: ObservationClip
   signal?: AbortSignal
@@ -56,7 +58,9 @@ export class ViewObservationService implements ObservationServicePort {
 
   /** Ordinary frozen pixels use a one-use Player. Only a host-bound interactive
    * checker selects its own persistent runtime; neither reads the live document. */
-  async observeFrozen(input: FrozenViewObservationInput): Promise<ObservationResult> {
+  observeFrozen(input: FrozenViewObservationInput & { detail?: never }): Promise<ObservationResult>
+  observeFrozen(input: FrozenViewObservationInput): Promise<PageObservationResult>
+  async observeFrozen(input: FrozenViewObservationInput): Promise<PageObservationResult> {
     if (!input.runId || !input.requestId || input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
     const snapshot = structuredClone(input.snapshot)
     const frozenCandidate = input.frozenCandidate === undefined ? undefined : frozenCandidateObservationBindingSchema.parse(input.frozenCandidate)
@@ -82,7 +86,7 @@ export class ViewObservationService implements ObservationServicePort {
       if (frozenCandidate) {
         if (!this.options.observeInteractive) throw new Error('当前宿主没有冻结候选的可操作观察载体')
         const observation = await this.options.observeInteractive({ runId: input.runId, identity, snapshot,
-          projectId: snapshot.model.project.id, frozenCandidate, viewport: input.viewport, signal: controller.signal })
+          projectId: snapshot.model.project.id, frozenCandidate, viewport: input.viewport, detail: input.detail, signal: controller.signal })
         image = observation.image
         active()
         if (observation.source !== 'isolated-published'
@@ -129,7 +133,9 @@ export class ViewObservationService implements ObservationServicePort {
     } else assertFresh(await this.options.snapshot(identity.documentId), identity, projectId)
   }
 
-  async observe(input: Parameters<ObservationServicePort['observe']>[0]): Promise<ObservationResult> {
+  observe(input: ViewObservationInput & { detail?: never }): Promise<ObservationResult>
+  observe(input: ViewObservationInput): Promise<PageObservationResult>
+  async observe(input: ViewObservationInput): Promise<PageObservationResult> {
     const identity: ViewObservationIdentity = { documentId: input.documentId, epoch: input.epoch,
       revision: input.revision, locationId: input.locationId,
       ...(input.stateId === undefined ? {} : { stateId: input.stateId }),
@@ -139,7 +145,7 @@ export class ViewObservationService implements ObservationServicePort {
     assertFresh(snapshot, identity, input.projectId)
     if (this.options.observeInteractive) {
       const observation = await this.options.observeInteractive({ runId: input.runId, identity, snapshot: structuredClone(snapshot),
-        projectId: input.projectId, viewport: input.viewport, signal: input.signal })
+        projectId: input.projectId, viewport: input.viewport, detail: input.detail, signal: input.signal })
       if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
       // Interactive playback has its own host generation, distinct from an editor view token.
       if (!sameObservationTarget(observation.identity, identity))
@@ -175,9 +181,10 @@ export class ViewObservationService implements ObservationServicePort {
     return result
   }
 
-  private async crop(runId: string, observation: ObservationResult, requested?: ObservationClip, signal?: AbortSignal,
-    capturedBytes?: Uint8Array): Promise<ObservationResult> {
+  private async crop(runId: string, observation: PageObservationResult, requested?: ObservationClip, signal?: AbortSignal,
+    capturedBytes?: Uint8Array): Promise<PageObservationResult> {
     if (!requested) return observation
+    if (!observation.image) throw new Error('局部截图需要原画面，请省略 detail=state')
     const viewport = observation.coverage.viewport ?? { width: observation.coverage.width, height: observation.coverage.height }
     if (![requested.x, requested.y, requested.width, requested.height].every(Number.isFinite)
       || requested.width <= 0 || requested.height <= 0 || requested.x >= viewport.width || requested.y >= viewport.height

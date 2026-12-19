@@ -328,8 +328,8 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
   const observations = new ViewObservationService({
     snapshot: documentId => host.registry.get(documentId).drain(),
     currentIdentity: documentId => host.registry.get(documentId).drainIdentity(),
-    observeInteractive: ({ runId, identity, snapshot, projectId, frozenCandidate, viewport, signal }) =>
-      htmlActionServices!.actions.observePublished(runId, { identity: { ...identity, projectId }, snapshot, frozenCandidate, viewport, signal }),
+    observeInteractive: ({ runId, identity, projectId, ...options }) =>
+      htmlActionServices!.actions.observePublished(runId, { identity: { ...identity, projectId }, ...options }),
     captureIsolated: input => {
       const entry = context.getRendererEntryUrl()
       if (!entry) throw new Error('当前没有可用的画面观察入口')
@@ -552,12 +552,12 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       click: input => {
         const signal = deliverySignals.get(input.runId)?.signal
         if (!signal || signal.aborted) throw new Error('观察任务已停止')
-        return htmlActionServices!.actions.clickPublished(input.runId, { operationId: input.operationId, handle: input.handle })
+        return htmlActionServices!.actions.clickPublished(input.runId, input)
       },
       input: input => {
         const signal = deliverySignals.get(input.runId)?.signal
         if (!signal || signal.aborted) throw new Error('观察任务已停止')
-        return htmlActionServices!.actions.inputPublished(input.runId, { operationId: input.operationId, handle: input.handle, value: input.value })
+        return htmlActionServices!.actions.inputPublished(input.runId, input)
       },
       observe: input => {
         const signal = deliverySignals.get(input.runId)?.signal

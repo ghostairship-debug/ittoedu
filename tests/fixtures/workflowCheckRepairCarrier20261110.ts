@@ -349,7 +349,12 @@ function presentationObservations(host: DocumentHostService, images: Observation
   return {
     observe: input => { onObserve(); return views.observe(input) },
     actionIdentity: runId => { try { return actions.publishedIdentity(runId) } catch { return null } },
-    async click(input) { const result = await actions.clickPublished(input.runId, input); checked.push(result); return result },
+    async click(input) {
+      const result = await actions.clickPublished(input.runId, input)
+      assert.ok(result.image, 'The default slide review must capture each click')
+      checked.push({ ...result, image: result.image })
+      return result
+    },
     input: input => actions.inputPublished(input.runId, input),
     readResource: input => views.readResource(input),
     stopRun: async runId => { actions.stopRun(runId); await views.stopRun(runId) },
@@ -466,7 +471,7 @@ async function fixture(parentStep: (request: ModelRequest, turn: number) => Repl
       const record = await engine.start({ conversationId: 'parent', taskId: 'parent-task', instruction: 'Complete the declared tasks with the explicit materials.',
         selection: observations ? { ...selection, connection: { ...selection.connection,
           capabilities: { ...selection.connection.capabilities, vision: 'supported' } } } : selection,
-        documents: [], permission: 'workspace', workspaceRoot, capabilityProfile: 'general', nativeConcurrencyLimit: 2, workflow: definition }, undefined, prepared => { runId = prepared.runId })
+        documents: [], permission: 'workspace', workspaceRoot, capabilityProfile: 'general', nativeConcurrencyLimit: 2, workflow: definition }, undefined, async prepared => { runId = prepared.runId })
       const ended = await engine.wait(record.runId)
       if (providerErrors.length) throw providerErrors[0]
       return ended

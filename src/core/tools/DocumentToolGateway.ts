@@ -883,8 +883,8 @@ export class DocumentToolGateway implements ToolGateway {
       const names = ['view.check', 'view.click', 'view.input', 'view.observe'].filter(name =>
         toolCatalog.find(tool => tool.name === name)?.supports(support))
       return { definitions: describeTools(names).map(tool => tool.name === 'view.observe' ? { ...tool,
-        description: '观察此冻结候选的真实画面与可操作元素。使用任务给定的 scope path；只有一个范围时可省略。viewport 或 clip 可用于定向观察，不切换用户的活动页面。',
-        schema: z.toJSONSchema(z.object({ path: z.string().min(1).optional(), viewport: observationViewportSchema.optional(),
+        description: '观察此冻结候选的真实画面与可操作元素。使用任务给定的 scope path，只有一个范围时可省略。viewport 或 clip 可用于定向观察，不切换用户的活动页面。detail=state 只查状态和控件，不截图。',
+        schema: z.toJSONSchema(z.object({ path: z.string().min(1).optional(), viewport: observationViewportSchema.optional(), detail: z.literal('state').optional(),
           clip: z.object({ x: z.number().finite(), y: z.number().finite(), width: z.number().finite().positive(), height: z.number().finite().positive() }).strict().optional() }).strict()),
       } : tool), names: new Set(names), allowed: new Set(names), discoverable: names, availableFamilies: [] }
     }
@@ -3374,6 +3374,7 @@ export class DocumentToolGateway implements ToolGateway {
           : frozen.scopes.length === 1 ? frozen.scopes[0] : undefined
         if (!scope) throw new ToolError('not-authorized', '该页面不属于本检查候选；请使用给定 scope path，不会请求扩大权限')
         return this.hostTools.observeWorkflowSnapshot({ runId, requestId: operationId, snapshot: scope.snapshot,
+          ...(input.detail === 'state' ? { detail: input.detail } : {}),
           locationId: scope.locationId, ...(scope.stateId !== undefined ? { stateId: scope.stateId } : {}),
           ...(input.viewport ? { viewport: input.viewport } : {}), ...(input.clip ? { clip: input.clip } : {}),
           frozenCandidate: { candidateId: frozen.candidateId, scope: scope.path, scopeVersion: scope.version } })
@@ -3407,7 +3408,7 @@ export class DocumentToolGateway implements ToolGateway {
         const { query, offset, limit, cursor, purpose, detail, clip, viewport } = input
         if (clip) throw new ToolError('unsupported-clip', 'HTML 观察当前不接受 clip；省略 clip 获取实际 viewport 画面')
         const result = await this.hostTools.executeHtmlAction(runId, snapshot, { name: 'html.observe', operationId,
-          input: { query, offset, limit, cursor, purpose, viewport, detail: detail === 'high' ? 'full' : 'overview' } })
+          input: { query, offset, limit, cursor, purpose, viewport, detail: detail === 'state' ? 'state' : detail === 'high' ? 'full' : 'overview' } })
         if (result.kind === 'read') {
           run.currentHtmlDocumentId = snapshot.documentId
           run.currentObservationCarrier = 'html'

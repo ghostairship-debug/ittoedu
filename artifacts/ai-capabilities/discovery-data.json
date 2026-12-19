@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "cb58c0d60da20a698f28fc44ce0ec5fa23187e40b13f07fda513dbcba06c15e7",
+  "semanticVersion": "3f27b5479eaf6931d1b3b90a52a4e4e74c600b7fbf010f568b90241168706420",
   "entries": [
     {
       "id": "artifact.save",
@@ -3642,7 +3642,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "在获授权的预览中顺序检查关键路径。课件用 target/path 指定起点，按 view.observe 进入作者指定的初始状态或句柄绑定的状态。每步 action=click/input，target={label,role?} 精确匹配当前元素。沿用最新 handle 时仅首步可用，外层省略目标和尺寸。expect 优先用实际 locationId/stateId 核对跳转，也可匹配单个观察元素的 text 或控件标签及值。点击请选择能区分操作前后的预期结果。已明确的必要路径用 purpose=required，补充探查用 diagnostic。返回每步动作事实、匹配结果与最后可用画面。目标歧义、失败或明确期望尚无证据时停止。冻结检查使用给定 scope path，导航离开原范围后在下一已授权范围另起检查。"
+      "summary": "在获授权的预览中顺序检查关键路径。课件用 target/path 指定起点，按 view.observe 进入作者指定的初始状态或句柄绑定的状态。每步 action=click/input，target={label,role?} 精确匹配当前元素。沿用最新 handle 时仅首步可用，外层省略目标和尺寸。expect 优先用实际 locationId/stateId 核对跳转，也可匹配单个观察元素的 text 或控件标签及值。点击请选择能区分操作前后的预期结果。已明确的必要路径用 purpose=required，补充探查用 diagnostic。返回每步动作事实、匹配结果与最后可用画面。外层 detail=state 全程只查状态，不截图。目标歧义、失败或明确期望尚无证据时停止。冻结检查使用给定 scope path，导航离开原范围后在下一已授权范围另起检查。"
     },
     {
       "id": "view.click",
@@ -3665,7 +3665,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "点击最近一次 view/html 观察返回的元素 handle；软件沿同一载体会话分发并返回实际结果、新句柄和截图。actionReceipt分别报告派发、应用确认、目标及观察事实；应用已确认而观察失败时仅重新观察，未知结果也不得重复点击。不改作者工程或用户现场。旧句柄冲突后重新观察。"
+      "summary": "点击最近一次 view/html 观察返回的元素 handle。同一会话返回实际结果、新句柄和截图，detail=state 只取状态和新句柄。actionReceipt 分别报告派发、应用确认、目标及观察事实。应用已确认而观察失败时仅重新观察，未知结果也不得重复点击。不改作者工程或用户现场。旧句柄冲突后重新观察。"
     },
     {
       "id": "view.input",
@@ -3688,7 +3688,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "向最近一次 view/html 观察返回的控件 handle 输入 value；沿同一载体会话返回实际值、新句柄和截图，可操作文本和滑块。actionReceipt保留已发生的输入和实际值不匹配事实；观察失败不撤销应用确认，先重新观察再决定纠正动作。不可输入密码或文件控件，不改作者工程；源码变化后重新观察。"
+      "summary": "向最近一次 view/html 观察返回的控件 handle 输入 value，可操作文本和滑块。同一会话返回实际值、新句柄和截图，detail=state 只取状态和新句柄。actionReceipt 保留已发生的输入和实际值不匹配事实。观察失败不撤销应用确认，先重新观察再决定纠正动作。不可输入密码或文件控件，不改作者工程。源码变化后重新观察。"
     },
     {
       "id": "view.observe",
@@ -3711,7 +3711,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "观察已授权课件或 HTML 的真实画面、结构和元素 handle；软件按 target/path 的载体分发，view.click/input 操作最近观察。课件用 project.list 的页面/对象 path 与可选 project，或 target。整工程从正式入口播放，页面从作者设置的初始状态播放；已绑定命名状态或基底的 target 精确观察该状态。HTML 用已打开文件 target/path，已通过 file.open 固定唯一 HTML 后可省略目标。HTML 支持 query/offset/limit/cursor，cursor 续同次观察；课件局部画面用 clip:{x,y,width,height}（viewport CSS 像素），结构仍为全 viewport，元素保留原坐标。可用 viewport:{width,height} 设置隔离预览尺寸，同版本后续省略沿用，尺寸变更须新捕获并使用新句柄。回执 source/identity/coverage 说明版本与范围；同一版本隔离会话保留运行状态，源码变化后重建。观察和输入不改作者工程或用户现场。purpose 默认 required；可选诊断用 diagnostic，不可用时明确未验证。"
+      "summary": "在隔离预览试运行已授权的课件或 HTML，观察真实画面、结构和元素 handle，使用 view.click 点击或 view.input 输入。核对文字、数字和控件用 detail=state，保留真实状态和句柄，跳过截图。看布局或画布用默认截图。课件用 project.list 的页面/对象 path 与可选 project，或 target。整工程从正式入口播放，页面从作者设置的初始状态播放，已绑定状态或基底的 target 精确观察该状态。HTML 用已打开文件 target/path，已通过 file.open 固定唯一 HTML 后可省略目标。HTML 支持 query/offset/limit/cursor，cursor 续同次观察。课件截图可用 clip:{x,y,width,height}（viewport CSS 像素），结构仍为全 viewport，元素保留原坐标。可用 viewport:{width,height} 设置预览尺寸，同版本后续省略沿用，尺寸变更须新捕获并使用新句柄。回执 source/identity/coverage 说明版本与范围。同版本隔离会话保留运行状态，源码变化后重建。观察和输入不改作者工程或用户现场。purpose 默认 required，可选诊断用 diagnostic，不可用时明确未验证。"
     },
     {
       "id": "web.open",

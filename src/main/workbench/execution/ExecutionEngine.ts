@@ -56,7 +56,7 @@ import { contextReadSchema, contextReadTool, readContextMessage } from './Contex
 import { deliveredReplyExcerpt, isFrozenHistorySource } from './ConversationHistoryIndex'
 import { DisplayEventBuffer } from './DisplayEventBuffer'
 import { appendObservationModelMessages, type ObservationModelInput } from './observationModelInput'
-import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
+import { isViewObservationTool, viewObserveInputSchema } from '../../../shared/workbench/viewObservation'
 import type { ImageJobTimingMark } from '../../../shared/workbench/images'
 import { familyOfTool, initialHostToolVisible, isFocusedToolProfile, projectTaskToolDefinition, toolEffectNames, toolFamilies, toolRegistration, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
 import { coursewarePlanningStage, taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
@@ -574,14 +574,22 @@ const programActions = new Set(['project.read', 'project.apply', 'file.read', 'f
 const programApply = z.union([projectFileToolSchemas['project.edit'].extend({ finish: z.boolean().optional() }),
   ...projectFileToolSchemas['project.write'].options])
 const programText = z.strictObject({ target: z.string().min(1), content: z.string(), finish: z.boolean().optional() })
+const programPreview = viewObserveInputSchema.options[0].pick({ target: true, detail: true, viewport: true, purpose: true })
 function programEditingTools(tools: ModelToolDefinition[], selection: readonly ToolTarget[], scripts: boolean, active?: ActiveRun,
   base = active?.programEdit, routes = active?.programRoutes, readOnly = active?.permission === 'read-only') {
   const expanded = (name: string) => active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? '')
   const jobs = active?.record.tools.some(tool => tool.call.name === 'compute.run')
   const preview = active && active.documentNames.size > 1
   const quick = new Set(programActions)
-  if (active?.record.workflow?.status === 'completed' || active?.record.tools.some(t => isViewObservationTool(t.call.name))) {
-    for (const tool of tools) if (isViewObservationTool(tool.name)) quick.add(tool.name)
+  // Let the author try the new draft without searching for the preview service.
+  // A receipt offers an observation, never an automatic click or a new grant.
+  const latest = active?.record.tools.findLast(t => isViewObservationTool(t.call.name)
+    || t.call.name === 'project.apply' && knownApplication(t.call.name, t.result))
+  if (active?.record.workflow?.status === 'completed' || latest) quick.add('view.observe')
+  if (latest && isViewObservationTool(latest.call.name) && latest.result?.kind === 'read') {
+    const { elements } = latest.result.data as Partial<ObservationResult>
+    if (elements?.some(element => element.handle)) quick.add('view.click')
+    if (elements?.some(element => element.editable)) quick.add('view.input')
   }
   if (scripts) quick.add('compute.run')
   if (selection.some(target => target.kind === 'course-instance' && target.authorField?.kind === 'text')) quick.add('text.replace')
@@ -592,6 +600,9 @@ function programEditingTools(tools: ModelToolDefinition[], selection: readonly T
     if (tool.name === LOAD_TOOLS) return { ...tool,
       description: '按 names 展开工具或完整参数，空调用查目录。view.observe 用文档 target 看 GLX 画面，view.check 在该画面连续点击、填写并检查结果。project.list 列工程路径，compute.run 运行工程脚本，file.save 保存原文件，document.export 导出。查本地版本和打包历史文件用 file.versions、file.archive。' }
     if (expanded(tool.name)) return tool
+    if (tool.name === 'view.observe') return { ...tool,
+      inputSchema: z.toJSONSchema(programPreview) as ModelJsonObject,
+      description: '用文档 target 在隔离窗口试运行当前稿。默认返回画面和控件，detail=state 只取状态和控件。已知连续操作可按需加载 view.check。' }
     if (tool.name === 'workflow') return structuredClone(existingDeliveryTool)
     if (tool.name === 'project.apply') return { ...tool,
       inputSchema: z.toJSONSchema(z.union([...programApply.options, ...(base ? [selectionApply(base)] : []),

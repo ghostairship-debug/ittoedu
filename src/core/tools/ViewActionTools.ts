@@ -15,7 +15,9 @@ const expectation = z.union([
   z.object({ locationId: label, stateId: label.nullable().optional() }).strict(),
 ])
 const stepFields = { target: stepTarget, expect: expectation.optional() }
+const detail = z.literal('state').optional()
 const checkFields = {
+  detail,
   viewport: observationViewportSchema.optional(),
   purpose: z.enum(['required', 'diagnostic']).optional(),
   steps: z.array(z.discriminatedUnion('action', [
@@ -36,8 +38,8 @@ export const viewCheckInputSchema = z.union([
 export type ViewCheckInput = z.infer<typeof viewCheckInputSchema>
 
 export const viewActionToolSchemas = {
-  'view.click': z.object({ handle }).strict(),
-  'view.input': z.object({ handle, value: z.string().max(8192) }).strict(),
+  'view.click': z.object({ handle, detail }).strict(),
+  'view.input': z.object({ handle, value: z.string().max(8192), detail }).strict(),
 } as const
 export type ViewActionToolName = keyof typeof viewActionToolSchemas
 type ViewActionToolContext = { execute(name: ViewActionToolName, input: unknown): Promise<ToolResult> }
@@ -45,8 +47,8 @@ const register = toolRegistrationFor<ViewActionToolContext>()
 export const viewActionToolRegistrations = (Object.keys(viewActionToolSchemas) as ViewActionToolName[]).map(name => register({
   name,
   description: name === 'view.click'
-    ? '点击最近一次 view/html 观察返回的元素 handle；软件沿同一载体会话分发并返回实际结果、新句柄和截图。actionReceipt分别报告派发、应用确认、目标及观察事实；应用已确认而观察失败时仅重新观察，未知结果也不得重复点击。不改作者工程或用户现场。旧句柄冲突后重新观察。'
-    : '向最近一次 view/html 观察返回的控件 handle 输入 value；沿同一载体会话返回实际值、新句柄和截图，可操作文本和滑块。actionReceipt保留已发生的输入和实际值不匹配事实；观察失败不撤销应用确认，先重新观察再决定纠正动作。不可输入密码或文件控件，不改作者工程；源码变化后重新观察。',
+    ? '点击最近一次 view/html 观察返回的元素 handle。同一会话返回实际结果、新句柄和截图，detail=state 只取状态和新句柄。actionReceipt 分别报告派发、应用确认、目标及观察事实。应用已确认而观察失败时仅重新观察，未知结果也不得重复点击。不改作者工程或用户现场。旧句柄冲突后重新观察。'
+    : '向最近一次 view/html 观察返回的控件 handle 输入 value，可操作文本和滑块。同一会话返回实际值、新句柄和截图，detail=state 只取状态和新句柄。actionReceipt 保留已发生的输入和实际值不匹配事实。观察失败不撤销应用确认，先重新观察再决定纠正动作。不可输入密码或文件控件，不改作者工程。源码变化后重新观察。',
   inputSchema: viewActionToolSchemas[name],
   manual: { label: name === 'view.click' ? '操作页面按钮' : '操作页面输入', group: 'edit', targetKinds: ['document'] },
 }, {
@@ -58,7 +60,7 @@ export const viewActionToolRegistration = (name: string) => viewActionToolRegist
 
 export const viewCheckRegistration = toolRegistrationFor<{ check(input: ViewCheckInput): Promise<ToolResult> }>()({
   name: 'view.check',
-  description: '在获授权的预览中顺序检查关键路径。课件用 target/path 指定起点，按 view.observe 进入作者指定的初始状态或句柄绑定的状态。每步 action=click/input，target={label,role?} 精确匹配当前元素。沿用最新 handle 时仅首步可用，外层省略目标和尺寸。expect 优先用实际 locationId/stateId 核对跳转，也可匹配单个观察元素的 text 或控件标签及值。点击请选择能区分操作前后的预期结果。已明确的必要路径用 purpose=required，补充探查用 diagnostic。返回每步动作事实、匹配结果与最后可用画面。目标歧义、失败或明确期望尚无证据时停止。冻结检查使用给定 scope path，导航离开原范围后在下一已授权范围另起检查。',
+  description: '在获授权的预览中顺序检查关键路径。课件用 target/path 指定起点，按 view.observe 进入作者指定的初始状态或句柄绑定的状态。每步 action=click/input，target={label,role?} 精确匹配当前元素。沿用最新 handle 时仅首步可用，外层省略目标和尺寸。expect 优先用实际 locationId/stateId 核对跳转，也可匹配单个观察元素的 text 或控件标签及值。点击请选择能区分操作前后的预期结果。已明确的必要路径用 purpose=required，补充探查用 diagnostic。返回每步动作事实、匹配结果与最后可用画面。外层 detail=state 全程只查状态，不截图。目标歧义、失败或明确期望尚无证据时停止。冻结检查使用给定 scope path，导航离开原范围后在下一已授权范围另起检查。',
   inputSchema: viewCheckInputSchema,
   manual: { label: '检查交互路径', group: 'edit', targetKinds: ['document', 'course-surface'] },
 }, {
@@ -125,7 +127,7 @@ function checkExpected(expect: Expectation, observation: CheckObservation): NonN
 
 /** Sequential dispatch uses the same authorization and receipt producers as individual actions. */
 export async function executeViewCheck(input: ViewCheckInput, observe: (target: Omit<ViewCheckInput, 'steps'>) => Promise<ToolResult>,
-  act: (index: number, tool: ViewActionToolName, input: { handle: string; value?: string }) => Promise<ToolResult>,
+  act: (index: number, tool: ViewActionToolName, input: { handle: string; value?: string; detail?: 'state' }) => Promise<ToolResult>,
   currentIdentity: () => ObservationResult['identity'] | null): Promise<ToolResult> {
   const { steps, ...target } = input
   const check: ViewCheckReceipt = { status: 'unverified', steps: [] }
@@ -161,7 +163,8 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
         message: targetAmbiguous ? '当前观察不能唯一确定目标；请使用定向观察或已确认的句柄。' : '当前观察没有对应目标；本步动作未发出。' } })
       return finish()
     }
-    const result = await act(index, tool, { handle, ...(step.action === 'input' ? { value: step.value } : {}) })
+    const result = await act(index, tool, { handle, ...(input.detail ? { detail: input.detail } : {}),
+      ...(step.action === 'input' ? { value: step.value } : {}) })
     const outcome = observationData(result)
     receipt = outcome?.actionReceipt
     const facts: ViewCheckStepResult = { index, tool, result, ...stepIdentity }

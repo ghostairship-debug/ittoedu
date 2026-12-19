@@ -90,7 +90,7 @@ export interface PublishedActionPreviewPort {
   releaseContext?(context: PublishedActionAutomationContext): void
   releaseRun?(runId: string): void
 }
-export interface PublishedActionObservation extends Omit<HtmlActionObservation, 'identity' | 'source'> {
+interface PublishedPageObservation extends Omit<HtmlPageObservation, 'identity' | 'source'> {
   identity: PublishedActionIdentity
   frozenCandidate?: FrozenCandidateObservationBinding
   source: 'isolated-published'
@@ -98,7 +98,13 @@ export interface PublishedActionObservation extends Omit<HtmlActionObservation, 
   runtimeDiagnostics?: ObservationResult['runtimeDiagnostics']
   navigation?: ObservationResult['navigation']
 }
-type PageActionObservation = HtmlPageObservation | PublishedActionObservation
+export interface PublishedActionObservation extends PublishedPageObservation {
+  image: ObservationImageResource
+}
+type PublishedObservationInput = PublishedActionTarget & { detail?: 'state' }
+type PublishedClickInput = { operationId: string; handle: string; detail?: 'state' }
+type PublishedValueInput = PublishedClickInput & { value: string }
+type PageActionObservation = HtmlPageObservation | PublishedPageObservation
 type PreviousControls = { pageIndex: number; url: string; handles: Map<string, string> }
 const controlKey = (element: HtmlPageElement) => JSON.stringify([element.frameProcessId, element.frameToken, element.path, element.fingerprint])
 type VisualObservationInput = HtmlObservationInput & { cursor?: never; detail?: 'overview' | 'full' }
@@ -385,7 +391,7 @@ export class HtmlActionService {
    * after all handles exist. Published consumers receive the complete result. */
   private observeCurrent(session: Extract<ActionSession, { kind: 'html' }>): Promise<HtmlActionObservation>
   private observeCurrent(session: Extract<ActionSession, { kind: 'html' }>, input: HtmlObservationInput): Promise<HtmlPageObservation>
-  private observeCurrent(session: Extract<ActionSession, { kind: 'published' }>, input?: undefined, signal?: AbortSignal): Promise<PublishedActionObservation>
+  private observeCurrent(session: Extract<ActionSession, { kind: 'published' }>, input: HtmlObservationInput, signal?: AbortSignal): Promise<PublishedPageObservation>
   private observeCurrent(session: ActionSession, input?: HtmlObservationInput, observationSignal?: AbortSignal, previous?: PreviousControls): Promise<PageActionObservation>
   private async observeCurrent(session: ActionSession, input?: HtmlObservationInput, observationSignal?: AbortSignal, previous?: PreviousControls): Promise<PageActionObservation> {
     return this.waitForRun(session.runId, async signal => {
@@ -396,7 +402,7 @@ export class HtmlActionService {
     session.lastObservation = undefined
     session.handles.clear()
     await this.assertCurrent(session, deadline)
-    const stateOnly = session.kind === 'html' && input?.detail === 'state'
+    const stateOnly = input?.detail === 'state'
     const combined = !stateOnly && this.options.frames.observeAndCapture
       ? await deadline.wait('dom-and-capture', () => this.options.frames.observeAndCapture!(session.context, session.frameToken, deadline.signal)) : undefined
     const state: HtmlPageState = combined?.state ?? await deadline.wait('dom', () => this.options.frames.observe(session.context, session.frameToken, deadline.signal))
@@ -438,28 +444,29 @@ export class HtmlActionService {
       currentUrl: reportUrl(state.url),
       title: state.title, readyState: state.readyState, pageIndex: state.pageIndex, pageCount: state.pageCount,
       viewport: state.observationScope?.viewport ?? state.viewport,
-      quickFacts: previewQuickFacts({ readyState: state.readyState, issues: state.observationIssues,
-        runtimeDiagnostics: runtime?.runtimeDiagnostics, errors: session.errors }),
-      structure: state.structure, diagnostics: state.diagnostics,
+      ...(storedImage ? { image: storedImage, quickFacts: previewQuickFacts({ readyState: state.readyState, issues: state.observationIssues,
+        runtimeDiagnostics: runtime?.runtimeDiagnostics, errors: session.errors }) } : { detail: 'state' as const }),
+      structure: state.structure, diagnostics: storedImage ? state.diagnostics : [...state.diagnostics,
+        '仅观察页面文字与控件状态，未截屏。画布内容与视觉效果需用 ' + (session.kind === 'html' ? 'html.observe' : 'view.observe') + ' 的默认截图。'],
       errors: reportErrors(session.errors), elements, observationScope: state.observationScope && { ...state.observationScope,
         frames: state.observationScope.frames.map(frame => ({ ...frame, url: reportUrl(frame.url) })),
         truncatedStructureSegments: 0, truncatedDiagnostics: 0 } }
     if (session.kind === 'html') {
-      const snapshot: HtmlPageObservation = { ...common, ...(storedImage ? { image: storedImage } : { quickFacts: undefined,
-        diagnostics: [...state.diagnostics, '仅观察页面文字与控件状态，未截屏。画布内容与视觉效果需用 html.observe 的 overview 看图。'] }),
+      const snapshot: HtmlPageObservation = { ...common,
         identity: { ...session.identity, url: reportUrl(session.identity.url) },
         source: session.context.source === 'isolated' ? 'isolated-html-preview' : 'live-html-preview' }
       session.lastObservation = snapshot
       return this.observationPage(session, snapshot, input)
     }
     session.identity = { ...session.identity, locationId: runtime!.locationId, stateId: runtime!.stateId }
-    return { ...common, image: storedImage!, source: 'isolated-published', identity: session.identity,
+    return { ...common, source: 'isolated-published', identity: session.identity,
       ...(session.context.frozenCandidate ? { frozenCandidate: { ...session.context.frozenCandidate } } : {}),
       ...(runtime!.runtimeDiagnostics ? { runtimeDiagnostics: runtime!.runtimeDiagnostics } : {}),
       ...(runtime!.navigation ? { navigation: runtime!.navigation } : {}),
       structure: [...new Set([...runtime!.structure, ...common.structure])],
-      diagnostics: [...new Set([...runtime!.diagnostics, ...common.diagnostics])], coverage: { width: capture!.width, height: capture!.height,
-        ...((state.observationScope?.viewport ?? state.viewport) ? { viewport: state.observationScope?.viewport ?? state.viewport } : {}) } }
+      diagnostics: [...new Set([...runtime!.diagnostics, ...common.diagnostics])],
+      coverage: { width: capture?.width ?? common.viewport?.width ?? 0, height: capture?.height ?? common.viewport?.height ?? 0,
+        ...(common.viewport ? { viewport: common.viewport } : {}) } }
     } catch (error) {
       if (storedImage) void this.options.images.discard(session.runId, storedImage.resourceId)
       throw error
@@ -646,7 +653,9 @@ export class HtmlActionService {
   }
 
   /** The Published adapter supplies only a trusted frame; handles, receipts and input share the HTML action owner. */
-  async observePublished(runId: string, input: PublishedActionTarget): Promise<PublishedActionObservation> {
+  observePublished(runId: string, input: PublishedObservationInput & { detail?: never }): Promise<PublishedActionObservation>
+  observePublished(runId: string, input: PublishedObservationInput): Promise<PublishedPageObservation>
+  async observePublished(runId: string, input: PublishedObservationInput): Promise<PublishedPageObservation> {
     if (this.disposed || this.stoppedRuns.has(runId) || input.signal?.aborted) throw new Error('课件观察已停止')
     if (!this.options.published) throw new Error('当前宿主没有可操作的课件观察载体')
     const frozenCandidate = input.frozenCandidate === undefined ? undefined : frozenCandidateObservationBindingSchema.parse(input.frozenCandidate)
@@ -696,21 +705,25 @@ export class HtmlActionService {
       }
       session.busy = true
       try {
-        const result = await this.observeCurrent(session, undefined, input.signal)
+        const result = await this.observeCurrent(session, { detail: input.detail }, input.signal)
         assertViewport(input.viewport, result.viewport ?? result.observationScope?.viewport)
         return result
       } finally { session.busy = false }
     } finally { this.opening.delete(runId) }
   }
 
-  clickPublished(runId: string, input: { operationId: string; handle: string }): Promise<PublishedActionObservation> {
+  clickPublished(runId: string, input: PublishedClickInput & { detail?: never }): Promise<PublishedActionObservation>
+  clickPublished(runId: string, input: PublishedClickInput): Promise<PublishedPageObservation>
+  clickPublished(runId: string, input: PublishedClickInput): Promise<PublishedPageObservation> {
     this.requirePublished(runId)
-    return this.action(runId, input.operationId, input.handle, { type: 'click' }) as Promise<PublishedActionObservation>
+    return this.action(runId, input.operationId, input.handle, { type: 'click' }, input.detail) as Promise<PublishedPageObservation>
   }
 
-  inputPublished(runId: string, input: { operationId: string; handle: string; value: string }): Promise<PublishedActionObservation> {
+  inputPublished(runId: string, input: PublishedValueInput & { detail?: never }): Promise<PublishedActionObservation>
+  inputPublished(runId: string, input: PublishedValueInput): Promise<PublishedPageObservation>
+  inputPublished(runId: string, input: PublishedValueInput): Promise<PublishedPageObservation> {
     this.requirePublished(runId)
-    return this.action(runId, input.operationId, input.handle, { type: 'input', value: input.value }) as Promise<PublishedActionObservation>
+    return this.action(runId, input.operationId, input.handle, { type: 'input', value: input.value }, input.detail) as Promise<PublishedPageObservation>
   }
 
   stopRun(runId: string): void {
