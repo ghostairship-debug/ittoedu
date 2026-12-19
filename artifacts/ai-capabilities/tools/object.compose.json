@@ -248,7 +248,14 @@
         "type": "object"
       },
       "__schema31": {
-        "type": "number"
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "__schema4": {
         "$ref": "#/$defs/__schema2"

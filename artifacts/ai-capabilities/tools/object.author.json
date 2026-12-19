@@ -51,7 +51,7 @@
           },
           "values": {
             "items": {
-              "$ref": "#/$defs/__schema11"
+              "$ref": "#/$defs/__schema15"
             },
             "minItems": 1,
             "type": "array"
@@ -64,9 +64,19 @@
         "type": "object"
       },
       "__schema15": {
-        "type": "string"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/__schema11"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "__schema16": {
+        "type": "string"
+      },
+      "__schema17": {
         "anyOf": [
           {
             "oneOf": [
@@ -74,10 +84,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "containerId": {
-                    "$ref": "#/$defs/__schema17"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "stateId": {
-                    "$ref": "#/$defs/__schema17"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "transition": {
                     "additionalProperties": false,
@@ -110,13 +120,13 @@
                 "additionalProperties": false,
                 "properties": {
                   "containerId": {
-                    "$ref": "#/$defs/__schema17"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "locationId": {
-                    "$ref": "#/$defs/__schema17"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "transition": {
-                    "$ref": "#/$defs/__schema18"
+                    "$ref": "#/$defs/__schema19"
                   },
                   "type": {
                     "const": "location.go",
@@ -133,13 +143,13 @@
                 "additionalProperties": false,
                 "properties": {
                   "sceneId": {
-                    "$ref": "#/$defs/__schema17"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "targetStateId": {
-                    "$ref": "#/$defs/__schema17"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "transition": {
-                    "$ref": "#/$defs/__schema18"
+                    "$ref": "#/$defs/__schema19"
                   },
                   "type": {
                     "const": "scene.go",
@@ -156,10 +166,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "containerId": {
-                    "$ref": "#/$defs/__schema17"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "transition": {
-                    "$ref": "#/$defs/__schema18"
+                    "$ref": "#/$defs/__schema19"
                   },
                   "type": {
                     "enum": [
@@ -178,7 +188,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "transition": {
-                    "$ref": "#/$defs/__schema18"
+                    "$ref": "#/$defs/__schema19"
                   },
                   "type": {
                     "enum": [
@@ -235,7 +245,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "fadeInMs": {
-                    "$ref": "#/$defs/__schema21"
+                    "$ref": "#/$defs/__schema22"
                   },
                   "ifPlaying": {
                     "enum": [
@@ -256,7 +266,7 @@
                     "type": "boolean"
                   },
                   "soundId": {
-                    "$ref": "#/$defs/__schema17"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "type": {
                     "const": "audio.play",
@@ -278,10 +288,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "fadeOutMs": {
-                    "$ref": "#/$defs/__schema21"
+                    "$ref": "#/$defs/__schema22"
                   },
                   "target": {
-                    "$ref": "#/$defs/__schema22"
+                    "$ref": "#/$defs/__schema23"
                   },
                   "type": {
                     "enum": [
@@ -301,10 +311,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "fadeInMs": {
-                    "$ref": "#/$defs/__schema21"
+                    "$ref": "#/$defs/__schema22"
                   },
                   "target": {
-                    "$ref": "#/$defs/__schema22"
+                    "$ref": "#/$defs/__schema23"
                   },
                   "type": {
                     "const": "audio.resume",
@@ -321,7 +331,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "target": {
-                    "$ref": "#/$defs/__schema22"
+                    "$ref": "#/$defs/__schema23"
                   },
                   "type": {
                     "const": "audio.toggle-mute",
@@ -338,7 +348,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "nodeId": {
-                    "$ref": "#/$defs/__schema17"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "type": {
                     "enum": [
@@ -361,7 +371,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "nodeId": {
-                    "$ref": "#/$defs/__schema17"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "seconds": {
                     "maximum": 604800,
@@ -399,17 +409,17 @@
                         "type": "string"
                       },
                       "durationMs": {
-                        "$ref": "#/$defs/__schema21"
+                        "$ref": "#/$defs/__schema22"
                       },
                       "easing": {
-                        "$ref": "#/$defs/__schema23"
+                        "$ref": "#/$defs/__schema24"
                       },
                       "effect": {
                         "const": "slide",
                         "type": "string"
                       },
                       "nodeId": {
-                        "$ref": "#/$defs/__schema17"
+                        "$ref": "#/$defs/__schema18"
                       },
                       "type": {
                         "const": "node.enter",
@@ -430,10 +440,10 @@
                     "additionalProperties": false,
                     "properties": {
                       "durationMs": {
-                        "$ref": "#/$defs/__schema21"
+                        "$ref": "#/$defs/__schema22"
                       },
                       "easing": {
-                        "$ref": "#/$defs/__schema23"
+                        "$ref": "#/$defs/__schema24"
                       },
                       "effect": {
                         "enum": [
@@ -444,7 +454,7 @@
                         "type": "string"
                       },
                       "nodeId": {
-                        "$ref": "#/$defs/__schema17"
+                        "$ref": "#/$defs/__schema18"
                       },
                       "type": {
                         "const": "node.enter",
@@ -477,17 +487,17 @@
                         "type": "string"
                       },
                       "durationMs": {
-                        "$ref": "#/$defs/__schema21"
+                        "$ref": "#/$defs/__schema22"
                       },
                       "easing": {
-                        "$ref": "#/$defs/__schema23"
+                        "$ref": "#/$defs/__schema24"
                       },
                       "effect": {
                         "const": "slide",
                         "type": "string"
                       },
                       "nodeId": {
-                        "$ref": "#/$defs/__schema17"
+                        "$ref": "#/$defs/__schema18"
                       },
                       "type": {
                         "const": "node.exit",
@@ -508,10 +518,10 @@
                     "additionalProperties": false,
                     "properties": {
                       "durationMs": {
-                        "$ref": "#/$defs/__schema21"
+                        "$ref": "#/$defs/__schema22"
                       },
                       "easing": {
-                        "$ref": "#/$defs/__schema23"
+                        "$ref": "#/$defs/__schema24"
                       },
                       "effect": {
                         "enum": [
@@ -522,7 +532,7 @@
                         "type": "string"
                       },
                       "nodeId": {
-                        "$ref": "#/$defs/__schema17"
+                        "$ref": "#/$defs/__schema18"
                       },
                       "type": {
                         "const": "node.exit",
@@ -544,12 +554,12 @@
           }
         ]
       },
-      "__schema17": {
+      "__schema18": {
         "maxLength": 200,
         "minLength": 1,
         "type": "string"
       },
-      "__schema18": {
+      "__schema19": {
         "additionalProperties": false,
         "properties": {
           "direction": {
@@ -579,20 +589,24 @@
             "type": "string"
           },
           "incoming": {
-            "$ref": "#/$defs/__schema19"
+            "$ref": "#/$defs/__schema20"
           },
           "outgoing": {
-            "$ref": "#/$defs/__schema19"
+            "$ref": "#/$defs/__schema20"
           }
         },
         "type": "object"
       },
-      "__schema19": {
+      "__schema2": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema20": {
         "additionalProperties": false,
         "properties": {
           "keyframes": {
             "items": {
-              "$ref": "#/$defs/__schema20"
+              "$ref": "#/$defs/__schema21"
             },
             "minItems": 1,
             "type": "array"
@@ -621,11 +635,7 @@
         ],
         "type": "object"
       },
-      "__schema2": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema20": {
+      "__schema21": {
         "additionalProperties": false,
         "properties": {
           "easing": {
@@ -645,12 +655,12 @@
         },
         "type": "object"
       },
-      "__schema21": {
+      "__schema22": {
         "maximum": 60000,
         "minimum": 0,
         "type": "number"
       },
-      "__schema22": {
+      "__schema23": {
         "oneOf": [
           {
             "additionalProperties": false,
@@ -660,7 +670,7 @@
                 "type": "string"
               },
               "soundId": {
-                "$ref": "#/$defs/__schema17"
+                "$ref": "#/$defs/__schema18"
               }
             },
             "required": [
@@ -707,7 +717,7 @@
           }
         ]
       },
-      "__schema23": {
+      "__schema24": {
         "enum": [
           "linear",
           "ease-in",
@@ -1765,7 +1775,7 @@
                             "properties": {
                               "answers": {
                                 "items": {
-                                  "$ref": "#/$defs/__schema15"
+                                  "$ref": "#/$defs/__schema16"
                                 },
                                 "minItems": 1,
                                 "type": "array"
@@ -1776,14 +1786,14 @@
                               },
                               "correct": {
                                 "items": {
-                                  "$ref": "#/$defs/__schema16"
+                                  "$ref": "#/$defs/__schema17"
                                 },
                                 "minItems": 1,
                                 "type": "array"
                               },
                               "error": {
                                 "items": {
-                                  "$ref": "#/$defs/__schema16"
+                                  "$ref": "#/$defs/__schema17"
                                 },
                                 "minItems": 1,
                                 "type": "array"
@@ -1806,14 +1816,14 @@
                               },
                               "correct": {
                                 "items": {
-                                  "$ref": "#/$defs/__schema16"
+                                  "$ref": "#/$defs/__schema17"
                                 },
                                 "minItems": 1,
                                 "type": "array"
                               },
                               "error": {
                                 "items": {
-                                  "$ref": "#/$defs/__schema16"
+                                  "$ref": "#/$defs/__schema17"
                                 },
                                 "minItems": 1,
                                 "type": "array"

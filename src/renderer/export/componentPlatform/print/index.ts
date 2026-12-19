@@ -159,8 +159,10 @@ export async function buildComponentPrintHtml(document: ComponentExportDocument,
       case 'chart': {
         const h = Math.min(page.maxContentHeightPx - 32, width * (block.instance.frame?.height ?? 400) / (block.instance.frame?.width ?? 640))
         const semantic = chartOutputAdapter.semantic(block.data)
+        for (const series of block.data.series) if (series.unassignedValues?.length)
+          note(block, 'chart-unassigned-values', `系列“${series.name}”有 ${series.unassignedValues.length} 个值没有对应分类，仅保留在工程中。`)
         html = chartOutputAdapter.svg(block.data, width, h, block.instance.id)
-          + `<table class="chart-data"><caption>图表数据</caption><thead><tr><th>分类</th>${semantic.series.map(s => `<th>${x(s.name)}</th>`).join('')}</tr></thead><tbody>${semantic.labels.map((label, i) => `<tr><th scope="row">${x(label)}</th>${semantic.series.map(s => `<td>${s.values[i]}</td>`).join('')}</tr>`).join('')}</tbody></table>`; break
+          + `<table class="chart-data"><caption>图表数据</caption><thead><tr><th>分类</th>${semantic.series.map(s => `<th>${x(s.name)}</th>`).join('')}</tr></thead><tbody>${semantic.labels.map((label, i) => `<tr><th scope="row">${x(label)}</th>${semantic.series.map(s => `<td>${s.values[i] ?? ''}</td>`).join('')}</tr>`).join('')}</tbody></table>`; break
       }
       case 'image': {
         const data = block.data

@@ -314,7 +314,14 @@
         "type": "object"
       },
       "__schema23": {
-        "type": "number"
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "__schema24": {
         "$ref": "#/$defs/__schema25",

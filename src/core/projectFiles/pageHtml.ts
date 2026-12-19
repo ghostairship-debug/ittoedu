@@ -1,4 +1,5 @@
 import { nanoid } from 'nanoid'
+import { chartSeriesValues } from '../../components/chart/data'
 import type { CompositionNode, WebComposition } from '../../shared/composition/content'
 import { componentReferenceName, courseComponentNameKey } from '../../shared/composition/projectReferences'
 import type { CourseAssetMeta, CourseRuntimeDefinition } from '../../shared/courseProjectTypes'
@@ -87,8 +88,7 @@ function leafPayload(wrapper: string, node: LeafNode): unknown {
   if (wrapper === 'guoling-chart' && node.content.nativeType === 'chart') {
     const { categories, series, chartType, title, style } = node.content.data
     return { chartType, title, categories: categories.map(category => category.label),
-      series: series.map(item => ({ name: item.name, color: item.color,
-        values: categories.map(category => item.points.find(point => point.categoryId === category.id)?.value ?? 0) })),
+      series: series.map(item => ({ name: item.name, color: item.color, values: chartSeriesValues(item) })),
       style }
   }
   return node.content

@@ -94,7 +94,7 @@ export function createNativeChartPainter(layout: { buildNativeChartView: typeof 
     for (const slice of view.circularSlices ?? []) {
       if (!slice.pathD) continue
       content += element('path', { d: slice.pathD, 'fill-rule': 'evenodd', fill: slice.color, stroke: '#ffffff', 'stroke-width': 1.5 })
-      if (chart.style.showDataLabels && slice.value > 0) content += text(`${slice.value} (${slice.percentage}%)`, { x: slice.labelX, y: slice.labelY, 'text-anchor': 'middle', 'data-chart-data-label': 'true' })
+      if (chart.style.showDataLabels && slice.value != null && slice.value > 0) content += text(`${slice.value} (${slice.percentage}%)`, { x: slice.labelX, y: slice.labelY, 'text-anchor': 'middle', 'data-chart-data-label': 'true' })
     }
     if (view.legend?.items.length) {
       const position = view.legend.position

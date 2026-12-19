@@ -774,7 +774,7 @@ const nativeChartCategorySchema = z.object({
 const nativeChartPointSchema = z.object({
   id: z.string().trim().min(1).max(200),
   categoryId: z.string().trim().min(1).max(200),
-  value: finiteNumber,
+  value: finiteNumber.nullable().optional(),
 }).strict()
 
 const nativeChartSeriesSchema = z.object({
@@ -782,6 +782,7 @@ const nativeChartSeriesSchema = z.object({
   name: z.string().max(500),
   color: colorSchema,
   points: z.array(nativeChartPointSchema).min(1).max(200),
+  unassignedValues: z.array(finiteNumber.nullable()).optional(),
 }).strict()
 
 const nativeChartCommonStyleSchema = z.object({
@@ -898,6 +899,7 @@ export const chartNativeContentObjectSchema = z.discriminatedUnion('chartType', 
     if (singleSeries) {
       let hasPositive = false
       singleSeries.points.forEach((point, pointIndex) => {
+        if (point.value == null) return
         if (point.value < 0) {
           context.addIssue({
             code: 'custom',

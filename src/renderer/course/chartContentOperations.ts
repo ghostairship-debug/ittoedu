@@ -12,7 +12,7 @@ export interface ChartCandidateData {
     readonly id?: string
     readonly name: string
     readonly color?: string
-    readonly values: readonly number[]
+    readonly values: readonly (number | null)[]
   }[]
 }
 
@@ -127,6 +127,7 @@ export function replaceChartTableData(chart: NativeChartContent, candidateData: 
       throw new ChartContentError('invalid-data', `系列 '${s.name}' 数据点数量必须与分类数一致`)
     }
     for (const val of s.values) {
+      if (val === null) continue
       if (!Number.isFinite(val)) {
         throw new ChartContentError('invalid-data', '数据表格中存在非数字或无效数值')
       }
@@ -154,12 +155,12 @@ export function replaceChartTableData(chart: NativeChartContent, candidateData: 
     const color = serInput.color ?? existingSer?.color ?? '#2563eb'
 
     const points: NativeChartPoint[] = nextCategories.map((cat, catIdx) => {
-      const val = serInput.values[catIdx]!
+      const val = serInput.values[catIdx]
       const existingPt = existingSer?.points.find((p) => p.categoryId === cat.id)
       return {
         id: existingPt ? existingPt.id : `pt_${idFactory()}`,
         categoryId: cat.id,
-        value: val,
+        ...(val === null && existingPt && existingPt.value === undefined ? {} : { value: val }),
       }
     })
 
@@ -168,6 +169,7 @@ export function replaceChartTableData(chart: NativeChartContent, candidateData: 
       name: serInput.name,
       color,
       points,
+      ...(existingSer?.unassignedValues && { unassignedValues: existingSer.unassignedValues.slice() }),
     }
   })
 

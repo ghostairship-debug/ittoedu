@@ -76,7 +76,8 @@ interface DraftSeries {
   readonly id?: string
   name: string
   color: string
-  values: string[]
+  // Untouched gaps stay distinct from incomplete input in the editor.
+  values: (string | null)[]
 }
 
 interface ChartDataDraft {
@@ -99,7 +100,7 @@ function draftFromView(node: ChartPropertiesView): ChartDataDraft {
       color: colors[seriesIndex]!,
       values: node.categories.map((category) => {
         const point = series.points.find((candidate) => candidate.categoryId === category.id)
-        return point ? String(point.value) : ''
+        return point?.value == null ? null : String(point.value)
       }),
     })),
   }
@@ -141,6 +142,7 @@ function validateDraft(draft: ChartDataDraft, chartType: ChartType): DraftValida
       cellErrors[`series:${series.key}`] = '系列名称不能为空。'
     }
     draft.categories.forEach((category, categoryIndex) => {
+      if (series.values[categoryIndex] === null) return
       const raw = (series.values[categoryIndex] ?? '').trim()
       const key = `value:${series.key}:${category.key}`
       if (!raw) {
@@ -173,7 +175,7 @@ function validateDraft(draft: ChartDataDraft, chartType: ChartType): DraftValida
             name: series.name.trim(),
             color: series.color,
             values: draft.categories.map((_, categoryIndex) => (
-              Number(series.values[categoryIndex])
+              series.values[categoryIndex] === null ? null : Number(series.values[categoryIndex])
             )),
           })),
         },
@@ -691,6 +693,9 @@ export function ChartProperties({
           <small>{linked ? '数值在原表修改，分类和系列名称可单独编辑。' : '完成输入后自动应用，可撤回；未完成的数据保留待修正。'}</small>
         </div>
       </div>
+      {node.series.map(series => series.unassignedValues?.length ? <p key={series.id} className="property-hint">
+        “{series.name}”的 {series.unassignedValues.map(value => value ?? '空缺').join('、')} 没有对应分类，已保留，未绘制。
+      </p> : null)}
       <div
         className="chart-data-grid"
         data-testid="chart-data-table"

@@ -32,7 +32,7 @@ function horizontal(): ChartData {
   const value = structuredClone(original)
   if (value.chartType !== 'bar') throw new Error('The preserved fixture must be a bar chart')
   value.style.barDirection = 'horizontal'
-  for (const series of value.series) for (const point of series.points) point.value *= 1000
+  for (const series of value.series) for (const point of series.points) if (point.value != null) point.value *= 1000
   return value
 }
 async function measured(name: string, data: ChartData, width: number, height: number) {

@@ -525,7 +525,7 @@ function renderPrintNode(
       context.warnings.push(`${node.blockId}: 图表为静态图面；数据表可编辑。`)
       const rows = [
         [{ content: { inlines: [{ type: 'text' as const, text: '分类' }] } }, ...node.chart.series.map(series => ({ content: { inlines: [{ type: 'text' as const, text: series.name }] } }))],
-        ...node.chart.categories.map(category => [{ content: { inlines: [{ type: 'text' as const, text: category.label }] } }, ...node.chart.series.map(series => ({ content: { inlines: [{ type: 'text' as const, text: String(series.points.find(point => point.categoryId === category.id)!.value) }] } }))]),
+        ...node.chart.categories.map(category => [{ content: { inlines: [{ type: 'text' as const, text: category.label }] } }, ...node.chart.series.map(series => ({ content: { inlines: [{ type: 'text' as const, text: String(series.points.find(point => point.categoryId === category.id)?.value ?? '') }] } }))]),
       ]
       return `${leadingContent ? `<w:p>${leadingContent}</w:p>` : ''}${inlineImageDrawing(node.chart.title || '图表', image, context.nextDrawingId++, 656 / node.height, context.chartMaxHeight)}${paragraph('图表数据（可编辑）', { style: 'Caption', keepNext: true })}${tableXml(rows, 1)}${paragraph(describeNativeChart(node.chart), { style: 'Caption' })}`
     }

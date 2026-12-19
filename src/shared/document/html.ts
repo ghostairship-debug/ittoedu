@@ -3,7 +3,8 @@ import type { NativeChartContent, TextRunStyle } from '../contracts/native-v1/ty
 import { assetReferencePath, componentReferenceName, courseComponentNameIssue } from '../composition/projectReferences'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import type { DocumentBlock as FlowBlock } from './content'
-import { chartDataSchema, createChartData } from '../../components/chart/data'
+import { chartDataSchema, chartSeriesValues, createChartData } from '../../components/chart/data'
+import { changeChartType, chartSeriesColors, retainedChartIds } from '../../components/chart/contentOperations'
 import { normalizeDocumentText, type FlowInline, type FlowTextContent, type MathStyle } from './content'
 type CourseAssetMeta = { id: string; path: string; filename?: string; kind?: 'image' | 'audio' | 'video' | 'font' }
 type PageDiagnostic = { level: 'info' | 'warning' | 'error'; code: string; message: string }
@@ -52,6 +53,9 @@ const escapeText = (value: string) => value.replace(/&/g, '&amp;').replace(/ /g
 const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/ /g, '&nbsp;').replace(/"/g, '&quot;')
 const scriptJson = (value: unknown) => JSON.stringify(value, null, 2).replace(/<(\/script|!--)/gi, '\\u003c$1')
 const CHART_HEIGHT = 320
+// The parser allocates ids for ordinary HTML. Only ids supplied by the author
+// identify existing parts; this distinction belongs to the parse, never the file.
+const chartSourceIds = new WeakMap<NativeChartContent, Set<string>>()
 
 // ---------------------------------------------------------------------------------------------
 // Serialization: one continuous semantic HTML document per Flow surface. Ids never appear.
@@ -116,8 +120,7 @@ function assetSource(assets: Assets, assetId: string): string {
 
 function chartPayload(chart: NativeChartContent): unknown {
   return { chartType: chart.chartType, title: chart.title, categories: chart.categories.map(category => category.label),
-    series: chart.series.map(series => ({ name: series.name, color: series.color,
-      values: chart.categories.map(category => series.points.find(point => point.categoryId === category.id)?.value ?? 0) })),
+    series: chart.series.map(series => ({ name: series.name, color: series.color, values: chartSeriesValues(series) })),
     style: chart.style }
 }
 
@@ -485,16 +488,41 @@ export function parseFlowHtml(html: string, options: { parse?: PageParsePort; as
         const leaf = node.children.find(child => child.kind === 'native')
         if (leaf?.kind === 'native' && leaf.content.nativeType === 'chart') {
           const height = Number(node.attributes['data-height'])
-          block({ id: stableFlowId('block'), type: 'chart', chart: chartDataSchema.parse(leaf.content.data), height: Number.isFinite(height) && height >= 160 && height <= 1600 ? height : CHART_HEIGHT })
+          const chart = chartDataSchema.parse(leaf.content.data)
+          chartSourceIds.set(chart, new Set()) // The short expression imported by the page parser carries no ids.
+          block({ id: stableFlowId('block'), type: 'chart', chart, height: Number.isFinite(height) && height >= 160 && height <= 1600 ? height : CHART_HEIGHT })
         } else {
           try {
             const script = node.children.find(child => tagOf(child) === 'script')
             const raw = JSON.parse(textOf(script ?? node))
-            const defaults = createChartData()
+            const defaults = changeChartType(createChartData(), raw.chartType ?? 'bar')
             const categories = raw.categories.map((value: unknown) => typeof value === 'string' ? { id: stableFlowId('category'), label: value } : value)
-            const series = raw.series.map((value: { name: string; color: string; values?: number[]; points?: unknown[] }) => ({ id: stableFlowId('series'), name: value.name, color: value.color,
-              points: value.points ?? categories.map((category: { id: string }, index: number) => ({ id: stableFlowId('point'), categoryId: category.id, value: value.values?.[index] ?? 0 })) }))
-            const chart = chartDataSchema.parse({ ...defaults, ...raw, categories, series })
+            const colors = chartSeriesColors(raw.series.map((item: { color?: string }) => item.color))
+            const series = raw.series.map((item: { id?: string; name: string; values?: unknown[]; points?: unknown[]; unassignedValues?: unknown[] }, i: number) => {
+              const base = { id: item.id ?? stableFlowId('series'), name: item.name, color: colors[i] }
+              if (item.points) return { ...base, points: item.points, ...(item.unassignedValues && { unassignedValues: item.unassignedValues }) }
+              const values = item.values ?? []
+              if (!Array.isArray(values)) throw new Error(`系列“${item.name}”的数据不是数组`)
+              const points = categories.map((category: { id: string }, index: number) => ({
+                id: stableFlowId('point'), categoryId: category.id, ...(index < values.length && { value: values[index] }),
+              }))
+              return { ...base, points, ...(values.length > categories.length && { unassignedValues: values.slice(categories.length) }) }
+            })
+            const chart = chartDataSchema.parse({ ...defaults, ...raw, categories, series, style: { ...defaults.style, ...raw.style } })
+            const supplied = new Set<string>()
+            chart.categories.forEach((category, i) => { if (raw.categories[i].id) supplied.add(category.id) })
+            chart.series.forEach((item, i) => {
+              if (raw.series[i].id) supplied.add(item.id)
+              if (raw.series[i].points) item.points.forEach(point => supplied.add(point.id))
+            })
+            chartSourceIds.set(chart, supplied)
+            for (const item of chart.series) {
+              const gaps = item.points.filter(point => point.value == null).length
+              const extra = item.unassignedValues?.length ?? 0
+              const detail = [gaps && `${gaps} 个缺值已留空`, extra && `${extra} 个值没有对应分类，已保留在该系列中，未绘制`].filter(Boolean)
+              if (detail.length) diagnostics.push({ level: 'info', code: 'flow-chart-values',
+                message: `图表“${chart.title}”系列“${item.name}”有 ${detail.join('，')}。` })
+            }
             const height = Number(node.attributes['data-height'])
             block({ id: stableFlowId('block'), type: 'chart', chart, height: Number.isFinite(height) && height >= 160 && height <= 1600 ? height : CHART_HEIGHT })
           } catch (error) { warn('flow-chart', error instanceof Error ? error.message : String(error)) }
@@ -587,15 +615,19 @@ export function adoptFormulas(next: FlowTextContent, previous: FlowTextContent |
 }
 
 function adoptChart(next: NativeChartContent, previous: NativeChartContent): NativeChartContent {
-  const categories = pairItems(next.categories, previous.categories, category => category.label)
-  const categoryIds = new Map(next.categories.map((category, index) => [category.id, categories[index]?.id ?? category.id]))
-  const series = pairItems(next.series, previous.series, value => value.name)
+  const supplied = chartSourceIds.get(next)
+  const sourceId = (id: string) => !supplied || supplied.has(id) ? id : undefined
+  const categories = retainedChartIds(next.categories.map(c => ({ id: sourceId(c.id), label: c.label })),
+    previous.categories, c => c.label, c => c.label, false)
+  const categoryIds = new Map(next.categories.map((category, index) => [category.id, categories[index] ?? category.id]))
+  const series = retainedChartIds(next.series.map(s => ({ id: sourceId(s.id), name: s.name })),
+    previous.series, s => s.name, s => s.name, false)
   return { ...next, categories: next.categories.map(category => ({ ...category, id: categoryIds.get(category.id)! })),
     series: next.series.map((value, index) => {
-      const prior = series[index]
+      const prior = previous.series.find(item => item.id === series[index])
       return { ...value, id: prior?.id ?? value.id, points: value.points.map(point => {
         const categoryId = categoryIds.get(point.categoryId) ?? point.categoryId
-        return { ...point, categoryId, id: prior?.points.find(old => old.categoryId === categoryId)?.id ?? point.id }
+        return { ...point, categoryId, id: sourceId(point.id) ?? prior?.points.find(old => old.categoryId === categoryId)?.id ?? point.id }
       }) }
     }) } as NativeChartContent
 }
@@ -623,7 +655,7 @@ export function alignFlowBlocks(next: readonly Block[], previous: readonly Block
       : a.type === b.type && a.type !== 'component' || ['paragraph', 'heading'].includes(a.type) && ['paragraph', 'heading'].includes(b.type))
     return blocks.flatMap((block, index): Block[] => {
       const old = paired[index]
-      if (old && signature(old) === signature(block)) return [old]
+      if (old && signature(old) === signature(block) && (block.type !== 'chart' || chartSourceIds.get(block.chart)?.size === 0)) return [old]
       if (block.type === 'component') {
         unresolved.push(String((block as Record<string, unknown>)[UNRESOLVED_COMPONENT] ?? ''))
         return []

@@ -191,7 +191,7 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
     if (sourceSeries.every(source => Number.isFinite(order(source)))) sourceSeries.sort((a, b) => order(a) - order(b))
     let labels: string[] | undefined
     const formats: NumberSource[][] = sourceSeries.map(() => [])
-    const series: NativeChartSeries[] = sourceSeries.map((source, index) => {
+    const series = sourceSeries.map((source, index) => {
       const points = values(child(source, 'val'), true, 'values', index, formats[index]) as number[]
       const categorySource = child(source, 'cat')
       if (categorySource) {
@@ -201,7 +201,7 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
       }
       const name = label(child(source, 'tx'), 'seriesName', index) || `系列 ${index + 1}`
       return { id: `series-${index}`, name, color: color(source, index), points: points.map((point, category) => ({ id: `point-${index}-${category}`, categoryId: `category-${category}`, value: point })) }
-    })
+    }) satisfies NativeChartSeries[]
     // The category axis is shared. Number it only when no series supplies labels.
     const categories = (labels ?? series[0].points.map((_, point) => String(point + 1))).map((label, index) => ({ id: `category-${index}`, label }))
     if (series.some(entry => entry.points.length !== categories.length)) return reject('图表系列之间的分类或数据点数量不一致。')

@@ -346,7 +346,7 @@ export interface NativeChartCategory {
 export interface NativeChartPoint {
   id: string
   categoryId: string
-  value: number
+  value?: number | null
 }
 
 export interface NativeChartSeries {
@@ -354,6 +354,8 @@ export interface NativeChartSeries {
   name: string
   color: string
   points: NativeChartPoint[]
+  /** Values beyond the supplied categories have no drawable position. */
+  unassignedValues?: (number | null)[]
 }
 
 export type NativeChartCommonStyle = {

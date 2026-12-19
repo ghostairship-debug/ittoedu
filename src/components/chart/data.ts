@@ -3,21 +3,24 @@ import { z } from 'zod'
 const finite = z.number().finite()
 const id = z.string().min(1)
 const category = z.object({ id, label: z.string() }).strict()
-const point = z.object({ id, categoryId: id, value: finite }).strict()
-const series = z.object({ id, name: z.string(), color: z.string(), points: z.array(point).min(1) }).strict()
+// A short series omits trailing values. An explicit null is an authored gap.
+const chartValue = finite.nullable()
+const point = z.object({ id, categoryId: id, value: chartValue.optional() }).strict()
+const series = z.object({ id, name: z.string(), color: z.string(), points: z.array(point).min(1),
+  unassignedValues: z.array(chartValue).optional() }).strict()
 const inputChartType = z.enum(['bar', 'line', 'area', 'pie', 'donut'])
 /** Author table values; optional identities select already observed categories/series. */
 export const chartTableDataSchema = z.object({
   type: inputChartType.optional().describe('短业务输入中的图表类型；显式外层chartType优先。类型仅用于准备正式chartType，不作为额外作者字段保存。'),
   categories: z.array(z.object({ id: id.optional(), label: z.string() }).strict()).min(1),
-  series: z.array(z.object({ id: id.optional(), name: z.string(), color: z.string().optional(), values: z.array(finite).min(1) }).strict()).min(1),
+  series: z.array(z.object({ id: id.optional(), name: z.string(), color: z.string().optional(), values: z.array(chartValue).min(1) }).strict()).min(1),
 }).strict()
 /** Existing typed-HTML expression; identity allocation stays with the chart owner. */
 export const chartExpressionSchema = z.object({
   chartType: inputChartType.optional(),
   title: z.string().optional(),
   categories: z.array(z.string()).min(1),
-  series: z.array(z.object({ name: z.string(), color: z.string().optional(), values: z.array(finite) }).strict()).min(1),
+  series: z.array(z.object({ name: z.string(), color: z.string().optional(), values: z.array(chartValue) }).strict()).min(1),
   style: z.record(z.string(), z.unknown()).optional(),
 }).strict()
 const commonStyle = z.object({
@@ -44,7 +47,7 @@ export const chartDataSchema = z.discriminatedUnion('chartType', [
     if (item.points.length !== chart.categories.length || item.points.some((p, i) => p.categoryId !== chart.categories[i]?.id))
       ctx.addIssue({ code: 'custom', path: ['series', s, 'points'], message: '数据点应与分类身份和顺序对应' })
     if ((chart.chartType === 'pie' || chart.chartType === 'donut') &&
-      (item.points.some(p => p.value < 0) || !item.points.some(p => p.value > 0)))
+      (item.points.some(p => p.value != null && p.value < 0) || !item.points.some(p => p.value != null && p.value > 0)))
       ctx.addIssue({ code: 'custom', path: ['series', s, 'points'], message: '饼图和环形图需非负数据，且至少有一个正值' })
   }
   if ('valueMin' in chart.style && chart.style.valueMin !== undefined && chart.style.valueMax !== undefined && chart.style.valueMin >= chart.style.valueMax)
@@ -53,6 +56,15 @@ export const chartDataSchema = z.discriminatedUnion('chartType', [
     ctx.addIssue({ code: 'custom', path: ['style', 'barDirection'], message: '横向方向仅用于条形图' })
 })
 export type ChartData = z.infer<typeof chartDataSchema>
+
+/** Points are in category order. Keep positional gaps when later cells have data. */
+export function chartSeriesValues(series: ChartData['series'][number]): (number | null)[] {
+  const values = series.points.map(point => point.value)
+  if (!series.unassignedValues?.length) {
+    while (values.length && values[values.length - 1] === undefined) values.pop()
+  }
+  return values.map(value => value ?? null).concat(series.unassignedValues ?? [])
+}
 
 export function createChartData(): ChartData {
   return { chartType: 'bar', title: '数据比较', categories: [{ id: 'a', label: '甲' }, { id: 'b', label: '乙' }],

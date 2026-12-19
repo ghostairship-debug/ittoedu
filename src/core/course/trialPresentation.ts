@@ -126,7 +126,7 @@ export function applyTrialChart(view: TrialPresentation, series: XlsxTrialSeries
     // All reader inputs must remain renderable, including the minimum.
     for (let n = series.minimum; n <= series.maximum; n++) {
       const values = trialProjection(view, series, n).chart.series[0].points
-      if (values.some(p => p.value < 0) || !values.some(p => p.value > 0))
+      if (values.some(p => p.value == null || p.value < 0) || !values.some(p => p.value != null && p.value > 0))
         throw Error('输入 ' + n + ' 时无法绘制饼图或环形图，请保留直角坐标图。')
     }
   }

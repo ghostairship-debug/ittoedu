@@ -45,7 +45,7 @@ export interface NativeChartCartesianSeriesView {
 export interface NativeChartCircularSliceView {
   readonly categoryId: string
   readonly label: string
-  readonly value: number
+  readonly value: number | null
   readonly percentage: number
   readonly startAngle: number
   readonly endAngle: number
@@ -157,9 +157,9 @@ export function createNativeChartLayout() {
       const singleSeries = chart.series[0]
       if (!singleSeries) return `${titlePrefix}，暂无数据。`
       const pointsSummary = chart.categories
-        .map((cat, idx) => {
-          const pt = singleSeries.points.find((p) => p.categoryId === cat.id) ?? singleSeries.points[idx]
-          return `${cat.label}：${pt ? pointLabels?.[pt.id] ?? pt.value : 0}`
+        .map(cat => {
+          const pt = singleSeries.points.find(p => p.categoryId === cat.id)
+          return `${cat.label}：${pt?.value == null ? '缺值' : pointLabels?.[pt.id] ?? pt.value}`
         })
         .join('；')
       return `${titlePrefix}，包含分类：${catNames}。数据项：${pointsSummary}。`
@@ -168,9 +168,9 @@ export function createNativeChartLayout() {
     const seriesSummary = chart.series
       .map((s) => {
         const vals = chart.categories
-          .map((cat, idx) => {
-            const pt = s.points.find((p) => p.categoryId === cat.id) ?? s.points[idx]
-            return `${cat.label} ${pt ? pointLabels?.[pt.id] ?? pt.value : 0}`
+          .map(cat => {
+            const pt = s.points.find(p => p.categoryId === cat.id)
+            return `${cat.label} ${pt?.value == null ? '缺值' : pointLabels?.[pt.id] ?? pt.value}`
           })
           .join('，')
         return `系列“${s.name}”（${vals}）`
@@ -195,7 +195,7 @@ export function createNativeChartLayout() {
     const horizontal = chart.chartType === 'bar' && chart.style.barDirection === 'horizontal'
     let minVal = 0, maxVal = 1
     if (chart.chartType === 'bar' || chart.chartType === 'line' || chart.chartType === 'area') {
-      let values = chart.series.flatMap(series => series.points.map(point => point.value)).filter(Number.isFinite)
+      let values = chart.series.flatMap(series => series.points.map(point => point.value)).filter((v): v is number => Number.isFinite(v))
       if (!values.length) values = [0, 10]
       minVal = chart.style.valueMin !== undefined ? chart.style.valueMin : Math.min(0, ...values)
       maxVal = chart.style.valueMax !== undefined ? chart.style.valueMax : Math.max(1, ...values)
@@ -276,16 +276,16 @@ export function createNativeChartLayout() {
       const innerRadius = (outerRadius * holeSizePercent) / 100
 
       const singleSeries = chart.series[0]
-      const values = chart.categories.map((cat, idx) => {
-        const pt = singleSeries?.points.find((p) => p.categoryId === cat.id) ?? singleSeries?.points[idx]
-        return Math.max(0, pt?.value ?? 0)
+      const values = chart.categories.map(cat => {
+        const pt = singleSeries?.points.find(p => p.categoryId === cat.id)
+        return pt?.value == null ? null : Math.max(0, pt.value)
       })
-      const total = values.reduce((sum, v) => sum + v, 0)
+      const total = values.reduce<number>((sum, v) => v == null ? sum : sum + v, 0)
 
       let currentAngle = -Math.PI / 2 // Start at top 12 o'clock
       const circularSlices: NativeChartCircularSliceView[] = chart.categories.map((cat, idx) => {
-        const val = values[idx]!
-        const fraction = total > 0 ? val / total : 1 / chart.categories.length
+        const val = values[idx]
+        const fraction = val == null ? 0 : total > 0 ? val / total : 1 / chart.categories.length
         const sliceAngle = fraction * 2 * Math.PI
         const startAngle = currentAngle
         const endAngle = currentAngle + sliceAngle
@@ -391,17 +391,20 @@ export function createNativeChartLayout() {
       const sColor = s.color || DEFAULT_SERIES_COLORS[seriesIdx % DEFAULT_SERIES_COLORS.length]!
       const points: NativeChartPointCoordinate[] = []
       const bars: NativeChartBarItem[] = []
+      const segments: NativeChartPointCoordinate[][] = []
+      let segment: NativeChartPointCoordinate[] | undefined
 
       for (let cIdx = 0; cIdx < chart.categories.length; cIdx++) {
         const cat = chart.categories[cIdx]!
-        const pt = s.points.find((p) => p.categoryId === cat.id) ?? s.points[cIdx]
-        const val = pt ? pt.value : 0
+        const pt = s.points.find(p => p.categoryId === cat.id)
+        if (pt?.value == null) { segment = undefined; continue }
+        const val = pt.value
         const normY = plotY + plotH - (plotH * (val - minVal)) / valRange
 
         // Center of category column
         const centerX = plotX + cIdx * catWidth + catWidth / 2
         points.push({
-          id: pt?.id ?? `pt_${s.id}_${cat.id}`,
+          id: pt.id,
           categoryId: cat.id,
           seriesId: s.id,
           x: horizontal ? plotX + plotW * (val - minVal) / valRange : centerX,
@@ -409,7 +412,10 @@ export function createNativeChartLayout() {
           value: val,
         })
 
-        if (chart.chartType === 'bar') {
+        if (chart.chartType !== 'bar') {
+          if (!segment) { segment = []; segments.push(segment) }
+          segment.push(points[points.length - 1]!)
+        } else {
           const barX = plotX + cIdx * catWidth + barPadding + seriesIdx * singleBarWidth
           const clampY = (y: number) => Math.max(plotY, Math.min(plotY + plotH, y))
           const zeroY = clampY(plotY + plotH - (plotH * (0 - minVal)) / valRange)
@@ -436,14 +442,14 @@ export function createNativeChartLayout() {
       let areaPathD: string | undefined
 
       if (chart.chartType !== 'bar' && points.length > 0) {
-        linePathD = points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ')
+        const paths = segments.map(run => run.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' '))
+        linePathD = paths.join(' ')
 
         if (chart.chartType === 'area') {
           const baselineY = Math.max(plotY, Math.min(plotY + plotH,
             plotY + plotH - (plotH * (0 - minVal)) / valRange))
-          const first = points[0]!
-          const last = points[points.length - 1]!
-          areaPathD = `${linePathD} L ${last.x} ${baselineY} L ${first.x} ${baselineY} Z`
+          areaPathD = segments.map((run, i) =>
+            `${paths[i]} L ${run[run.length - 1]!.x} ${baselineY} L ${run[0]!.x} ${baselineY} Z`).join(' ')
         }
       }
 

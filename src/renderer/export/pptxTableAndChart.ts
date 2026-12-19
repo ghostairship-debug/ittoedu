@@ -64,6 +64,8 @@ export function pptxNativeChartWarnings(
   if (input.opacity < 1) {
     warnings.push(`图表“${label}”带整体透明度，PPTX 原生图表不支持，已按不透明导出。`)
   }
+  for (const item of input.content.series) if (item.unassignedValues?.length)
+    warnings.push(`图表“${label}”系列“${item.name}”有 ${item.unassignedValues.length} 个值没有对应分类，仅保留在工程中。`)
   return warnings
 }
 
@@ -150,29 +152,22 @@ export function addPptxChartNode(
   const labels = node.categories.map((category) => category.label)
 
   const circular = node.chartType === 'pie' || node.chartType === 'donut'
-  const data: PptxGenJS.OptsChartData[] = circular
-    ? [{
-        name: node.series[0]?.name ?? '',
-        labels,
-        values: node.categories.map((category, index) => (
-          view.circularSlices?.find((slice) => slice.categoryId === category.id)?.value
-            ?? view.circularSlices?.[index]?.value
-            ?? 0
-        )),
-      }]
-    : (view.cartesianSeries ?? []).map((series) => ({
-        name: series.name,
-        labels,
-        values: node.categories.map((category) => (
-          series.points.find((point) => point.categoryId === category.id)?.value ?? 0
-        )),
-      }))
+  const data: PptxGenJS.OptsChartData[] = node.series.map(series => {
+    // PptxGenJS skips sparse slots in its chart cache, but its workbook writer
+    // treats numeric zero as blank. '0' yields a numeric <v>0</v> in both.
+    const values = new Array<number | '0'>(labels.length)
+    node.categories.forEach((category, index) => {
+      const value = series.points.find(point => point.categoryId === category.id)?.value
+      if (value != null) values[index] = value === 0 ? '0' : value
+    })
+    return { name: series.name, labels, values: values as number[] }
+  })
   // DrawingML minMax category axes run bottom-to-top for horizontal bars.
   // Reverse the export projection to retain Native's top-to-bottom order.
   if (node.chartType === 'bar' && node.style.barDirection === 'horizontal') {
     for (const series of data) {
       series.labels = labels.slice().reverse()
-      series.values = [...(series.values ?? [])].reverse()
+      series.values?.reverse()
     }
   }
   const chartColors = circular
@@ -183,6 +178,7 @@ export function addPptxChartNode(
     ...pptxNodePosition(node, scale),
     objectName: pptxObjectName(node),
     altText: view.accessibleDescription,
+    displayBlanksAs: 'gap',
     showTitle: node.title.trim().length > 0,
     title: node.title,
     titleColor: textColor,

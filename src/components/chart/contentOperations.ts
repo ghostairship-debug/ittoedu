@@ -18,7 +18,7 @@ export interface ChartCandidateData {
     readonly id?: string
     readonly name: string
     readonly color?: string
-    readonly values: readonly number[]
+    readonly values: readonly (number | null)[]
   }[]
 }
 
@@ -36,18 +36,31 @@ export function chartSeriesColors(colors: readonly (string | undefined)[]): stri
   })
 }
 
-/** Observed ids win. Ordinary value edits reuse matching labels/names, then in-place renames. */
-function retainedIds<T extends { readonly id?: string }, U extends { id: string }>(
+/** Resolve within one chart and one dimension. Repeated captions cannot identify a move. */
+export function retainedChartIds<T extends { readonly id?: string }, U extends { id: string }>(
   inputs: readonly T[], previous: readonly U[], label: (input: T) => string, oldLabel: (value: U) => string,
+  allowInPlaceRename = true,
 ): (string | undefined)[] {
   const used = new Set(inputs.flatMap(input => input.id ? [input.id] : []))
+  const candidates = new Map<string, string | undefined>()
+  for (const value of previous) {
+    const key = oldLabel(value)
+    candidates.set(key, candidates.has(key) ? undefined : value.id)
+  }
+  const names = new Set<string>()
+  for (const input of inputs) {
+    const key = label(input)
+    if (names.has(key) || !key.trim()) candidates.delete(key)
+    names.add(key)
+  }
   const ids = inputs.map(input => {
     if (input.id) return input.id
-    const matched = previous.find(value => !used.has(value.id) && oldLabel(value) === label(input))
-    if (matched) used.add(matched.id)
-    return matched?.id
+    const matched = candidates.get(label(input))
+    if (!matched || used.has(matched)) return undefined
+    used.add(matched)
+    return matched
   })
-  if (inputs.length === previous.length) for (const [index, input] of inputs.entries()) {
+  if (allowInPlaceRename && inputs.length === previous.length) for (const [index, input] of inputs.entries()) {
     const fallback = previous[index]
     if (!input.id && !ids[index] && !used.has(fallback.id)) { ids[index] = fallback.id; used.add(fallback.id) }
   }
@@ -172,6 +185,7 @@ export function replaceChartTableData(chart: ChartData, candidateData: ChartCand
       throw new ChartContentError('invalid-data', `系列 '${s.name}' 数据点数量必须与分类数一致`)
     }
     for (const val of s.values) {
+      if (val === null) continue
       if (!Number.isFinite(val)) {
         throw new ChartContentError('invalid-data', '数据表格中存在非数字或无效数值')
       }
@@ -183,7 +197,7 @@ export function replaceChartTableData(chart: ChartData, candidateData: ChartCand
 
   // Build categories matching old IDs if available
   const oldCatMap = new Map(chart.categories.map((c) => [c.id, c]))
-  const categoryIds = retainedIds(candidateData.categories, chart.categories, input => input.label, value => value.label)
+  const categoryIds = retainedChartIds(candidateData.categories, chart.categories, input => input.label, value => value.label)
   const nextCategories: ChartCategory[] = candidateData.categories.map((catInput, index) => {
     const existing = categoryIds[index] ? oldCatMap.get(categoryIds[index]!) : undefined
     return {
@@ -194,7 +208,7 @@ export function replaceChartTableData(chart: ChartData, candidateData: ChartCand
 
   // Build series matching old IDs if available
   const oldSerMap = new Map(chart.series.map((s) => [s.id, s]))
-  const seriesIds = retainedIds(candidateData.series, chart.series, input => input.name, value => value.name)
+  const seriesIds = retainedChartIds(candidateData.series, chart.series, input => input.name, value => value.name)
   const existingSeries = seriesIds.map(id => id ? oldSerMap.get(id) : undefined)
   const colors = chartSeriesColors(candidateData.series.map((input, index) => input.color ?? existingSeries[index]?.color))
   const nextSeries: ChartSeries[] = candidateData.series.map((serInput, index) => {
@@ -203,12 +217,12 @@ export function replaceChartTableData(chart: ChartData, candidateData: ChartCand
     const color = colors[index]!
 
     const points: ChartPoint[] = nextCategories.map((cat, catIdx) => {
-      const val = serInput.values[catIdx]!
+      const val = serInput.values[catIdx]
       const existingPt = existingSer?.points.find((p) => p.categoryId === cat.id)
       return {
         id: existingPt ? existingPt.id : `pt_${idFactory()}`,
         categoryId: cat.id,
-        value: val,
+        ...(val === null && existingPt && existingPt.value === undefined ? {} : { value: val }),
       }
     })
 
@@ -217,6 +231,7 @@ export function replaceChartTableData(chart: ChartData, candidateData: ChartCand
       name: serInput.name,
       color,
       points,
+      ...(existingSer?.unassignedValues && { unassignedValues: existingSer.unassignedValues.slice() }),
     }
   })
 

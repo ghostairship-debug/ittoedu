@@ -73,7 +73,7 @@ it.each(['patch', 'replace', 'fields'] as const)('prepares chart table values th
 it.each(['bar-line', 'bar-pie', 'pie-line'] as const)('prepares final values and preserves observed series through %s in Session', async transition => {
   const { project, chart } = lesson()
   const second = { ...structuredClone(chart.series[0]), id: 'observed-second', name: '第二系列', color: '#ff0000',
-    points: chart.series[0].points.map(point => ({ ...point, id: `second-${point.id}`, value: point.value + 1 })) }
+    points: chart.series[0].points.map(point => ({ ...point, id: `second-${point.id}`, value: point.value! + 1 })) }
   chart.series[0].points[0].value = -20
   chart.series.push(second)
   const before = transition === 'pie-line' ? changeChartType(chart, 'pie', second.id) : chart
