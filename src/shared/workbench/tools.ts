@@ -60,6 +60,8 @@ export interface ToolRunGrant {
   fileAccess?: { permission: ExecutionPermissionMode; workspaceRoot?: string; conversationHomeRoot?: string; conversationHome?: ConversationHome; boundPaths?: Record<string, string>;
     /** Main-owned current-run assembly root; never supplied by model tool arguments. */
     assemblyRoot?: string;
+    /** Existing workspace inputs that the user asked to leave unchanged. */
+    protectedInputs?: readonly string[];
     /** Verified same-task predecessors. Read authority only; existing files stay intact. */
     assemblyReadRoots?: readonly string[] }
   /** Explicit user result authorization, frozen by Main; methods and observations cannot extend it. */

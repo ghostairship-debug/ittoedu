@@ -185,6 +185,7 @@ it('receives a separate unsaved page after lookup without changing the protected
 it.each([
   ['按排期做一页报名网页，另存为OpenDay.html。', 'OpenDay.html'],
   ['请按排期.txt 做一页报名网页，另存为「开放日.html」。', '开放日.html'],
+  ['请按排期.txt 做一页报名网页，不要修改原稿，另存为「家长版.html」。', '家长版.html'],
 ])('binds the only source and explicit save-as before dispatch, then reuses the file for %s', async (instruction, filename) => {
   const replies: Reply[] = [{ name: 'file.read', input: {} }, { name: 'file.write', input: { content: page } }, scheduleAnswer,
     { name: 'file.read', input: {} }, page]
@@ -277,17 +278,23 @@ it.each([
   expect(await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)).toBeFalsy()
 })
 
-it('keeps workspace sources readable without a write grant on an explicit read-only turn', async () => {
+it.each([
+  ['只读，查看排期.txt 并说明内容。', false, false],
+  ['读排期.txt，不要修改原稿。', true, false],
+  ['请根据排期.txt 另建一份未保存的报名网页草稿。不要修改原稿。', true, true],
+] as const)('keeps workspace sources readable without a write grant (%s)', async (instruction, protectedSource, separateDraft) => {
   const replies: Reply[] = [{ name: 'file.read', input: {} }, { name: 'tools.load', input: { names: ['file.patch'] } },
     { name: 'file.patch', input: { path: '排期.txt', oldText: '9 席', newText: '18 席' } }, page]
   const { workspace, send, documents } = await desktop((_, i) => replies[i] ?? '结束。')
   const path = join(workspace.rootPath, '排期.txt')
   await writeFile(path, scheduleText)
-  const run = await send('只读，查看排期.txt 并说明内容。')
+  const run = await send(instruction)
   expect(await readFile(path, 'utf8')).toBe(scheduleText)
   expect(run.tools[0]?.result).toMatchObject({ kind: 'read', data: { text: scheduleText } })
-  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'error' })
-  expect(documents.registry.list()).toEqual([])
+  if (protectedSource) expect(run.tools.at(-1)).toMatchObject({ notInvokedReason: 'kept-current',
+    result: { kind: 'read', data: { status: 'not-started', applied: false } } })
+  else expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'error' })
+  expect(documents.registry.list()).toMatchObject(separateDraft ? [{ binding: { kind: 'untitled' }, model: { source: page } }] : [])
 })
 
 const buttonExample = {

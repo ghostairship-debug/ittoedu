@@ -294,7 +294,11 @@ export class AgentFileService implements AgentFilePort {
       // descendants. A normal create/copy target in their parent does not.
       if (i < destructiveSources && this.readOnlyRoots(context).some(root => isInsideRoot(paths[i]!, root)))
         throw new Error('当前操作不能移动、重命名或删除包含只读资料的目录')
-      if (!this.mayWrite(context, paths[i]!)) throw new Error('工作空间外修改需要当前操作的明确批准')
+      if (!this.mayWrite(context, paths[i]!)) {
+        if (this.readOnlyRoots(context).some(root => isInsideRoot(root, paths[i]!)))
+          throw new AgentFilePermissionError('这是只读原件，请保留原件并另建副本。')
+        throw new Error('工作空间外修改需要当前操作的明确批准')
+      }
     }
   }
 

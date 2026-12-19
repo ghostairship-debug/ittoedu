@@ -1,7 +1,7 @@
 import { executionFileContextSchema, formatExecutionFileContext, type OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { programWritingContext } from './programWritingContext'
-import { FROZEN_HTML_DRAFT, withholdDraftEdits, hasTextAlternatives, isOrdinaryReply, manuscriptLookup, mentionedWorkspaceEntries, ordinaryDelivery, ordinaryInput, ordinarySelectedText, requestsDraftEdit, textDiscussion, type WorkspaceReferences } from './ordinaryReply'
+import { FROZEN_HTML_DRAFT, editRestriction, hasTextAlternatives, isOrdinaryReply, manuscriptLookup, mentionedWorkspaceEntries, ordinaryDelivery, ordinaryInput, ordinarySelectedText, requestsDraftEdit, textDiscussion, type WorkspaceReferences } from './ordinaryReply'
 import { programSelectionContext } from './programSelectionContext'
 import { matchTextPatch } from './textPatchMatch'
 import { compileProgramRouteEdit, routeApply, type ProgramRouteBase } from './programRouteEdit'
@@ -232,6 +232,7 @@ interface ActiveRun {
   modelImages: ExecutionModelImageProjection
   assemblyRoot?: string
   assemblyReadRoots: readonly string[]
+  readOnlyRoots: readonly string[]
   contextPreparation?: { messages: ModelChatMessage[]; initialCount: number; retainedMessages: number;
     historySources: Map<number, string>; metadata: ContextProjectionMetadata; tokens: PreparedPayloadTokenEstimator }
   record: ExecutionRunRecord; controller: AbortController; stopped: boolean
@@ -981,7 +982,7 @@ export class ExecutionEngine {
         let target = targets.get(creation.callId!)
         if (!target) {
           const { opened } = await this.options.files.execute({ runId: active.record.runId, workspaceRoot,
-            assemblyRoot: active.assemblyRoot, readOnlyRoots: active.assemblyReadRoots,
+            assemblyRoot: active.assemblyRoot, readOnlyRoots: active.readOnlyRoots,
             permission: active.permission, boundPaths: active.boundPaths }, 'file.open', { path: binding.path },
           `${active.record.runId}:continuation:${kind}:${created.documentId}`)
           if (!opened?.writable) throw new Error('当前任务没有原工程的写入权限。')
@@ -2772,10 +2773,16 @@ export class ExecutionEngine {
         && projectEntryDirectory(this.options.registry.get(single.documentId).read().model, single.selection))
       // Keep the selected source for review. Withhold the actual grant before
       // opening the run, even if the message waited in the queue or has pins.
-      if (composer && withholdDraftEdits(frozen.instruction, frozen.documents.length > 0)) {
+      const restriction = composer ? editRestriction(frozen.instruction) : undefined
+      if (restriction === 'run' || restriction === 'source' && frozen.documents.length > 0) {
         frozen.permission = 'read-only'
         for (const document of frozen.documents) document.writable = []
       }
+      // A named original may never become a tab. Protect the actual input
+      // paths, leaving an independent draft or save-as destination writable.
+      const protectedInputs = restriction === 'source' && frozen.workspaceRoot && entries
+        ? entries.names.map(name => path.resolve(frozen.workspaceRoot!, name)) : []
+      const readOnlyRoots = [...assemblyReadRoots, ...protectedInputs]
       const assemblyRoot = frozen.workspaceRoot && recordedPermissionMode(frozen.permission) !== 'read-only'
         ? await this.options.runs.assemblyDirectory(runId) : undefined
       await this.options.gateway.beginRun({ runId, actor: 'agent', documents: frozen.documents, searchSelection: frozen.selection,
@@ -2791,6 +2798,7 @@ export class ExecutionEngine {
         ...(frozen.inputContext?.attachments.length ? { materialIds: frozen.inputContext.attachments.map(item => item.attachmentId) } : {}),
         fileAccess: { permission: recordedPermissionMode(frozen.permission), boundPaths,
           ...(assemblyRoot ? { assemblyRoot } : {}), ...(assemblyReadRoots.length ? { assemblyReadRoots } : {}),
+          ...(protectedInputs.length ? { protectedInputs } : {}),
           ...(frozen.workspaceRoot ? { workspaceRoot: frozen.workspaceRoot } : {}),
           ...(frozen.conversationHomeRoot ? { conversationHomeRoot: frozen.conversationHomeRoot } : {}),
           ...(frozen.conversationHome ? { conversationHome: frozen.conversationHome } : {}) },
@@ -3213,7 +3221,7 @@ export class ExecutionEngine {
       const active: ActiveRun = { record, affinityConversationId, contextScale: 1, forceCompaction: false, contextMessages: [], contextImageSources: new Map(),
         glxGuidanceDisclosed: focusedEdit || programCatalog || stableSystem.some(message => message.content === GLX_EXPERIENCE_GUIDANCE),
         ordinaryReply, workspaceInput, deliveredReplies, openingCatalog, htmlCatalog, draftTarget, fieldCatalog, programCatalog, namedDiscovery, programEdit, programSelector, programRoutes, currentDocumentFacts: initialDocumentFacts,
-        modelImages: new ExecutionModelImageProjection(), assemblyRoot, assemblyReadRoots,
+        modelImages: new ExecutionModelImageProjection(), assemblyRoot, assemblyReadRoots, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, loadedHostNames,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
           ...(direct === 'text' ? { originalText: contentOutput.text } : {}) } } : {}),
@@ -4577,17 +4585,24 @@ export class ExecutionEngine {
     let filePreflight: { paths: string[]; outside: boolean } | undefined
     if (precomputed === undefined && !filePreflightError && tool.state !== 'returned' && fileMutationNames.has(tool.call.name) && this.options.files && record.input.workspaceRoot) try {
       filePreflight = await this.options.files.preflightMutation({ runId: record.runId, workspaceRoot: record.input.workspaceRoot,
-        assemblyRoot: active.assemblyRoot, readOnlyRoots: active.assemblyReadRoots,
+        assemblyRoot: active.assemblyRoot, readOnlyRoots: active.readOnlyRoots,
         conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
         permission: active.permission, boundPaths: active.boundPaths }, tool.call.name as typeof agentFileMutationNames[number], tool.call.input)
       tool.effectPaths = filePreflight.paths
+      // This is the user's decision to keep the input, not an attempted
+      // delivery. Don't open an approval or a change review for that file.
+      if ((tool.call.name === 'file.patch' || tool.call.name === 'file.write')
+        && filePreflight.paths.some(file => active.readOnlyRoots.some(root => isInsideRoot(root, file)))) {
+        const notice = '已按要求保留只读原件，未执行修改。'
+        return this.skipUnstarted(active, tool, 'kept-current', notice, { applied: false, notice })
+      }
     } catch (error) {
       if (error instanceof AgentFileMissingParent) tool.rejectedCreationPath = error.pendingCreationPath
       filePreflightError = error instanceof Error ? error.message : String(error)
     }
     if (precomputed === undefined && !filePreflightError && tool.state !== 'returned' && isOfficeContentTool(tool.call.name) && this.options.files?.preflightOffice && record.input.workspaceRoot) try {
       filePreflight = await this.options.files.preflightOffice({ runId: record.runId, workspaceRoot: record.input.workspaceRoot,
-        assemblyRoot: active.assemblyRoot, readOnlyRoots: active.assemblyReadRoots,
+        assemblyRoot: active.assemblyRoot, readOnlyRoots: active.readOnlyRoots,
         conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
         permission: active.permission, boundPaths: active.boundPaths }, tool.call.name, tool.call.input)
       if (tool.call.name !== 'office.inspect') tool.effectPaths = filePreflight.paths
@@ -4938,7 +4953,7 @@ export class ExecutionEngine {
                   name: tool.call.name, paths: filePreflight.paths, toolInput: tool.call.input })
               tool.result = await agentFileRegistration(tool.call.name)!.handler({ execute: async (name, input) => {
                 const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!,
-                  assemblyRoot: active.assemblyRoot, readOnlyRoots: active.assemblyReadRoots,
+                  assemblyRoot: active.assemblyRoot, readOnlyRoots: active.readOnlyRoots,
                   conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
                   permission: active.permission, boundPaths: active.boundPaths,
                   ...(filePreflight?.outside && (reason || active.approveAll) && (decision === 'allow' || decision === 'allow-all')

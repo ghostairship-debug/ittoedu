@@ -18,15 +18,16 @@ const readOnlyDirective = /^(?:只读(?=$|[\s：:])|read[- ]only(?=$|[：:]))/i
 
 // Only an explicit hold on editing applies to every local tool. A constraint
 // on a field, an example in quotes or a hold on saving alone does not.
-export function withholdDraftEdits(instruction: string, bound = true) {
+export function editRestriction(instruction: string): 'run' | 'source' | undefined {
   const copy = instruction.replace(quotedCopy, '""')
-  if (/等我确认(?:后)?\s*再\s*(?:改|修|应用|写回)/.test(copy)) return true
-  return copy.split(/[，。；！？,;!?\n]/u).some(part => {
+  if (/等我确认(?:后)?\s*再\s*(?:改|修|应用|写回)/.test(copy)) return 'run'
+  let source = false
+  for (const part of copy.split(/[，。；！？,;!?\n]/u)) {
     const step = part.trim().replace(/^请\s*/, '')
-    return readOnlyDirective.test(step)
-      || /之?前\s*先问我/.test(step) && !persistence.test(step)
-      || bound && draftRestriction(step, 'local')
-  })
+    if (readOnlyDirective.test(step) || /之?前\s*先问我/.test(step) && !persistence.test(step)) return 'run'
+    if (draftRestriction(step, 'local')) source = true
+  }
+  return source ? 'source' : undefined
 }
 
 const discussionOnly = /(?:^|[，。；！,;!\s])(?:请)?(?:只|仅)(?:需|要|想)?(?:讨论|解释|讲解|举例|给(?:我)?建议)|\b(?:only|just) (?:discuss|explain)\b/i
@@ -34,7 +35,7 @@ const discussionOnly = /(?:^|[，。；！,;!\s])(?:请)?(?:只|仅)(?:需|要|�
 /** A discussion can withhold an edit, never grant one. Both the inline
  * button and the ordinary composer use the user's unmodified instruction. */
 export function textDiscussion(instruction: string) {
-  return withholdDraftEdits(instruction) || discussionOnly.test(instruction)
+  return !!editRestriction(instruction) || discussionOnly.test(instruction)
 }
 
 // Classify the object of a request, not the subject of its explanation.
@@ -244,11 +245,12 @@ function requestedOutput(instruction: string, names: readonly string[], bound = 
 /** The same commission authorizes both the implicit whole-page tool target
  * and adoption of a plain answer. Neither can be granted by a later read. */
 export function requestsDraftEdit(instruction: string) {
-  return !withholdDraftEdits(instruction) && !workspaceDestinations(instruction).length && requestedOutput(instruction, [], true) === 'replace'
+  return !editRestriction(instruction) && !workspaceDestinations(instruction).length && requestedOutput(instruction, [], true) === 'replace'
 }
 
 /** A read-shaped result is not enough: file writes have that shape too. */
-export function manuscriptLookup({ call, result }: ExecutionToolRecord) {
+export function manuscriptLookup({ call, result, notInvokedReason }: ExecutionToolRecord) {
+  if (notInvokedReason === 'kept-current' && (call.name === 'file.patch' || call.name === 'file.write')) return true
   if (['tools.load', 'context.read', 'task.note'].includes(call.name)) return true
   // Every child effect of a sandbox script is separately journalled.
   if (call.name === 'programmatic.execute') return result?.kind === 'read' && (result.data as { status?: string })?.status === 'completed'
@@ -341,7 +343,7 @@ export function ordinarySelectedText(input: ExecutionStart) {
   const binding = target.record?.binding
   if (binding?.kind === 'dom' && binding.path.some(node =>
     ['button', 'a', 'select', 'label'].includes(node.tag) || node.attributes?.role === 'button')) return false
-  return withholdDraftEdits(input.instruction)
+  return !!editRestriction(input.instruction)
     || !/(?:保存|另存|导出|改(?:成|为)[^，。！？\n]*色|(?:调整|修改|更改|设置)[^，。！？\n]*(?:样式|颜色|字号|字体|布局)|\b(?:save|export|restyle)\b)/i.test(input.instruction)
 }
 

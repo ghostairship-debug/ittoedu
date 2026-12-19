@@ -349,7 +349,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       ...(access.assemblyRoot ? { assemblyRoot: access.assemblyRoot } : {}),
       conversationHome: access.conversationHome, conversationHomeRoot: access.conversationHomeRoot,
       boundPaths: Object.values(access.boundPaths ?? {}), approvedOutsidePaths: approvedPaths,
-      readOnlyRoots: [...referenceReadOnlyRoots, ...(access.assemblyReadRoots ?? [])],
+      readOnlyRoots: [...referenceReadOnlyRoots, ...(access.assemblyReadRoots ?? []), ...(access.protectedInputs ?? [])],
       assertActive: () => { deliverySignals.get(runId)?.signal.throwIfAborted(); if (!runGrants.has(runId)) throw new Error('任务已停止'); assertActive?.() } }
   }
   const frozenSkillRoots = new Map<string, readonly SkillRoot[]>()
