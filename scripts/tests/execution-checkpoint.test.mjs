@@ -115,6 +115,16 @@ test('checkpoint failure before spawn prevents the command and keeps prior state
   }
 })
 
+test('explicitly unbounded work keeps the supervisor and records the actual child exit', async () => {
+  const f = fixture()
+  const command = [process.execPath, '-e', 'setTimeout(() => console.log("completed"), 350)']
+  const job = f.invoke('run', f.write('open.json', { taskId: 'open', command, timeoutMs: null }))
+  const run = await awaitRun(f, job.jobId)
+  assert.equal(run.status, 'passed')
+  assert.match(fs.readFileSync(path.join(f.root, run.log), 'utf8'), /completed/)
+  assert.equal(f.state().tasks.open.status, 'in_progress')
+})
+
 test('nonzero exit and bounded timeout are persisted as failures', async () => {
   const f = fixture()
   const failure = f.invoke('run', f.write('fail.json', { taskId: 'failure', command: [process.execPath, '-e', "console.error('expected failure');process.exit(7)"], timeoutMs: 10000 }))

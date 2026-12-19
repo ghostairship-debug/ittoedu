@@ -169,9 +169,12 @@ async function supervise(specFile) {
       // The child already owns the command outcome; metadata failure cannot finish it.
       fs.writeSync(log, `\nCheckpoint start metadata: ${error.message}; continuing to observe child ${child.pid}.\n`)
     }
+    // A very fast child may finish while the initial state lock is being acquired.
+    if (terminal) return
     heartbeat = setInterval(() => {
       void update(state => { if (!terminal) state.runs[spec.jobId].lastHeartbeatAt = now(); return state }).catch(e => fs.writeSync(log, `\nCheckpoint heartbeat: ${e.message}\n`))
     }, 10000)
+    if (spec.timeoutMs === null) return
     timeout = setTimeout(() => {
       timedOut = true
       fs.writeSync(log, `\nCommand exceeded ${spec.timeoutMs} ms; stopping its recorded process tree.\n`)
@@ -179,15 +182,13 @@ async function supervise(specFile) {
       if (process.platform === 'win32') spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
       else { try { process.kill(-child.pid, 'SIGKILL') } catch { child.kill('SIGKILL') } }
     }, spec.timeoutMs)
-    // A very fast child may finish while the initial state lock is being acquired.
-    if (terminal) { clearInterval(heartbeat); clearTimeout(timeout) }
   } catch (error) { await finish(null, null, error) }
 }
 
 async function run(inputFile) {
   const input = json(path.resolve(root, inputFile))
   if (!input.taskId || !Array.isArray(input.command) || !input.command.length || !input.command.every(v => typeof v === 'string')) throw new Error('Run spec needs taskId and an executable/argument array.')
-  if (!Number.isFinite(input.timeoutMs) || input.timeoutMs < 100 || input.timeoutMs > 3600000) throw new Error('Specify a timeoutMs from 100 to 3600000.')
+  if (input.timeoutMs !== null && (!Number.isFinite(input.timeoutMs) || input.timeoutMs < 100 || input.timeoutMs > 3600000)) throw new Error('Specify timeoutMs as null for no deadline or a number from 100 to 3600000.')
   const jobId = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
   const folder = path.join(root, 'output/execution-checkpoints', jobId)
   fs.mkdirSync(folder, { recursive: true })
