@@ -292,6 +292,10 @@ export class DocumentToolGateway implements ToolGateway {
   constructor(private readonly registry: DocumentRegistry, private readonly drivers: readonly DocumentDriver[], private readonly createId: () => string, private readonly options: DocumentToolGatewayOptions = {}) {
     this.hostServicesConfigured = options.services !== undefined
     this.hostTools = new HostToolCoordinator(options.services ?? {}, registry, {
+      currentComputeProject: async runId => {
+        const current = await this.componentProjectDocument(runId, undefined, 'read')
+        return this.issueTarget(runId, current.documentId, { kind: 'document' }, { observed: current })
+      },
       resolveComputeProject: async (runId, project, jobId) => {
         const { snapshot, target } = await this.resolveEditSnapshot(runId, project)
         return { target, model: snapshot.model, member: path =>

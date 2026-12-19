@@ -367,6 +367,13 @@ function withNamedDiscovery(tools: ModelToolDefinition[], hint = '') {
 
 function searchOperations(candidates: Map<string, string>, query: string) {
   const terms = query.toLowerCase().split(/\s+/)
+  // A query can include the operation's name alongside prose. Resolve it
+  // against this run's catalog only. Several names still require a choice.
+  const named = [...candidates.keys()].filter(name => {
+    const id = name.toLowerCase()
+    return id.includes('.') && (terms.includes(id) || terms.includes(id.replaceAll('.', '_')))
+  })
+  if (named.length) return named.slice(0, 5).map(name => ({ name }))
   return [...candidates].flatMap(([name, description]) => {
     const action = toolLabel(name)
     const manual = toolRegistration(name)?.manual?.label
@@ -572,8 +579,8 @@ function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file
 const programActions = new Set(['project.read', 'project.apply', 'file.read', 'file.list', 'workflow', LOAD_TOOLS])
 // The ordinary program paths support the same local edit and source adoption
 // arguments as files. Don't disclose slide insertion geometry for each variant.
-const programApply = z.union([projectFileToolSchemas['project.edit'].extend({ finish: z.boolean().optional() }),
-  ...projectFileToolSchemas['project.write'].options])
+const programApply = z.union([projectFileToolSchemas['project.edit'], ...projectFileToolSchemas['project.write'].options]
+  .map(schema => schema.extend({ finish: z.boolean().optional() })))
 const programText = z.strictObject({ target: z.string().min(1), content: z.string(), finish: z.boolean().optional() })
 const programPreview = z.union([
   viewObserveInputSchema.options[0].pick({ target: true, detail: true, viewport: true, purpose: true }),
@@ -615,7 +622,7 @@ function programEditingTools(tools: ModelToolDefinition[], selection: readonly T
         : '改所选对象用 selected，') + (base.some(item => item.base.text !== undefined) ? 'text 和 style 可一起提交，' : '')
         + '软件定位并限定样式范围，一次撤销。' : '')
         + (routes ? '改程序页序、固定目标、条件或状态字段可一次提交 routes 数组，使用当前 routes 的 id 和 key。' : '')
-        + '自由源码用已有片段的 path 和 edits:[{old,new}]，old 唯一。整份用 content 或 from，多文件可展开工具。只需此次修改时加 finish:true。' }
+        + '自由源码用已有片段的 path 和 edits:[{old,new}]，old 唯一。整份用 content 或 from，多文件可展开工具。无需再验证或交付时可加 finish:true。' }
     if (tool.name === 'text.replace') return { ...tool, inputSchema: z.toJSONSchema(programText) as ModelJsonObject,
       description: '改所选的一处文案。target 用该项的 writableTarget，content 只放替换后的完整文字。单处文字已是全部任务时加 finish:true，软件按应用回执结束。' }
     if (tool.name === 'project.read') return { ...tool, description: '按 path 读当前稿，含未存修改。path="pages" 查页名、id 和路径。query 定位原文，full=true 读全文，nextOffset 续读。换查询或改后直接跳到指定 offset 须加 refresh:true。' }
@@ -2287,7 +2294,7 @@ export class ExecutionEngine {
     const unavailable = names.filter(name => !active.tools.some(item => item.name === name))
       .map(name => ({ name, code: toolRegistration(name) ? 'service-unavailable' : 'unknown-tool',
         message: toolRegistration(name) ? '当前宿主服务未接通；有效工具已展开' : '未注册此工具名；有效工具已展开' }))
-    return { loaded: requested.filter(family => active.tools.some(item => familyOfTool(item.name) === family)), ...scripts,
+    return { ...(!active.namedDiscovery && { loaded: requested.filter(family => active.tools.some(item => familyOfTool(item.name) === family)) }), ...scripts,
       ...(names.length || input.names ? { tools: active.tools.filter(item => names.includes(item.name)).map(({ name }) => ({ name })), unavailable } : {}),
       ...(!active.namedDiscovery && { available }) }
   }

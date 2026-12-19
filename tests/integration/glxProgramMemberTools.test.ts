@@ -270,7 +270,7 @@ it('uses the selected compute output for a single program member, preserving edi
   const title = '<h1>新标题</h1><img src="logo.svg">' + html
   await call('project.read', { path: main }, 'review')
   expect((await call('project.apply', { path: main, content: title }, 'review')).commit).toBe('committed')
-  expect((await call('project.apply', { project, path, from })).commit).toBe('committed')
+  expect((await call('project.apply', { project, path, from, finish: true })).commit).toBe('committed')
   expect((await call('project.read', { project, path: main })).content).toBe(title)
   expect(display((await call('project.read', { project, path: page })).content)).toBe('7 票胜出')
   const logo = directory + 'logo.svg'

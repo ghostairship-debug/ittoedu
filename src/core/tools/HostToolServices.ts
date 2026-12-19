@@ -268,6 +268,7 @@ function logicalTaskTargetContext(context: unknown, original: z.infer<typeof hos
 }
 
 interface HostAuthority {
+  currentComputeProject?(runId: string): Promise<string>
   resolveComputeProject?(runId: string, project: string, jobId: string): Promise<{ target: ToolTarget; model: DocumentSnapshot['model']
     member(path: string): { name: string; bytes: Uint8Array } | undefined }>
   prepareNativeDocument?(runId: string, target: DelegationTarget, hostTaskTargets?: readonly unknown[]): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant>
@@ -770,11 +771,14 @@ export class HostToolCoordinator {
   async runCompute(runId: string, operationId: string, input: ComputeRunInput): Promise<ToolResult> {
     const run = this.writableRun(runId)
     if (!this.services.compute) return this.serviceUnavailable('内置 Python 计算服务未配置')
+    const { sources = [], script, project: explicitProject, projectSources = [], ...request } = input
+    // Bind before asynchronous workspace reads. A project script must never fall back to a namesake on disk.
+    const project = explicitProject ?? (projectSources.length ? await this.authority.currentComputeProject?.(runId) : undefined)
+    if (projectSources.length && !project) return this.serviceUnavailable('当前宿主无法绑定计算所需的工程。')
     const availability = await this.services.compute.availability?.()
     if (availability && !availability.available) return this.serviceUnavailable(availability.reason ?? '受限计算后端尚未配置')
     if (!operationId || operationId.length > 512) throw new Error('计算操作身份无效')
     const jobId = `compute-${documentDigest([runId, operationId])}`
-    const { sources = [], script, project, projectSources = [], ...request } = input
     const paths = script && !project ? [script, ...sources] : sources
     if (paths.length && !this.services.computeInputs) return this.serviceUnavailable('计算输入文件读取尚未接入')
     const inputs = [...((paths.length ? await this.services.computeInputs!.freeze(runId, paths) : request.inputs) ?? [])]

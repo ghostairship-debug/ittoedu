@@ -182,10 +182,10 @@ it('edits the received untitled web page in place from the human revision', asyn
   expect(documents.registry.list()).toMatchObject([{ documentId, dirty: true, model: { source: updated }, undoDepth: current.undoDepth + 1 }])
 })
 
-it('looks up a purpose without listing unrelated names, then reads source and receives one page', async () => {
+it.each(['搜索文件正文', 'file.grep search current files for text', 'file_grep'])('looks up %s without listing unrelated names, then reads source and receives one page', async query => {
   const replies: Reply[] = [
     { name: 'tools.load', input: {} },
-    { name: 'tools.load', input: { query: '搜索文件正文' } },
+    { name: 'tools.load', input: { query } },
     { name: 'tools.load', input: { families: ['external'], names: ['web.search'] } },
     { name: 'file.grep', input: { path: '排期.txt', query: '报名' } }, page,
   ]
@@ -200,6 +200,8 @@ it('looks up a purpose without listing unrelated names, then reads source and re
   expect(JSON.stringify(bodies[1].messages)).not.toContain('file.grep')
   expect(JSON.stringify(bodies[2].messages.at(-1))).toContain('file.grep')
   expect(names(bodies[2])).toEqual(['file.read', 'tools.load', 'file.grep'].map(wire))
+  expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { tools: [{ name: 'file.grep' }] } })
+  expect(run.tools[1].result).not.toHaveProperty('data.loaded')
   expect(JSON.stringify(bodies.slice(0, 3))).not.toContain('web.search')
   for (const body of bodies.slice(3)) expect(names(body)).toEqual(['file.read', 'tools.load', 'file.grep', 'web.search'].map(wire))
   expect(JSON.stringify(bodies)).not.toMatch(/web\.open|file\.trash|工具族|机械装配|project\.read|office\.edit/)

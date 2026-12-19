@@ -544,6 +544,9 @@
           "content": {
             "type": "string"
           },
+          "finish": {
+            "type": "boolean"
+          },
           "intent": {
             "$ref": "#/$defs/__schema15"
           },
@@ -571,6 +574,9 @@
         "properties": {
           "content": {
             "type": "string"
+          },
+          "finish": {
+            "type": "boolean"
           },
           "from": {
             "minLength": 1,

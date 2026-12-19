@@ -186,7 +186,28 @@ it('discovers a newly written workspace tool in a fresh conversation, then runs 
     const limited = await host.tools.issueTarget('limited', doc.documentId, { kind: 'document' })
     for (const target of [limited, project]) expect(await host.tools.execute('limited', target, {
       name: 'compute.run', input: { project: target, script } })).toMatchObject({ kind: 'error' })
+    const input = { script, projectSources: [table], inputArgs: true }
+    expect(await host.tools.execute('limited', 'implicit', { name: 'compute.run', input }))
+      .toMatchObject({ kind: 'error', code: 'not-authorized' })
+    const other = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10(),
+      resources: { components: {}, assets: {} } }, 'other.glx')
+    await host.tools.beginRun({ runId: 'multi', actor: 'agent', documents: [other, doc].map(({ documentId }) =>
+      ({ documentId, writable: [{ kind: 'document' }] })), fileAccess: { permission: 'workspace', workspaceRoot: root } })
+    expect(await host.tools.execute('multi', 'ambiguous', { name: 'compute.run', input }))
+      .toMatchObject({ kind: 'error', code: 'project-ambiguous' })
+    await host.tools.attachRunDocument('multi', doc.documentId, true, 'select')
+    expect(await host.tools.execute('multi', 'invalid', { name: 'compute.run', input: { ...input, project: doc.documentId } }))
+      .toMatchObject({ kind: 'error', code: 'invalid-target' })
     expect(start).toHaveBeenCalledTimes(2)
+    for (const [id, args] of [['current', input], ['workspace', { script, projectSources: [] }]] as const) {
+      const result = await host.tools.execute('multi', id, { name: 'compute.run', input: args })
+      if (result.kind !== 'read') throw new Error(JSON.stringify(result))
+      const { job } = result.data as { job: string }
+      expect(await host.tools.execute('multi', 'wait-' + id, { name: 'job.wait', input: { job, milliseconds: 5000 } }))
+        .toMatchObject({ kind: 'read', data: { status: 'ready' } })
+    }
+    expect(start.mock.calls[2]?.[0]).toMatchObject({ code: current, inputs: [{ name: '报名.xlsx', bytes: new Uint8Array([41]) }] })
+    expect(start.mock.calls[3]?.[0]).toMatchObject({ code, inputs: [] })
   } finally {
     await engine.shutdown()
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
