@@ -215,7 +215,7 @@ export function projectFinalDeliveryContext(runId: string, messages: readonly Mo
 // Only these named envelopes need business receipt interpretation. Stored native
 // history retains the previous opaque spelling; recognize it here without
 // renaming calls or making old/approximate aliases executable.
-const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.read', 'file.save', 'document.export', 'task.delivery', 'task.note', 'programmatic.execute',
+const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.read', 'file.patch', 'file.save', 'document.export', 'task.delivery', 'task.note', 'programmatic.execute',
   'view.observe', 'view.navigate', 'view.click', 'view.input', 'view.check',
   'job.status', 'job.wait', 'job.cancel', 'delegate.agent', 'delegate.resume', 'delegate.readonly', 'delegate.start', 'local.run',
   ...htmlActionToolCatalog.map(tool => tool.name)].flatMap(name => [
@@ -346,6 +346,46 @@ function requestedSourcePage(runId: string, content: string, journal: readonly P
   if (tool.call.name === 'file.read' && typeof input.limit === 'number') return JSON.stringify({ kind: 'read', data: tool.result.data })
 }
 
+// A local edit often changes the label before the code that implements it.
+// Keep the original versioned read and the actual patch calls together. Stop
+// on a different operation, a missing receipt or a break in the version chain.
+function workingAuthorRead(messages: readonly ModelChatMessage[], tools: ReadonlyMap<number, string>,
+  bounded: readonly ModelChatMessage[], initialCount: number) {
+  let base: { path: string; version: string } | undefined
+  for (let index = messages.length - 1; index >= initialCount; index--) {
+    const message = messages[index]!
+    if (message.role !== 'tool') continue
+    if (bounded[index]?.role !== 'tool') return
+    const name = tools.get(index)
+    if (name !== 'file.patch' && !(base && name === 'file.read')) return
+    if (typeof message.content !== 'string') return
+    try {
+      const { data } = JSON.parse(message.content)
+      if (!data || typeof data.path !== 'string' || (base && data.path !== base.path)) return
+      if (name === 'file.read') {
+        if (data.view === 'author' && data.version === base?.version && data.offset === 0 && data.truncated === false) return index
+        return
+      }
+      if (data.status !== 'applied' || typeof data.beforeVersion !== 'string' || typeof data.afterVersion !== 'string'
+        || (base && data.afterVersion !== base.version)) return
+      base = { path: data.path, version: data.beforeVersion }
+    } catch { return }
+  }
+}
+
+// A paged raw read can otherwise leave many copies of the playback runtime in
+// every later preview. Only retire excerpts of versions actually replaced here.
+function replacedWebPages(journal: readonly ProgrammaticJournalEntry[]) {
+  const replaced = new Set<string>()
+  for (const { call, result } of journal) {
+    if (call.name !== 'file.patch' || result?.kind !== 'read') continue
+    const write = result.data as { status?: string; path?: string; beforeVersion?: string }
+    if (write?.status === 'applied' && write.path && write.beforeVersion)
+      replaced.add(JSON.stringify([write.path, write.beforeVersion]))
+  }
+  return replaced
+}
+
 // A program edit may span several reads and an unrelated workbook change.
 // Keep the actual, versioned read, never synthesize an updated source or edit target.
 function workingProgramReads(messages: readonly ModelChatMessage[], tools: ReadonlyMap<number, string>, initialCount: number,
@@ -443,6 +483,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
       messageTools.set(index, callNames.get(message.tool_call_id)!)
   })
   const workingMessages = retireSupersededObservationMessages(runId, messages, protectedStart)
+  const replaced = ordinary && replacedWebPages(journal)
   const programReads = retainToolTurns > 0 && textLimit === undefined
     ? workingProgramReads(workingMessages, messageTools, initialCount, journal) : undefined
   const sourceExcerpts = new Map<number, ModelChatMessage>()
@@ -450,6 +491,21 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   let imagesArchived = 0, encodedImageBytesRemoved = 0, toolBytesRemoved = 0
   const projected = workingMessages.map((message, index): ModelChatMessage => {
     const name = messageTools.get(index)
+    if (replaced?.size && name === 'file.read' && index >= initialCount && index < protectedStart
+      && typeof message.content === 'string') {
+      try {
+        const { data, modelDelivery } = JSON.parse(message.content)
+        const sourceId = modelDelivery?.source?.sourceId
+        if (sourceId && (data?.view === 'raw' || data?.view === 'author')
+          && replaced.has(JSON.stringify([data.path, data.version]))) {
+          const content = JSON.stringify({ kind: 'read', archivedContext: sourceId,
+            data: { path: data.path, version: data.version, view: data.view, offset: data.offset, total: data.total },
+            notice: '修改前的原始读取已归档，可用 context.read 按 sourceId 回读。' })
+          toolBytesRemoved += Buffer.byteLength(message.content) - Buffer.byteLength(content)
+          return { ...message, content }
+        }
+      } catch { /* Preserve unfamiliar receipts unchanged. */ }
+    }
     if (message.role === 'tool' && typeof message.content === 'string'
       && name && (/^job\.(?:status|wait|cancel)$/.test(name) || /^delegate\./.test(name) || name === 'local.run')) {
       try { message = metadata ? metadata.receipt(message, name) : { ...message, content: JSON.stringify(modelToolResult(name, JSON.parse(message.content))) } }
@@ -597,8 +653,19 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   toolBytesRemoved += Math.max(0, projected.length === bounded.length ? projected.reduce((sum, message, index) =>
     message === bounded[index] ? sum : sum + modelJsonBytes(message) - modelJsonBytes(bounded[index]), 0)
     : modelJsonBytes(projected) - modelJsonBytes(bounded))
-  // Offer a requested page only to the turn consuming it. The engine measures
-  // the actual provider request and can revert to the normal excerpt under pressure.
+  // A requested page normally lasts one turn. Only the ongoing edit keeps
+  // its base. The engine can still revert to the excerpt under pressure.
+  if (retainToolTurns > 0 && textLimit === undefined && ordinary) {
+    const index = workingAuthorRead(workingMessages, messageTools, bounded, initialCount)
+    if (index !== undefined && index < protectedStart) {
+      const original = workingMessages[index]!
+      const content = requestedSourcePage(runId, String(original.content), journal) ?? original.content
+      if (content !== bounded[index]!.content) {
+        sourceExcerpts.set(index, bounded[index]!)
+        bounded[index] = { ...original, content }
+      }
+    }
+  }
   if (retainToolTurns > 0 && textLimit === undefined) for (let index = protectedStart; index < bounded.length; index++) {
     const message = projected[index]!
     if (!['file.read', 'read'].includes(messageTools.get(index) ?? '') || typeof message.content !== 'string') continue

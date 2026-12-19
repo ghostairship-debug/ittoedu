@@ -285,6 +285,37 @@ it('delivers the requested author page once while keeping default file reads and
   expect(current.data.nextCursor).toBeTruthy()
 })
 
+it.each(['x'.repeat(9500), '落叶'.repeat(11000)])('keeps one requested author source across consecutive local edits (%#)', async filler => {
+  const page = '<!doctype html><html><body>安静区' + filler
+    + '<script>const closingHour = 20; const lastEntry = 19</script></body></html>'
+  const file = 'garden.html'
+  const { send, requests, workspace, documents } = await fixture([
+    { name: 'file.read', input: { path: file, limit: 64000 } },
+    { name: 'file.patch', input: { path: file, oldText: '安静区', newText: '静园' } },
+    { name: 'file.patch', input: { path: file, oldText: 'closingHour = 20', newText: 'closingHour = 21' } },
+    { name: 'file.read', input: { path: 'notes.txt' } }, '已改。'])
+  const path = join(workspace.rootPath, file)
+  await writeFile(path, page)
+  await writeFile(join(workspace.rootPath, 'notes.txt'), '最后入园时间待定')
+  const { documentId, epoch, revision } = await documents.open(path)
+  await send('把安静区改名为静园，闭园推迟一小时，再读 notes.txt。', {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  const outputs = (turn: number) => requests[turn].messages.filter(m => m.role === 'tool')
+    .map(m => JSON.parse(String(m.content)))
+  const [base] = outputs(1)
+  expect(base.data.text).toBe(page)
+  expect(outputs(2)[0]).toEqual(base)
+  const [original, title, rule] = outputs(3)
+  expect(original).toEqual(base)
+  expect(title.data.beforeVersion).toBe(base.data.version)
+  expect(rule.data.beforeVersion).toBe(title.data.afterVersion)
+  // The smaller page uses the normal history excerpt, which includes its tail.
+  const [retired] = outputs(4)
+  expect(retired.archivedContext).toBeTruthy()
+  expect(retired.data?.text).toBeUndefined()
+  expect(JSON.stringify(requests[4].messages)).not.toContain(filler)
+})
+
 it('keeps same-name attachment reads directly available while comparing with the current HTML page', async () => {
   const replies: Parameters<typeof respond>[0][] = [{ name: 'file.read', input: { path: 'night.html' } }]
   const { send, requests, workspace, documents, service } = await fixture(replies)

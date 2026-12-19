@@ -554,7 +554,7 @@ function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file
         ? { ...tool, description: '把 sources 复制到 destination，单个文件可用 name 改名，不覆盖。按本次要求另存当前网页时默认取现稿，补齐目录和本地依赖。其他复制默认磁盘版，目标需为已有目录。sourceVersion 可选 current 或 disk。' }
         : { ...tool, description: '按指定文件名另存当前网页，保留未存人改。成功后可用 file.patch 只改副本。', inputSchema: { type: 'object', properties: {}, additionalProperties: false } }
       : binding === 'file' && tool.name === 'file.read'
-      ? { ...tool, description: '读取 UTF-8 当前稿，含未保存修改。HTML 默认给创作源码和手改，view="raw" 读完整原文。整份可给 limit=64000，nextCursor 传给 cursor 续页。' }
+      ? { ...tool, description: '读取 UTF-8 当前稿，含未保存修改。HTML 默认 author 已含作品脚本和手改，raw 另含软件回放代码。整份可给 limit=64000，续页用 cursor=nextCursor。' }
       : tool.name === 'file.write' && workspace?.destination && !active?.loadedHostNames?.has(tool.name)
       ? destinationWrite(tool)
       : binding === 'draft' && tool.name === 'file.patch' && quick.has(tool.name)
