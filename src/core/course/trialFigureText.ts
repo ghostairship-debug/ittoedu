@@ -16,7 +16,7 @@ export function trialReadings(view: TrialPresentation, series: XlsxTrialSeries,
     { key: 'reference', label: decision.threshold.label + ' ' + decision.threshold.cell,
       value: actual.reference + (actual.percent ? '%' : '') },
   ]
-  const numbers = { numerator: '实报合计', denominator: '总数', required: '需达到' }
+  const numbers = { numerator: '分子合计', denominator: '分母合计', required: '分子分界值' }
   for (const key of Object.keys(numbers) as (keyof typeof numbers)[]) {
     if (actual[key] !== undefined) readings.push({ key, label: numbers[key], value: String(actual[key]) })
   }

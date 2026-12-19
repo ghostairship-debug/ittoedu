@@ -73,17 +73,16 @@ export function xlsxTrialDecision(sheet: Worksheet, area: CellRange, trial: Tria
     (_, i) => numerator - trial.original + trial.minimum + i)
   facts.denominator = denominator
   const heading = text(top.first.row - 1, top.first.column)
-  const denominatorHeading = text(top.first.row - 1, bottom.first.column)
-  // The validated sum above identifies the actual input column. Only an
-  // explicit unit declaration should override the original count convention.
+  // A ratio can compare different quantities. Only the numerator's own
+  // heading can supply a unit for the input and its difference.
   const unit = /[（(]\s*单位\s*[:：]\s*([^（）()\n]+)[）)]$/.exec(heading)?.[1].trim()
   if (heading) facts.unitCell = cellName({ row: top.first.row - 1, column: top.first.column })
   if (unit) facts.unit = unit
-  else if (denominatorHeading === '人数' || /人数$|[（(]人[）)]$/.test(heading)) facts.unit = '人'
+  else if (/人数$|[（(]人[）)]$/.test(heading)) facts.unit = '人'
   const inputRow = position(trial.input)!.row
   const category = text(inputRow, Math.min(top.first.column, bottom.first.column) - 1)
   const group = category && sheet.cells.some(item => item.value === category && !item.formula
     && visible(item.cell) && rangeContains(area, position(item.cell)!)) ? category : ''
-  if (group && heading) facts.inputLabel = group + heading + (facts.unit === '人' && !heading.includes('人') ? '人数' : '')
+  if (group && heading) facts.inputLabel = group + ' · ' + heading
   return resolved
 }

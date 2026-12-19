@@ -21,9 +21,9 @@ function mountTrial(project: typeof trialProjection, paint: ReturnType<typeof cr
   const original = project(view, series, series.original)
   const ratio = (reading: typeof original) => reading.numerator !== undefined && reading.denominator !== undefined
     ? reading.numerator + ' / ' + reading.denominator : ''
-  const difference = (reading: typeof original) => reading.difference === undefined ? ''
-    : reading.difference > 0 ? '还差 ' + reading.difference + unit
-      : reading.difference === 0 ? '刚好达标' : '已超过 ' + -reading.difference + unit
+  const difference = ({ difference: gap, required }: typeof original) => gap === undefined ? ''
+    : gap === 0 ? '等于分界值 ' + required + unit
+      : '比分界值 ' + required + (gap > 0 ? ' 少 ' : ' 多 ') + Math.abs(gap) + unit
   const summary = (reading: typeof original) =>
     [ratio(reading), reading.reading, reading.result, difference(reading)].filter(Boolean).join(' · ')
   const initial = view.value ?? series.original
@@ -137,8 +137,7 @@ h2{margin:0;font-weight:700;line-height:1.35}
 .top{justify-content:space-between}
 #trial-threshold{font-size:14px;color:var(--rule);font-weight:650}
 .marked::before{content:"";display:inline-block;vertical-align:middle;width:18px;border-top:2px dashed;margin-right:6px}
-.summary{background:#fff4e8;color:#81421d;border-radius:10px;padding:10px 12px}
-[data-achieved=true] .summary{background:#e7f5ef;color:#085947}
+.summary{background:#edf4f9;color:#19364a;border-radius:10px;padding:10px 12px}
 #trial-reading,#trial-result{font-size:clamp(17px,3.8vw,22px);font-weight:750}
 #trial-state{font-weight:650}
 #trial-gap{font-weight:700}

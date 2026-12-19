@@ -38,8 +38,9 @@ it('recalculates the complete 0–40 series in one worker without publishing the
   expect(row(40)).toEqual(['成行', '90.0%', '100.0%', '96.7%'])
   expect(trial.decision).toMatchObject({
     cell: 'I1', reading: 'I4', threshold: { cell: 'F1', value: .7 },
-    denominator: 60, inputLabel: '乙班报名人数', unit: '人',
+    denominator: 60, inputLabel: '乙班 · 报名',
   })
+  expect(trial.decision?.unit).toBeUndefined()
   expect(trial.decision?.numerator?.slice(23, 25)).toEqual([41, 42])
   expect(trial.decision?.achieved.indexOf(true)).toBe(24)
   const bound = bindTableTrial(createTableContentData({ rows: [
@@ -69,7 +70,7 @@ it('uses workbook results for shifted references, a changed threshold and row-de
   const result = await run()
   expect(result.decision).toMatchObject({
     achieved: [false, false, false, true, true], numerator: [0, 1, 2, 3, 4], denominator: 4,
-    inputLabel: '东区已到人数', threshold: { cell: 'F1', value: .75, label: '底线' },
+    inputLabel: '东区 · 已到', threshold: { cell: 'F1', value: .75, label: '底线' },
   })
   expect(result.cells[0].values).toEqual(['等待', '等待', '等待', '到齐 A1', '到齐 A1'])
   sheet.getCell('I2').value = { formula: 'ROW()+C2' }

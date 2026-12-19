@@ -44,12 +44,13 @@ it('uses declared units on the referenced input, without treating a caption or a
     { cell: 'J7', value: 41 / 60, formula: 'SUM(C5:C6)/SUM(B5:B6)', numberFormat: '0.0%' },
   ] }, parseXlsxSelectionRange('I4:J7'), results())?.facts
   expect(decision('发放量（暂估）')?.unit).toBeUndefined()
+  expect(decision('已报名人数')?.unit).toBe('人')
   const facts = decision('发放量（单位：份）')!
   expect(facts).toMatchObject({ unit: '份', unitCell: 'C4', numerator: [41, 42, 43, 44, 45] })
   const updated = refreshGlxTrialFigure(original, '', 'chart-x', table,
     { ...results(), decision: { ...facts, achieved: results().decision.achieved } }).html
   const dom = new JSDOM(updated, { runScripts: 'dangerously' })
-  try { expect(dom.window.document.getElementById('trial-gap')?.textContent).toBe('还差 1份') }
+  try { expect(dom.window.document.getElementById('trial-gap')?.textContent).toBe('比分界值 42 少 1份') }
   finally { dom.window.close() }
   expect(() => applyTrialFieldEdit(updated, { kind: 'text', authorKey: 'tick', initialValue: '50%',
     scope: { 'dom:4:data-id': 'chart-x' }, binding: { kind: 'dom', baseline: '50%', path: [
@@ -83,7 +84,7 @@ it('uses native SVG point identities and one worksheet result series offline, in
   try {
     const doc = dom.window.document
     expect(doc.getElementById('trial-point-J7')?.textContent).toBe('68.3%')
-    expect(doc.getElementById('trial-gap')?.textContent).toBe('还差 1人')
+    expect(doc.getElementById('trial-gap')?.textContent).toBe('比分界值 42 少 1人')
     const slider = doc.querySelector<HTMLInputElement>('input[type=range]')!
     slider.value = '24'
     slider.dispatchEvent(new dom.window.Event('input'))
@@ -111,7 +112,9 @@ it('refreshes the selected source only, preserving the authored label, chart, op
   chart.series[0].name = '进度'
   const next = editGlxTrialFigure(html, path, 'chart-x', { value: 24, label: '东区 & 人数', chart,
     feedback: { result: '等待', text: '仍有名额 </script> 请核对' } })
-  const refreshed = refreshGlxTrialFigure(next, path, 'chart-x', table, results(0.75))
+  const changedRule = results(0.75)
+  changedRule.cells[0].values[4] = 'ALARM'
+  const refreshed = refreshGlxTrialFigure(next, path, 'chart-x', table, changedRule)
   expect(refreshed.review).toEqual([{ line: 1, text: '达到 70% 即可' }, { line: 2, text: '还差 1 人' }])
   expect(refreshed.html.startsWith(outer)).toBe(true)
   const trial = readGlxTrialFigure(refreshed.html, path)!
@@ -126,7 +129,7 @@ it('refreshes the selected source only, preserving the authored label, chart, op
     expect(text('result')).toBe('等待')
     expect(text('ratio')).toBe('42 / 60')
     expect(text('point-J7')).toBe('70.0%')
-    expect(text('facts')).toContain('还差 4人')
+    expect(text('facts')).toContain('比分界值 45 少 4人')
     expect(text('category-I5')).toBe('西部')
     expect(text('series-J4')).toBe('进度')
     expect(text('feedback-0')).toBe('仍有名额 </script> 请核对')
@@ -137,7 +140,8 @@ it('refreshes the selected source only, preserving the authored label, chart, op
     input.value = '27'
     input.dispatchEvent(new dom.window.Event('input'))
     expect(text('ratio')).toBe('45 / 60')
-    expect(text('result')).toBe('已达标')
+    expect(text('result')).toBe('ALARM')
+    expect(text('feedback-2')).toBe('')
     expect(doc.getElementById('trial-feedback-0')?.hidden).toBe(true)
   } finally { dom.window.close() }
   const invalid = structuredClone(trial.chart!)
@@ -212,7 +216,7 @@ it('keeps equality below a strict minimum after refreshing a professional chart'
   const dom = new JSDOM(updated, { runScripts: 'dangerously' })
   try {
     const doc = dom.window.document, slider = doc.querySelector<HTMLInputElement>('input[type=range]')!
-    for (const [n, outcome, gap] of [['24', '等待', '还差 1人'], ['25', '已达标', '刚好达标']]) {
+    for (const [n, outcome, gap] of [['24', '等待', '比分界值 43 少 1人'], ['25', '已达标', '等于分界值 43人']]) {
       slider.value = n
       slider.dispatchEvent(new dom.window.Event('input'))
       expect(doc.getElementById('trial-result')?.textContent).toBe(outcome)

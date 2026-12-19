@@ -70,9 +70,8 @@ export function createTrialPresentation(table: TrialSelection, options: TrialCol
       fontSize: 18, textColor: '#1c3548', showLegend: false, showCategoryAxis: true, showValueAxis: true,
       showGridLines: true, barDirection: 'horizontal', ...(percent && { valueMin: 0, valueMax: 100 }) },
     series: { id: ref(0, options.value), name, color: '#466ab1' }, accent: '#08745d',
-    points, feedback: [...new Set(results)].map(result => ({
-      result, text: decision.achieved[results.indexOf(result)] ? '已达到原表要求。' : '还没达到要求，可以调整输入再试。',
-    })),
+    // The IF result is already displayed. Only the author adds an explanation.
+    points, feedback: [...new Set(results)].map(result => ({ result, text: '' })),
     showThreshold: true, takeaway: !!options.takeaway,
   }
 }
@@ -164,6 +163,6 @@ export function refreshTrialPresentation(view: TrialPresentation, before: XlsxTr
   // becomes unreachable it must not be shown for a different outcome.
   const results = outcomes(series)
   for (const result of new Set(results)) if (!view.feedback.some(f => f.result === result))
-    view.feedback.push({ result, text: series.decision.achieved[results.indexOf(result)] ? '已达到原表要求。' : '还没达到要求，可以调整输入再试。' })
+    view.feedback.push({ result, text: '' })
   applyTrialChart(view, series, checkedTrialChart(view, series))
 }

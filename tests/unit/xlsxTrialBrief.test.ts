@@ -19,7 +19,7 @@ it('offers the original and boundary without shipping the script or entire serie
     ],
   }
   const brief = xlsxTrialBrief(selection, series)
-  expect(brief).toContain('成行线 75%，尚差 4 人')
+  expect(brief).toContain('成行线 75%，分子比分界值 45 少 4 人')
   expect(brief).toContain('23\t暂缓\t41/60\t68.3%')
   expect(brief).toContain('27\t成行\t45/60\t75.0%')
   expect(brief).not.toMatch(/旧标题|课程|71\.7%/)

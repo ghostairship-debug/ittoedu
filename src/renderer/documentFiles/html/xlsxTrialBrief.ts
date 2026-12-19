@@ -17,8 +17,8 @@ function wording(display: string) {
 
 export const trialPercent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 12 })
 
-/** Send only the measured original and the first successful input for a confirmed
- * monotone rule. Other decisions retain the adjacent outcomes below. */
+/** Show the original and both sides of a monotone IF boundary.
+ * Other decisions retain the adjacent outcomes below. */
 function decisionBrief(selection: VisibleSelection, series: XlsxTrialSeries, label: string) {
   const { input, original, minimum, maximum, decision } = series
   if (!decision) return
@@ -34,7 +34,8 @@ function decisionBrief(selection: VisibleSelection, series: XlsxTrialSeries, lab
   const results = values(cell), readings = values(reading)
   if (!results || !readings) return
   const indices = [...new Set([at, Math.max(0, first - 1), first])].sort((a, b) => a - b)
-  const gap = numerator && at < first ? '，尚差 ' + (numerator[first] - numerator[at]) + (unit ? ' ' + unit : '') : ''
+  const gap = numerator && at < first
+    ? '，分子比分界值 ' + numerator[first] + ' 少 ' + (numerator[first] - numerator[at]) + (unit ? ' ' + unit : '') : ''
   const index = columns.indexOf(position(reading)!.column)
   const groups = index > 0 && rows.length <= 6 ? rows.flatMap((row, r) => {
     const id = cellName({ row, column: columns[index] })
@@ -53,17 +54,17 @@ function decisionBrief(selection: VisibleSelection, series: XlsxTrialSeries, lab
   ].join('\n')
 }
 
-export function xlsxTrialAttachmentBrief(name: string, series: XlsxTrialSeries, professional: boolean, points = 3) {
+export function xlsxTrialAttachmentBrief(name: string, series: XlsxTrialSeries, professional: boolean, points?: number) {
   const offer = '可直接嵌入“' + name + '”作为试算区'
   const decision = series.decision
   if (!professional || !decision) return offer + '，支持输入、拖动和恢复原值。'
-  const height = 520 + Math.max(0, points - 3) * 33
   const explanation = decision.achieved.includes(true) && decision.achieved.includes(false) ? '两种判定的可改说明' : '可改判定说明'
   const counts = decision.numerator ? ',numerator,denominator' : ''
-  return offer + '（建议宽度自适应，留足 310px，高约 ' + height + 'px）。含实报与试算、达标线、'
-    + (counts ? '差额、' : '') + explanation + '，可输入、拖动、恢复。外层无需重复。自绘可加载 ' + xlsxTrialDataName(name)
-    + '，window.trialData 含 original、threshold（0–1）、' + (decision.strict ? 'strict（严格大于）、' : '') + 'rows[{value,' + decision.cell + ',' + decision.reading
-    + counts + ',achieved}]。' + decision.cell + ' 是判定，' + decision.reading + ' 是读数。'
+  return offer + '。含实报与试算、' + (points ? points + ' 个图表读数、' : '') + '参考线、'
+    + (counts ? '差额、' : '') + explanation + '，可输入、拖动、恢复。' + xlsxTrialDataName(name)
+    + ' 的 window.trialData 含 original、threshold（0–1）、' + (decision.strict ? 'strict、' : '') + 'rows[{value,' + decision.cell + ',' + decision.reading
+    + counts + ',achieved}]。' + decision.cell + ' 是原表判定，achieved 表示读数 ' + decision.reading
+    + (decision.strict ? ' > ' : ' ≥ ') + 'threshold。'
 }
 
 /** Plain, editable message text. Use only cells still in the visible selection. */
