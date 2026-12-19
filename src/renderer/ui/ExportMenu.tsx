@@ -39,7 +39,7 @@ export function ExportMenu({ busy, hasFlowSurface, onExport, onExportSettings, o
       <div className="export-menu__title">选择导出格式</div>
       <button type="button" role="menuitem" disabled={busy} data-testid="export-single-html" className="export-menu__item" onClick={(event) => choose(event, 'single-html', 'offline-portable')}>
         <Code size={18} />
-        <span><strong>单文件 HTML</strong><small>整件作品和运行所需资源。需要联网时会提示</small></span>
+        <span><strong>单文件 HTML</strong><small>整件作品按画布布局显示。需要联网时会提示</small></span>
       </button>
       <button type="button" role="menuitem" disabled={busy} data-testid="export-web-package" className="export-menu__item" onClick={(event) => choose(event, 'web-package')}>
         <Archive size={18} />
@@ -74,7 +74,7 @@ export function ExportMenu({ busy, hasFlowSurface, onExport, onExportSettings, o
       {onExportSettings && <button type="button" role="menuitem" disabled={busy} data-testid="export-settings" className="export-menu__item" onClick={event => {
         event.currentTarget.closest('details')?.removeAttribute('open')
         onExportSettings()
-      }}><SlidersHorizontal size={18} /><span><strong>导出设置</strong><small>选择页面、顺序与纸型，或单独导出网页程序</small></span></button>}
+      }}><SlidersHorizontal size={18} /><span><strong>导出设置</strong><small>按网页自身布局单独导出，或选页面、顺序与纸型</small></span></button>}
     </div>
   </details>
 }

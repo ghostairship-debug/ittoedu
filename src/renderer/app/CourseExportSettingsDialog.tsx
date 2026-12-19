@@ -42,11 +42,13 @@ export function CourseExportSettingsDialog({ pages, programs = [], flowIds = [],
       <header className="course-export__header">
         <h2 className="modal__title" id="course-export-settings-title">导出设置</h2>
         <p className="modal__message" id="course-export-description">{interactive
-          ? '仅导出所选网页程序，保留当前修改、图片和已开放的试算数据。' +
+          ? '仅导出所选网页，按网页自身布局显示，保留当前修改、图片和已开放的试算数据。' +
             (format === 'web-package' ? '解压 ZIP 后打开 index.html。' : '用浏览器打开 HTML 文件即可运行。')
           : format === 'docx' ? '每份流式讲义会单独生成一个 Word 文档。'
           : format === 'pptx' ? '导出演示页和空间镜头。互动程序在幻灯片中只显示静态内容。'
-          : '按下方顺序输出静态页面。需要实际试算或投票时，请导出网页。'}</p>
+          : '按下方顺序输出静态页面。需要实际试算或投票时，请导出网页。'}
+          {!interactive && programs.length > 0 && <> <button type="button" className="secondary-button"
+            onClick={() => setFormat('single-html')}>单独导出互动网页</button></>}</p>
       </header>
       <FitRow className="course-export__options">
         <label>格式 <select autoFocus aria-label="导出格式" value={format} onChange={event => setFormat(event.target.value as CourseSettingsFormat)}>
