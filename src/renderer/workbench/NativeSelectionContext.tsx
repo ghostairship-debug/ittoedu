@@ -14,6 +14,7 @@ import { ImageCropOverlay } from '../editing/crop/ImageCropOverlay'
 import { SlideLightActions, slideLightMenuItems } from '../editing/quickbar/SlideLightActions'
 import type { SlideLightCommand } from '../editing/commands/slideLightCommands'
 import { ElementAiButton } from './elementCards/ElementAiCard'
+import { elementCardKey } from './elementCards/elementCardController'
 import { placeQuickBar, rotatedBoundingBox, unionBoxes, visibleBounds, type QuickBarAnchor, type QuickBarBounds, type QuickBarRect } from '../editing/quickbar/placeQuickBar'
 import { QuickBarAiButton, QuickBarButton, QuickBarColorButton, QuickBarLabel, QuickBarMenu, QuickBarPopoverButton, QuickBarSeparator, SelectionQuickBar } from '../editing/quickbar/SelectionQuickBar'
 import { usePointerGesture } from '../editing/quickbar/usePointerGesture'
@@ -637,7 +638,12 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
     onCommit={result => { setCropping(null); cropPatch({ x: result.frame.x, y: result.frame.y, width: result.frame.width, height: result.frame.height, crop: result.crop, fit: 'stretch', cropX: .5, cropY: .5 }) }}
     onCancel={() => setCropping(null)} /> : null
   const barAnchor: QuickBarAnchor | null = anchor && rotationHandles.length ? { ...anchor, rotationHandles } : anchor
+  const fieldCardKey = enabled && !textEditing && documentId && selectedAuthor && authorTarget && elementCardKey(documentId, authorTarget)
   return <span ref={marker} className="native-selection-context" aria-hidden="true">
+    {/* Child-frame fields may have no host DOM node. Publish the same measured selection as the bar,
+        separately from author-field nodes so a missing measurement cannot read back its old bounds. */}
+    {fieldCardKey && anchor && <span key={JSON.stringify([fieldCardKey, anchor])} data-element-card-anchor={fieldCardKey}
+      style={{ position: 'fixed', ...anchor, pointerEvents: 'none' }} />}
     {pinnedBoxes.map((box, index) => <span key={index} aria-hidden="true" data-pinned-object="true" className="native-selection-context__pinned"
       style={{ left: box.left, top: box.top, width: box.width, height: box.height, transform: box.rotation ? `rotate(${box.rotation}deg)` : undefined }} />)}
     {content && !textEditing && !hideQuickBar && <SelectionQuickBar label="选中对象快捷工具" anchor={barAnchor} bounds={view} suspended={barSuspended} selectionKey={`${documentId}:${locationId}:${stateId}:${ids}:${authorIdentity}`} aboveOffset={ROTATION_HANDLE_CLEARANCE}>

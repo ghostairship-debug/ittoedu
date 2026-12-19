@@ -38,6 +38,10 @@ function attachAnchor(key: string, node: HTMLElement | null, target?: ExecutionS
 }
 function locateTarget(card: ElementCardView): { node: HTMLElement | null; rect: DOMRect | null } {
   const target = card.target, registered = workbenchSelection.targetView(card.documentId)
+  if (target.kind === 'course-instance' && (target.authorField || target.dataPath)) {
+    const anchor = [...document.querySelectorAll<HTMLElement>('[data-element-card-anchor]')].find(node => node.dataset.elementCardAnchor === card.key)
+    if (anchor) return { node: anchor, rect: anchor.getBoundingClientRect() }
+  }
   const identity = target.kind === 'course-instance' && (target.authorField ? authorFieldIdentity(target.instanceId, target.authorField)
     : target.dataPath && target.fieldScope !== 'flowLayout' && target.from === undefined && target.to === undefined ? authorFieldIdentity(target.instanceId, { kind: 'text', dataPath: target.dataPath, fieldScope: target.fieldScope ?? 'data', initialValue: '' }) : '')
   const fieldNode = identity ? [...document.querySelectorAll<HTMLElement>('[data-author-field-identity]')].find(value => value.dataset.authorFieldIdentity === identity) : null
