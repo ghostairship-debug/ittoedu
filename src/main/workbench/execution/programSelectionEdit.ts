@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { singleProgramInstance } from '../../../core/course/embeddedProgram'
 import { readTrialAuthorField } from '../../../core/course/trialAuthorField'
 import { componentProjectFiles } from '../../../core/projectFiles/componentPlatform/projection'
+import { applyHtmlSourceEdit } from '../../../shared/html/htmlSourceEdits'
 import { escapeHtmlAttribute, escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
 import { createHtmlSourceLocator } from '../../../shared/html/htmlSourceLocator'
 import { parseHtmlSourceDocument } from '../../../shared/html/htmlSourceParser'
@@ -17,8 +18,10 @@ export interface ProgramEditBase {
   path: string
   source: string
   selector: string
+  styleAnchor?: string
   target: Extract<ToolTarget, { kind: 'course-instance' }>
-  startTag: HtmlSpan
+  elementSpan: HtmlSpan
+  tagEnd: number
   overrides?: Record<string, string>
   text?: string
   valueSpan?: HtmlSpan
@@ -40,6 +43,21 @@ export function selectionApply(selection: ProgramEditSelection) {
 }
 
 const marker = 'data-guoling-local'
+const authorKey = 'data-cw-author-key'
+
+// A class can move between elements after any interaction. It remains useful
+// for finding related rules, but a local change must follow the bound element.
+function classDependent(selector: string) {
+  let found = false
+  cssLanguage.parser.parse(selector + '{}').iterate({ enter(node) {
+    if (node.name === 'ClassSelector') found = true
+  } })
+  return found
+}
+
+function localSelector(base: ProgramEditBase) {
+  return base.styleAnchor ? '[' + authorKey + '=' + JSON.stringify(base.styleAnchor) + ']' : base.selector
+}
 
 /** The selector and declaration block remain ordinary, independently editable CSS.
  * Only a single, still-identifiable rule belongs to the local style shortcut. */
@@ -81,7 +99,10 @@ export function prepareProgramEdit(model: DocumentModel, target: ToolTarget, anc
   const tag = parseHtmlStartTag(source, start)
   if (!local || !tag || local.styleSpan.end > start) return
   const overrides = instance.authoring?.records?.[field.authorKey]?.overrides
-  const base = { path, source, target, selector, startTag: { start, end: tag.end }, overrides: overrides?.style, ...local }
+  const styleAnchor = classDependent(selector)
+    ? tag.attributes.find(attr => attr.name === authorKey)?.decodedValue || field.authorKey : undefined
+  const base = { path, source, target, selector, styleAnchor, elementSpan: anchor.elementSpan, tagEnd: tag.end,
+    overrides: overrides?.style, ...local }
   // A DOM identity can locate the owning element without authorizing a
   // dynamic value, live state or manual override to become literal HTML.
   if (field.kind !== 'text' || !valueSpan || field.binding.textSlot || field.binding.context?.length
@@ -93,14 +114,15 @@ export function prepareProgramEdit(model: DocumentModel, target: ToolTarget, anc
 /** Re-locate after a commit, even if the selected text itself was rewritten.
  * Never substitute a same-looking label found elsewhere in the file. */
 export function refreshProgramEdit(base: ProgramEditBase, model: DocumentModel): ProgramEditBase | undefined {
-  const { target, path, selector } = base, field = target.authorField!
+  const { target, path } = base, field = target.authorField!
   if (model.kind !== 'course-v10' || target.instanceId !== singleProgramInstance(model.project, [target])?.id) return
   const source = componentProjectFiles(model.project, model.resources, path).find(item => item.path === path)?.content
   if (!source) return
   const overrides = model.project.instances[target.instanceId]?.authoring?.records?.[field.authorKey!]?.overrides ?? {}
   const found = createHtmlSourceLocator(source).locateAuthorRecord({ kind: field.kind, scope: field.scope,
     binding: field.binding!, overrides }, field.authorKey!, true)
-  if (!found || indexStyleTargets(source).select(found.elementSpan.start)?.selector !== selector) return
+  const selector = found && indexStyleTargets(source).select(found.elementSpan.start)?.selector
+  if (!found || !selector || selector !== base.selector && selector !== localSelector(base)) return
   const authorField = { ...field, initialValue: found.value, binding: { ...field.binding!, path: found.path, baseline: found.value } }
   const refreshed = prepareProgramEdit(model, { ...target, authorField },
     { path, selector, elementSpan: found.elementSpan, valueSpan: found.valueSpan ?? undefined })
@@ -171,14 +193,23 @@ function checkEdit(base: ProgramEditBase, input: LocalEdit, latestModel?: Docume
 
 interface Patch { span: HtmlSpan; replacement: string }
 function patchesFor(base: ProgramEditBase, input: LocalEdit): Patch[] {
-  const { source } = base
+  const { source, elementSpan } = base
   const patches: Patch[] = []
-  const tag = base.startTag
+  const tag = { start: elementSpan.start, end: base.tagEnd }
+  const style = input.style?.trim()
+  let opening = source.slice(tag.start, tag.end)
+  if (style && base.styleAnchor) {
+    // A tag such as <td> only exists in its original parsing context.
+    const result = applyHtmlSourceEdit(source, { type: 'attributes', target: { kind: 'element', from: tag.start, to: elementSpan.end },
+      patch: { [authorKey]: base.styleAnchor } })
+    if (!result.ok) throw new Error(result.message)
+    opening = result.source.slice(tag.start, tag.end + result.source.length - source.length)
+  }
   // Pin the element even when only the stylesheet changes. Keep the delimiters
   // as rebase neighbours so an independent caption change can still coexist.
   const guardTag = () => {
     const span = { start: tag.start + 1, end: tag.end - 1 }
-    patches.push({ span, replacement: source.slice(span.start, span.end) })
+    patches.push({ span, replacement: opening.slice(1, -1) })
   }
   if (input.text !== undefined) {
     if (!base.valueSpan || base.text === undefined) throw new Error('当前选区不是可直接写回的静态文字，请使用可写文字句柄或实际数据源。')
@@ -188,12 +219,12 @@ function patchesFor(base: ProgramEditBase, input: LocalEdit): Patch[] {
     const start = value.start - tag.end > 512 ? value.start : tag.start
     if (start === value.start) guardTag()
     const encoded = input.text === base.text ? source.slice(value.start, value.end) : escapeHtmlText(input.text)
-    patches.push({ span: { start, end: value.end }, replacement: source.slice(start, value.start) + encoded })
+    const prefix = start === tag.start ? opening + source.slice(tag.end, value.start) : ''
+    patches.push({ span: { start, end: value.end }, replacement: prefix + encoded })
   }
   if (input.style !== undefined) {
-    const style = input.style.trim()
     if (input.text === undefined) guardTag()
-    patches.push({ span: base.styleSpan, replacement: style ? selectedRule(base.selector, style) : '' })
+    patches.push({ span: base.styleSpan, replacement: style ? selectedRule(localSelector(base), style) : '' })
   }
   return patches
 }

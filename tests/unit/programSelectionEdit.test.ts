@@ -49,15 +49,54 @@ it('uses each enclosing item key for identical buttons across successive multi-e
   expect(() => compileProgramSelection(selection, [...edits, edits[0]!], initial)).toThrow(/同一对象/)
   expect(() => compileProgramSelection(selection, [...edits, { target: 'handle-west', text: '误改' }], initial)).toThrow(/writableTarget/)
   const first = apply(html, compileProgramSelection(selection, edits, initial).edits)
-  expect(first).toContain(item('north').replace('报名', '北场') + item('south').replace('报名', '南场') + item('west'))
+  const anchored = (key: string, text: string) => item(key).replace('>报名', ' data-cw-author-key="' + key + '">' + text)
+  expect(first).toContain(anchored('north', '北场') + anchored('south', '南场') + item('west'))
   const next = refreshProgramSelection(selection, model(first))!
   expect(next.map(({ base }) => [base.text, base.style])).toEqual([['北场', 'color:teal'], ['南场', 'color:teal']])
   const second = apply(first, compileProgramSelection(next, [
     { target: 'handle-north', style: '' }, { target: 'handle-south', style: 'color:maroon' },
   ], model(first)).edits)
   expect(second.match(/data-guoling-local/g)).toHaveLength(1)
-  expect(second).toContain('[data-key="south"] .join {\ncolor:maroon')
+  expect(second).toContain('[data-cw-author-key="south"] {\ncolor:maroon')
   expect(second).toContain(item('west'))
+})
+
+it('keeps a local style on the selected element when a class moves to another button', () => {
+  const shared = '<style>.station{color:navy}.accent{outline:solid}</style>'
+  const original = shared + '<button class="station accent">首站</button><button class="station">末站</button>'
+  const base = selected(model(original), { ...target, authorField: { kind: 'text', authorKey: 'start', initialValue: '首站',
+    binding: { kind: 'dom', baseline: '首站', textIndex: 0, path: [
+      { tag: 'body', index: 1 }, { tag: 'button', index: 0, attributes: { class: 'station accent' } },
+    ] } } })
+  expect(base.selector).toBe('.accent')
+  expect(apply(original, compileProgramEdit(base, { text: '出发' }).edits)).toBe(original.replace('首站', '出发'))
+  const styled = apply(original, compileProgramEdit(base, { style: 'color:red' }, model(original)).edits)
+  expect(styled).toContain(shared)
+  expect(styled).toContain('[data-cw-author-key="start"] {\ncolor:red')
+  expect(styled).toContain('<button class="station accent" data-cw-author-key="start">首站</button><button class="station">末站</button>')
+  const moved = styled.replace('station accent', 'station').replace('station">末站', 'station accent">末站')
+  const refreshed = refreshProgramEdit(base, model(moved))!
+  expect(refreshed).toMatchObject({ text: '首站', style: 'color:red' })
+  const cleared = apply(moved, compileProgramEdit(refreshed, { style: '' }, model(moved)).edits)
+  expect(cleared).not.toContain('data-guoling-local')
+  expect(cleared).toContain(shared)
+  expect(cleared).toContain('<button class="station accent">末站</button>')
+})
+
+it('updates the existing local rule in place for a class inside a table', () => {
+  const original = '<style data-guoling-local=".mark">.mark {color:blue}</style>' +
+    '<table><tbody><tr><td class="mark">首站</td><td>末站</td></tr></tbody></table>'
+  const base = selected(model(original), { ...target, authorField: { kind: 'text', authorKey: 'cell', initialValue: '首站',
+    binding: { kind: 'dom', baseline: '首站', textIndex: 0, path: [
+      { tag: 'body', index: 1 }, { tag: 'table', index: 0 }, { tag: 'tbody', index: 0 }, { tag: 'tr', index: 0 },
+      { tag: 'td', index: 0, attributes: { class: 'mark' } },
+    ] } } })
+  expect(base.style).toBe('color:blue')
+  const styled = apply(original, compileProgramEdit(base, { style: 'color:green' }, model(original)).edits)
+  expect(styled.match(/data-guoling-local/g)).toHaveLength(1)
+  expect(styled).not.toContain('color:blue')
+  expect(styled).toContain('<td class="mark" data-cw-author-key="cell">首站</td><td>末站</td>')
+  expect(refreshProgramEdit(base, model(styled))?.style).toBe('color:green')
 })
 
 it('patches the selected text node and native nested CSS in one ordinary file edit, then reopens and removes the local rule', () => {
