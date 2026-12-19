@@ -7,7 +7,7 @@ import { PreviewNetworkPolicy } from '../../previewNetworkPolicy'
 import { configureRestrictedSession, hardenWebContents, isAllowedHtmlPreviewFrameUrl, isAllowedHtmlPreviewChildFrameUrl } from '../../security'
 import { HtmlPreviewService, HtmlPreviewUnavailableError, type HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
 import { HtmlActionService, type HtmlActionPreviewPort } from './HtmlActionService'
-import { HtmlActionDesktopPort } from './HtmlActionDesktopPort'
+import { authoringViewport, HtmlActionDesktopPort } from './HtmlActionDesktopPort'
 import { ObservationImageStore } from './ObservationImageStore'
 import { taskTargetViewport } from '../../../shared/workbench/taskTargetContext'
 import { previewSandbox } from '../../../shared/html/localForms'
@@ -65,7 +65,7 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
     if (this.disposed || input.runId && this.stopped.has(input.runId)) throw new Error('HTML 观察已停止')
     const existing = input.runId ? this.owned.get(input.runId) : undefined
     const key = JSON.stringify([input.documentId, input.epoch, input.revision])
-    const viewport = input.viewport ?? (existing?.documentId === input.documentId && existing.epoch === input.epoch
+    let viewport = input.viewport ?? (existing?.documentId === input.documentId && existing.epoch === input.epoch
       ? existing.viewport : undefined) ?? targetViewport
     // Preserve this task's interaction state even if a live tab opens in the meantime.
     const current = existing?.key === key && !existing.closed ? await existing.context : undefined
@@ -89,8 +89,12 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
         if (!this.options.live) throw new HtmlPreviewUnavailableError('missing')
         const context = await this.options.live.automationContextForDocument(input)
         if (this.disposed || input.runId && this.stopped.has(input.runId)) throw new Error('HTML 观察已停止')
-        // A changed local dependency must never trigger a reload in the user's tab.
-        if (!context.resourcesChanged?.()) {
+        // The user's editor consumes clicks as selections. Play the same
+        // revision in the existing task preview without changing their mode.
+        const editing = input.runId ? await authoringViewport(context) : null
+        if (editing) {
+          if (editing.width && editing.height) viewport = editing
+        } else if (!context.resourcesChanged?.()) {
           if (existing) this.close(existing)
           return context
         }

@@ -827,6 +827,7 @@ export function HtmlPreviewPane({ lease, documents, committed, analysis: provide
     <div className="html-preview-pane__workspace">
       <div className="html-preview-pane__body document-canvas" {...canvas.viewport}>
         <iframe ref={frame} title="HTML 预览" src={lease.url} sandbox={previewSandbox} referrerPolicy="no-referrer"
+          data-authoring-active={editMode || modePending || contentEditing || inspecting || hand || undefined}
           style={{ pointerEvents: hand || modePending || modeIssue ? 'none' : undefined, left: canvas.left, top: canvas.top,
             width: canvas.width, height: canvas.height, transform: `scale(${canvas.scale})` }}
           onLoad={() => controller.current?.frameLoaded()} onError={() => { setModePending(false); setModeIssue('预览未能加载。可重新连接或切换源码，文档和输入均保留。') }} />

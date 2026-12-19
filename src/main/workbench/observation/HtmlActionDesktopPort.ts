@@ -65,17 +65,27 @@ function frameFor(context: PageActionAutomationContext, frameToken?: string): { 
   return { contents, frame: frames[0]! }
 }
 
-function iframeScript(url: string, operation: 'rect' | 'navigate', loadId?: string, index?: number): string {
+function iframeScript(url: string, operation: 'rect' | 'navigate' | 'authoring', loadId?: string, index?: number): string {
   return `(() => { const frames = Array.from(document.querySelectorAll('iframe')).filter(frame => frame.src === ${JSON.stringify(url)});
     if (frames.length !== 1 || !frames[0].contentWindow) return null;
     const frame = frames[0];
-    ${operation === 'navigate'
+    ${operation === 'authoring'
+      ? `return frame.hasAttribute('data-authoring-active') ? { width: frame.clientWidth, height: frame.clientHeight } : null;`
+      : operation === 'navigate'
       ? `frame.contentWindow.postMessage({ type: 'html-preview.navigate', loadId: ${JSON.stringify(loadId)}, index: ${JSON.stringify(index)} }, '*'); return true;`
       : `const rect = frame.getBoundingClientRect(); const style = getComputedStyle(frame);
          if (style.display === 'none' || style.visibility === 'hidden') return null;
          return { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
            viewportWidth: window.innerWidth, viewportHeight: window.innerHeight };`}
   })()`
+}
+
+/** The editor owns pointer input in this viewport. Measure the host iframe,
+ * not the page inside it, so a scaled canvas keeps its logical size. */
+export async function authoringViewport(context: HtmlPreviewAutomationContext) {
+  if (context.source === 'isolated') return null
+  return contentsFor(context).mainFrame.executeJavaScript(iframeScript(context.lease.url, 'authoring')) as
+    Promise<{ width: number; height: number } | null>
 }
 
 /** Consume the same live readiness used by formal capture, before reading DOM and screenshot together. */
@@ -404,6 +414,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     }
     frameFor(context, frameToken)
     if (!isCurrent()) throw new Error('HTML 观察已停止')
+    if (!isPublishedActionContext(context) && await authoringViewport(context)) return blocked('authoring-active')
     const attachedHere = !contents.debugger.isAttached()
     if (attachedHere) contents.debugger.attach('1.3')
     const command = async (method: string, parameters: Record<string, unknown>) => {

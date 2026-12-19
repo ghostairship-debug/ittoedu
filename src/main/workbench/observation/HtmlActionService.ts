@@ -600,6 +600,10 @@ export class HtmlActionService {
         if (!result.applied) {
           if (result.reason) facts.reason = result.reason
           if (result.blockedBy) facts.blockedBy = result.blockedBy
+          if (result.reason === 'authoring-active' && session.kind === 'html') {
+            this.retire(session, true)
+            throw new Error('该页面已切到人工编辑，未发送输入。请用 html.observe 重新观察当前稿后操作。')
+          }
           throw new Error(result.reason === 'stale-element'
             ? 'HTML 元素已变化，请重新观察' : `HTML 操作未应用：${result.reason ?? '未知原因'}`)
         }

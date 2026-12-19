@@ -365,6 +365,25 @@ describe('M28 HTML action sessions', () => {
     f.service.stopRun('run')
   })
 
+  it('drops the live handles if the user starts editing between observation and input', async () => {
+    const f = fixture()
+    const document = { documentId: 'doc', epoch: 'epoch', revision: 2 }
+    await f.service.beginDocumentRun('editing', document)
+    const first = await f.service.observe('editing', { detail: 'state' })
+    const act = f.frames.act
+    f.frames.act = async () => ({ applied: false, reason: 'authoring-active', trustedInputDispatched: false })
+    await expect(f.service.click('editing', { operationId: 'press', handle: first.elements[0]!.handle }))
+      .rejects.toMatchObject({ actionReceipt: { application: 'not_applied', trustedInputDispatched: false } })
+    expect(f.clicks()).toBe(0)
+    f.frames.act = act
+    const next = await f.service.executeDocumentAction('editing', document, { name: 'html.observe',
+      operationId: 'again', input: { detail: 'state' } })
+    expect(next.elements[0]!.handle).not.toBe(first.elements[0]!.handle)
+    await f.service.click('editing', { operationId: 'new-click', handle: next.elements[0]!.handle })
+    expect(f.clicks()).toBe(1)
+    f.service.stopRun('editing')
+  })
+
   it('observes current state after click/input, requires new handles, retains action receipts and revokes on Stop', async () => {
     const f = fixture()
     await f.service.beginDocumentRun('run', { documentId: 'doc', epoch: 'epoch', revision: 2 })
