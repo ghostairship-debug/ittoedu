@@ -1,10 +1,11 @@
 import { indexHtmlElements } from '../../shared/html/htmlSourceScanner'
+import { observeHtmlSourceOrder } from '../../shared/html/htmlSourceOrder'
 import { mountPagination, type HtmlPreviewPagination } from './htmlPreviewPagination'
 import { mountPlaceholders } from './htmlPreviewPlaceholders'
 import { watchHtmlPreviewDiagnostics } from './htmlPreviewDiagnostics'
 import { vueCallSite } from './vueCallSite'
 import { HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema } from '../../shared/workbench/htmlPreview'
-import { findHtmlElement, patchPlacedImage } from './patchPlacedImage'
+import { patchPlacedImage } from './patchPlacedImage'
 import type { z } from 'zod'
 import type { HtmlPointProbeRequest, PlacedImagePatch } from '../../shared/workbench/htmlPreview'
 import { createElementDragPreview, inlineMarkupWrites, probeHtmlElements } from './probeHtmlElements'
@@ -64,6 +65,7 @@ type Command = Init | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Re
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
+  sourceOrder: ReturnType<typeof observeHtmlSourceOrder>
   isRuntimeNode(node: Node): boolean
   receivedGesture(event: Event): boolean
   withoutTracking(work: () => void): void
@@ -74,6 +76,8 @@ interface RuntimeNodeTracking {
 function trackScriptMutations(doc: Document): RuntimeNodeTracking {
   const win = doc.defaultView as (Window & typeof globalThis) | null
   const marked = new WeakSet<Node>()
+  const finishOrder = observeHtmlSourceOrder(doc)
+  let capturing = true
   const markup = inlineMarkupWrites(doc)
   const gestures = new WeakSet<Event>()
   const restores: Array<() => void> = []
@@ -127,11 +131,20 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
     method(win.Document.prototype, 'createElement', () => {}, mark)
     method(win.Document.prototype, 'createElementNS', () => {}, mark)
     method(win.Document.prototype, 'createTextNode', () => {}, mark)
-    method(win.Node.prototype, 'appendChild', (_self, args) => mark(args[0]))
-    method(win.Node.prototype, 'insertBefore', (_self, args) => mark(args[0]))
+    // Moving an existing sibling during parsing preserves its source. A new
+    // element or a redrawn value still carries its original runtime mark.
+    const insert = (parent: unknown, child: unknown) => {
+      if (capturing && child instanceof win.Element && child.isConnected && child.parentElement === parent) return
+      mark(child)
+    }
+    method(win.Node.prototype, 'appendChild', (self, args) => insert(self, args[0]))
+    method(win.Node.prototype, 'insertBefore', (self, args) => insert(self, args[0]))
     method(win.Node.prototype, 'replaceChild', (_self, args) => mark(args[0]))
     for (const name of ['append', 'prepend', 'before', 'after', 'replaceWith']) {
-      method(win.Element.prototype, name, (_self, args) => { for (const item of args) mark(item) })
+      method(win.Element.prototype, name, (self, args) => {
+        const parent = name === 'append' || name === 'prepend' ? self : (self as Element).parentElement
+        for (const item of args) insert(parent, item)
+      })
     }
     method(win.Element.prototype, 'replaceChildren', self => mark(self))
     method(win.Element.prototype, 'insertAdjacentHTML', (self, args) => {
@@ -159,6 +172,7 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
   }
   return {
     markupOf: markup.lookup,
+    sourceOrder() { capturing = false; return finishOrder() },
     receivedGesture: event => gestures.has(event),
     isRuntimeNode(node) {
       if (documentWritten) return true
@@ -170,23 +184,26 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
   }
 }
 
-function pathFor(element: Element): HtmlPreviewTargetReport['domPath'] {
+type SourceChildren = (parent: Element | Document) => Element[] | HTMLCollection
+
+function pathFor(element: Element, children: SourceChildren): HtmlPreviewTargetReport['domPath'] {
   const path: HtmlPreviewTargetReport['domPath'] = []
   for (let current: Element | null = element; current; current = current.parentElement) {
-    const parent = current.parentElement
-    const index = parent ? Array.prototype.indexOf.call(parent.children, current) as number
-      : Array.prototype.indexOf.call(current.ownerDocument.children, current) as number
+    const parent: Element | Document = current.parentElement ?? current.ownerDocument
+    const original = Array.prototype.indexOf.call(children(parent), current) as number
+    const index = original >= 0 ? original : Array.prototype.indexOf.call(parent.children, current) as number
     path.unshift({ name: current.localName, index })
   }
   return path
 }
 
-function sectionOrder(element: Element): number | null {
+function sectionOrder(element: Element, children: SourceChildren): number | null {
   for (let section: Element | null = element; section; section = section.parentElement) {
     if (section.localName !== 'section') continue
     const parent = section.parentElement
     if (!parent || (parent !== element.ownerDocument.body && !(parent.localName === 'main' && parent.parentElement === element.ownerDocument.body))) continue
-    return Array.from(parent.children).filter(child => child.localName === 'section').indexOf(section)
+    const index = Array.from(children(parent)).filter(child => child.localName === 'section').indexOf(section)
+    return index < 0 ? null : index
   }
   return null
 }
@@ -225,6 +242,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   if (!win || !doc.body) return () => {}
   const diagnostics = earlyDiagnostics ?? watchHtmlPreviewDiagnostics(doc)
   const tracking = inheritedTracking ?? trackScriptMutations(doc)
+  const order = tracking.sourceOrder()
+  const sourceChildren: SourceChildren = parent => order.get(parent)?.filter((node): node is Element =>
+    node.nodeType === Node.ELEMENT_NODE) ?? parent.children
   const inputOptions: PreviewInputOwner['options'] = inheritedInput?.options ?? { editing: () => false, select: () => {} }
   const releaseInput = inheritedInput?.release ?? installAuthoringInputArbitration(doc, inputOptions)
   const inputWindow = win as Window & { __cwHtmlPreviewInputOwner?: PreviewInputOwner['options'] }
@@ -320,7 +340,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     return { handle: handleOf(node), kind: isImage(node) ? 'image' : 'text',
       ...(jsxCall && { jsxCall }),
-      domPath: pathFor(element), sectionOrder: sectionOrder(element),
+      domPath: pathFor(element, sourceChildren), sectionOrder: sectionOrder(element, sourceChildren),
       rawText: isImage(node) ? node.getAttribute('src') ?? '' : node.data,
       attributeName: isImage(node) ? 'src' : null,
       // A child DOM path must never resolve against an accidentally similar
@@ -873,8 +893,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.select-source' && visible) {
       const path = htmlPreviewTargetReportSchema.shape.domPath.safeParse(message.domPath)
       if (!path.success || !path.data.length) return
-      const element = findHtmlElement(doc, path.data)
-      if (!element) return
+      let element: Element | undefined
+      for (const step of path.data) {
+        element = sourceChildren(element ?? doc)[step.index]
+        if (element?.localName !== step.name) return
+      }
+      if (!element?.isConnected) return
       element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
       if (!editMode) return
       let node: Text | HTMLImageElement | undefined

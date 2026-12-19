@@ -129,13 +129,18 @@ function locateTarget(source: string, report: HtmlPreviewTargetReport, identity:
   const parsed = read(), { scan, index } = parsed
   const tree = parsed.tree()
   let target = tree && pathToSource(tree, report.domPath)
-  // A startup script can reorder parsed controls before the first observation.
-  // A contradictory item key or action rules out the old sibling position.
-  const matches = report.authoring && scopedAddress(report.authoring.record)
-  if (tree && target && matches && !matches(target)) {
-    const candidates = sourceElements(tree).filter(matches)
-    if (candidates.length !== 1) return rejection(report.handle, 'not-unique')
-    target = candidates[0]!
+  const record = report.authoring?.record
+  if (tree && record) {
+    if (record.kind !== report.kind || record.scope?.['html:frame'] || record.scope?.['document:path'])
+      return rejection(report.handle, 'not-unique')
+    // A key or action can relocate a field. Other attributes can contradict
+    // the reported position, but a class name alone must not choose a sibling.
+    const matches = scopedAddress(record)
+    if (matches && (!target || !matches(target))) {
+      const candidates = sourceElements(tree).filter(matches)
+      if (candidates.length !== 1) return rejection(report.handle, 'not-unique')
+      target = candidates[0]!
+    } else if (!matches && !matchesBindingPath(target, record)) return rejection(report.handle, 'not-unique')
   }
   if (!target || target.sourceIndex === null) return rejection(report.handle, 'not-unique')
   const selected = target.sourceIndex
@@ -215,6 +220,16 @@ function matchesAttributes(node: RenderedElement, attributes: Record<string, str
     : node.attributes[name] === value)
 }
 
+function matchesBindingPath(node: RenderedElement | null, record: ComponentAuthorRecord) {
+  const path = record.binding.path
+  for (let i = path.length - 1; i >= 0; i--) {
+    const step = path[i]!
+    if (!node || node.name !== step.tag.toLowerCase() || !matchesAttributes(node, step.attributes)) return false
+    node = node.parent
+  }
+  return true
+}
+
 /** Attach each DOM key to its original ancestor before ignoring layout wrappers.
  * No sibling index or caption is allowed to break a tie between keyed items. */
 function scopedAddress(record: ComponentAuthorRecord) {
@@ -280,11 +295,7 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
   }
   if (!target) {
     target = pathToSource(root, [{ name: 'html', index: 0 }, ...record.binding.path.map(step => ({ name: step.tag, index: step.index }))])
-    let node: RenderedElement | null = target
-    for (const step of [...record.binding.path].reverse()) {
-      if (!node || !matchesAttributes(node, step.attributes)) return null
-      node = node.parent
-    }
+    if (!matchesBindingPath(target, record)) return null
   }
   if (!target || target.sourceIndex === null || (rewrite && target.name !== record.binding.path.at(-1)?.tag)) return null
   const element = index.elements[target.sourceIndex]!

@@ -3,6 +3,8 @@ import { locateHtmlSourceTarget, escapeHtmlText, createHtmlSourceLocator, locate
 import type { HtmlTargetReport } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import * as sourceParser from '../../src/shared/html/htmlSourceParser'
 import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html/htmlSourceStructure'
+import { bindingAtSource, observeHtmlSourceOrder } from '../../src/shared/html/htmlSourceOrder'
+import { createDomAuthoring } from '../../src/components/web/authoringDom'
 
 const identity = { documentId: 'doc', epoch: 'epoch', revision: 4, bindingVersion: 2 }
 const rectangle = { x: 1, y: 2, width: 30, height: 20 }
@@ -10,6 +12,41 @@ function textReport(path: HtmlTargetReport['domPath'], rawText: string, sectionO
   return { handle: 'one', kind: 'text', domPath: path, sectionOrder, rawText, attributeName: null,
     rect: rectangle, scriptCreated: false }
 }
+
+it.each(['class="a"', 'class="b"'])('keeps the original node address after a startup sort, including %s on the other sibling', first => {
+  const source = `<main><p ${first}>same</p><p class="b">same</p></main>`
+  const root = document.documentElement
+  const stop = observeHtmlSourceOrder(root)
+  document.body.innerHTML = source
+  const main = document.body.firstElementChild!, [a, b] = [...main.children]
+  main.prepend(b!)
+  const order = stop()
+  const dom = createDomAuthoring(root, { records: () => ({}) })
+  try {
+    const children = order.get(main)!
+    expect(children[0]).toBe(a)
+    expect(children[1]).toBe(b)
+    const locator = createHtmlSourceLocator(source)
+    for (const node of [b!, a!]) {
+      const { authorKey, record } = dom.describe(node.firstChild!)!
+      const report = (index: number) => ({ ...textReport([{ name: 'html', index: 0 }, { name: 'body', index: 1 },
+        { name: 'main', index: 0 }, { name: 'p', index }], 'same'), authoring: { authorKey, record } })
+      const current = report(children.indexOf(node))
+      const result = locator.locateTarget(current, identity)
+      expect(result).toMatchObject({ status: 'editable',
+        locator: { valueSpan: { start: node === b ? source.lastIndexOf('same') : source.indexOf('same') } } })
+      const binding = bindingAtSource(record.binding, current.domPath)
+      expect(locator.locateAuthorRecord({ ...record, binding }, authorKey)?.valueSpan?.start)
+        .toBe(node === b ? source.lastIndexOf('same') : source.indexOf('same'))
+      if (first === 'class="a"') {
+        // A stale path plus a coincidentally unique CSS class cannot redirect an edit.
+        const stale = report([...main.children].indexOf(node))
+        expect(locator.locateTarget(stale, identity)).toMatchObject({ status: 'not-editable', reason: 'not-unique' })
+        expect(locator.locateAuthorRecord(record, authorKey)).toBeNull()
+      }
+    }
+  } finally { dom.dispose(); main.remove() }
+})
 
 it('resolves a batch against one parsed source while retaining exact repeated-text identity', () => {
   const source = '<html><body><p>same</p><p>same</p></body></html>'
