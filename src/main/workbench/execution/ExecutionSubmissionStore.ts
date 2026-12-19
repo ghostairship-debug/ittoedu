@@ -15,6 +15,8 @@ export interface StoredExecutionSubmission extends ExecutionSubmissionRecord {
   /** Digest of the stable user payload. expectedRevision is intentionally excluded. */
   digest: string
   start: ExecutionStart
+  /** Saved file version behind each captured Office session. Main-only. */
+  officeDraftBases?: Record<string, string>
   attachmentIds: string[]
   conversationRevision?: number
   continuation?: { runId: string; facts: string; sameTask?: boolean }

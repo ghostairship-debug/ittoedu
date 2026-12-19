@@ -32,6 +32,7 @@ import { ExecutionRunStore } from './ExecutionRunStore'
 import { captureMainTiming, ExecutionEventStore, type ExecutionTimingMark, type ExecutionTimingStage } from './ExecutionEventStore'
 import { ExecutionDelegationProjection } from './ExecutionDelegationProjection'
 import { ExecutionSubmissionStore, referencesOfficeDraft, type StoredExecutionSubmission } from './ExecutionSubmissionStore'
+import { findOfficeDraft, officeDraftSession } from '../office/OfficeDrafts'
 import { EditSessionService } from './EditSessionService'
 import { OpenAIChatProvider } from '../providers/OpenAIChatProvider'
 import { ChatGPTResponsesProvider, OpenAIResponsesProvider } from '../providers/ChatGPTResponsesProvider'
@@ -653,7 +654,7 @@ export class ExecutionDesktopService {
   }
   private async publicSubmission(record: StoredExecutionSubmission): Promise<ExecutionSubmissionRecord> {
     const { schemaVersion: _schemaVersion, digest: _digest, start: _start, attachmentIds: _attachmentIds,
-      conversationRevision: _conversationRevision, continuation: _continuation, ...value } = structuredClone(record)
+      conversationRevision: _conversationRevision, continuation: _continuation, officeDraftBases: _officeDraftBases, ...value } = structuredClone(record)
     if (record.state === 'queued') {
       const queued = (await this.submissions.list()).filter(item => item.conversationId === record.conversationId && item.state === 'queued')
       value.position = queued.findIndex(item => item.submissionId === record.submissionId) + 1
@@ -688,6 +689,39 @@ export class ExecutionDesktopService {
           { followCurrent: reference.pinned === true })
       } catch (error) { throw executionInputError('document-range-changed', error) }
     }))
+  }
+
+  private officeDraftBases(context: ExecutionSendInput['fileContext']) {
+    if (!context || context.officeCard) return
+    const bases: Record<string, string> = {}
+    for (const reference of context.references) {
+      const session = officeDraftSession(reference.fileVersion)
+      if (!session) continue
+      const draft = findOfficeDraft(this.options.documents.artifacts, reference.path)
+      if (draft?.sessionId === session) bases[session] = draft.baseVersion
+    }
+    return Object.keys(bases).length ? bases : undefined
+  }
+
+  // Only explicit, validated retries can follow an Office draft across a restart.
+  // Keep the submitted focus. A newly selected cell is not the original question.
+  private continuationFiles(source: StoredExecutionSubmission) {
+    const context = structuredClone(source.start.fileContext)
+    if (!context || context.officeCard) return context
+    for (const reference of context.references) {
+      const session = officeDraftSession(reference.fileVersion)
+      if (!session) continue
+      const draft = findOfficeDraft(this.options.documents.artifacts, reference.path)
+      if (!draft) throw refused(`请打开原任务的「${path.basename(reference.path)}」后继续，避免读到磁盘旧稿。`)
+      if (draft.sessionId !== session && (draft.baseVersion !== source.officeDraftBases?.[session]
+        || draft.base.fileVersion !== draft.baseVersion))
+        throw refused(`无法确认「${path.basename(reference.path)}」是原任务的保存版本，请核对当前文件后重新选择。`)
+      const { fileVersion, bindingVersion } = draft.binding
+      Object.assign(reference, { fileVersion, bindingVersion })
+      for (const file of context.openFiles) if (file.path === reference.path)
+        Object.assign(file, { fileVersion, bindingVersion })
+    }
+    return context
   }
 
   private async prepareSubmission(input: ExecutionSendInput, current: ConversationRecord, digest: string,
@@ -856,7 +890,9 @@ export class ExecutionDesktopService {
         throw executionInputError('disclosed-settings-changed')
     }
     const now = Date.now(), attachmentIds = [...new Set(attachments.map(reference => reference.attachmentId))]
+    const officeDraftBases = this.officeDraftBases(input.fileContext)
     return { schemaVersion: 1, submissionId: input.submissionId, workspaceId: input.workspaceId, conversationId: input.conversationId,
+      ...(officeDraftBases && { officeDraftBases }),
       state: 'queued', mode: input.mode ?? 'queue', text: input.text, advancementMode: input.advancementMode, documents: structuredClone(input.documents), attachments: structuredClone(attachments), permission,
       ...(input.orchestration ? { orchestration: input.orchestration } : {}),
       ...(input.directOutput ? { directOutput: input.directOutput } : {}),
@@ -1049,6 +1085,7 @@ export class ExecutionDesktopService {
       return this.submissionResult(existing)
     }
     let previous: ExecutionRunRecord | null = null
+    let retrySource: StoredExecutionSubmission | undefined
     if (input.retryOfRunId) {
       previous = await this.engine.read(input.retryOfRunId)
       const source = previous ? await this.submissions.read(previous.input.taskId) : null
@@ -1071,6 +1108,7 @@ export class ExecutionDesktopService {
       const child = (await this.submissions.list()).find(record => record.retryOfRunId === previous!.runId
         && (record.state !== 'failed' || Boolean(record.runId)))
       if (child) return this.submissionResult(child)
+      retrySource = source
     } else {
       const command = parseExecutionCommand(input.text)
       if (input.orchestration !== undefined && input.orchestration !== command.orchestration)
@@ -1107,6 +1145,7 @@ export class ExecutionDesktopService {
       const lineage = previous ? await this.continuationLineage(previous) : null
       if (lineage) await this.restoreContinuationDocuments(lineage)
       const preparedInput = lineage ? { ...input, documents: await this.continuationDocuments(lineage, input.documents) } : input
+      if (retrySource?.start.fileContext) preparedInput.fileContext = this.continuationFiles(retrySource)
       if (lineage && input.contentOutput) {
         const output = input.contentOutput
         const documentIndex = input.documents.findIndex(document => document.documentId === output.documentId)

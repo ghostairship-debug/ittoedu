@@ -7,6 +7,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
+import { closeOfficeDraft, openOfficeDraft } from '../../src/main/workbench/office/OfficeDrafts'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -87,8 +89,10 @@ async function fixture(fault: Fault, holdFirstFailure = false) {
   } })
   await settings.saveProfile({ roles: { conversation: { connectionId: connection.connection.id, model: 'fixture-model' },
     vision: null, imageGenerate: null, imageEdit: null } })
+  const documents = new DocumentHostService(path.join(root, 'documents'))
   const service = new ExecutionDesktopService({ directory: path.join(root, 'execution'),
-    documents: new DocumentHostService(path.join(root, 'documents')), settings, fetch: localFetch,
+    documents, settings, fetch: localFetch,
+    delegation: new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies') }),
     authorizeWorkspaceRoot: async directory => ({ resolvedPath: directory }) })
   const opened = await service.operate({ type: 'workspace', root: null }) as { workspace: { workspaceId: string } }
   const conversation = await service.operate({ type: 'create-conversation', workspaceId: opened.workspace.workspaceId }) as ConversationRecord
@@ -100,7 +104,7 @@ async function fixture(fault: Fault, holdFirstFailure = false) {
     text, documents: [], attachments }) as ConversationRecord
   const send = { type: 'send', ...identity, submissionId: randomUUID(), expectedRevision: draft.revision,
     text, documents: [], attachments }
-  return { service, identity, draft, send, text, attachments, attachment,
+  return { service, identity, draft, send, text, attachments, attachment, documents, root,
     get requests() { return requests }, releaseFailure, recover() { broken = false } }
 }
 
@@ -166,6 +170,36 @@ async function partialDocumentFixture(options: { source?: string; replacement?: 
   const restored = await waitForDraft(service, identity, draft.inputDraft)
   return { service, documents, document, identity, send, failed, restored, get requests() { return requests } }
 }
+
+it('continues a pinned Office reference only in a reopened draft of the same saved file', async () => {
+  const f = await fixture('auth')
+  const owner = f.documents.artifacts, filename = path.join(f.root, 'quote.xlsx')
+  await fs.writeFile(filename, 'original')
+  const original = openOfficeDraft(owner, await owner.bind(filename))
+  const focus = { sheet: '报价', range: 'B2' }
+  const fileContext = { references: [{ ...original.binding, scope: 'range', pinned: true, focus }],
+    openFiles: [{ ...original.binding, format: 'xlsx', active: true, focus }] }
+  const sent = await f.service.operate({ ...f.send, fileContext }) as ExecutionSendResult
+  const failed = await f.service.engine.wait(sent.run!.runId)
+  expect(failed.requests[0]?.failure, JSON.stringify(failed.failure)).toMatchObject({ code: 'http-401' })
+  const current = await waitForDraft(f.service, f.identity, f.text)
+  const retry = { ...f.send, fileContext, submissionId: randomUUID(), expectedRevision: current.revision, retryOfRunId: failed.runId }
+  f.recover()
+  closeOfficeDraft(owner, filename)
+  await expect(f.service.operate(retry)).rejects.toThrow(/请打开原任务/)
+  await fs.writeFile(filename, 'another file')
+  openOfficeDraft(owner, await owner.bind(filename))
+  await expect(f.service.operate(retry)).rejects.toThrow(/原任务的保存版本/)
+  expect(f.requests).toBe(1)
+  closeOfficeDraft(owner, filename)
+  await fs.writeFile(filename, 'original')
+  const reopened = openOfficeDraft(owner, await owner.bind(filename))
+  const resumed = await f.service.operate(retry) as ExecutionSendResult
+  const result = await f.service.engine.wait(resumed.run!.runId)
+  expect(result.input.fileContext?.references[0]).toMatchObject({ ...reopened.binding, focus, pinned: true })
+  expect((await f.service.operate(retry) as ExecutionSendResult).run?.runId).toBe(result.runId)
+  expect(f.requests).toBe(2)
+})
 
 it.each([
   { fault: 'auth' as const, kind: 'auth', code: 'http-401', outcome: 'rejected' },

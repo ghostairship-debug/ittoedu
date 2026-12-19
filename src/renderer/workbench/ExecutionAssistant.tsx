@@ -289,6 +289,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const effortButtonRef = useRef<HTMLButtonElement>(null), nativeModelRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [submissions, setSubmissions] = useState<ExecutionSubmissionRecord[]>([])
+  const interrupted = run?.status === 'interrupted' && run.failure?.code === 'application-interrupted' && !run.requests.at(-1)?.failure
+  const continuationNotice = interrupted ? '应用中断时任务尚未结束，已有结果会先核对。' : connectionFailure(run)
+  const continuationSource = continuationNotice && run && active && run.input.conversationId === active.conversationId
+    ? submissions.find(item => item.runId === run.runId && !item.steeringRunId
+      && item.conversationId === active.conversationId && item.workspaceId === active.workspaceId)
+    : undefined
   const [userHistoryOffsets, setUserHistoryOffsets] = useState<Record<string, number>>({})
   const userHistoryOffset = active ? userHistoryOffsets[active.conversationId] ?? 0 : 0
   const userHistoryOffsetRef = useRef(userHistoryOffset); userHistoryOffsetRef.current = userHistoryOffset
@@ -1401,8 +1407,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         ...(retry.orchestration ? { orchestration: retry.orchestration } : {}),
         ...(retry.materials ? { materials: structuredClone(retry.materials) } : {}), ...(retry.fileContext ? { fileContext: structuredClone(retry.fileContext) } : {}) }
       else if (continueRun) {
-        const source = submissions.find(item => item.runId === continueRun.runId)
-        if (!source) throw new Error('原任务提交记录不可读取，尚未重试。')
+        const source = continuationSource
+        if (!source || source.runId !== continueRun.runId || source.conversationId !== selected.conversationId || source.workspaceId !== selected.workspaceId)
+          throw new Error('原任务提交记录不可读取，尚未重试。')
         // Blur may already be saving a newer teacher draft. Settle that queue
         // before deciding whether the old frozen task may consume the composer.
         const persisted = await persist()
@@ -1412,9 +1419,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         // any other text or attachment is a newer teacher draft and must stay untouched.
         const consumable = (text: string, attachments: readonly InputAttachmentReference[]) =>
           (!text || text === source.text) && (attachments.length === 0 || sameAttachments(attachments, source.attachments))
+        // Office pins live only in this window. After restart the original submission owns the frozen references.
+        const originalPins = (source.fileContext?.references ?? []).filter(reference => reference.pinned)
+        const conflictingPins = filePinsRef.current.length > 0
+          && JSON.stringify(filePinsRef.current.map(fileReferenceIdentity)) !== JSON.stringify(originalPins.map(fileReferenceIdentity))
         if (!consumable(draftRef.current, attachmentsRef.current) || !consumable(persisted.inputDraft, persisted.inputAttachments)
           || !sameExecutionReferences(restoredDocuments(persisted).filter(reference => reference.pinned), source.documents.filter(reference => reference.pinned !== false))
-          || JSON.stringify(filePinsRef.current.map(fileReferenceIdentity)) !== JSON.stringify((source.fileContext?.references ?? []).filter(reference => reference.pinned).map(fileReferenceIdentity)))
+          || conflictingPins)
           throw new Error('输入框已有新的文字、附件或文档引用；新草稿已保留。请先处理新草稿，再继续原任务。')
         request = { workspaceId: source.workspaceId, conversationId: source.conversationId, submissionId: crypto.randomUUID(),
           expectedRevision: persisted.revision, text: source.text, documents: structuredClone(source.documents),
@@ -2174,9 +2185,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           <ExecutionChangeReview key={`${active.conversationId}:${reviewRunId}`} runId={reviewRunId}
             loadPage={reviewLoader} rollback={reviewRollback} onLocateDocument={onLocateDocument} />
         </section>}
-        {connectionFailure(run) && <div className="execution-assistant__submission-note" role="alert">
-          <p>{connectionFailure(run)}</p>
-          <button type="button" disabled={busy || !submissions.some(item => item.runId === run!.runId)} onClick={() => void submit('queue', { continueRun: run! })}>连接恢复后继续此任务</button>
+        {run && continuationNotice && <div className="execution-assistant__submission-note" role="alert">
+          <p>{continuationNotice}{continuationSource && `继续时沿用原任务的引用和“${permissionLabels[recordedPermissionMode(continuationSource.permission)]}”权限。`}</p>
+          <button type="button" disabled={busy || !continuationSource} onClick={() => void submit('queue', { continueRun: run })}>
+            {interrupted ? '继续中断的任务' : '连接恢复后继续此任务'}
+          </button>
         </div>}
 
         {submissions.filter(item => item.state !== 'accepted' && item.state !== 'cancelled').map(item => <article className={`execution-assistant__submission execution-assistant__submission--${item.state}`} key={item.submissionId} aria-label="待处理消息">

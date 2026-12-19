@@ -829,6 +829,79 @@ it('continues the frozen task once after an authentication failure', async () =>
   expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: '原任务', documents, retryOfRunId: 'run' })
 })
 
+function reopenedTask(reason: 'auth' | 'question') {
+  const restored = conversation('a', '重开会话')
+  restored.runIndex.builtinRunIds = ['run']
+  const { api } = executionFixture([restored])
+  const fileContext = { openFiles: [], references: [
+    { path: 'C:/workspace/报名.xlsx', scope: 'range' as const, focus: { sheet: '原表', range: 'B2' }, pinned: true, fileVersion: 'v1' },
+    { path: 'C:/workspace/说明.pptx', scope: 'object' as const, focus: { page: 0, shapeIds: ['3'] }, pinned: true, fileVersion: 'v2' },
+  ] }
+  const original = run('a')
+  original.input.permission = 'ask'
+  original.input.instruction = '原任务'
+  if (reason === 'auth') {
+    original.input.fileContext = fileContext
+    original.status = 'failed'
+    original.requests = [{ requestId: 'request', state: 'failed', failure: {
+      outcome: 'rejected', kind: 'auth', code: 'http-401', message: 'HTTP 401', httpStatus: 401 } }]
+  } else {
+    original.status = 'interrupted'
+    original.failure = { code: 'application-interrupted', message: '上次运行已中断' }
+    original.requests = [{ requestId: 'request', state: 'completed' }]
+    original.tools = [{ callId: 'request:0', providerCallId: 'question', requestId: 'request',
+      call: { name: 'ask_user', input: {} }, state: 'returned', result: { kind: 'error', code: 'question-unanswered', message: '应用中断时问题尚未回答' } }]
+  }
+  vi.mocked(api.run).mockResolvedValue(original)
+  vi.mocked(api.submissions).mockResolvedValue([{ submissionId: original.input.taskId, workspaceId: 'workspace', conversationId: 'a',
+    state: 'accepted', mode: 'queue', text: original.input.instruction, documents: [], attachments: [], runId: 'run',
+    fileContext: original.input.fileContext, permission: original.input.permission,
+    model: { provider: 'fixture', model: 'fixture', accountId: 'fixture', billing: 'unknown' }, createdAt: 1, updatedAt: 1 }])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  return { api, fileContext }
+}
+
+it('continues a reopened task with its frozen Office pins without attaching them to the next message', async () => {
+  const { api, fileContext } = reopenedTask('auth')
+  const retry = await screen.findByRole('button', { name: '连接恢复后继续此任务' })
+  const composer = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  expect(composer).toHaveValue('')
+  fireEvent.click(retry)
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ conversationId: 'a', text: '原任务', fileContext, permission: 'ask', retryOfRunId: 'run' })
+  fireEvent.change(composer, { target: { value: '新任务' } })
+  fireEvent.click(screen.getByRole('button', { name: '加入队列' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2))
+  const next = vi.mocked(api.send).mock.calls[1][0]
+  expect(next).toMatchObject({ text: '新任务', permission: 'full', fileContext: { references: [] } })
+  expect(next.retryOfRunId).toBeUndefined()
+})
+
+it('keeps a new Excel pin when continuing a reopened task would use another selection', async () => {
+  const path = 'C:/workspace/报名.xlsx'
+  officeFocus.setOpenFiles([{ path, format: 'xlsx' }], path)
+  officeFocus.updateLocation(path, { sheet: '原表', range: 'C3' })
+  try {
+    const { api } = reopenedTask('auth')
+    fireEvent.click(await screen.findByRole('button', { name: '固定 报名.xlsx' }))
+    fireEvent.click(await screen.findByRole('button', { name: '连接恢复后继续此任务' }))
+    await screen.findByText(/输入框已有新的文字、附件或文档引用/)
+    expect(screen.getByRole('button', { name: '取消固定 报名.xlsx' })).toBeEnabled()
+    expect(api.send).not.toHaveBeenCalled()
+  } finally { officeFocus.setOpenFiles([], null) }
+})
+
+it('offers a single explicit continuation of a reopened task interrupted while awaiting an answer', async () => {
+  const { api } = reopenedTask('question')
+  const retry = await screen.findByRole('button', { name: '继续中断的任务' })
+  expect(screen.getByRole('alert')).toHaveTextContent('修改前询问')
+  expect(api.send).not.toHaveBeenCalled()
+  fireEvent.click(retry); fireEvent.click(retry)
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ conversationId: 'a', text: '原任务', permission: 'ask', retryOfRunId: 'run' })
+})
+
 it('explains a transport interruption and offers a manual continuation', async () => {
   const { api } = selectionContinuationFixture('transport')
   expect(await screen.findByRole('alert')).toHaveTextContent('模型连接中断')
