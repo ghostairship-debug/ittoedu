@@ -1,4 +1,5 @@
 import type { DocumentOperationResult } from '../../shared/workbench/document'
+import type { ExecutionToolRecord } from '../../shared/workbench/execution'
 import type { ToolResult } from '../../shared/workbench/tools'
 import type { ExportReceipt, SaveReceipt } from '../../shared/workbench/toolPorts'
 import { agentFileMutationNames } from './AgentFileTools'
@@ -328,6 +329,29 @@ export function saveFact(name: string, result?: ToolResult): SaveReceipt | null 
     ? data as unknown as SaveReceipt : null
 }
 export const currentSave = (fact: SaveReceipt | null): boolean => !!fact && !fact.dirty && fact.savedRevision === fact.currentRevision
+
+type SaveTool = Pick<ExecutionToolRecord, 'origin' | 'hostExpectedDocument' | 'call' | 'result'>
+
+/** Only the host's explicit Save As can complete a selected version while
+ * leaving a newer draft dirty. An ordinary save still promises current content. */
+export function savedSelection(tool: SaveTool) {
+  const expected = tool.hostExpectedDocument
+  if (!expected || tool.origin !== 'host' || tool.call.name !== 'file.save' || !record(tool.call.input) || !tool.call.input.destination) return
+  const saved = saveFact(tool.call.name, tool.result)
+  if (saved?.path && saved.documentId === expected.documentId && saved.epoch === expected.epoch
+    && saved.savedRevision === expected.revision) return saved
+}
+
+/** A file action refers only to a user delivery acknowledged by its writer. */
+export function savedFilePath(tool: SaveTool): string | undefined {
+  const { call: { name }, result } = tool
+  if (result?.kind !== 'read' || !record(result.data)) return
+  const data = result.data
+  if (typeof data.path !== 'string' || !data.path || data.purpose === 'assembly') return
+  if (name === 'artifact.save') return data.status === 'written' ? data.path : undefined
+  if (name === 'file.write') return data.saved === true ? data.path : undefined
+  return currentSave(saveFact(name, result)) || savedSelection(tool) ? data.path : undefined
+}
 
 export function exportFact(name: string, result?: ToolResult): ExportReceipt | null {
   if (!['document.export', 'task.delivery'].includes(name) || result?.kind !== 'read' || !record(result.data)) return null

@@ -281,7 +281,8 @@ export function collapseInterruptedAttempts(items: readonly ExecutionItem[]): Ex
 }
 
 const displayKey = (item: Pick<ExecutionItem, 'runId' | 'itemId'>) => JSON.stringify([item.runId, item.itemId])
-const savedFile = (item: ExecutionItem) => item.type === 'tool' && item.data.saveStatus === 'saved' && ['file.save', 'file.write'].includes(item.data.toolName ?? '')
+export const savedFile = (item: Pick<ExecutionItem, 'type' | 'source' | 'data'>) => item.type === 'tool' && item.source === 'builtin'
+  && item.data.saveStatus === 'saved' && ['file.save', 'file.write', 'artifact.save'].includes(item.data.toolName ?? '')
 const entryKey = (entry: TimelineEntry) => entry.kind === 'message' ? entry.message.messageId : entry.kind === 'tools' ? entry.key : `${entry.item.runId}:${entry.item.itemId}`
 type ReaderIndex = ReturnType<typeof buildIndex>
 type GroupState = { entry: Extract<TimelineEntry, { kind: 'tools' }>; summary: string; files: ExecutionItem[]; facts: ToolGroupFacts }

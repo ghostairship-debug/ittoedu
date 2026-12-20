@@ -23,7 +23,7 @@ import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import { documentSnapshotFacts, type DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import { projectFileToolSchemas } from '../../../core/tools/ProjectFileTools'
 import { formatTaskSkillContext } from '../../../core/tools/SkillTools'
-import { exportFact, modelToolResult, webSearchSources } from '../../../core/tools/modelToolResult'
+import { exportFact, modelToolResult, savedFilePath, webSearchSources } from '../../../core/tools/modelToolResult'
 import { StreamingEditArguments } from '../../../core/execution/StreamingEditArguments'
 import { workbenchServiceSchemas } from '../../../core/tools/WorkbenchServiceTools'
 import { projectScriptDirectory } from '../../../core/tools/projectPythonScript'
@@ -5417,7 +5417,7 @@ export class ExecutionEngine {
     // Save/Export presentation and its existing saved-file action.
     const visibleToolName = tool.call.name === 'task.delivery'
       ? formalSave ? 'file.save' : formalExport ? 'document.export' : tool.call.name : tool.call.name
-    const saved = tool.call.name === 'file.write' && fileReceipt?.saved === true || !!formalSave
+    const saved = !!formalSave || !!savedFilePath(tool)
     await this.event(record, tool.callId, 'tool', { toolName: visibleToolName, label: timelineToolLabel(visibleToolName), status: serviceOutcome?.status
       ?? (tool.result?.kind === 'document-operation' ? 'returned' : imageReady ? 'ready' : success ? 'completed' : 'failed'),
       text: safeDetailString(publicResult?.kind === 'error' ? publicResult.message : serviceOutcome?.message

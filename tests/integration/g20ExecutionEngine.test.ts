@@ -243,6 +243,11 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
     expect(final.status).toBe('completed')
     expect(final.tools.find(tool => tool.call.name === 'artifact.save')?.result).toMatchObject({ kind: 'read', data: { status: 'written', sourceKind: 'compute', sourceId: `${job}@result.txt` } })
+    const history = await h.events.snapshot(h.input.conversationId)
+    expect(history.items.find(item => item.data.toolName === 'artifact.save')).toMatchObject({
+      itemId: final.tools.find(tool => tool.call.name === 'artifact.save')?.callId,
+      data: { saveStatus: 'saved', documentName: 'result.txt' },
+    })
     expect(await fs.readFile(path.join(h.workspaceRoot, 'exports', 'result.txt'))).toEqual(bytes)
     expect(await h.compute!.status(started.runId, job)).toMatchObject({ status: 'ready', stopped: false })
     expect(h.computeExecute).toHaveBeenCalledOnce()

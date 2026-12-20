@@ -13,7 +13,7 @@ import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import { workflowArtifactSource } from './workflowArtifacts'
 import path from 'node:path'
 import { toolRegistration } from '../../../core/tools/ToolCatalog'
-import { committedFact, contentApplyFact, currentExport, currentSave, exportFact, knownApplication, operationFact, saveFact, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
+import { committedFact, contentApplyFact, currentExport, currentSave, exportFact, knownApplication, operationFact, saveFact, savedSelection, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 
 export const committed = (result?: ToolResult): result is Extract<ToolResult, { kind: 'document-operation' }> =>
   result?.kind === 'document-operation' && (result.result.status === 'applied' || result.result.status === 'unchanged')
@@ -539,15 +539,7 @@ export function writtenCompanion(record: ExecutionRunRecord, tool: ExecutionTool
     && receipt.path && input.destination && deliveryPath(record, receipt.path) === deliveryPath(record, input.destination))
     return receipt
 }
-/** Only the host's explicit Save As can complete a selected version while
- * leaving a newer draft dirty. An ordinary save still promises current content. */
-export function savedSelection(tool: ExecutionToolRecord) {
-  const expected = tool.hostExpectedDocument
-  if (!expected || tool.origin !== 'host' || tool.call.name !== 'file.save' || !deliveryInput(tool)?.destination) return
-  const saved = saveFact(tool.call.name, tool.result)
-  if (saved?.path && saved.documentId === expected.documentId && saved.epoch === expected.epoch
-    && saved.savedRevision === expected.revision) return saved
-}
+export { savedSelection }
 /** Delivery obligations use the final typed intent and actual save/export facts,
  * not the sequence of content-writing attempts which led to that result. */
 function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletionIssue[] {

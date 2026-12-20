@@ -13,7 +13,7 @@ import { captureRendererTiming, type RendererTimingStamp } from '../../shared/wo
 import { ExecutionReplyContent, ReplyLink } from './ExecutionReplyContent'
 import { ExecutionHtmlReplyAction, type HtmlReplyTarget } from './ExecutionHtmlReplyAction'
 import { ExecutionDelegationCard, type ExecutionDelegationTimeline } from './ExecutionDelegationChildren'
-import { htmlDraftDocumentId, isExecutionDelegationItem, isHtmlDraftNotice } from '../../shared/workbench/executionTimelineReadModel'
+import { htmlDraftDocumentId, isExecutionDelegationItem, isHtmlDraftNotice, savedFile as isSavedFile } from '../../shared/workbench/executionTimelineReadModel'
 import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 
@@ -219,8 +219,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   const heading = item.type === 'text' && item.data.applicationStatus === 'unchanged'
     ? '回复已保留，未修改当前稿'
     : readableExecutionData(item.data.label || (item.type === 'tool' ? item.data.toolName : undefined) || titles[item.type])
-  const savedFile = item.type === 'tool' && item.source === 'builtin' && item.data.saveStatus === 'saved'
-    && (item.data.toolName === 'file.write' || item.data.toolName === 'file.save')
+  const savedFile = isSavedFile(item)
   const editConflict = item.type === 'tool' && item.source === 'builtin' && facts.application === 'conflict'
     && (item.data.toolName === 'text.replace' || item.data.toolName === 'project.apply')
   const body = <>

@@ -57,7 +57,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { TaskBrowserViewport } from './browserEmbedded/TaskBrowserViewport'
 import type { LessonMaterialTarget } from '../../shared/materialExtraction'
 import type { LessonAuthoringMaterialSelection } from '../../shared/lessonAuthoring'
-import { currentSave, saveFact } from '../../core/tools/modelToolResult'
+import { savedFilePath } from '../../core/tools/modelToolResult'
 import { documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, singleHtmlTextReference, splitComposerReferences } from './composerReferences'
 import { ReferenceFilename, ReferenceScopePicker } from './ReferenceScopePicker'
 
@@ -1805,12 +1805,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     void api.run(runId).then(record => {
       if (ticket !== generation.current || openTicket !== fileOpenTicket.current || activeRef.current?.conversationId !== conversationId) return
       const tool = record?.input.conversationId === conversationId ? record.tools.find(value => value.callId === itemId) : undefined
-      const receipt = tool?.state === 'returned' && tool.result?.kind === 'read' && tool.result.data && typeof tool.result.data === 'object'
-        ? tool.result.data as { path?: unknown; saved?: unknown; status?: unknown; dirty?: unknown } : null
-      const saved = tool?.call.name === 'file.write' && receipt?.saved === true
-        || !!tool && currentSave(saveFact(tool.call.name, tool.result))
-      if (!saved || typeof receipt?.path !== 'string') throw new Error('这份文件的保存位置暂不可读取。')
-      dispatchRevealInExplorer({ path: receipt.path, kind: 'file', open: true })
+      const path = tool?.state === 'returned' && savedFilePath(tool)
+      if (!path) throw new Error('这份文件的保存位置暂不可读取。')
+      dispatchRevealInExplorer({ path, kind: 'file', open: true })
     }).catch(() => {
       if (ticket === generation.current && openTicket === fileOpenTicket.current && activeRef.current?.conversationId === conversationId) setError('保存结果暂不可打开，请在项目文件中查找。')
     })
