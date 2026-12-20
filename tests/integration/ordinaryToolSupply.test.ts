@@ -683,22 +683,28 @@ it.each(['draft', 'file'])('continues from the applied caption in the next respo
   if (mode === 'file') expect(await readFile(filename, 'utf8')).toBe(source)
 })
 
-it.each(['draft', 'file'])('keeps the changed lines of a long page once, including after a full reread (%s)', async mode => {
+it.each(['draft', 'file', 'open'])('keeps the changed lines of a long page once, including after a full reread (%s)', async mode => {
   const middle = '<button>第二场</button>'
   const source = '<html>\n<body>\n' + '<p>说明</p>\n'.repeat(740) + middle + '\n' + '<p>附录</p>\n'.repeat(640) + '</body></html>'
   const path = '手册.html'
   const { documents, send, bodies, workspace } = await desktop((_, i) => {
-    if (!i) return { name: 'file.patch', input: { ...(mode === 'file' && { path }), oldText: '第二场', newText: '第二场·加场' } }
-    if (i === 1) return mode === 'file' ? { name: 'file.read', input: { path, limit: 64000 } }
+    if (mode === 'open' && !i) return { name: 'file.open', input: { path } }
+    const step = i - Number(mode === 'open')
+    if (!step) return { name: 'file.patch', input: { ...(mode !== 'draft' && { path }), oldText: '第二场', newText: '第二场·加场' } }
+    if (step === 1) return mode !== 'draft' ? { name: 'file.read', input: { path, limit: 64000 } }
       : { name: 'read', input: { target: frozenPage(bodies[0]).target, limit: 64000 } }
     return '已改。'
   })
   const filename = join(workspace.rootPath, path)
-  if (mode === 'file') await writeFile(filename, source)
-  const { documentId, epoch, revision } = mode === 'file' ? await documents.open(filename)
-    : (await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, path)).read()
-  await send('改第二场的名字，再帮我读一遍全稿。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
-  const sent = (index: number) => bodies[index].messages.map(m => String(m.content)).join('\n')
+  if (mode !== 'draft') await writeFile(filename, source)
+  const prompt = '改第二场的名字，再帮我读一遍全稿。'
+  if (mode === 'open') await send(prompt)
+  else {
+    const { documentId, epoch, revision } = mode === 'file' ? await documents.open(filename)
+      : (await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, path)).read()
+    await send(prompt, { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  }
+  const sent = (index: number) => bodies[index + Number(mode === 'open')].messages.map(m => String(m.content)).join('\n')
   for (const i of [1, 2]) {
     expect(sent(i).split('<button>第二场·加场</button>')).toHaveLength(2)
     expect(sent(i)).not.toContain(middle)
@@ -1573,6 +1579,13 @@ it.each([
   await writeFile(filename, original)
   const run = await h.send('把' + path + '的入场时间改为18时。', {}, conflict ? 'partial' : 'completed')
   expect(run.tools.at(-1)).toMatchObject({ call: { name: 'file.write' }, result: { kind: conflict ? 'error' : 'read' } })
+  if (scenario === 'open' || scenario === 'open twice') {
+    const delivery = h.bodies.at(-1)!.messages.filter(m => m.role === 'tool').at(-1)!
+    const current = JSON.parse(String(delivery.content))
+    expect(current.currentSource).toContain(human.replace('16', '18'))
+    expect(current.currentSource).toContain('修订 2')
+    expect(run.tools.at(-1)!.result).not.toHaveProperty('currentSource')
+  }
   if (scenario === 'open twice') {
     const receipts = (i: number) => h.bodies[i].messages.filter(m => m.role === 'tool').map(m => JSON.parse(String(m.content)))
     const [sent] = receipts(1)
@@ -1659,6 +1672,11 @@ it.each(['different field', 'competing new occurrence', 'same field', 'read agai
     const run = await h.send('把分场.txt 的东门集合时间调到 18 时。', {}, conflict ? 'partial' : 'completed')
     const [doc] = h.documents.registry.list()
     const next = scenario === 'successive' ? '东门集合 18 时整' : '东门集合 18 时'
+    if (scenario === 'successive') {
+      const receipts = h.bodies.at(-1)!.messages.filter(m => m.role === 'tool').map(m => JSON.parse(String(m.content)))
+      expect(receipts.filter(r => r.currentSource)).toHaveLength(1)
+      expect(receipts.at(-1).currentSource).toContain(live.replace('16 时', '18 时整'))
+    }
     expect(doc.model).toMatchObject({ source: conflict ? live : live.replace(/东门集合 .. 时/, next) })
     expect(doc.undoDepth).toBe(conflict ? 1 : 2)
     expect(run.tools.at(-1)?.result?.kind).toBe(conflict ? 'error' : 'read')

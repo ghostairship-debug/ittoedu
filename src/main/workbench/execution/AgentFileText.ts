@@ -84,7 +84,8 @@ export class AgentFileText {
     view ??= position?.view
     const offset = position?.offset ?? 0
     const opened = await this.host.readOpenedSource(filename)
-    if (!position && !view && html && context.preferHtmlAuthorSource) view = 'author'
+    const preferAuthor = context.preferHtmlAuthorSource
+    if (!position && !view && html && (preferAuthor === true || preferAuthor === 'opened' && opened)) view = 'author'
     if (!opened && view !== 'author') {
       const current = await readUtf8File(filename, { from: offset, limit: limit + 1 })
       if (position && position.version !== current.version) throw new Error('文件版本已改变，请从当前版本重新读取')

@@ -28,7 +28,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-function respond(reply: string | { name: 'file.create' | 'project.apply' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'context.read' | 'file.patch' | 'tools.load' | 'skills.list' | 'skills.read' | 'material.read' | 'office.inspect'; input: object; reply?: string }) {
+function respond(reply: string | { name: 'file.create' | 'file.open' | 'project.apply' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'context.read' | 'file.patch' | 'tools.load' | 'skills.list' | 'skills.read' | 'material.read' | 'office.inspect'; input: object; reply?: string }) {
   const content = typeof reply === 'string' ? { content: reply } : { ...('reply' in reply && { content: reply.reply }), tool_calls: [{ index: 0, id: 'read', type: 'function',
     function: { name: modelToolWireName(reply.name), arguments: JSON.stringify(reply.input) } }] }
   const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', ...content },
@@ -896,6 +896,26 @@ it('sends saved edits with the ordinary page and keeps explicit author and raw f
     authoring: { edits: [{ text: '启程', inlineImage: { alt: '插画', width: 80, side: 'left' } }] } })
   expect(JSON.stringify(requests[2].messages)).not.toContain(image.src)
   expect(latest(3)).toMatchObject({ version: author.version, view: 'raw', text: raw.slice(0, 900), truncated: true })
+})
+
+it('keeps a newly opened HTML file in the author view without changing raw reads', async () => {
+  const page = '<!doctype html><h1>午场</h1><button>查看</button>'
+  const raw = patchHtmlAuthoringRecords(page, {
+    button: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'button', index: 1 }], baseline: '查看' },
+      overrides: { text: '入场' } },
+  })
+  const path = '场次.html'
+  const { send, requests, workspace } = await fixture([
+    { name: 'file.open', input: { path } },
+    { name: 'file.read', input: { path, limit: 64000 } },
+    { name: 'file.read', input: { path, view: 'raw', limit: 900 } }, '已核对。'])
+  await writeFile(join(workspace.rootPath, path), raw)
+  await send('打开场次网页，通读作者稿，再核对交件开头。')
+  const latest = (index: number) => JSON.parse(String(requests[index].messages.filter(m => m.role === 'tool').at(-1)?.content)).data
+  const { version } = latest(1)
+  expect(latest(2)).toMatchObject({ version, text: page, view: 'author', truncated: false,
+    authoring: { edits: [{ text: '入场' }] } })
+  expect(latest(3)).toMatchObject({ version, text: raw.slice(0, 900), view: 'raw', truncated: true })
 })
 
 it('delivers the requested author page once while keeping default file reads and history compact', async () => {

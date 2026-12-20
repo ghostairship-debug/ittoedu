@@ -116,7 +116,7 @@ export interface AgentFileContext {
     number | { revision: number; source: string } | { diskVersion: string; revision?: number } | undefined
   htmlCopyFrom?: string
   /** The ordinary web editor reads the author's work before the playback wrapper. */
-  preferHtmlAuthorSource?: boolean
+  preferHtmlAuthorSource?: boolean | 'opened'
   /** Exact files explicitly bound by the user/host. Their parent directories are not granted. */
   boundPaths?: readonly string[]
   /** Exact outside paths approved for this one mutation after host preflight. */

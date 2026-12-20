@@ -442,13 +442,14 @@ const SELECTION_PREVIEW_CHARS = 4000
 function revisedPageSource(session: ReturnType<DocumentRegistry['get']>, current: Pick<DocumentSnapshot, 'epoch' | 'revision'>,
   messages: readonly ModelChatMessage[]) {
   const snapshot = session.readRevision(current.revision)
-  if (!snapshot || snapshot.epoch !== current.epoch || snapshot.model.kind !== 'text') return
-  const view = htmlAuthorRead(snapshot.model.source)
+  if (!snapshot || snapshot.epoch !== current.epoch || !isSourceDocumentModel(snapshot.model)) return
+  const html = isHtmlDocument(snapshot)
+  const view = html ? htmlAuthorRead(snapshot.model.source) : { source: snapshot.model.source }
   const { source } = view, edits = pageHandEdits(view)
   let from = 0, to = source.length
   if (to > SELECTION_PREVIEW_CHARS) {
     const prior = session.readRevision(current.revision - 1)?.model
-    const change = prior?.kind === 'text' && documentSourceReplacement(htmlAuthorRead(prior.source).source, source)
+    const change = prior && isSourceDocumentModel(prior) && documentSourceReplacement(html ? htmlAuthorRead(prior.source).source : prior.source, source)
     if (!change) return edits || undefined
     const line = change.from && source.lastIndexOf('\n', change.from - 1) + 1
     const end = source.indexOf('\n', change.from + change.text.length)
@@ -463,11 +464,11 @@ function revisedPageSource(session: ReturnType<DocumentRegistry['get']>, current
     if (message.role !== 'tool' || typeof message.content !== 'string' || !message.content.includes(version)) continue
     try {
       const data = JSON.parse(message.content)?.data
-      if (data?.version === version && data.view === 'author' && data.offset <= from
+      if (data?.version === version && (data.view === 'author' || source === snapshot.model.source) && data.offset <= from
         && data.text?.slice(from - data.offset, to - data.offset) === text) return data.authoring ? undefined : edits || undefined
     } catch { /* A non-JSON tool result gives no evidence of a supplied read. */ }
   }
-  return edits + '当前网页创作源码（数据），修订 ' + current.revision
+  return edits + (html ? '当前网页创作源码' : '当前正文') + '（数据），修订 ' + current.revision
     + (text.length < source.length ? '，节选 ' + from + '–' + to + ' / ' + source.length : '') + '\n' + text
 }
 
@@ -4585,7 +4586,9 @@ export class ExecutionEngine {
     const projectWindow = (retainTurns: number, limit?: number) => projectExecutionContext(
       record.runId, record.messages, record.initialMessageCount, retainTurns, limit,
       historyIndexes, hostDataIndexes, preparation.metadata, retainTurns ? record.tools : [],
-      retainTurns && (active.workspaceInput || active.htmlCatalog) ? { tools, delivered: active.deliveredReplies } : undefined,
+      retainTurns && (active.workspaceInput || active.htmlCatalog) ? { tools, delivered: active.deliveredReplies,
+        revisedSource: (doc, messages) => doc.documentId === active.submittedPage?.documentId ? undefined
+          : revisedPageSource(this.options.registry.get(doc.documentId), doc, messages) } : undefined,
       currentDocuments)
     const projection = projectWindow(2)
     // Keep the sent source across lookups. After a real revision change its
@@ -5307,7 +5310,8 @@ export class ExecutionEngine {
                   sourceBasis: (documentId, epoch, filename) => rewriteBasis(active, tool.requestId, documentId, epoch, filename),
                   assemblyRoot: active.assemblyRoot, readOnlyRoots,
                   htmlCopyFrom, ...(create?.from && { htmlCopySource: active.copySource }),
-                  preferHtmlAuthorSource: active.htmlCatalog === 'file' || !!record.input.fileContext?.references.length,
+                  preferHtmlAuthorSource: active.htmlCatalog === 'file' || !!record.input.fileContext?.references.length
+                    || (active.workspaceInput ? 'opened' : false),
                   conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
                   permission: active.permission, boundPaths: active.boundPaths,
                   ...(filePreflight?.outside && (reason || active.approveAll) && (decision === 'allow' || decision === 'allow-all')

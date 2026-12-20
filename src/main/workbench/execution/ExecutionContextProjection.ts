@@ -234,7 +234,7 @@ export function projectFinalDeliveryContext(runId: string, messages: readonly Mo
 // Only these named envelopes need business receipt interpretation. Stored native
 // history retains the previous opaque spelling; recognize it here without
 // renaming calls or making old/approximate aliases executable.
-const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.open', 'file.read', 'file.patch', 'file.save', 'document.export', 'task.delivery', 'task.note', 'programmatic.execute',
+const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.open', 'file.read', 'file.write', 'file.patch', 'file.save', 'document.export', 'task.delivery', 'task.note', 'programmatic.execute',
   'view.observe', 'view.navigate', 'view.click', 'view.input', 'view.check',
   'job.status', 'job.wait', 'job.cancel', 'delegate.agent', 'delegate.resume', 'delegate.readonly', 'delegate.start', 'local.run',
   ...htmlActionToolCatalog.map(tool => tool.name)].flatMap(name => [
@@ -453,7 +453,8 @@ function workingProgramReads(messages: readonly ModelChatMessage[], tools: Reado
 /** A disposable model working view. Original messages and native tool pairing remain owned by RunStore. */
 export function projectExecutionContext(runId: string, messages: readonly ModelChatMessage[], initialCount: number, retainToolTurns = 2, textLimit?: number, historicalMessageIndexes: ReadonlySet<number> = new Set(), hostMessageIndexes: ReadonlySet<number> = new Set(), metadata?: ContextProjectionMetadata,
   journal: readonly ProgrammaticJournalEntry[] = [],
-  ordinary?: { tools: readonly { name: string }[]; delivered?: ReadonlyMap<string, string> },
+  ordinary?: { tools: readonly { name: string }[]; delivered?: ReadonlyMap<string, string>
+    revisedSource?: (document: ObservationDocument, messages: readonly ModelChatMessage[]) => string | undefined },
   documents: readonly ObservationDocument[] = []) {
   // A newly requested observation batch must reach the next model turn intact.
   // Older working images are cached by individual image, not by a message that may contain six pages.
@@ -498,6 +499,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   })
   const workingMessages = retireSupersededObservationMessages(runId, messages, protectedStart, documents)
   const replaced = ordinary && replacedWebPages(journal)
+  const revisedOpenings = new Map<string, ObservationDocument>()
   const programReads = retainToolTurns > 0 && textLimit === undefined
     ? workingProgramReads(workingMessages, messageTools, initialCount, journal) : undefined
   const sourceExcerpts = new Map<number, ModelChatMessage>()
@@ -516,6 +518,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
         if (doc && receipt.kind === 'read' && (data.text || data.markdown)
           && Number.isSafeInteger(revision) && revision >= 0 && revision < doc.revision
           && data.version === sourceDocumentVersion(doc, revision)) {
+          revisedOpenings.set(sourceDocumentVersion(doc), doc)
           const { text, markdown, target, writable, ...original } = data
           const content = JSON.stringify({ ...receipt, data: original, archivedContext: contextMessageId(runId, index),
             notice: '打开后已改版。原预览可用 context.read 回读，当前稿以最新文档为准。' })
@@ -723,6 +726,23 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     if (content) {
       sourceExcerpts.set(index, bounded[index]!)
       bounded[index] = { ...message, content }
+    }
+  }
+  // A file opened during this run has no submitted-page slot. Pair its
+  // current excerpt with the corresponding commit, never with the old open.
+  if (ordinary?.revisedSource && revisedOpenings.size && retainToolTurns > 0 && textLimit === undefined) {
+    for (const [index, name] of messageTools) {
+      if (index < initialCount || name !== 'file.patch' && name !== 'file.write') continue
+      const message = bounded[index]
+      if (message?.role !== 'tool' || typeof message.content !== 'string') continue
+      let receipt
+      try { receipt = JSON.parse(message.content) } catch { continue }
+      const doc = revisedOpenings.get(receipt?.data?.afterVersion)
+      if (!doc || receipt.data.status !== 'applied') continue
+      const currentSource = ordinary.revisedSource(doc, bounded)
+      if (!currentSource) continue
+      sourceExcerpts.set(index, message)
+      bounded[index] = { ...message, content: JSON.stringify({ ...receipt, currentSource }) }
     }
   }
   return { messages: bounded, archivedOverviews, imagesArchived, encodedImageBytesRemoved, toolBytesRemoved, sourceExcerpts }
