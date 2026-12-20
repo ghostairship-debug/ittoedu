@@ -20,6 +20,11 @@
 .acp-agent-menu__login { display: block; margin: 2px 8px 6px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-muted); }
 .acp-menu__error { margin: 4px 8px; color: var(--danger); overflow-wrap: anywhere; }
 .acp-menu__spinner { flex: none; animation: acp-menu-spin 1s linear infinite; }
+.acp-setup { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 13px; line-height: 1.5; }
+.acp-setup > :first-child { flex: 1 1 160px; min-width: 0; user-select: text; }
+.acp-setup strong { display: flex; align-items: center; gap: 5px; font-weight: 600; }
+.acp-setup button { flex: none; padding: 4px 9px; font-size: inherit; }
+.acp-setup > .acp-menu__error { flex-basis: 100%; margin: 0; }
 @keyframes acp-menu-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .acp-menu__spinner { animation: none; } }
 .acp-configuration-picker { display: inline-flex; min-width: 0; flex: 0 1 auto; }

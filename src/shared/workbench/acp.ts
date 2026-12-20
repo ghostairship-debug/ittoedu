@@ -112,6 +112,13 @@ export type AcpHandoffReadInput =
 export interface AcpHostSnapshot {
   selectedAgentId: AcpAgentId;
   phase: 'idle' | 'installing' | 'switching' | 'ready' | 'prompting' | 'authenticating' | 'error';
+  /** Only a blocking repair is surfaced. Another Agent may still own a ready session. */
+  setup?: {
+    agentId: Exclude<AcpAgentId, 'builtin'>;
+    action: 'install' | 'update' | 'manual';
+    status: 'required' | 'running' | 'failed' | 'cancelled';
+    detail: string;
+  };
   agents: AcpAgentChoice[];
   configuration: AcpConfigurationControl[];
   authenticationMethods: AcpAuthenticationMethod[];

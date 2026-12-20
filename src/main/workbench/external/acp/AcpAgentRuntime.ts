@@ -1,130 +1,224 @@
-import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import type { AcpAgentChoice } from '../../../../shared/workbench/acp';
-import { acpAgentDefinitions, acpCommandInvocation, discoverAcpAgents, findAcpCommand,
-  findAgentComponent, selectedCli, type AcpAgentLaunch, type AcpComponent, type AcpDefinition } from './AcpAgentDiscovery';
+import { acpAgentDefinitions, discoverAcpAgents, findAgentComponent, readManagedPair, selectedCli,
+  type AcpAgentLaunch, type AcpComponent, type AcpDefinition, type ManagedComponents, type ManagedPair } from './AcpAgentDiscovery';
+import { checkCommand, compatible, stageComponent, verifyPair, type Installed, type InstallContext } from './AcpRuntimeInstall';
 
 type ExternalAgentId = AcpAgentLaunch['id'];
-interface RuntimeOptions { cwd: string; runtimeDirectory?: string; env?: NodeJS.ProcessEnv }
-interface Installed { command: string; version: string; warning?: string }
-const installations = new Map<string, Promise<Installed>>();
-const execute = promisify(execFile);
-const checkInterval = 24 * 60 * 60 * 1000;
-
-async function run(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, timeout = 10_000) {
-  const invocation = acpCommandInvocation(command, args);
-  const { stdout } = await execute(invocation.command, invocation.args, { cwd, env, windowsHide: true,
-    windowsVerbatimArguments: invocation.windowsVerbatimArguments, timeout, encoding: 'utf8' });
-  return stdout.trim();
+type Action = 'install' | 'update';
+interface RuntimeOptions {
+  cwd: string;
+  runtimeDirectory?: string;
+  env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
+  onProgress?(detail: string, action: Action): void;
+  repair?: boolean;
+  incompatible?: AcpAgentLaunch;
+}
+interface Local {
+  native?: Installed;
+  adapter?: Installed;
+  launch?: AcpAgentLaunch;
+  damaged: boolean;
 }
 
-function versionNumber(text: string) { return text.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?\b/)?.[0]; }
-const compare = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
-
-async function check(command: string, env: NodeJS.ProcessEnv): Promise<Installed> {
-  const version = await run(command, ['--version'], path.dirname(command), env);
-  if (!versionNumber(version)) throw new Error('无法读取 ' + command + ' 的版本');
-  return { command, version };
+export class AcpRepairRequired extends Error {
+  constructor(readonly action: Action | 'manual', message: string) { super(message); this.name = 'AcpRepairRequired'; }
 }
 
-async function installManaged(commandName: string, pkg: string, role: AcpComponent, root: string,
-  env: NodeJS.ProcessEnv, existing?: Installed): Promise<Installed> {
-  const marker = path.join(root, role + '.checked');
-  if (existing) {
-    const last = await stat(marker).catch(() => undefined);
-    if (last && Date.now() - last.mtimeMs < checkInterval) return existing;
-  }
-  const npm = await findAcpCommand('npm', { cwd: root, env });
-  if (!npm) throw new Error('安装 Agent 需要本机 Node.js 22 或更新版本及 npm，请安装后重试');
-  await mkdir(root, { recursive: true });
-  const config = { ...env, npm_config_update_notifier: 'false', npm_config_fetch_retries: '0' };
-  if (existing) {
-    // A failed online check must not make every new connection wait for the registry.
-    await writeFile(marker, '');
-    const versions = JSON.parse(await run(npm, ['view', pkg, 'version', '--json', '--tag=latest',
-      '--fetch-timeout=3500'], root, config, 6_000));
-    const latest = Array.isArray(versions) ? versions.sort(compare).at(-1) : versions;
-    if (typeof latest !== 'string' || !/^\d+\.\d+\.\d+$/.test(latest)) throw new Error('未找到稳定版本');
-    if (compare(latest, versionNumber(existing.version)!) <= 0) return existing;
-  }
-  // npm resolves the newest engine-compatible stable release by name. Never replace files of a live session.
-  const staging = await mkdtemp(path.join(root, role + '-'));
-  try {
-    await run(npm, ['install', '--prefix', staging, '--global=false', '--save-exact', '--omit=dev',
-      '--engine-strict', '--tag=latest', '--no-audit', '--no-fund', role === 'adapter' ? '--omit=optional' : '--include=optional', pkg],
-    staging, config, 180_000);
-    const command = await findAcpCommand(commandName, { cwd: staging, env,
-      directories: [path.join(staging, 'node_modules', '.bin')] });
-    if (!command) throw new Error('安装结束但未找到 ' + commandName + ' 入口');
-    const next = await check(command, env);
-    const version = versionNumber(next.version)!;
-    if (version.includes('-')) throw new Error('安装结果不是稳定版');
-    if (existing && compare(version, versionNumber(existing.version)!) <= 0) {
-      await rm(staging, { recursive: true, force: true });
-      return existing;
-    }
-    const pending = path.join(staging, 'current');
-    await writeFile(pending, path.basename(staging));
-    await writeFile(marker, '');
-    await rename(pending, path.join(root, role + '.current'));
-    return next;
-  } catch (error) {
-    await rm(staging, { recursive: true, force: true }).catch(() => undefined);
-    throw error;
-  }
-}
+const managed = (root: string, component?: Installed) => !!component && !component.explicit && !!root && component.command.startsWith(root + path.sep);
+const matches = (left: AcpAgentLaunch, right: AcpAgentLaunch) => left.command === right.command && left.nativeCommand === right.nativeCommand
+  && left.nativeVersion === right.nativeVersion && left.adapterVersion === right.adapterVersion;
+const launchOf = (definition: AcpDefinition, native: Installed, adapter: Installed): AcpAgentLaunch => ({
+  id: definition.id, command: adapter.command, args: [...definition.args], nativeCommand: native.command,
+  nativeVersion: native.version, adapterVersion: adapter.version,
+});
 
-async function prepareComponent(definition: AcpDefinition, role: AcpComponent, options: RuntimeOptions, native?: Installed): Promise<Installed> {
+async function inspect(definition: AcpDefinition, options: RuntimeOptions, components: ManagedComponents): Promise<Local> {
   const env = options.env ?? process.env;
-  // claude-agent-acp 0.114 switched both MCP and settings to stdin. The 0.113 line still
-  // delivers both via argv to an external CLI that predates --initialize-fields=settings.
-  const legacyClaude = definition.id === 'claude' && native && compare(versionNumber(native.version)!, '2.1.327') < 0;
-  const pkg = role === 'native' ? definition.nativePackage : definition.package + (legacyClaude ? '@0.113' : '');
-  let existing: Installed | undefined, failure: unknown;
-  await findAgentComponent(definition, role, { ...options, accept: async command => {
-    try {
-      const candidate = await check(command, env);
-      if (legacyClaude && compare(versionNumber(candidate.version)!, '0.114.0') >= 0) return false;
-      existing = candidate;
-      return true;
-    }
-    catch (error) { failure = error; return false; }
-  } });
-  if (role === 'native' && selectedCli(definition, env)) {
-    if (!existing) throw new Error(`指定的 ${definition.variable} 无法运行，请检查 CLI 路径和版本`, { cause: failure });
-    return existing;
-  }
-  if (!options.runtimeDirectory) {
-    if (existing) return existing;
-    throw new Error(`未找到可用的 ${definition[role]}，且未配置 Agent 安装目录`, { cause: failure });
-  }
-  const root = path.resolve(options.runtimeDirectory, definition.id);
-  // System commands keep their normal upgrades. Only our own isolated components are ever refreshed.
-  if (existing && !existing.command.startsWith(root + path.sep)) return existing;
-  const key = path.join(root, pkg);
-  const pending = installations.get(key);
-  if (pending) return pending;
-  const installation = installManaged(definition[role], pkg, role, root, env, existing).catch(error => {
-    const reason = `${definition[role]} ${existing ? '更新' : '安装'}失败，${error instanceof Error ? error.message : String(error)}`;
-    if (existing) return { ...existing, warning: reason };
-    throw new Error(reason, { cause: error });
-  });
-  installations.set(key, installation);
-  try { return await installation; } finally { installations.delete(key); }
+  const local: Local = { damaged: false };
+  const find = async (role: AcpComponent) => {
+    let brokenSystem = false;
+    await findAgentComponent(definition, role, { ...options, components, accept: async command => {
+      try {
+        const entry = await checkCommand(command, env, options.signal);
+        if (role === 'native' && selectedCli(definition, env)) entry.explicit = true;
+        if (role === 'adapter' && local.native && !compatible(definition, local.native, entry)) {
+          local.damaged = true; return false;
+        }
+        local[role] = entry;
+        return true;
+      } catch {
+        options.signal?.throwIfAborted();
+        local.damaged = true;
+        if (!options.runtimeDirectory || !command.startsWith(path.resolve(options.runtimeDirectory) + path.sep)) brokenSystem = true;
+        return false;
+      }
+    } });
+    if (!local[role] && role === 'native' && selectedCli(definition, env))
+      throw new AcpRepairRequired('manual', `指定的 ${definition.variable} 无法运行，请检查 CLI 路径和版本`);
+    if (!local[role] && brokenSystem && role === 'native')
+      throw new AcpRepairRequired('manual', `请通过原安装渠道修复 ${definition.name} CLI`);
+    if (components[role] && !local[role]) local.damaged = true;
+  };
+  await find('native');
+  if (definition.id === 'opencode') local.adapter = local.native;
+  else await find('adapter');
+  if (local.native && local.adapter) local.launch = launchOf(definition, local.native, local.adapter);
+  return local;
 }
 
-/** One entry for a new chat connection or a delegated job. Never run from a prompt or a menu refresh. */
+/** Publish compatible directories together, never modifying either live component in place. */
+async function publish(root: string, before: ManagedComponents, pair: ManagedPair, signal?: AbortSignal) {
+  const pending = path.join(root, 'pair-' + randomUUID() + '.json');
+  await writeFile(pending, JSON.stringify(pair));
+  try {
+    const { current } = await readManagedPair(root);
+    if (current.native !== before.native || current.adapter !== before.adapter) return false;
+    signal?.throwIfAborted();
+    await rename(pending, path.join(root, 'pair.json'));
+    return true;
+  } finally { await rm(pending, { force: true }).catch(() => undefined); }
+}
+
+async function revert(definition: AcpDefinition, root: string, pair: ManagedPair, local: Local, options: RuntimeOptions) {
+  if (!pair.previous) return;
+  const prior = await inspect(definition, options, pair.previous);
+  if (!prior.launch || local.launch && matches(prior.launch, local.launch)) return;
+  if (!managed(root, prior.native) && !managed(root, prior.adapter)) return;
+  if (await publish(root, pair.current, { current: pair.previous }, options.signal)) {
+    return { ...prior.launch, updateWarning: '当前受管版本无法启动，已恢复上一组可用版本' };
+  }
+}
+
+/** The caller may request one rollback only before any session has been opened. */
+export async function rollbackAcpAgent(launch: AcpAgentLaunch, options: RuntimeOptions): Promise<AcpAgentLaunch | undefined> {
+  if (!options.runtimeDirectory) return;
+  const definition = acpAgentDefinitions.find(agent => agent.id === launch.id)!;
+  const root = path.resolve(options.runtimeDirectory, launch.id);
+  const pair = await readManagedPair(root);
+  if (!pair.previous) return;
+  const local = await inspect(definition, options, pair.current);
+  if (local.launch && matches(local.launch, launch)) return revert(definition, root, pair, local, options);
+}
+
+async function refresh(definition: AcpDefinition, pair: ManagedPair, local: Local, context: InstallContext,
+  mode: 'background' | 'repair' | 'incompatible') {
+  const { root, signal } = context;
+  await mkdir(root, { recursive: true });
+  const current = { ...pair.current };
+  const staged: string[] = [];
+  async function stage(role: AcpComponent, required: boolean, native?: Installed) {
+    const existing = local[role];
+    if (!required && (mode === 'repair' || !managed(root, existing))) return existing!;
+    const next = await stageComponent(definition, role, required || mode === 'incompatible' ? undefined : existing, native, context)
+      .catch(error => {
+        if (mode === 'background' && existing && !required) return existing;
+        throw error;
+      });
+    if (next.staging) {
+      current[role] = path.basename(next.staging);
+      staged.push(next.staging);
+    }
+    return next;
+  }
+  try {
+    const native = await stage('native', !local.native);
+    const adapter = definition.id === 'opencode' ? native : await stage('adapter',
+      !local.adapter || !compatible(definition, native, local.adapter), native);
+    if (!staged.length) return;
+    if (!compatible(definition, native, adapter)) throw new Error('该适配器与当前 CLI 的 MCP 和设置传递方式不兼容');
+    await verifyPair(launchOf(definition, native, adapter), context);
+    const previous = mode === 'background' ? pair.current : pair.previous;
+    if (await publish(root, pair.current, { current, previous }, signal)) staged.length = 0;
+  } finally {
+    for (const directory of staged) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+interface Operation {
+  controller: AbortController;
+  listeners: Set<(detail: string) => void>;
+  promise: Promise<void>;
+  background: boolean;
+}
+const operations = new Map<string, Operation>();
+
+function begin(definition: AcpDefinition, root: string, pair: ManagedPair, local: Local, options: RuntimeOptions,
+  mode: 'background' | 'repair' | 'incompatible') {
+  const prior = operations.get(root);
+  if (prior) return prior;
+  const controller = new AbortController(), listeners = new Set<(detail: string) => void>();
+  const context: InstallContext = { root, signal: controller.signal, env: { ...(options.env ?? process.env) },
+    progress: detail => { for (const notify of listeners) notify(detail); } };
+  const promise = refresh(definition, pair, local, context, mode).finally(() => operations.delete(root));
+  const operation = { controller, listeners, promise, background: mode === 'background' };
+  operations.set(root, operation);
+  return operation;
+}
+
+async function waitForSetup(operation: Operation, options: RuntimeOptions, action: Action) {
+  const notify = (detail: string) => options.onProgress?.(detail, action);
+  operation.listeners.add(notify);
+  const signal = options.signal;
+  let stop: (() => void) | undefined;
+  try {
+    signal?.throwIfAborted();
+    const aborted = new Promise<never>((_, reject) => {
+      stop = () => reject(signal?.reason);
+      signal?.addEventListener('abort', stop, { once: true });
+    });
+    await Promise.race([operation.promise, aborted]);
+  } finally {
+    if (stop) signal?.removeEventListener('abort', stop);
+    operation.listeners.delete(notify);
+    if (!operation.background && !operation.listeners.size && signal?.aborted) {
+      operation.controller.abort();
+      await operation.promise.catch(() => undefined);
+    }
+  }
+}
+
+/** Shared by chat and delegation. Local availability never waits for an update or a registry request. */
 export async function prepareAcpAgent(agentId: ExternalAgentId, options: RuntimeOptions):
   Promise<{ launch: AcpAgentLaunch; agents: AcpAgentChoice[] }> {
+  options.signal?.throwIfAborted();
   const definition = acpAgentDefinitions.find(agent => agent.id === agentId);
   if (!definition) throw new Error('未知 Agent');
-  const native = await prepareComponent(definition, 'native', options);
-  const adapter = agentId === 'opencode' ? native : await prepareComponent(definition, 'adapter', options, native);
+  const root = options.runtimeDirectory ? path.resolve(options.runtimeDirectory, agentId) : '';
+  const pair = root ? await readManagedPair(root) : { current: {} };
+  const local = await inspect(definition, options, pair.current);
+  const incompatible = !!(local.launch && options.incompatible && matches(local.launch, options.incompatible));
+  const controlled = managed(root, local.native) || managed(root, local.adapter);
+  let launch = incompatible ? undefined : local.launch;
+  options.signal?.throwIfAborted();
+  if (launch) {
+    if (controlled) void begin(definition, root, pair, local, options, 'background').promise.catch(() => undefined);
+  } else {
+    if (root) launch = await revert(definition, root, pair, local, options);
+    if (!launch) {
+      const action = pair.damaged || local.damaged || incompatible ? 'update' : 'install';
+      if (!root || incompatible && !controlled)
+        throw new AcpRepairRequired('manual', `请通过原安装渠道检查 ${definition.name} CLI 与适配器的兼容性`);
+      const detail = `正在准备${action === 'install' ? '安装' : '更新'} ${definition.name}`;
+      if (!options.repair) throw new AcpRepairRequired(action, detail);
+      options.onProgress?.(detail, action);
+      const prior = operations.get(root);
+      if (prior?.background) await waitForSetup(prior, options, action).catch(() => options.signal?.throwIfAborted());
+      options.signal?.throwIfAborted();
+      const current = prior?.background ? await readManagedPair(root) : pair;
+      const refreshed = prior?.background ? await inspect(definition, options, current.current) : local;
+      if (!refreshed.launch || options.incompatible && matches(refreshed.launch, options.incompatible)) {
+        const operation = begin(definition, root, current, refreshed, options, incompatible ? 'incompatible' : 'repair');
+        await waitForSetup(operation, options, action);
+      }
+      launch = (await inspect(definition, options, (await readManagedPair(root)).current)).launch;
+      if (!launch) throw new Error(`${definition.name} 安装后未找到可用组合`);
+    }
+  }
   const { agents } = await discoverAcpAgents(options);
-  const updateWarning = [...new Set([native.warning, adapter.warning].filter(Boolean))].join('\n');
-  return { agents, launch: { id: agentId, command: adapter.command, args: [...definition.args],
-    nativeCommand: native.command, nativeVersion: native.version, adapterVersion: adapter.version,
-    ...(updateWarning && { updateWarning }) } };
+  options.signal?.throwIfAborted();
+  return { agents, launch };
 }

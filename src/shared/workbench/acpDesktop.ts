@@ -11,6 +11,7 @@ export const acpDesktopRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('status'), ...identity }).strict(),
   z.object({ action: z.literal('discover'), ...identity }).strict(),
   z.object({ action: z.literal('install'), ...identity, agentId: z.enum(['codex', 'claude', 'opencode']) }).strict(),
+  z.object({ action: z.literal('cancelSetup'), ...identity, agentId: z.enum(['codex', 'claude', 'opencode']) }).strict(),
   z.object({ action: z.literal('select'), ...identity, agentId: z.enum(['builtin', 'codex', 'claude', 'opencode']), fresh: z.boolean().optional() }).strict(),
   z.object({ action: z.literal('authenticate'), ...identity, methodId: z.string().min(1) }).strict(),
   z.object({ action: z.literal('configure'), ...identity, values: z.record(z.string().min(1), z.union([z.string(), z.boolean()])) }).strict(),

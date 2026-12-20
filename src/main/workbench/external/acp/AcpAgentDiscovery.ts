@@ -63,16 +63,31 @@ export function selectedCli(definition: AcpDefinition, env: NodeJS.ProcessEnv): 
   return env[definition.variable]?.trim().replace(/^"|"$/g, '') || undefined;
 }
 
-/** Each successful managed install publishes an immutable location. Legacy roots contain adapters only. */
-async function managedBin(root: string, role: AcpComponent, platform = process.platform): Promise<string | undefined> {
-  const filePath = platform === 'win32' ? path.win32 : path.posix;
-  const name = await readFile(filePath.join(root, role + '.current'), 'utf8').catch(() => '');
-  if (!name.startsWith(role + '-') || filePath.basename(name) !== name) return undefined;
-  return filePath.join(root, name, 'node_modules', '.bin');
+/** Both components change at one rename. A missing key keeps system discovery and the original adapter root. */
+export type ManagedComponents = Partial<Record<AcpComponent, string>>;
+export interface ManagedPair { current: ManagedComponents; previous?: ManagedComponents; damaged?: boolean }
+
+export async function readManagedPair(root: string): Promise<ManagedPair> {
+  const manifest = await readFile(path.join(root, 'pair.json'), 'utf8').catch(() => undefined);
+  const valid = (value: ManagedComponents | undefined): value is ManagedComponents => !!value && typeof value === 'object'
+    && !Array.isArray(value) && (['native', 'adapter'] as const).every(role => {
+      const entry = value[role];
+      return entry === undefined || typeof entry === 'string' && entry.startsWith(role + '-') && path.basename(entry) === entry;
+    });
+  if (manifest) {
+    try {
+      const { current, previous } = JSON.parse(manifest);
+      if (valid(current)) return { current, previous: valid(previous) ? previous : undefined };
+      if (valid(previous)) return { current: previous, damaged: true };
+    } catch { /* A damaged entry must not hide the other agents or a working legacy install. */ }
+  }
+  const legacy = async (role: AcpComponent) => readFile(path.join(root, role + '.current'), 'utf8').catch(() => undefined);
+  const [native, adapter] = await Promise.all([legacy('native'), legacy('adapter')]);
+  return { current: { native, adapter }, damaged: manifest !== undefined };
 }
 
 export async function findAgentComponent(definition: AcpDefinition, role: AcpComponent,
-  options: CommandDiscoveryOptions & { runtimeDirectory?: string }): Promise<string | undefined> {
+  options: CommandDiscoveryOptions & { runtimeDirectory?: string; components?: ManagedComponents }): Promise<string | undefined> {
   const env = options.env ?? process.env;
   const selected = role === 'native' && selectedCli(definition, env);
   if (selected) return findAcpCommand(selected, options);
@@ -85,9 +100,10 @@ export async function findAgentComponent(definition: AcpDefinition, role: AcpCom
     ] }) : undefined);
   if (system || !options.runtimeDirectory) return system;
   const root = filePath.join(options.runtimeDirectory, definition.id);
-  const active = await managedBin(root, role, options.platform);
-  const directories = active ? [active] : [];
-  if (role === 'adapter' || definition.id === 'opencode') directories.push(filePath.join(root, 'node_modules', '.bin'));
+  const active = (options.components ?? (await readManagedPair(root)).current)[role];
+  const directories: string[] = [];
+  if (active?.startsWith(role + '-') && filePath.basename(active) === active) directories.push(filePath.join(root, active, 'node_modules', '.bin'));
+  else if (role === 'adapter' || definition.id === 'opencode') directories.push(filePath.join(root, 'node_modules', '.bin'));
   return findAcpCommand(command, { ...options, directories });
 }
 
@@ -97,9 +113,10 @@ export async function discoverAcpAgents(options: CommandDiscoveryOptions & {
 }): Promise<{ agents: AcpAgentChoice[]; launches: AcpAgentLaunch[] }> {
   const agents: AcpAgentChoice[] = [], launches: AcpAgentLaunch[] = [];
   for (const definition of acpAgentDefinitions) {
+    const components = options.runtimeDirectory ? (await readManagedPair(path.join(options.runtimeDirectory, definition.id))).current : undefined;
     const [native, separateAdapter] = await Promise.all([
-      findAgentComponent(definition, 'native', options),
-      definition.id === 'opencode' ? undefined : findAgentComponent(definition, 'adapter', options),
+      findAgentComponent(definition, 'native', { ...options, components }),
+      definition.id === 'opencode' ? undefined : findAgentComponent(definition, 'adapter', { ...options, components }),
     ]);
     const adapter = definition.id === 'opencode' ? native : separateAdapter;
     const selected = selectedCli(definition, options.env ?? process.env);

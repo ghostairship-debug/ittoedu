@@ -1,18 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import type { AcpAgentId, AcpAuthenticationMethod, AcpConnectionFacts, AcpHostEvent, AcpHostSnapshot, AcpPermissionPrompt, AcpSessionSegment, AcpStructuredHandoff } from '../../../../shared/workbench/acp';
-import { AcpAgentSession, AcpSessionError, createStdioAcpTransport, type AcpPermissionRequest, type AcpSessionOptions, type AcpTransport } from './AcpAgentSession';
+import { type AcpAgentSession, AcpSessionError, type AcpPermissionRequest, type AcpSessionOptions, type AcpTransport } from './AcpAgentSession';
 import type { ModelUsage } from '../../../../shared/workbench/modelProvider';
-import { acpLaunchInvocation, discoverAcpAgents, type AcpAgentLaunch } from './AcpAgentDiscovery';
+import { discoverAcpAgents, type AcpAgentLaunch } from './AcpAgentDiscovery';
+import { acpConnectionLaunch, acpFailureMessage as errorMessage, initializeAcpConnection } from './AcpConnection';
 import { acpConfigurationControls } from './AcpConfiguration';
 import { acpHandoffContent, emptyAcpHandoff } from './AcpHandoff';
-import { prepareAcpAgent } from './AcpAgentRuntime';
+import { AcpRepairRequired } from './AcpAgentRuntime';
 import { formatTaskSkillContext } from '../../../../core/tools/SkillTools';
 import type { ManagedTaskPreparationInput, ManagedTaskPreparationResult } from '../ExternalMcpService';
 
 type ExternalAgentId = Exclude<AcpAgentId, 'builtin'>;
 type JsonObject = Record<string, unknown>;
 const object = (value: unknown): JsonObject => value && typeof value === 'object' && !Array.isArray(value) ? value as JsonObject : {};
-const errorMessage = (value: unknown): string => value instanceof Error ? value.message : String(value);
 
 /** The existing execution/MCP owner supplies authority. This host does not mint its own domain leases. */
 export interface AcpDomainBinding {
@@ -44,21 +44,9 @@ export interface AcpAgentHostOptions {
   /** The conversation/event owner confirms no accepted task belongs to this native history. Unknown is not empty. */
   canReplaceUnpersistedSession?(segment: AcpSessionSegment): Promise<boolean>;
   discover?: () => ReturnType<typeof discoverAcpAgents>;
-  install?: (agentId: ExternalAgentId) => Promise<void>;
+  install?: (agentId: ExternalAgentId, signal: AbortSignal) => Promise<void>;
   createTransport?: (launch: AcpAgentLaunch, cwd: string) => AcpTransport;
   sessionOptions?: Pick<AcpSessionOptions, 'requestTimeoutMs' | 'cancellationTimeoutMs' | 'beforeCancelTimeoutMs' | 'authenticationTimeoutMs'>;
-}
-
-/** Resolve again for each new connection. A running session keeps its own process and configuration. */
-export async function acpConnectionLaunch(agentId: ExternalAgentId, cwd: string, options: {
-  runtimeDirectory?: string;
-  discover?(cwd: string): ReturnType<typeof discoverAcpAgents>;
-}) {
-  if (!options.discover) return prepareAcpAgent(agentId, { cwd, runtimeDirectory: options.runtimeDirectory });
-  const { launches, agents } = await options.discover(cwd);
-  const launch = launches.find(candidate => candidate.id === agentId);
-  if (!launch) throw new Error(agents.find(candidate => candidate.id === agentId)?.detail ?? '尚未发现所选 Agent 的 ACP 入口');
-  return { launch, agents };
 }
 
 export function acpMcpServers(initialized: JsonObject, binding?: AcpDomainBinding): JsonObject[] {
@@ -135,6 +123,7 @@ export class AcpAgentHost {
   private handoff?: AcpStructuredHandoff;
   private generation = 0;
   private transition?: Promise<void>;
+  private setupController?: AbortController;
   private prompting?: Promise<JsonObject>;
   private permissionDecisions = new Map<string, { prompt: AcpPermissionPrompt; resolve: (value: string | undefined) => void }>();
 
@@ -164,26 +153,47 @@ export class AcpAgentHost {
   private async connect(agentId: AcpAgentId, input: { fresh?: boolean; install?: boolean }): Promise<AcpHostSnapshot> {
     if (!['builtin', 'codex', 'claude', 'opencode'].includes(agentId)) throw new Error('未知 Agent');
     if (this.transition) throw new Error('正在切换 Agent，请等待当前操作结束');
-    if (!input.fresh && !input.install && agentId === this.state.selectedAgentId && this.state.phase === 'ready' && this.session?.snapshot.phase === 'ready') return this.snapshot;
+    if (!input.fresh && agentId === this.state.selectedAgentId && this.state.phase === 'ready' && this.session?.snapshot.phase === 'ready') {
+      if (this.state.setup) { this.state.setup = undefined; this.publish(); }
+      return this.snapshot;
+    }
     const generation = ++this.generation;
+    const controller = this.setupController = new AbortController();
+    const { signal } = controller;
+    let keepingSession = agentId !== 'builtin' && this.state.phase === 'ready' && this.session?.snapshot.phase === 'ready';
+    this.state.setup = undefined;
     this.state.phase = 'switching'; this.state.error = undefined; this.publish();
-    this.transition = (async () => {
+    const switchOwner = async () => {
+      keepingSession = false;
       await this.stopCurrent(input.install ? 'install' : 'switch');
       await this.options.beforeSwitch();
       this.assertGeneration(generation);
       this.state.selectedAgentId = agentId;
       this.state.nativeDiskAccess = false;
       this.state.configuration = []; this.state.authenticationMethods = [];
+    };
+    this.transition = (async () => {
+      // A blocked preparation for another Agent must not tear down a usable connection.
+      if (!keepingSession) await switchOwner();
       if (agentId === 'builtin') { this.state.phase = 'idle'; return; }
-      if (input.install) {
+      const onProgress = (detail: string, action: 'install' | 'update') => {
+        if (signal.aborted || generation !== this.generation) return;
         this.state.phase = 'installing';
-        this.setReadiness('installing', '正在安装，完成后自动连接'); this.publish();
-        await this.options.install?.(agentId);
-        this.assertGeneration(generation);
+        this.state.setup = { agentId, action, status: 'running', detail };
+        this.setReadiness('installing', detail, agentId); this.publish();
+      };
+      if (input.install && this.options.install) {
+        onProgress('正在安装，完成后自动连接', 'install');
+        await this.options.install(agentId, signal);
+        signal.throwIfAborted();
       }
-      const { launch, agents } = await acpConnectionLaunch(agentId, this.options.cwd, this.options);
+      const options = { ...this.options, signal, onProgress };
+      const { launch, agents } = await acpConnectionLaunch(agentId, options);
+      signal.throwIfAborted();
       this.assertGeneration(generation);
+      this.state.setup = undefined;
       this.state.phase = 'switching';
+      if (keepingSession) await switchOwner();
       this.state.agents = agents;
       const persisted = await this.options.readSegments?.() ?? [];
       this.assertGeneration(generation);
@@ -196,9 +206,9 @@ export class AcpAgentHost {
       this.assertGeneration(generation);
       this.handoff = structuredClone(this.binding.handoff ?? emptyAcpHandoff());
       this.state.nativeDiskAccess = true;
-      const transport = this.options.createTransport?.(launch, this.binding.cwd)
-        ?? createStdioAcpTransport({ ...acpLaunchInvocation(launch), cwd: this.binding.cwd });
-      this.session = new AcpAgentSession({ ...this.options.sessionOptions, transport, agentId,
+      this.setReadiness('connecting', '正在确认本机 Agent 的协议、认证和能力'); this.publish();
+      const connection = await initializeAcpConnection(launch, { ...options, cwd: this.binding.cwd }, {
+        ...this.options.sessionOptions,
         onBeforeCancel: ({ reason }) => this.binding?.revoke(reason),
         permissionPolicy: (request, signal) => this.requestPermission(request, signal),
         onSessionUpdate: event => {
@@ -206,24 +216,37 @@ export class AcpAgentHost {
           this.options.onEvent?.({ type: 'update', segmentId: this.nextSegmentId,
             nativeSessionId: event.sessionId, update: event.update, replay: event.replay });
           this.publish();
-        } });
-      this.setReadiness('connecting', '正在确认本机 Agent 的协议、认证和能力'); this.publish();
-      const initialized = await this.session.initialize();
+        } }).catch(async error => {
+          await this.stopCurrent('startup_failed');
+          this.state.nativeDiskAccess = false;
+          throw error;
+        });
+      this.session = connection.session;
+      signal.throwIfAborted();
       this.assertGeneration(generation);
-      this.connection = acpConnectionFacts(launch, this.session);
-      this.sessionMcpServers = acpMcpServers(initialized, this.binding);
-      this.state.authenticationMethods = this.authenticationMethods(initialized.authMethods);
+      this.state.setup = undefined;
+      this.state.phase = 'switching';
+      this.connection = acpConnectionFacts(connection.launch, this.session);
+      this.sessionMcpServers = acpMcpServers(connection.initialized, this.binding);
+      this.state.authenticationMethods = this.authenticationMethods(connection.initialized.authMethods);
       await this.openSegment(generation);
     })();
     try { await this.transition; }
     catch (error) {
       if (generation === this.generation) {
+        const action = error instanceof AcpRepairRequired ? error.action : this.snapshot.setup?.action;
         const authRequired = object(object(error).rpcError).code === -32000;
-        this.state.phase = 'error'; this.state.error = errorMessage(error);
-        this.setReadiness(authRequired ? 'authentication_required' : 'error', this.state.error);
+        const detail = signal.aborted ? '已取消组件准备，未发送任务。' : errorMessage(error);
+        this.state.phase = keepingSession ? 'ready' : 'error';
+        this.state.error = keepingSession ? undefined : detail;
+        if (action && agentId !== 'builtin') {
+          this.state.setup = { agentId, action, detail, status: signal.aborted ? 'cancelled' : error instanceof AcpRepairRequired ? 'required' : 'failed' };
+        }
+        this.setReadiness(authRequired ? 'authentication_required' : 'error', detail, agentId);
+        if (signal.aborted) return this.snapshot;
       }
       throw error;
-    } finally { this.transition = undefined; this.publish(); }
+    } finally { this.transition = undefined; this.setupController = undefined; this.publish(); }
     return this.snapshot;
   }
 
@@ -244,6 +267,7 @@ export class AcpAgentHost {
 
   async configure(values: Record<string, string | boolean>): Promise<AcpHostSnapshot> {
     if (this.state.phase !== 'ready' || !this.session || this.transition) throw new Error('请在 Agent 就绪且空闲时修改配置');
+    this.state.setup = undefined;
     const session = this.session, generation = this.generation;
     this.state.phase = 'switching'; this.state.error = undefined; this.publish();
     this.transition = (async () => {
@@ -276,7 +300,7 @@ export class AcpAgentHost {
     if (!text.trim()) return Promise.reject(new Error('请输入消息'));
     if (this.state.phase !== 'ready' || !this.session || !this.binding || this.transition || this.prompting) return Promise.reject(new Error('所选 Agent 尚未就绪，请先连接或完成认证'));
     const session = this.session, binding = this.binding, generation = this.generation;
-    this.state.phase = 'prompting'; this.state.error = undefined; this.publish();
+    this.state.phase = 'prompting'; this.state.setup = undefined; this.state.error = undefined; this.publish();
     const run = (async () => {
       let activated = false;
       try {
@@ -333,7 +357,18 @@ export class AcpAgentHost {
     finally { this.transition = undefined; this.publish(); }
   }
 
-  async dispose(): Promise<void> { ++this.generation; await this.transition?.catch(() => undefined); await this.stopCurrent('close'); }
+  async cancelSetup(agentId: ExternalAgentId): Promise<AcpHostSnapshot> {
+    if (this.state.setup?.agentId === agentId && this.state.setup.status === 'running') {
+      this.setupController?.abort();
+      await this.transition?.catch(() => undefined);
+    }
+    return this.snapshot;
+  }
+
+  async dispose(): Promise<void> {
+    ++this.generation; this.setupController?.abort();
+    await this.transition?.catch(() => undefined); await this.stopCurrent('close');
+  }
 
   private async openSegment(generation: number): Promise<void> {
     const session = this.session!, binding = this.binding!;
@@ -372,7 +407,7 @@ export class AcpAgentHost {
     const detail = recoveryFailure !== undefined ? `空会话恢复失败（${recoveryFailure}），已建立新会话并保留显式配置`
       : restoring ? '已恢复同一 Agent 的原生会话；已接收的任务不会自动重发'
       : recovery ? '该 Agent 未声明原生恢复能力，已建立新会话并准备当前工作交接' : '原生会话已就绪';
-    this.setReadiness('ready', this.connection?.updateWarning ? detail + '。' + this.connection.updateWarning : detail); this.publish();
+    this.setReadiness('ready', detail); this.publish();
   }
 
   private async stopCurrent(reason: string): Promise<void> {
@@ -428,8 +463,8 @@ export class AcpAgentHost {
         description: typeof method.description === 'string' ? method.description : undefined }] : [];
     });
   }
-  private setReadiness(readiness: AcpHostSnapshot['agents'][number]['readiness'], detail?: string): void {
-    this.state.agents = this.state.agents.map(agent => agent.id === this.state.selectedAgentId ? { ...agent, readiness, detail } : agent);
+  private setReadiness(readiness: AcpHostSnapshot['agents'][number]['readiness'], detail?: string, agentId = this.state.selectedAgentId): void {
+    this.state.agents = this.state.agents.map(agent => agent.id === agentId ? { ...agent, readiness, detail } : agent);
   }
   private assertGeneration(generation: number): void { if (generation !== this.generation) throw new Error('Agent 会话已被停止或替换'); }
   private publish(): void { this.options.onEvent?.({ type: 'state', snapshot: this.snapshot }); }

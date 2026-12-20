@@ -88,6 +88,7 @@ export class AcpExecutionController {
       case 'install':
         if (this.accepting || this.turn) throw new Error('请等待当前任务处理结束后安装 Agent');
         ++this.authorityGeneration; await this.host.installAgent(input.agentId); await this.settlingTurn; break;
+      case 'cancelSetup': await this.host.cancelSetup(input.agentId); break;
       case 'authenticate': await this.host.authenticate(input.methodId); break;
       case 'configure':
         if (this.accepting || this.turn) throw new Error('请等待当前任务处理结束后修改配置');

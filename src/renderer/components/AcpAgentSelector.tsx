@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { FitRow } from '../ui/FitRow';
 import { ArrowLeftRight, Check, ChevronDown, Download, LoaderCircle } from 'lucide-react';
@@ -72,13 +72,18 @@ export function AcpAgentSelector({ snapshot, onSelect, onInstall, onAuthenticate
   const [localError, setLocalError] = useState<string>();
   const selected = snapshot.agents.find(agent => agent.id === snapshot.selectedAgentId);
   const agentName = snapshot.selectedAgentId === 'builtin' ? '果铃AI'
-    : selected?.name ?? ({ codex: 'Codex', claude: 'Claude Code', opencode: 'OpenCode' }[snapshot.selectedAgentId]);
+    : selected?.name ?? agentNames[snapshot.selectedAgentId];
   const changing = busyAgentId !== null || ['switching', 'authenticating', 'installing'].includes(snapshot.phase);
+  const setupBlocked = changing || snapshot.phase === 'prompting' || !!snapshot.pendingPermissions.length;
+  // A foreground setup has its own live notice and cancel action above the composer.
+  useLayoutEffect(() => {
+    if (snapshot.setup) { popup.setOpen(false); setLocalError(undefined); }
+  }, [snapshot.setup?.status]);
   const invoke = async (agentId: AcpAgentId, action: () => Promise<unknown>) => {
     if (inFlight.current || changing) return;
     inFlight.current = true;
     setBusyAgentId(agentId); setLocalError(undefined);
-    try { await action(); popup.close(true); }
+    try { await action(); popup.close(Boolean(popup.menu.current)); }
     catch (error) { setLocalError(error instanceof Error ? error.message : String(error)); }
     finally { inFlight.current = false; setBusyAgentId(null); }
   };
@@ -97,18 +102,20 @@ export function AcpAgentSelector({ snapshot, onSelect, onInstall, onAuthenticate
       </button>
       {snapshot.agents.map(agent => {
         const active = snapshot.selectedAgentId === agent.id;
-        const needsInstall = !agent.adapterInstalled;
-        const installing = String(agent.readiness) === 'installing' || busyAgentId === agent.id && needsInstall;
-        const status = installing ? '正在安装' : active && snapshot.phase === 'prompting' ? '处理中' : readinessLabel[agent.readiness];
+        const setup = snapshot.setup?.agentId === agent.id ? snapshot.setup : undefined;
+        const needsInstall = setup ? setup.action !== 'manual' : !agent.adapterInstalled;
+        const installing = setup ? setup.status === 'running' : agent.readiness === 'installing' || busyAgentId === agent.id && needsInstall;
+        const status = setup ? setupLabel(setup) : installing ? '正在安装' : active && snapshot.phase === 'prompting' ? '处理中' : readinessLabel[agent.readiness];
+        const action = setup?.action === 'update' ? '更新' : '安装';
         const authenticating = active && (agent.readiness === 'authentication_required' || snapshot.phase === 'authenticating');
         return <div key={agent.id} className="acp-agent-menu__entry">
           {needsInstall ? <div className="acp-agent-menu__install-row">
             <span><strong>{agent.name}</strong><small>{status}</small></span>
-            <button type="button" role="menuitem" aria-label={`安装 ${agent.name}`} className="acp-agent-menu__install" disabled={changing}
+            <button type="button" role="menuitem" aria-label={`${action} ${agent.name}`} className="acp-agent-menu__install" disabled={setupBlocked}
               onClick={() => { void invoke(agent.id, () => onInstall(agent.id)); }}>
-              {installing ? <LoaderCircle size={13} className="acp-menu__spinner" /> : <Download size={13} />} {installing ? '安装中' : '安装'}
+              {installing ? <LoaderCircle size={13} className="acp-menu__spinner" /> : <Download size={13} />} {installing ? action + '中' : action}
             </button>
-          </div> : <button type="button" role="menuitemradio" aria-checked={active} className="acp-agent-menu__choice" disabled={changing}
+          </div> : <button type="button" role="menuitemradio" aria-checked={active} className="acp-agent-menu__choice" disabled={setup ? setupBlocked : changing}
             onClick={() => { void invoke(agent.id, () => onSelect(agent.id)); }}>
             <span><strong>{agent.name}</strong><small>{active ? `当前使用 · ${status}` : status}</small></span>
             {busyAgentId === agent.id || active && ['connecting', 'installing'].includes(agent.readiness) ? <LoaderCircle size={15} className="acp-menu__spinner" /> : active && <Check size={15} aria-hidden="true" />}
@@ -118,9 +125,46 @@ export function AcpAgentSelector({ snapshot, onSelect, onInstall, onAuthenticate
             onClick={() => { void invoke(agent.id, () => onAuthenticate(method.id)); }}>{method.name}</button>)}
         </div>;
       })}
-      {(localError || snapshot.error) && <p role="alert" className="acp-menu__error">{localError || snapshot.error}</p>}
+      {!snapshot.setup && (localError || snapshot.error) && <p role="alert" className="acp-menu__error">{snapshot.error || localError}</p>}
     </div>, document.body)}
   </div>;
+}
+
+const agentNames = { codex: 'Codex', claude: 'Claude Code', opencode: 'OpenCode' };
+type Setup = NonNullable<AcpHostSnapshot['setup']>;
+
+function setupLabel(setup: Setup) {
+  if (setup.action === 'manual') return '需手动处理';
+  const action = setup.action === 'update' ? '更新' : '安装';
+  return { required: '需要' + action, running: '正在' + action, failed: action + '失败', cancelled: '已取消' + action }[setup.status];
+}
+
+/** Only the host's blocking setup can offer a repair. Retrying never submits a message. */
+export function AcpSetupNotice({ setup, retryDisabled, onAction }: {
+  setup: Setup;
+  retryDisabled: boolean;
+  onAction(action: 'install' | 'cancelSetup' | 'select', agentId: Setup['agentId']): Promise<unknown>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const running = setup.status === 'running';
+  const verb = setup.action === 'update' ? '更新' : '安装';
+  const label = running ? '取消' + verb : setup.action === 'manual' ? '重新连接'
+    : setup.status === 'required' ? verb : '重试' + verb;
+  const act = async () => {
+    setBusy(true); setError(undefined);
+    try { await onAction(running ? 'cancelSetup' : setup.action === 'manual' ? 'select' : 'install', setup.agentId); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  };
+  return <section className="execution-assistant__notice acp-setup" aria-label="Agent 安装与更新">
+    <div role={setup.status === 'failed' ? 'alert' : 'status'}>
+      <strong>{running && <LoaderCircle size={14} aria-hidden className="acp-menu__spinner" />}{agentNames[setup.agentId]} · {setupLabel(setup)}</strong>
+      <div>{setup.detail}</div>
+    </div>
+    <button type="button" className="secondary-button" disabled={busy || !running && retryDisabled} onClick={() => { void act(); }}>{label}</button>
+    {error && <div role="alert" className="acp-menu__error">{error}</div>}
+  </section>;
 }
 
 export type AcpConfigurationKind = 'model' | 'effort' | 'mode';

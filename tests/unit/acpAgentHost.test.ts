@@ -1,7 +1,9 @@
-import { describe, it } from 'vitest';
+import { afterEach, describe, it, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { AcpAgentHost, acpTurnOutcome, type AcpAgentHostOptions, type AcpDomainBinding } from '../../src/main/workbench/external/acp/AcpAgentHost';
 import type { AcpTransport } from '../../src/main/workbench/external/acp/AcpAgentSession';
+import * as runtime from '../../src/main/workbench/external/acp/AcpAgentRuntime';
+import { AcpDelegationRunner } from '../../src/main/workbench/delegation/AcpDelegationRunner';
 import { emptyAcpHandoff } from '../../src/main/workbench/external/acp/AcpHandoff';
 import type { AcpSessionSegment } from '../../src/shared/workbench/acp';
 
@@ -66,6 +68,7 @@ function fixture(agent = new NativeAgent(), overrides: Partial<AcpDomainBinding>
 }
 
 describe('ACP product host', () => {
+  afterEach(() => vi.restoreAllMocks());
   it('keeps built-in as default and does not confuse discovered installation with readiness', async () => {
     const { host, agent, order } = fixture();
     assert.equal(host.snapshot.selectedAgentId, 'builtin');
@@ -280,6 +283,133 @@ describe('ACP product host', () => {
     assert.equal(host.snapshot.phase, 'error'); assert.match(host.snapshot.error ?? '', /npm unavailable/);
     assert.equal(agent.sent.length, 0);
     await host.dispose();
+  });
+
+  it('cancels only the blocking setup, preserves the old connection and retries without a prompt', async () => {
+    const active = new NativeAgent(), replacement = new NativeAgent(), waiting = deferred();
+    const stages: string[] = [];
+    let attempt = 0;
+    vi.spyOn(runtime, 'prepareAcpAgent').mockImplementation(async (id, options) => {
+      if (id === 'claude') {
+        assert.equal(options.repair, true);
+        options.onProgress?.('download', 'update');
+        if (++attempt === 1) {
+          waiting.resolve();
+          await new Promise(resolve => options.signal!.addEventListener('abort', resolve, { once: true }));
+          options.onProgress?.('late', 'update');
+        } else options.onProgress?.('verify', 'update');
+      }
+      return { launch: { id, command: 'fixture', args: [] }, agents: [] };
+    });
+    const { host } = fixture(active, {}, { discover: undefined, runtimeDirectory: 'isolated',
+      createTransport: launch => launch.id === 'codex' ? active : replacement,
+      onEvent: event => { if (event.snapshot?.setup?.status === 'running') stages.push(event.snapshot.setup.detail); } });
+    await host.selectAgent('codex');
+    const original = host.snapshot.segment;
+    const switching = host.selectAgent('claude');
+    await waiting.promise;
+    assert.equal(host.snapshot.phase, 'installing');
+    assert.equal((await host.cancelSetup('opencode')).setup?.status, 'running');
+    await host.cancelSetup('claude'); await switching;
+    assert.equal(host.snapshot.setup?.status, 'cancelled');
+    assert.equal(host.snapshot.phase, 'ready');
+    assert.deepEqual(host.snapshot.segment, original);
+    assert.equal(active.closed, false);
+    assert.equal(replacement.sent.length, 0);
+    await host.selectAgent('codex');
+    assert.equal(host.snapshot.setup, undefined);
+    await host.installAgent('claude');
+    assert.deepEqual(stages, ['download', 'download', 'verify']);
+    assert.equal(active.closed, true);
+    assert.equal(host.snapshot.selectedAgentId, 'claude');
+    assert.equal(host.snapshot.phase, 'ready');
+    assert.equal(host.snapshot.setup, undefined);
+    assert.equal(replacement.sent.some(message => message.method === 'session/prompt'), false);
+    await host.dispose();
+  });
+
+  it('reports original-channel repairs and network failures separately without launching a replacement', async () => {
+    vi.spyOn(runtime, 'prepareAcpAgent')
+      .mockRejectedValueOnce(new runtime.AcpRepairRequired('manual', '指定程序无法启动'))
+      .mockImplementationOnce(async (_id, options) => {
+        options.onProgress?.('fetch', 'install');
+        throw Object.assign(new Error('下载失败', { cause: { code: 1 } }), { code: 'ENOTFOUND' });
+      });
+    const { host, agent } = fixture(new NativeAgent(), {}, { discover: undefined });
+    await assert.rejects(host.selectAgent('opencode'), /指定程序/);
+    assert.equal(host.snapshot.setup?.action, 'manual');
+    await assert.rejects(host.selectAgent('opencode'), /下载失败/);
+    assert.equal(host.snapshot.setup?.status, 'failed');
+    assert.match(host.snapshot.setup!.detail, /网络.*下载失败/);
+    assert.doesNotMatch(host.snapshot.setup!.detail, /原生 Agent/);
+    assert.equal(agent.sent.length, 0);
+    await host.dispose();
+  });
+
+  it('rolls back an incompatible initialize only, not an accepted turn reporting a limit', async () => {
+    const incompatible = new NativeAgent(), previous = new NativeAgent();
+    incompatible.send = message => { incompatible.sent.push(message); incompatible.reply(message.id!, { protocolVersion: 3 }); };
+    const prepare = vi.spyOn(runtime, 'prepareAcpAgent').mockResolvedValue({
+      agents: [], launch: { id: 'codex', command: 'new', args: [], nativeVersion: '2.0' } });
+    const rollback = vi.spyOn(runtime, 'rollbackAcpAgent').mockResolvedValue({
+      id: 'codex', command: 'prior', args: [], nativeVersion: '1.0' });
+    const { host } = fixture(incompatible, {}, { discover: undefined, runtimeDirectory: 'isolated',
+      createTransport: launch => launch.command === 'new' ? incompatible : previous });
+    await host.selectAgent('codex');
+    assert.deepEqual(incompatible.sent.map(message => message.method), ['initialize']);
+    assert.equal(incompatible.closed, true);
+    assert.equal(host.snapshot.segment?.nativeVersion, '1.0');
+    const outcome = acpTurnOutcome(host.prompt('explicit request')); await tick();
+    await host.cancelSetup('codex');
+    assert.equal(host.snapshot.phase, 'prompting');
+    const prompt = previous.sent.find(message => message.method === 'session/prompt')!;
+    previous.reply(prompt.id!, { stopReason: 'end_turn', _meta: { jetbrains: { air: { sessionFailure: {
+      severity: 'error', category: 'limit', title: 'Native limit' } } } } });
+    assert.equal((await outcome).status, 'failed');
+    assert.match(host.snapshot.error!, /限制/);
+    assert.equal(host.snapshot.setup, undefined);
+    assert.equal(rollback.mock.calls.length, 1); assert.equal(prepare.mock.calls.length, 1);
+    assert.equal(previous.sent.filter(message => message.method === 'session/prompt').length, 1);
+    await host.dispose();
+  });
+
+  it('repairs a proven protocol mismatch once and then leaves native authentication to the same connection', async () => {
+    const broken = new NativeAgent(), repaired = new NativeAgent();
+    broken.send = message => { broken.sent.push(message); broken.reply(message.id!, { protocolVersion: 3 }); };
+    repaired.authenticated = false;
+    const prepare = vi.spyOn(runtime, 'prepareAcpAgent').mockImplementation(async (id, options) => {
+      if (options.incompatible) {
+        assert.equal(options.incompatible.command, 'broken');
+        options.onProgress?.('replacement', 'update');
+      }
+      return { agents: [], launch: { id, command: options.incompatible ? 'repaired' : 'broken', args: [] } };
+    });
+    vi.spyOn(runtime, 'rollbackAcpAgent').mockResolvedValue(undefined);
+    const { host } = fixture(broken, {}, { discover: undefined, runtimeDirectory: 'isolated',
+      createTransport: launch => launch.command === 'broken' ? broken : repaired });
+    await assert.rejects(host.selectAgent('claude'), /Authentication required/);
+    assert.match(host.snapshot.error!, /登录/); assert.equal(host.snapshot.setup, undefined);
+    assert.deepEqual(broken.sent.map(message => message.method), ['initialize']);
+    await host.authenticate('native');
+    assert.equal(host.snapshot.phase, 'ready');
+    assert.equal(prepare.mock.calls.length, 2);
+    assert.deepEqual(repaired.sent.map(message => message.method), ['initialize', 'session/new', 'authenticate', 'session/new']);
+    await host.dispose();
+  });
+
+  it('delivers setup progress to the original Job and stops before the worker launch when cancelled', async () => {
+    const controller = new AbortController(), events: string[] = [], transport = vi.fn(() => new NativeAgent());
+    vi.spyOn(runtime, 'prepareAcpAgent').mockImplementation(async (id, options) => {
+      assert.equal(options.signal, controller.signal); assert.equal(options.repair, true);
+      options.onProgress?.('worker-install', 'install');
+      return { launch: { id, command: 'unused', args: [] }, agents: [] };
+    });
+    const runner = new AcpDelegationRunner({ runtimeDirectory: 'isolated', createTransport: transport });
+    const result = await runner.run({ taskId: 'worker', runId: 'parent', jobId: 'job', goal: 'Work',
+      executor: { kind: 'acp', agentId: 'opencode' }, copyRoot: process.cwd(), expectedArtifacts: [], permission: 'read-only' },
+    { signal: controller.signal, onEvent: event => { events.push(event.detail); if (event.kind === 'activity') controller.abort(); }, verify: vi.fn() });
+    assert.equal(result.status, 'cancelled'); assert.equal(result.externalChangesPossible, false);
+    assert.equal(events[0], 'worker-install'); assert.equal(transport.mock.calls.length, 0);
   });
 
   it('does not send a prompt whose task preparation finishes after the user stops it', async () => {

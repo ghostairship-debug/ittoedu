@@ -1897,6 +1897,85 @@ const nativeSnapshot = (): import('../../src/shared/workbench/acp').AcpHostSnaps
   configuration: [], authenticationMethods: [], pendingPermissions: [], segments: [], nativeDiskAccess: true,
 })
 
+it.each(['手写新稿', ''])('ACP shows blocking setup outside the menu, cancels only that install and keeps draft %j through retry', async finalDraft => {
+  const { api, state } = executionFixture([conversation('a', '安装', '保留原稿')])
+  const original = nativeSnapshot()
+  original.agents.push({ ...original.agents[0]!, id: 'claude', name: 'Claude Code', adapterInstalled: false, readiness: 'adapter_missing' })
+  const pending = deferred<void>(), retry = deferred<void>()
+  let snapshot = original, attempts = 0
+  let publish!: Parameters<NonNullable<ExecutionDesktopAPI['subscribeAcp']>>[0]
+  api.subscribeAcp = listener => { publish = listener; return () => {} }
+  const change = (next: typeof original) => {
+    snapshot = next
+    publish({ workspaceId: 'workspace', conversationId: 'a', snapshot })
+  }
+  api.acp = vi.fn(async input => {
+    if (input.action === 'install') {
+      change({ ...original, phase: 'installing', setup: { agentId: 'claude', action: 'install', status: 'running', detail: '正在安装适配器' } })
+      if (++attempts === 1) await pending.promise
+      else { await retry.promise; change({ ...original, selectedAgentId: 'claude', agents: original.agents.map(a => ({ ...a, adapterInstalled: true, readiness: 'ready' })) }) }
+    }
+    if (input.action === 'cancelSetup') {
+      change({ ...original, setup: { ...snapshot.setup!, status: 'cancelled', detail: '安装已取消' } })
+      pending.resolve()
+    }
+    return { snapshot, conversation: structuredClone(state.get('a')!) }
+  })
+  api.sendAcp = vi.fn()
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  const trigger = await screen.findByRole('button', { name: '选择 Agent' })
+  expect(screen.queryByRole('region', { name: 'Agent 安装与更新' })).toBeNull()
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('menuitem', { name: '安装 Claude Code' }))
+  expect(await screen.findByText('正在安装适配器')).toBeVisible()
+  expect(screen.queryByRole('menu', { name: 'Agent 列表' })).toBeNull()
+  act(() => change({ ...snapshot, setup: { ...snapshot.setup!, detail: '正在验证兼容性' } }))
+  expect(screen.getByText('正在验证兼容性')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '取消安装' }))
+  expect(await screen.findByText('安装已取消')).toBeVisible()
+  expect(trigger).toHaveTextContent('Codex')
+  expect(api.acp).toHaveBeenCalledWith({ action: 'cancelSetup', workspaceId: 'workspace', conversationId: 'a', agentId: 'claude' })
+  const box = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(box, { target: { value: '手写新稿' } })
+  fireEvent.click(screen.getByRole('button', { name: '重试安装' }))
+  expect(await screen.findByRole('button', { name: '取消安装' })).toBeEnabled()
+  expect(state.get('a')!.inputDraft).toBe('手写新稿')
+  box.focus()
+  if (!finalDraft) fireEvent.change(box, { target: { value: '' } })
+  expect(box).toHaveValue(finalDraft)
+  await act(async () => { retry.resolve(); await retry.promise })
+  expect(trigger).toHaveTextContent('Claude Code')
+  expect(screen.queryByRole('region', { name: 'Agent 安装与更新' })).toBeNull()
+  expect(vi.mocked(api.acp).mock.calls.map(([input]) => input.action)).toEqual(['status', 'install', 'cancelSetup', 'install'])
+  expect(box).toHaveFocus()
+  expect(box).toHaveValue(finalDraft)
+  fireEvent.blur(box)
+  await waitFor(() => expect(state.get('a')!.inputDraft).toBe(finalDraft))
+  expect(api.sendAcp).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled()
+})
+
+it('ACP limits retry to the host repair target and leaves manual CLI updates and authentication outside setup', async () => {
+  const { api, state } = executionFixture([conversation('a', '兼容性')])
+  const original = nativeSnapshot()
+  let snapshot: typeof original = { ...original, phase: 'error',
+    setup: { agentId: 'codex', action: 'update', status: 'failed', detail: '网络连接失败，下载已停止' } }
+  api.acp = vi.fn(async input => {
+    if (input.action === 'install') snapshot = { ...original, phase: 'error',
+      setup: { agentId: 'codex', action: 'manual', status: 'required', detail: '请通过原安装渠道升级 Codex' } }
+    if (input.action === 'select') snapshot = { ...original, phase: 'error', error: '需要登录，请运行 codex login' }
+    return { snapshot, conversation: structuredClone(state.get('a')!) }
+  })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('网络连接失败，下载已停止')
+  fireEvent.click(screen.getByRole('button', { name: '重试更新' }))
+  expect(await screen.findByText('请通过原安装渠道升级 Codex')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '重试更新' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '重新连接' }))
+  expect(await screen.findByText('需要登录，请运行 codex login')).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Agent 安装与更新' })).toBeNull()
+  expect(vi.mocked(api.acp).mock.calls.map(([input]) => input.action)).toEqual(['status', 'install', 'select'])
+})
+
 it('ACP native permission menu configures the native mode while preserving Guoling tool permission', async () => {
   localStorage.setItem('guoling.execution.permission.v1:workspace', 'ask')
   const { api, state } = executionFixture([conversation('a', '原生权限')])

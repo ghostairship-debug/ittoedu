@@ -4,7 +4,7 @@ import { HtmlImageResults } from '../documentFiles/html/HtmlImageResults'
 import { serializeTsv } from '../documentFiles/office/xlsxGridModel'
 import { captureFileContext, refreshFileContextVersions, fileFocusReference, fileReferenceIdentity, fileReferenceLabel, fileReferenceLocation, fileScopeOptions, type FileReferenceChoice } from './composerFileReferences'
 import type { ExecutionFileReference } from '../../shared/workbench/fileContext'
-import { AcpAgentSelector, AcpConfigurationPicker, AcpPermissionRequests, findAcpConfigurationControl } from '../components/AcpAgentSelector'
+import { AcpAgentSelector, AcpConfigurationPicker, AcpPermissionRequests, AcpSetupNotice, findAcpConfigurationControl } from '../components/AcpAgentSelector'
 import type { AcpHostSnapshot } from '../../shared/workbench/acp'
 import type { AcpDesktopRequest, AcpDesktopResult } from '../../shared/workbench/acpDesktop'
 import { selectionReference, workbenchSelection, type ContextualEditRequest } from './SelectionContextController'
@@ -518,20 +518,29 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const identity = { workspaceId: active.workspaceId, conversationId: active.conversationId }
     let live = true
     const refreshConversation = () => { void api.conversation(identity.workspaceId, identity.conversationId).then(latest => {
-      if (!live || !latest || activeRef.current?.conversationId !== latest.conversationId || activeRef.current.revision > latest.revision) return
+      const previous = activeRef.current
+      if (!live || !latest || previous?.conversationId !== latest.conversationId || previous.revision > latest.revision) return
       setConversations(value => updateConversation(value, latest)); setActive(latest); activeRef.current = latest
-      // Background receipts update history/revisions without replacing a newer human draft.
-      if (!draftRef.current && latest.inputDraft) { setDraft(latest.inputDraft); draftRef.current = latest.inputDraft }
+      // An empty editor can be an unsaved deletion. Restore only into an unchanged empty draft.
+      if (!previous.inputDraft && draftRef.current === previous.inputDraft && latest.inputDraft) {
+        setDraft(latest.inputDraft); draftRef.current = latest.inputDraft
+      }
     }).catch(() => undefined) }
     void api.acp({ action: 'status', ...identity }).then(result => { if (live) setAcpState(result.snapshot) })
       .catch(failure => { if (live) setError(failure instanceof Error ? failure.message : 'Agent 状态暂不可读取') })
     const unsubscribe = api.subscribeAcp?.(event => {
       if (!live || event.workspaceId !== identity.workspaceId || event.conversationId !== identity.conversationId) return
       setAcpState(event.snapshot)
-      if (!['prompting', 'switching', 'authenticating'].includes(event.snapshot.phase)) refreshConversation()
+      if (!['prompting', 'switching', 'authenticating', 'installing'].includes(event.snapshot.phase)) refreshConversation()
     })
     return () => { live = false; unsubscribe?.() }
   }, [api, active?.workspaceId, active?.conversationId])
+
+  useEffect(() => {
+    if (!acpState?.setup) return
+    setPopup(value => value === 'config' ? null : value)
+    if (panelControls) surface.expand()
+  }, [acpState?.setup?.agentId])
 
   const operateAcp = async (request: Omit<AcpDesktopRequest, 'workspaceId' | 'conversationId'>) => {
     const current = activeRef.current
@@ -2220,6 +2229,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           <TaskBrowserViewport workspaceId={workspaceId} conversationId={active.conversationId} runId={run.runId}
             pageUrl={taskBrowser.pageUrl} viewport={api.browserViewport} onReady={setBrowserViewportReady} />
         </div>}
+        {acpState?.setup && <AcpSetupNotice key={`${active?.conversationId}:${acpState.setup.agentId}:${acpState.setup.status}`}
+          retryDisabled={!!pendingAcp || !!acpState.pendingPermissions.length || ['prompting', 'switching', 'authenticating'].includes(acpState.phase)}
+          setup={acpState.setup} onAction={(action, agentId) => operateAcp({ action, agentId } as AcpDesktopRequest)} />}
+        {!acpState?.setup && acpState?.phase === 'error' && acpState.error &&
+          <div role="alert" className="execution-assistant__error">{acpState.error}</div>}
         {acpExternal && acpState && <AcpPermissionRequests snapshot={acpState}
           onPermission={(id, optionId) => operateAcp({ action: 'permission', id, optionId } as AcpDesktopRequest)} />}
       <footer className="execution-assistant__composer">

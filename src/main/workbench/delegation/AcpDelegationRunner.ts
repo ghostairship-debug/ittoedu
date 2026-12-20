@@ -6,9 +6,10 @@ import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { PreparedTaskSource } from '../../../shared/workbench/toolPorts'
 import type { TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
 import { formatTaskSkillContext } from '../../../core/tools/SkillTools'
-import { AcpAgentSession, createStdioAcpTransport, type AcpPermissionRequest, type AcpSessionOptions, type AcpTransport } from '../external/acp/AcpAgentSession'
-import { acpLaunchInvocation, discoverAcpAgents, type AcpAgentLaunch } from '../external/acp/AcpAgentDiscovery'
-import { acpConnectionFacts, acpConnectionLaunch, acpMcpServers, acpPublicMessage, acpTurnOutcome, type AcpDomainBinding } from '../external/acp/AcpAgentHost'
+import type { AcpAgentSession, AcpPermissionRequest, AcpSessionOptions, AcpTransport } from '../external/acp/AcpAgentSession'
+import { discoverAcpAgents, type AcpAgentLaunch } from '../external/acp/AcpAgentDiscovery'
+import { acpConnectionFacts, acpMcpServers, acpPublicMessage, acpTurnOutcome, type AcpDomainBinding } from '../external/acp/AcpAgentHost'
+import { acpConnectionLaunch, acpFailureMessage as message, initializeAcpConnection } from '../external/acp/AcpConnection'
 import type { CodexDelegationRunOptions, DelegationArtifact, DelegationExecutionResult } from './CodexDelegationRunner'
 
 export interface AcpDelegationRequest extends TaskCapabilitySelection {
@@ -49,8 +50,6 @@ export interface AcpDelegationRunnerOptions {
   createBinding?(request: AcpDelegationRequest, signal?: AbortSignal, hooks?: { onDomainRun(runId: string): Promise<void> }): Promise<AcpWorkerBinding>
   sessionOptions?: Pick<AcpSessionOptions, 'requestTimeoutMs' | 'cancellationTimeoutMs' | 'beforeCancelTimeoutMs' | 'promptIdleTimeoutMs'>
 }
-
-const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 function relativeFile(root: string, name: string): string {
   if (!name || path.isAbsolute(name) || /[\0\\]/.test(name) || name.split('/').some(part => !part || part === '.' || part === '..'))
@@ -116,7 +115,10 @@ export class AcpDelegationRunner {
       if (!(await fs.stat(root)).isDirectory()) throw new Error('ACP 副本不是目录')
       for (const name of request.expectedArtifacts) relativeFile(root, name)
       for (const name of request.materials ?? []) await readArtifact(root, name)
-      const { launch } = await acpConnectionLaunch(request.executor.agentId, root, this.options)
+      const startup = { ...this.options, cwd: root, signal: options.signal,
+        onProgress: (detail: string) => { if (!options.signal?.aborted) notify('activity', detail) },
+        onStderr: (text: string) => { diagnostic = (diagnostic + text).slice(-4000) } }
+      const preparedLaunch = await acpConnectionLaunch(request.executor.agentId, startup)
       options.signal?.throwIfAborted()
       binding = await this.options.createBinding?.({ ...request, copyRoot: root }, options.signal, {
         onDomainRun: async runId => {
@@ -126,10 +128,8 @@ export class AcpDelegationRunner {
       })
       options.signal?.throwIfAborted()
       if (binding && await fs.realpath(binding.cwd) !== root) throw new Error('ACP 领域绑定不是此作业的独立副本')
-      const transport = this.options.createTransport?.(launch, root)
-        ?? createStdioAcpTransport({ ...acpLaunchInvocation(launch), cwd: root,
-          onStderr: text => { diagnostic = (diagnostic + text).slice(-4000) } })
-      session = new AcpAgentSession({ ...this.options.sessionOptions, transport, agentId: request.executor.agentId,
+      const { session: connected, initialized, launch } = await initializeAcpConnection(preparedLaunch.launch, startup, {
+        ...this.options.sessionOptions,
         onBeforeCancel: ({ reason }) => binding?.revoke(reason),
         permissionPolicy: (permission, signal) => binding?.permissionPolicy?.(permission, signal),
         onSessionUpdate: ({ update, replay }) => {
@@ -145,8 +145,7 @@ export class AcpDelegationRunner {
             notify('activity', JSON.stringify({ toolCallId: update.toolCallId, title: update.title, status: update.status, locations: update.locations }))
           }
         } })
-      options.signal?.throwIfAborted()
-      const initialized = await session.initialize()
+      session = connected
       options.signal?.throwIfAborted()
       await session.open({ cwd: root, mcpServers: acpMcpServers(initialized, binding) })
       options.signal?.throwIfAborted()

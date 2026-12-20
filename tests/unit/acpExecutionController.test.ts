@@ -258,6 +258,16 @@ describe('ordinary HTML files from a native turn', () => {
 });
 
 describe('ACP submission acceptance', () => {
+  it('routes setup cancellation separately from a native prompt cancellation', async () => {
+    const f = fixture(), cancelSetup = vi.spyOn(f.controller.host, 'cancelSetup');
+    const request = { action: 'cancelSetup', agentId: 'claude', workspaceId: f.input.workspaceId, conversationId: f.input.conversationId } as const;
+    assert.deepEqual(executionDesktopRequestSchema.parse({ type: 'acp', request }), { type: 'acp', request });
+    await f.controller.operate(request);
+    assert.deepEqual(cancelSetup.mock.calls, [['claude']]);
+    assert.equal(vi.mocked(f.controller.host.cancel).mock.calls.length, 0);
+    await f.controller.dispose();
+  });
+
   it('reopens the original v2 session after a failed turn and keeps its replay out of the next reply', async () => {
     const f = fixture(), sessionId = 'native-history', methods: string[] = [], prompts: unknown[] = [];
     f.options.createBinding = async ({ handoff }) => ({ cwd: process.cwd(), mcpServers: [], handoff,
