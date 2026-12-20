@@ -4775,12 +4775,17 @@ export class ExecutionEngine {
     }
     let filePreflight: { paths: string[]; outside: boolean } | undefined
     const original = record.input.documents[0]
-    const create = tool.call.name === 'file.write' && active.copySource && original
+    const create = tool.call.name === 'file.write'
       ? agentFileSchemas['file.write'].options[0].safeParse(tool.call.input).data : undefined
-    const copySource = create && /\.html?$/i.test(create.path) ? active.copySource : undefined
-    const htmlCopyFrom = copySource ? record.documentPaths?.[original.documentId] : currentPageCopy(active, tool.call)
+    // A relative resource can come from the open page without the new file
+    // sharing the page's layout. Only a copy operation inherits author edits.
+    const htmlFile = !!create && /\.html?$/i.test(create.path)
+    const htmlCopyFrom = htmlFile && active.copySource && original
+      ? record.documentPaths?.[original.documentId] : currentPageCopy(active, tool.call)
     const readOnlyRoots = active.readOnlyRoots
     if (precomputed === undefined && !filePreflightError && tool.state !== 'returned' && fileMutationNames.has(tool.call.name) && this.options.files && record.input.workspaceRoot) try {
+      if (create?.from && (create.from !== active.htmlTarget || !active.copySource || !htmlFile))
+        throw new Error('未找到当前网页副本的来源，请核对文档目标。')
       filePreflight = await this.options.files.preflightMutation({ runId: record.runId, workspaceRoot: record.input.workspaceRoot,
         assemblyRoot: active.assemblyRoot, readOnlyRoots, htmlCopyFrom,
         conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
@@ -5175,7 +5180,7 @@ export class ExecutionEngine {
                     return sent?.revision ?? (active.submittedPage?.documentId === documentId ? active.submittedPage.revision : undefined)
                   },
                   assemblyRoot: active.assemblyRoot, readOnlyRoots,
-                  htmlCopyFrom, ...(copySource && { htmlCopySource: copySource }),
+                  htmlCopyFrom, ...(create?.from && { htmlCopySource: active.copySource }),
                   preferHtmlAuthorSource: active.htmlCatalog === 'file' || !!record.input.fileContext?.references.length,
                   conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
                   permission: active.permission, boundPaths: active.boundPaths,

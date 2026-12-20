@@ -494,7 +494,7 @@ it('preserves the writable pinned original when the model creates a separate fam
 it.each([
   { save: true, writable: false, copyFromDraft: true }, { save: false, writable: false, copyFromDraft: true },
   { save: true, writable: true, copyFromDraft: true }, { save: false, writable: true, copyFromDraft: true },
-  { save: false, writable: true, copyFromDraft: false },
+  { save: false, writable: true, copyFromDraft: false }, { save: true, writable: true, copyFromDraft: false },
 ])('keeps the pinned human draft and receives a distinct family page (save=$save, writable=$writable, source=$copyFromDraft)', async ({ save, writable, copyFromDraft }) => {
   const authored = (save ? linkedRegistration : page).replace('开放日', '校园开放日')
   const human = patchHtmlAuthoringRecords(authored, {
@@ -507,7 +507,8 @@ it.each([
     if (i === 1) return page
     if (i === 2) return save ? { name: 'tools.load', input: { names: ['file.write'] } }
       : draftCall(copy, copyFromDraft ? frozenPage(body).target : undefined)
-    if (i === 3 && save) return { name: 'file.write', input: { mode: 'create', path: '家长版.html', content: copy } }
+    if (i === 3 && save) return { name: 'file.write', input: { mode: 'create', path: '家长版.html', content: copy,
+      ...(copyFromDraft && { from: frozenPage(body).target }) } }
     return copy
   })
   await send('做一页开放日网页。')
@@ -531,6 +532,7 @@ it.each([
   if (save) {
     expect(frozenPage(bodies[2]).draftSource.text).toBe(authored)
     expect(names(bodies[3])).toContain(wire('file.write'))
+    expect(JSON.stringify(parameters(bodies[3], 'file.write'))).toContain('"from"')
   } else {
     expect(bodies).toHaveLength(4)
     expect(bodies[2].messages.some(m => String(m.content).includes(authored))).toBe(true)
@@ -617,6 +619,25 @@ it.each([
   expect(await readFile(join(root, '交付/js/step.js'), 'utf8')).toBe('const step = 7')
   expect(await readFile(linked, 'utf8')).toBe('const step = 1')
   expect(documents.registry.get(script.documentId).read().dirty).toBe(true)
+})
+
+it.each([true, false])('resolves a new page locally before considering shared dependencies (local=%s)', async local => {
+  const scriptTag = '<script src="step.js"></script>'
+  const target = page.replace('</body>', scriptTag + '</body>')
+  const { documents, workspace, send } = await desktop((_, i) => i ? '完成。' : {
+    name: 'file.write', input: { mode: 'create', path: '独立/入口.html', content: target },
+  })
+  const original = join(workspace.rootPath, '通知.html'), directory = join(workspace.rootPath, '独立')
+  await mkdir(directory)
+  await writeFile(original, local ? target : page)
+  await writeFile(join(workspace.rootPath, 'step.js'), 'const step = 1')
+  if (local) await writeFile(join(directory, 'step.js'), 'const step = 9')
+  const { documentId, epoch, revision } = await documents.internalAPI.open(original)
+  const run = await send('另外建一个报名页。', { documents: [{ documentId, epoch, revision, pinned: true, writable: [] }] })
+  expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { saved: true } })
+  expect(await readFile(join(directory, '入口.html'), 'utf8')).toBe(target)
+  if (local) expect(await readFile(join(directory, 'step.js'), 'utf8')).toBe('const step = 9')
+  else expect(await readdir(directory)).toEqual(['入口.html'])
 })
 
 it('undoes consecutive patches from one reply together, separate from the human edit and next reply', async () => {

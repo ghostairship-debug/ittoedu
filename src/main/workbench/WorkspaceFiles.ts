@@ -8,7 +8,9 @@ import type { DocumentKind, DocumentResources } from '../../shared/workbench/doc
 import type { WorkbookChanges } from '../../shared/workbench/workbookStructure'
 export type { WorkspaceEntryKind, WorkspaceOperationStatus, WorkspaceMutationKind, RegisteredWorkspaceRoot, ResolvedWorkspaceEntry, WorkspaceListItem, WorkspaceListPage, WorkspaceItemResult, WorkspaceOperationResult, WorkspaceMutationAction } from '../../shared/workbench/workspaceFiles'
 import { readDocumentFileVersion } from './documentJournal'
-import { markdownReferences } from './documentSourceResources'
+import { markdownReferences, resourcePath, sourceResourceFiles } from './documentSourceResources'
+import { captureHtmlClosure } from './htmlImport/readHtmlClosure'
+import { analyzeHtmlResources } from './htmlImport/htmlResourceAnalysis'
 import { prepareMarkdownMoveResources, prepareSourceAttachments } from './markdownMoveResources'
 
 export type WorkspaceAroundMutation = (
@@ -315,7 +317,7 @@ export class WorkspaceFiles {
 
   createFile(input: { operationId: string; workspaceId: string; targetDirectoryId: string; name: string;
     format: 'markdown' | 'course-v9' | 'course-v10' | 'file'; bytes: Uint8Array; overwrite?: boolean; exclusive?: true;
-    htmlCopyFrom?: string
+    htmlCopyFrom?: { path: string; inherit: boolean }
     creationReceipt?: { runId: string; requestDigest: string; details: Record<string, unknown> } }, beforeCommit?: () => void): Promise<WorkspaceOperationResult> {
     const bytes = Uint8Array.from(input.bytes)
     const creation = input.creationReceipt ? structuredClone({ ...input.creationReceipt, operationId: input.operationId }) : undefined
@@ -329,9 +331,29 @@ export class WorkspaceFiles {
       validateWorkspaceEntryName(input.name)
       if (expected && path.extname(input.name).toLowerCase() !== expected) throw new WorkspaceFilesError('format-extension-mismatch', `该格式要求 ${expected} 文件名`)
       const target = await this.destination(input.workspaceId, input.targetDirectoryId, input.name)
-      const original = input.htmlCopyFrom
-      const htmlResources = original && this.pathKey(path.dirname(original)) !== this.pathKey(target.resolvedDirectoryPath)
-        ? (await this.dependencies.captureCopyContent?.(original, 'file', new TextDecoder().decode(bytes)))?.[0]?.htmlResources : undefined
+      const original = input.htmlCopyFrom?.path
+      let htmlResources: DocumentResources | undefined
+      if (original && this.pathKey(path.dirname(original)) !== this.pathKey(target.resolvedDirectoryPath)) {
+        const html = new TextDecoder().decode(bytes)
+        if (input.htmlCopyFrom?.inherit) {
+          htmlResources = (await this.dependencies.captureCopyContent?.(original, 'file', html))?.[0]?.htmlResources
+        } else {
+          // An independent page resolves in its own directory. Only fill missing
+          // references also used by the open page, never arbitrary siblings.
+          let shared: Map<string, Uint8Array> | undefined
+          const closure = await captureHtmlClosure({ html, portableData: true, extractResources: analyzeHtmlResources,
+            readRelative: async relative => {
+              const local = await resourcePath(target.resolvedDirectoryPath, relative, { rejectSymlinks: true })
+              if (!await fs.lstat(local).then(() => false, isMissing)) return
+              if (!shared) {
+                const resources = (await this.dependencies.captureCopyContent?.(original, 'file'))?.[0]?.htmlResources
+                shared = resources ? sourceResourceFiles(resources) : new Map()
+              }
+              return shared.get(relative)
+            } })
+          if (closure.siblingFiles.size) htmlResources = { assets: Object.fromEntries(closure.siblingFiles), components: {} }
+        }
+      }
       const action = this.action(input.operationId, input.workspaceId, 'create-file', [], target, !!input.overwrite)
       const result = await this.coordinate(action, async () => {
         await this.requireAvailableTarget(target.resolvedPath, !!input.overwrite)

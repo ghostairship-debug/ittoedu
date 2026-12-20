@@ -30,7 +30,7 @@ export const agentFileSchemas = {
   'file.read': z.object({ path, cursor: z.string().min(1).optional(), limit: z.number().int().min(1).optional(), view: z.enum(['author', 'raw']).optional() }).strict(),
   'file.grep': z.object({ path: path.optional(), query: z.string().min(1), cursor: z.string().uuid().optional(), limit: z.number().int().min(1).optional() }).strict(),
   'file.write': z.discriminatedUnion('mode', [
-    z.object({ mode: z.literal('create'), path, content }).strict(),
+    z.object({ mode: z.literal('create'), path, content, from: sourceDraft.shape.from }).strict(),
     z.object({ mode: z.literal('replace'), path, content, expectedVersion: version.optional() }).strict(),
   ]),
   'file.patch': z.object({ path, expectedVersion: version.optional(), oldText: z.string().min(1), newText: content,
