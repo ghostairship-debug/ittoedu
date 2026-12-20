@@ -10,7 +10,7 @@ import { workbookMergeCopies } from '../../shared/workbench/workbookRuntime'
 import { planProgramScriptMerge } from '../../shared/html/programScriptMerge'
 import { mergedDocumentSource, planDocumentSourceMerge, sequenceSourceEditRanges, type DocumentSourceMerge } from '../../shared/document/sourceMerge'
 import { planProgramMemberMerge } from './programMemberMerge'
-import { canvasCaptions, programJsxLabels } from '../../core/course/programJsxText'
+import { canvasTextBindings, programJsxLabels } from '../../core/course/programJsxText'
 import type { ComponentAuthoring } from '../../shared/contracts/component-platform'
 
 type TextRebinding = { key: string; from: string; to: string }
@@ -19,7 +19,7 @@ export type CopyEdit = { path: string; before?: string; next: string | null; reb
 export type CopyComparison = {
   path: string; initial?: string; before?: string; remove?: true; plan: DocumentSourceMerge; changedSnapshot: boolean; selected: boolean
   rebindings?: TextRebinding[]
-  jsx?: { captions: ReturnType<typeof canvasCaptions>; labels: ReturnType<typeof programJsxLabels> }
+  jsx?: { captions: ReturnType<typeof canvasTextBindings>; labels: ReturnType<typeof programJsxLabels> }
 }
 
 // An exported canvas copy replays edits that the GLX owns outside the HTML.
@@ -206,7 +206,7 @@ export function compareProgramCopies(entry: string, members: string[] | undefine
   }
   // The author may have edited only the component. The portable entry does
   // not know about labels changed on the canvas after the project was sent.
-  const captions = canvasCaptions(records)
+  const captions = canvasTextBindings(records)
   const components = comparisons.filter(row => /\.[jt]sx$/i.test(row.path))
   if (members && captions.length && components.length) {
     const labels = programJsxLabels(members.filter(path => /\.[jt]sx$/i.test(path)).map(path => ({ path, source: current(path) })))
@@ -225,6 +225,7 @@ export function resolvedCopyEdits(rows: CopyComparison[], notices: string[] = []
     const after = [...jsx.labels.filter(label => !edits.some(edit => edit.path === label.path)),
       ...programJsxLabels(edits.flatMap(edit => edit.next === null ? [] : [{ path: edit.path, source: edit.next }]))]
     for (const { key, tag, baseline: from, text } of jsx.captions) {
+      const description = text === undefined ? '原位置或样式' : '手改「' + text + '」'
       const old = jsx.labels.filter(label => label.tag === tag && label.text === from)
       if (!old.length) continue
       handled.add(key)
@@ -246,8 +247,8 @@ export function resolvedCopyEdits(rows: CopyComparison[], notices: string[] = []
         // Keep the edit in the project without replaying it on that element.
         const edit = edits.find(edit => edit.path === path)!
         ;(edit.unplaced ??= []).push({ key, from })
-        notices.push('「' + from + '」在新组件中的位置无法确定。手改「' + text + '」暂存于工程。合回后选中新位置，在属性中点「在此处恢复手改」。')
-      } else notices.push('「' + from + '」在新组件中的位置无法确定。合回后请核对画布手改「' + text + '」是否仍显示。')
+        notices.push('「' + from + '」在新组件中的位置无法确定。' + description + '暂存于工程。合回后选中新位置，在属性中点「在此处恢复手改」。')
+      } else notices.push('「' + from + '」在新组件中的位置无法确定。合回后请核对画布' + description + '是否仍显示。')
     }
   }
   // Determine the source before filtering out declined changes. A second

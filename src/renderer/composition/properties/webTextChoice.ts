@@ -1,8 +1,12 @@
 import { equalComponentValue } from '../../../shared/componentValue'
 import type { ComponentEdit } from '../../../shared/contracts/component-platform/operations'
 import type { ComponentInstance, JsonValue } from '../../../shared/contracts/component-platform/project'
-import type { ComponentAuthorField } from '../../../shared/contracts/component-platform/runtime'
+import type { ComponentAuthorField, ComponentAuthorRecord } from '../../../shared/contracts/component-platform/runtime'
 import type { AuthorFieldPropertiesContext } from '../../ui/properties/AuthorFieldPropertiesPanel'
+
+function presentationLabel({ geometry, style }: ComponentAuthorRecord['overrides']) {
+  return geometry && style ? '位置和样式' : geometry ? '位置' : '样式'
+}
 
 /** A matching address offers a choice. Only the author's selection reattaches the edit. */
 export function webTextChoice(instance: ComponentInstance | undefined | null, field: ComponentAuthorField,
@@ -25,11 +29,13 @@ export function webTextChoice(instance: ComponentInstance | undefined | null, fi
   if (!matches.length) {
     const waiting = instance.authoring?.unplacedCaptions ?? {}
     const candidates = Object.entries(waiting).filter(([, prior]) => prior.kind === 'text'
-      && prior.overrides.text !== undefined && prior.binding.path.at(-1)?.tag === binding.path.at(-1)?.tag
+      && (prior.overrides.text !== undefined || prior.overrides.geometry || prior.overrides.style)
+      && prior.binding.path.at(-1)?.tag === binding.path.at(-1)?.tag
       && equalComponentValue(prior.scope ?? {}, field.scope ?? {}))
     if (!candidates.length) return
     return { source: binding.baseline, applied: false,
-      unplaced: candidates.map(([key, prior]) => ({ key, local: prior.overrides.text! })),
+      unplaced: candidates.map(([key, prior]) => ({ key, local: prior.overrides.text ??
+        '「' + prior.binding.baseline + '」的' + presentationLabel(prior.overrides) })),
       choose: (_, key) => apply(current => {
         const prior = key && waiting[key]
         const pending = current?.authoring?.unplacedCaptions
@@ -54,9 +60,8 @@ export function webTextChoice(instance: ComponentInstance | undefined | null, fi
   if (applied && (local === undefined || local === binding.baseline)) return
   // A later rename can orphan only the position or style. Show the old
   // caption for comparison without turning it back into a text override.
-  const { style, geometry } = previous.overrides
   const presentation = local === undefined ? {
-    caption: previous.binding.baseline, label: geometry && style ? '位置和样式' : geometry ? '位置' : '样式',
+    caption: previous.binding.baseline, label: presentationLabel(previous.overrides),
   } : undefined
   return { source: binding.baseline, local, presentation, applied, choose: keep => apply(current => {
     const live = current?.authoring?.records

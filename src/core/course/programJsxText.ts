@@ -18,12 +18,18 @@ function jsxText(value: string) {
   }).filter(Boolean).join(' ')
 }
 
-export function canvasCaptions(records: Record<string, ComponentAuthorRecord> = {}) {
+// Writing the caption into JSX consumes only its text override. A later
+// source change must still move the baseline for its position or styles.
+export function canvasTextBindings(records: Record<string, ComponentAuthorRecord> = {}) {
   return Object.entries(records).flatMap(([key, record]) => {
-    const tag = record.binding.path.at(-1)?.tag, text = record.overrides.text
-    return tag && record.kind === 'text' && text !== undefined && !record.binding.textSlot && !record.binding.context?.length
+    const tag = record.binding.path.at(-1)?.tag, { text, geometry, style } = record.overrides
+    return tag && record.kind === 'text' && (text !== undefined || geometry || style) && !record.binding.textSlot && !record.binding.context?.length
       ? [{ key, tag, text, baseline: record.binding.baseline }] : []
   })
+}
+
+export function canvasCaptions(records?: Record<string, ComponentAuthorRecord>) {
+  return canvasTextBindings(records).flatMap(item => item.text === undefined ? [] : [{ ...item, text: item.text }])
 }
 
 function eachJsxElement(files: readonly File[], accept: (item: {

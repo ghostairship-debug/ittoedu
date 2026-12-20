@@ -316,3 +316,19 @@ it('follows the rendered JSX label while flagging changes to the container', () 
   expect(returned[0]?.unplaced).toEqual([{ key: 'title', from: '夏季展览' }])
   expect(notices.at(-1)).toContain('在此处恢复手改')
 })
+
+it('keeps movement after the caption has already been written into JSX', () => {
+  const path = 'src/Label.tsx', before = 'export const Label = () => <h1>夏季展览</h1>'
+  const title = { ...canvasTitle().title, overrides: { geometry: { translateX: 15 } } }
+  const plan = (body: string, selected = true) => {
+    const { comparisons } = compareProgramCopies(entry, [path], path, strToU8(before),
+      strToU8('export const Label = () => ' + body), () => before, undefined, { title })
+    comparisons[0].selected = selected
+    return resolvedCopyEdits(comparisons)
+  }
+  expect(plan('<h1>秋季展览</h1>')[0].rebindings).toEqual([{ key: 'title', from: '夏季展览', to: '秋季展览' }])
+  expect(plan('<h1>秋季展览</h1>', false)).toEqual([])
+  expect(plan('<div><h1>秋季展览</h1></div><h1>夏季展览</h1>')[0].unplaced)
+    .toEqual([{ key: 'title', from: '夏季展览' }])
+  expect(title.overrides).toEqual({ geometry: { translateX: 15 } })
+})

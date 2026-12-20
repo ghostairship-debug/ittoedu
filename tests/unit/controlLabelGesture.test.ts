@@ -488,3 +488,20 @@ it.each(['block', 'flex'])('moves a positioned multiline button with a %s label,
     expect(await page.locator('#note b').evaluate(el => getComputedStyle(el).translate)).toBe('18px')
   } finally { await page.close() }
 })
+
+it('lets the author restore only the displaced presentation at a changed heading', () => {
+  const project = createBlankProgramProject(), instance = project.instances[project.rootIds[0]]
+  const binding = { kind: 'dom' as const, path: [{ tag: 'h1', index: 0 }], baseline: '春季' }
+  const overrides = { geometry: { translateX: 45 }, style: { color: 'red' } }
+  const prior: ComponentAuthorRecord = { kind: 'text', binding: { ...binding, baseline: '冬季' }, overrides }
+  instance.authoring = { unplacedCaptions: { old: prior } }
+  const field = { kind: 'text' as const, authorKey: 'next', bindingStatus: 'bound' as const, binding, initialValue: '春季' }
+  let result = project
+  const choice = webTextChoice(instance, field, prepare => {
+    result = applyComponentOperation(project, captureComponentOperation(project, prepare(instance)))
+  })
+  expect(choice?.unplaced).toEqual([{ key: 'old', local: '「冬季」的位置和样式' }])
+  choice!.choose(true, 'old')
+  expect(result.instances[instance.id].authoring?.records).toEqual({ next: { kind: 'text', binding, overrides } })
+  expect(result.instances[instance.id].authoring?.unplacedCaptions).toEqual({})
+})
