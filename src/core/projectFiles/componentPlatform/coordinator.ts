@@ -65,6 +65,7 @@ import { originalTarget, prepareWorkspaceLink, projectWorkspaceLink, workspaceLi
 import { xlsxTrialInputs, xlsxTrialSeriesRequest } from '../../../shared/workbench/xlsxTrialSeries'
 import { officeEditContentSchema, type OfficeAgentEditContent, type OfficeEditContent } from '../../../shared/workbench/officeFiles'
 import { isProjectPythonScript } from '../../tools/projectPythonScript'
+import type { ComputeProgramMember } from '../../../shared/workbench/compute'
 import { resolveJobArtifactSource } from '../../tools/HostArtifactTools'
 import { programWorkbookSchema } from '../../tools/WorkflowIntent'
 
@@ -91,6 +92,7 @@ export interface ComponentProjectFileInput {
   diagnostics?: ContentApplyDiagnostic[]
 }
 export interface ComponentProjectFileHost {
+  computeBasis?(runId: string, jobId: string, member: ComputeProgramMember): Promise<string | undefined>
   embeddedWorkbook?: WorkbookRunner
   embeddedProgram?: EmbeddedProgramRunner
   embeddedOffice?: OfficeRunner
@@ -321,7 +323,7 @@ const projectDirectoryRepair = (project?: string) => ({
 })
 const key = (documentId: string, path: string) => `${documentId}\u0000${path}`
 const fileKey = (documentId: string, path: string, scope: ComponentProjectFileScope = { kind: 'document' }) => key(documentId, `${JSON.stringify(scope)}\u0000${path}`)
-const computedMemberKey = (job: string, document: string, instance: string, path: string) => JSON.stringify([job, document, instance, path])
+
 const surfaceIdOf = (file: ComponentProjectFile | undefined): string | undefined => file?.target?.kind === 'container'
   ? file.target.container.kind === 'surface' ? file.target.container.surfaceId
     : file.target.container.kind === 'instance' ? file.target.container.instanceId : undefined : undefined
@@ -626,13 +628,10 @@ export function componentFileContentSource(file: ComponentProjectFile, content: 
 export class ComponentProjectFileCoordinator {
   private readonly focusedTargets = new Map<string, { path: string; project?: string }>()
   private readonly reads = new Map<string, Map<string, ObservedFile>>()
-  // Reading the file again can advance the editor's observation, never the
-  // input of an already running tool. Retain just those exact input texts.
-  private readonly computedMembers = new Map<string, Map<string, string>>()
   private readonly listings = new Map<string, Map<string, { snapshot: ComponentProjectSnapshot; files: ComponentProjectFile[] }>>()
   constructor(private readonly host: ComponentProjectFileHost) {}
   stopRun(runId: string): void {
-    this.reads.delete(runId); this.listings.delete(runId); this.focusedTargets.delete(runId); this.computedMembers.delete(runId)
+    this.reads.delete(runId); this.listings.delete(runId); this.focusedTargets.delete(runId)
   }
 
   /** Only paths actually included in the initial selection brief become edit bases. */
@@ -641,7 +640,7 @@ export class ComponentProjectFileCoordinator {
     this.remember(runId, snapshot, authoringFiles(snapshot, undefined, 'entry.html').filter(file => paths.includes(file.path)))
   }
 
-  computeMember(runId: string, jobId: string, snapshot: ComponentProjectSnapshot, path: string) {
+  computeMember(runId: string, snapshot: ComponentProjectSnapshot, path: string) {
     const seen = this.reads.get(runId)?.get(fileKey(snapshot.documentId, path))
     const sameRevision = seen?.captured && !seen.unavailable && seen.snapshot.epoch === snapshot.epoch && seen.snapshot.revision === snapshot.revision
     const file = sameRevision ? seen.file : this.explicitTaskFile(runId, snapshot, path, undefined, { kind: 'document' },
@@ -656,11 +655,7 @@ export class ComponentProjectFileCoordinator {
     const text = file.content
     if (text === undefined) throw new Error(`网页原稿「${path}」无法按 UTF-8 文本读取。`)
     if (!sameRevision) this.remember(runId, snapshot, [copyComponentProjectFile(file, { path })])
-    const inputs = this.computedMembers.get(runId) ?? new Map<string, string>()
-    const id = computedMemberKey(jobId, snapshot.documentId, file.target.instanceId, file.programMember.path)
-    if (!inputs.has(id)) inputs.set(id, text)
-    this.computedMembers.set(runId, inputs)
-    return { name: file.programMember.path, bytes: new TextEncoder().encode(text) }
+    return { name: file.programMember.path, bytes: new TextEncoder().encode(text), instanceId: file.target.instanceId }
   }
 
   /** Real current file entrances accompany a repairable failure; no synthetic Source API. */
@@ -1301,8 +1296,6 @@ export class ComponentProjectFileCoordinator {
     // Project only this batch's successful edits onto old observations; current unread human values stay unread.
     const planning = new ComponentProjectFileCoordinator(this.host)
     planning.reads.set(runId, new Map(this.reads.get(runId)))
-    const inputs = this.computedMembers.get(runId)
-    if (inputs) planning.computedMembers.set(runId, inputs)
     const items: ComponentProjectFileBatchItem[] = prepared.map((item, index) => ({ ...item,
       ...(preparedDocument && { required: true, requireBaselineRevision: true }),
       acknowledge: command => planning.acknowledge(runId, item.baseline.documentId, item.baseline.epoch, undefined, command),
@@ -2026,8 +2019,9 @@ export class ComponentProjectFileCoordinator {
         const submitted = copyComponentProjectFile(file, { content: proposedMember ?? content })
         // A job's frozen input remains its basis even after a later file read.
         const source = 'from' in input ? resolveJobArtifactSource(input.from) : null
-        const frozen = source?.kind === 'compute' ? this.computedMembers.get(runId)?.get(
-          computedMemberKey(source.job, current.documentId, file.target.instanceId, file.programMember.path)) : undefined
+        const frozen = source?.kind === 'compute' ? await this.host.computeBasis?.(runId, source.job, {
+          projectId: current.model.project.id, instanceId: file.target.instanceId, name: file.programMember.path,
+        }) : undefined
         if (baseline.revision !== current.revision || frozen !== undefined || !projectionEdit && seen && !seen.captured) {
           const observed = file
           const latest = authoringFiles(current, undefined, observed).find(candidate => sameFile(observed, candidate))

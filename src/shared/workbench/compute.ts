@@ -1,3 +1,6 @@
+/** Only the host binds an adopted source to a frozen input. Never a tool argument. */
+export interface ComputeProgramMember { projectId: string; instanceId: string; name: string }
+
 /** Frozen bytes are supplied by the authorized file/document owner before start. */
 export interface ComputeJobInput {
   runId: string

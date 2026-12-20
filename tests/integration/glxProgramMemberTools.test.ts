@@ -240,7 +240,8 @@ it('uses the selected compute output for a single program member, preserving edi
       received.push((request.inputs ?? []).map(({ name, bytes }) => ({ name, content: new TextDecoder().decode(bytes) })))
       return { cancel: async () => true, done: Promise.resolve({
         exitCode: 0, stdout: '', stderr: '', truncated: false, cancelled: false,
-        outputs: [{ name: 'next.js', bytes: Buffer.from(vote(7)) }, { name: memberEntry, bytes: Buffer.from('unrelated') },
+        outputs: [{ name: 'next.js', bytes: Buffer.from(vote(7)) },
+          { name: 'caption.js', bytes: Buffer.from(vote(3).replace('票胜出', '票当选')) }, { name: memberEntry, bytes: Buffer.from('unrelated') },
           { name: 'bad.bin', bytes: new Uint8Array([0xff]) }, { name: 'new-logo.svg', bytes: Buffer.from(svg) }],
       }) }
     },
@@ -272,6 +273,13 @@ it('uses the selected compute output for a single program member, preserving edi
   const { job } = await call('compute.run', { project, code: 'controlled', projectSources: [path] })
   const { snapshot } = await call('job.wait', { job, milliseconds: 30000 })
   expect(received[0]).toEqual([{ name: script, content: vote(3) }])
+  const { model } = await host.internalAPI.read(documentId)
+  if (model.kind !== 'course-v10') throw Error('Expected the saved project')
+  const member = { projectId: model.project.id, instanceId: 'vote', name: script }
+  expect(snapshot).not.toHaveProperty('members')
+  expect(await compute.readProgramInput('editor', job, member)).toBe(vote(3))
+  expect(await compute.readProgramInput('editor', job, { ...member, instanceId: 'copy' })).toBeUndefined()
+  expect(await compute.readProgramInput('editor', job, { ...member, projectId: 'other' })).toBeUndefined()
   const from = snapshot.artifacts.find(art => art.name === 'next.js')!.source
   const bad = snapshot.artifacts.find(art => art.name === 'bad.bin')!.source
   expect(await run('project.apply', { project, path, from: bad })).toMatchObject({ kind: 'error', code: 'file-text-required' })
@@ -316,4 +324,26 @@ it('uses the selected compute output for a single program member, preserving edi
   const names = next.inputs.map(input => input.name)
   expect(names).toEqual([expect.stringMatching(/\/entry\.html$/), page, memberEntry])
   expect(received[1]).toEqual(names.map((name, index) => ({ name, content: texts[index] })))
+
+  // Resuming authorizes the completed output, not a rebase onto a fresh observation.
+  await host.tools.stop('editor')
+  const resumed = 'resumed'
+  await host.tools.beginRun({ runId: resumed, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }],
+    fileAccess: { permission: 'workspace', workspaceRoot: root } })
+  onTestFinished(() => host.tools.stop(resumed))
+  host.tools.authorizeContinuationReads(resumed, ['editor'])
+  const target = await host.tools.issueTarget(resumed, documentId, { kind: 'document' })
+  expect((await call('project.read', { project: target, path }, resumed)).content).toBe(vote(8))
+  const before = await host.internalAPI.read(documentId)
+  const applied = await run('project.apply', { project: target, path, from }, resumed)
+  const after = await host.internalAPI.read(documentId)
+  const actual = (await call('project.read', { project: target, path }, resumed)).content
+  expect(actual).toBe(vote(8))
+  expect(applied).toMatchObject({ kind: 'error', code: 'program-member-changed' })
+  expect(after).toMatchObject({ revision: before.revision, undoDepth: before.undoDepth })
+  const caption = snapshot.artifacts.find(art => art.name === 'caption.js')!.source
+  expect((await call('project.apply', { project: target, path, from: caption }, resumed)).commit).toBe('committed')
+  expect((await call('project.read', { project: target, path }, resumed)).content).toBe(vote(8).replace('票胜出', '票当选'))
+  expect((await host.internalAPI.read(documentId)).undoDepth).toBe(before.undoDepth + 1)
+  expect(received).toHaveLength(2)
 }, 60000)

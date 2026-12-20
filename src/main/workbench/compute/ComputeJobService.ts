@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { ComputeArtifact, ComputeJobInput, ComputeJobLogs, ComputeJobSnapshot } from '../../../shared/workbench/compute'
+import type { ComputeArtifact, ComputeJobInput, ComputeJobLogs, ComputeJobSnapshot, ComputeProgramMember } from '../../../shared/workbench/compute'
 import { waitForHostWork } from '../../../shared/workbench/jobWait'
 import type { ComputeBackend, ComputeProcess } from './ComputeBackend'
 
 type OutputDiagnostic = { name: string; code: string; message: string }
 type StoredJob = ComputeJobSnapshot & { version: 1 | 2; containerName?: string;
   backend?: ComputeBackend['kind']; executionId?: string; logs: ComputeJobLogs['entries'];
+  members?: readonly ComputeProgramMember[];
   outputDiagnostics?: OutputDiagnostic[];
   locations?: { input: string; work: string; output: string };
   inputs?: { name: string; version: string; byteLength: number }[] }
@@ -131,7 +132,7 @@ export class ComputeJobService {
     } catch { throw new ComputeJobError('job-corrupt', '计算作业记录损坏，未重新执行') }
   }
   private expose(job: StoredJob): ComputeJobSnapshot {
-    const { version: _version, containerName: _containerName, executionId: _executionId, backend: _backend, logs: _logs, ...snapshot } = job
+    const { version: _version, containerName: _containerName, executionId: _executionId, backend: _backend, logs: _logs, members: _members, ...snapshot } = job
     // Keep environment diagnostics in job.logs. A successful program's actual
     // output should not fall off the first page behind dependency installation.
     if (job.status === 'ready') {
@@ -180,10 +181,11 @@ export class ComputeJobService {
       program, argv, inputs: inputs.map(file => ({ name: file.name, digest: digest(file.bytes) })), outputNames, ...environment }))
     return { inputs, outputNames, program, argv, code: input.code, requestDigest, environment }
   }
-  async start(input: ComputeJobInput): Promise<ComputeJobSnapshot> {
+  async start(input: ComputeJobInput, members: readonly ComputeProgramMember[] = []): Promise<ComputeJobSnapshot> {
     // Capture caller-owned metadata before waiting; request() separately copies input bytes.
     input = { ...input, argv: input.argv ? [...input.argv] : undefined }
     const frozen = this.request(input)
+    const bindings = structuredClone(members)
     return this.serial(input.jobId, async () => {
       const prior = await this.load(input.jobId)
       if (prior) {
@@ -211,6 +213,7 @@ export class ComputeJobService {
       const job: StoredJob = { version: 2, executionId, backend: this.backend.kind ?? 'podman', jobId: input.jobId, runId: input.runId, requestDigest: frozen.requestDigest,
         status: 'preparing', createdAt: now, updatedAt: now, stopped: false, outputNames: frozen.outputNames, artifacts: [], logs: [],
         locations: this.backend.locations?.(root) ?? { input: '/job/input', work: '/job/work', output: '/job/output' },
+        members: bindings,
         inputs: frozen.inputs.map(file => ({ name: file.name, version: `sha256:${digest(file.bytes)}`, byteLength: file.bytes.byteLength })) }
       await this.save(job)
       const active: Active = { runId: input.runId, work: Promise.resolve(), starting: false, cancelled: false }
@@ -330,8 +333,8 @@ export class ComputeJobService {
     const now = Date.now()
     return source.split(/\r?\n/).filter(Boolean).map((line, index) => ({ cursor: index + 1, time: now, stream, message: line }))
   }
-  async status(runId: string, jobId: string): Promise<ComputeJobSnapshot> {
-    const job = await this.serial(jobId, async () => {
+  private ownedJob(runId: string, jobId: string) {
+    return this.serial(jobId, async () => {
       const value = await this.load(jobId)
       if (!value) throw new ComputeJobError('unknown-job', '计算作业不存在')
       if (value.runId !== runId) throw new ComputeJobError('job-not-authorized', '计算作业不属于当前运行')
@@ -340,7 +343,22 @@ export class ComputeJobService {
       }
       return value
     })
-    return this.expose(job)
+  }
+  async status(runId: string, jobId: string): Promise<ComputeJobSnapshot> {
+    return this.expose(await this.ownedJob(runId, jobId))
+  }
+  async readProgramInput(runId: string, jobId: string, member: ComputeProgramMember): Promise<string | undefined> {
+    const job = await this.ownedJob(runId, jobId)
+    if (job.status !== 'ready' || job.stopped) throw new ComputeJobError('artifact-not-ready', '计算成果未准备好或已撤销')
+    // Older jobs retained the input names and versions but no project binding.
+    if (job.members && !job.members.some(saved => saved.projectId === member.projectId
+      && saved.instanceId === member.instanceId && saved.name === member.name)) return
+    const input = job.inputs?.find(file => file.name === member.name)
+    if (!input) return
+    const bytes = await fs.readFile(path.join(this.folder(jobId), 'input', ...safeName(input.name).split('/')))
+    if (input.version !== 'sha256:' + digest(bytes))
+      throw new ComputeJobError('input-changed', '原计算输入已经变化，已保留当前网页原稿。')
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   }
   async wait(runId: string, jobId: string, milliseconds: number, signal?: AbortSignal): Promise<ComputeJobSnapshot> {
     const current = await this.status(runId, jobId)

@@ -8,7 +8,7 @@ import type { HostImageInput, HostImageReference, HostImageRunOptions } from './
 import type { HostMediaInput } from './mediaResource'
 import type { AssetSource } from '../../shared/contracts/media-v1'
 import type { ComponentLibraryEntry } from '../../shared/contracts/component-platform/library'
-import type { ComputeArtifact, ComputeJobInput, ComputeJobSnapshot } from '../../shared/workbench/compute'
+import type { ComputeArtifact, ComputeJobInput, ComputeJobSnapshot, ComputeProgramMember } from '../../shared/workbench/compute'
 import { isProjectPythonScript, scriptDependencies } from './projectPythonScript'
 import { DocumentRegistry } from '../documents/DocumentRegistry'
 import { documentDigest } from '../documents/documentDigest'
@@ -94,7 +94,8 @@ export interface HostToolServices {
   }
   compute?: {
     availability?(): Promise<{ available: boolean; reason?: string }> | { available: boolean; reason?: string }
-    start(input: ComputeJobInput): Promise<ComputeJobSnapshot>
+    start(input: ComputeJobInput, members?: readonly ComputeProgramMember[]): Promise<ComputeJobSnapshot>
+    readProgramInput?(runId: string, jobId: string, member: ComputeProgramMember): Promise<string | undefined>
     readArtifact(runId: string, jobId: string, name: string): Promise<{ artifact: ComputeArtifact; bytes: Uint8Array }>
     cancel(runId: string, jobId: string): Promise<ComputeJobSnapshot>
     cancelRun(runId: string): Promise<void>
@@ -271,8 +272,8 @@ function logicalTaskTargetContext(context: unknown, original: z.infer<typeof hos
 
 interface HostAuthority {
   currentComputeProject?(runId: string): Promise<string>
-  resolveComputeProject?(runId: string, project: string, jobId: string): Promise<{ target: ToolTarget; model: DocumentSnapshot['model']
-    member(path: string): { name: string; bytes: Uint8Array } | undefined }>
+  resolveComputeProject?(runId: string, project: string): Promise<{ target: ToolTarget; model: DocumentSnapshot['model']
+    member(path: string): { name: string; bytes: Uint8Array; instanceId?: string } | undefined }>
   prepareNativeDocument?(runId: string, target: DelegationTarget, hostTaskTargets?: readonly unknown[]): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant>
   /** Only the Gateway may project current project facts through this run's actual readable scope. */
   projectDiscovery?(runId: string): Promise<readonly ComponentDiscoveryEntry[]>
@@ -784,10 +785,11 @@ export class HostToolCoordinator {
     const paths = script && !project ? [script, ...sources] : sources
     if (paths.length && !this.services.computeInputs) return this.serviceUnavailable('计算输入文件读取尚未接入')
     const inputs = [...((paths.length ? await this.services.computeInputs!.freeze(runId, paths) : request.inputs) ?? [])]
+    const members: ComputeProgramMember[] = []
     let scriptBytes: Uint8Array | undefined
     if (project) {
       // One authorized current revision supplies both the program and all its workbook inputs.
-      const resolved = await this.authority.resolveComputeProject?.(runId, project, jobId)
+      const resolved = await this.authority.resolveComputeProject?.(runId, project)
       if (resolved?.target.kind !== 'document' || resolved.model.kind !== 'course-v10')
         throw new Error('使用工程内工具需要本次任务的整件可编辑工程句柄。')
       const { project: course, resources } = resolved.model
@@ -805,6 +807,7 @@ export class HostToolCoordinator {
       for (const path of projectSources) {
         const original = path.includes('.program/')
         const member = original || path === 'entry.html' || path.endsWith('.content.html') ? resolved.member(path) : undefined
+        if (member?.instanceId) members.push({ projectId: course.id, instanceId: member.instanceId, name: member.name })
         if (member && !original) pages.add(member)
         inputs.push(member ?? asset(path))
       }
@@ -829,7 +832,7 @@ export class HostToolCoordinator {
     }
     this.writableRun(runId)
     const pending = this.services.compute.start({ ...structuredClone(request), ...(inputs.length ? { inputs } : {}),
-      ...(request.dependencies?.length ? { scope: run.grant.fileAccess?.workspaceRoot ?? runId } : {}), runId, jobId })
+      ...(request.dependencies?.length ? { scope: run.grant.fileAccess?.workspaceRoot ?? runId } : {}), runId, jobId }, members)
     run.pendingCompute.add(pending)
     try {
       const snapshot = await pending
@@ -844,6 +847,12 @@ export class HostToolCoordinator {
         ...(snapshot.outputDiagnostics ? { outputDiagnostics: snapshot.outputDiagnostics } : {}),
         ...(snapshot.locations ? { locations: snapshot.locations } : {}), ...(snapshot.inputs ? { inputs: snapshot.inputs } : {}) } }
     } finally { run.pendingCompute.delete(pending) }
+  }
+  async computeBasis(runId: string, jobId: string, member: ComputeProgramMember) {
+    const ref = await this.readableJobRef(runId, { kind: 'compute', jobId })
+    const basis = await this.services.compute?.readProgramInput?.(ref.runId, jobId, member)
+    this.builtInRun(runId)
+    return basis
   }
   async readComputeArtifact(runId: string, jobId: string, name: string): Promise<{ artifact: ComputeArtifact; bytes: Uint8Array }> {
     this.builtInRun(runId)

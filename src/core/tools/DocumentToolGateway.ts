@@ -297,11 +297,11 @@ export class DocumentToolGateway implements ToolGateway {
         const current = await this.componentProjectDocument(runId, undefined, 'read')
         return this.issueTarget(runId, current.documentId, { kind: 'document' }, { observed: current })
       },
-      resolveComputeProject: async (runId, project, jobId) => {
+      resolveComputeProject: async (runId, project) => {
         const { snapshot, target } = await this.resolveEditSnapshot(runId, project)
         return { target, model: snapshot.model, member: path =>
           target.kind === 'document' && snapshot.model.kind === 'course-v10'
-            ? this.componentProjectFiles.computeMember(runId, jobId, snapshot as ComponentProjectSnapshot, path) : undefined }
+            ? this.componentProjectFiles.computeMember(runId, snapshot as ComponentProjectSnapshot, path) : undefined }
       },
       resolveImage: async (runId, id) => {
         const run = this.run(runId), handle = this.handle(runId, id)
@@ -336,6 +336,7 @@ export class DocumentToolGateway implements ToolGateway {
       },
     })
     this.componentProjectFiles = new ComponentProjectFileCoordinator({
+      computeBasis: (runId, jobId, member) => this.hostTools.computeBasis(runId, jobId, member),
       embeddedWorkbook: options.embeddedWorkbook,
       embeddedProgram: options.embeddedProgram,
       embeddedOffice: options.embeddedOffice,
