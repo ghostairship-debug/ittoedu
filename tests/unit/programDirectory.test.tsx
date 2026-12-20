@@ -20,11 +20,11 @@ async function fixture() {
   const host = await createV10StoreHost({
     schemaVersion: 11, id: 'story', title: '故事', revision: 0, rootIds: ['story', 'last'], entry: { rootInstanceId: 'story' },
     definitions: {
-      program: { id: 'program', role: 'content', implementation: { kind: 'source', language: 'javascript', source: 'export default { mount() {} }' } },
+      program: { id: 'program', role: 'content', implementation: { kind: 'builtin', key: 'guoling.html-program' } },
       slide: { id: 'slide', role: 'content', implementation: { kind: 'builtin', key: 'guoling.container.slide' } },
     },
     instances: {
-      story: { id: 'story', definitionId: 'program', name: '雨天的十分钟', data: {}, childIds: ['nested'] },
+      story: { id: 'story', definitionId: 'program', name: '雨天的十分钟', data: { html: '<h1>回信</h1>' }, childIds: ['nested'] },
       nested: { id: 'nested', definitionId: 'slide', name: '插图', data: {}, container: { kind: 'slide' }, childIds: [] },
       last: { id: 'last', definitionId: 'slide', name: '总结', data: {}, container: { kind: 'slide' }, childIds: [] },
     },

@@ -132,8 +132,8 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
   const thumbnailStateName = node.kind === 'slide-page' ? presentation?.states.find(state => state.id === thumbnailStateId)?.title ?? '母版' : null
   const active = editingScope !== 'global' && activeSurfaceId === node.surfaceId
     && (node.instanceId ? selectedInstanceId === node.instanceId : node.frameId ? activeCameraFrameId === node.frameId : true)
-  const owner = editingSurface ?? node.id
-  const programs = active && (isPage || isProgram) && project ? pageLocationPrograms(project, owner) : []
+  const owner = active && editingSurface ? editingSurface : node.surfaceId
+  const programs = (isPage || isProgram) && project ? pageLocationPrograms(project, owner) : []
   const live = () => {
     const state = useEditorStore.getState()
     if (state.courseView.activeDocumentId !== documentId) { state.setError('文档已切换，请重新选择页面。'); return null }
@@ -198,6 +198,7 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
     {(isPage || isProgram) && active && <ProgramRoutePanel key={'routes:' + documentId} />}
     {(isPage || isProgram) && active && <ProgramCameraPanel key={'cameras:' + documentId} documentId={documentId} rootInstanceId={owner} />}
     {programs.map(id => <ProgramDirectory key={JSON.stringify([documentId, id])} documentId={documentId} rootInstanceId={id}
+      otherPageId={active ? undefined : node.surfaceId}
       name={programs.length > 1 && project ? programDirectoryEntry(project, owner, id).name : undefined} />)}
   </>} />
   return <div className="course-page-tree__node" data-kind={node.kind} style={{ marginLeft: depth * 14 }}><div className="course-page-tree__row">{row}</div>{nested}</div>

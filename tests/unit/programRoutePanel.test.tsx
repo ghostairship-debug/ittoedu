@@ -445,6 +445,40 @@ it('reorders only sibling Flow sections, keeping their contents and the other pa
   expect(host.first.read().undoDepth).toBe(1)
 })
 
+it('lists matching headings on other pages without probing them and activates only their own program', async () => {
+  const project = createBlankProgramProject('甲'), first = project.rootIds[0]
+  const section = '<h1 id="intro">同行说明</h1>'
+  project.instances[first].data = { html: section }
+  project.instances.second = { ...project.instances[first], id: 'second', name: '乙',
+    data: { html: section + '<button>继续</button><script>let step=0</script>' } }
+  project.rootIds.push('second')
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  const doc = host.first.documentId
+  const discover = vi.spyOn(await import('../../src/renderer/course/programDiscovery'), 'discoverProgramLocations').mockResolvedValue([])
+  const reveal = vi.fn(async () => true)
+  const release = registerRuntimeLightEditDocument(doc, {
+    revealAuthorLocation: reveal, authorSpots: () => [], subscribeAuthorSpots: () => () => {},
+  } as unknown as Parameters<typeof registerRuntimeLightEditDocument>[1], store().courseBridge)
+  try {
+    render(<ScenePanel />)
+    const buttons = () => screen.getAllByRole('button', { name: '同行说明' })
+    expect(buttons()).toHaveLength(2)
+    expect(discover).not.toHaveBeenCalled()
+    fireEvent.click(buttons()[1])
+    await waitFor(() => expect(buttons()[1]).toHaveAttribute('aria-current', 'location'))
+    expect(store().courseView.rootInstanceId).toBe('second')
+    expect(discover).toHaveBeenCalledTimes(1)
+    expect(reveal).toHaveBeenCalledWith('second', expect.objectContaining({ elementId: 'intro' }))
+    fireEvent.click(buttons()[0])
+    await waitFor(() => expect(buttons()[0]).toHaveAttribute('aria-current', 'location'))
+    expect(buttons()[1]).not.toHaveAttribute('aria-current')
+    expect(store().courseView.rootInstanceId).toBe(first)
+    expect(reveal).toHaveBeenLastCalledWith(first, expect.objectContaining({ elementId: 'intro' }))
+    expect(host.first.read().undoDepth).toBe(0)
+  } finally { release(); discover.mockRestore() }
+})
+
 it('opens a guarded route preview in the named sibling from a text selection without dispatching its actions', async () => {
   const project = createBlankProgramProject('主程序'), root = project.instances[project.rootIds[0]]
   const input = html.replace('<main></main>', '<main></main><form><button>提交</button></form>')

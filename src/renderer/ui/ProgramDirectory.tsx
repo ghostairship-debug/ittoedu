@@ -56,8 +56,10 @@ function ChapterRow({ place, children }: { place: ProgramPlace; children: ReactN
   </div>
 }
 
-export function ProgramDirectory({ documentId, rootInstanceId, name }: { name?: string; documentId: string | null; rootInstanceId: string }) {
-  const { places, currentId, busy, activate } = useProgramLocations(documentId, rootInstanceId)
+export function ProgramDirectory({ documentId, rootInstanceId, name, otherPageId }: {
+  name?: string; documentId: string | null; rootInstanceId: string; otherPageId?: string
+}) {
+  const { places, currentId, busy, activate } = useProgramLocations(documentId, rootInstanceId, otherPageId)
   const { activePanel } = useProEditorRailState()
   const running = useEditorStore(state => state.canvasMode === 'run')
   const blocked = useEditorStore(state => state.courseView.snapshot?.humanEditingBlocked ||
@@ -77,7 +79,7 @@ export function ProgramDirectory({ documentId, rootInstanceId, name }: { name?: 
   const rows = useMemo(() => directoryRows(places, query), [places, query])
   if (!places.length) return busy ? <small className="program-directory__status" role="status">正在读取目录…</small> : null
   const open = (id: string) => { if (!busy && !running) void activate(id, input.trim() || undefined) }
-  const chapters = running || blocked || query ? [] : places.filter(place => place.chapter)
+  const chapters = otherPageId || running || blocked || query ? [] : places.filter(place => place.chapter)
   const start = () => {
     const view = useEditorStore.getState().courseView
     drag.current = ({ active, over }) => {

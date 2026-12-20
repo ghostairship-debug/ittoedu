@@ -73,17 +73,20 @@ function directory() {
     select(id: string | null) { if (id !== snapshot.currentId) change({ currentId: id }) },
     dispose() { controller?.abort() },
     hasReaders: () => listeners.size > 0,
-    load(html: string) {
-      if (snapshot.html === html) return
-      controller?.abort()
+    load(html: string, active: boolean) {
+      if (snapshot.html !== html) {
+        controller?.abort()
+        controller = undefined
+        const sections = programSections(html)
+        // A positional id names one revision only.
+        const keep = sections.some(p => p.id === snapshot.currentId && p.stable !== false)
+        change({ html, sections, scenes: [], busy: false, currentId: keep ? snapshot.currentId : null })
+      }
+      // The whole tree can read headings. Only a visited program gets a probe.
+      if (!active || controller || !/<script\b/i.test(html) || !/<button\b|textContent/i.test(html)) return
       const signal = (controller = new AbortController()).signal
-      const sections = programSections(html)
-      const busy = /<script\b/i.test(html) && /<button\b|textContent/i.test(html)
-      // A positional id names one revision only. Never move a bookmark or
-      // current selection to whatever now happens to occupy that slot.
-      const keep = sections.some(p => p.id === snapshot.currentId && p.stable !== false)
-      change({ html, sections, scenes: [], busy, currentId: keep ? snapshot.currentId : null })
-      if (busy) void import('./programDiscovery').then(m => m.discoverProgramLocations(html, signal))
+      change({ busy: true })
+      void import('./programDiscovery').then(m => m.discoverProgramLocations(html, signal))
         .then(scenes => { if (!signal.aborted) change({ busy: false, scenes }) })
         .catch(() => { if (!signal.aborted) change({ busy: false }) })
     },
@@ -127,30 +130,30 @@ function activeProgram(view: CourseV10ViewState, id: string) {
   return !!view.editingProject && !!view.rootInstanceId && pageLocationPrograms(view.editingProject, view.surfaceId ?? view.rootInstanceId).includes(id)
 }
 
-export function useProgramLocations(documentId: string | null, rootInstanceId: string | null) {
+export function useProgramLocations(documentId: string | null, rootInstanceId: string | null, otherPageId?: string) {
   const root = rootInstanceId ?? ''
   const item = useEditorStore(s => {
     const v = s.courseView
-    return documentId && v.activeDocumentId === documentId && activeProgram(v, root) ? v.editingProject?.instances[root] : undefined
+    return documentId && v.activeDocumentId === documentId && (otherPageId || activeProgram(v, root)) ? v.editingProject?.instances[root] : undefined
   })
   const key = JSON.stringify([documentId, root])
   const entry = useMemo(() => shared(key), [key])
   const cache = useSyncExternalStore(entry.subscribe, entry.get)
   const editing = useEditorStore(s => s.canvasMode === 'edit')
-  const live = useRuntimeAuthorSpots(documentId, root)
+  const live = useRuntimeAuthorSpots(otherPageId ? null : documentId, root)
   const html = sourceOf(item)
   useEffect(() => {
-    if (html) entry.load(html)
+    if (html) entry.load(html, !otherPageId)
     return () => queueMicrotask(() => {
       if (!entry.hasReaders() && directories.get(key) === entry) { entry.dispose(); directories.delete(key) }
     })
-  }, [entry, html, key])
+  }, [entry, html, key, otherPageId])
   const places = useMemo<Target[]>(() => !item || html !== cache.html ? [] :
     [...cache.sections, ...projectLocations(cache.scenes, item)], [item, html, cache.sections, cache.scenes, cache.html])
   const observed = useMemo(() => observedScene(places, live), [places, live])
   const current = places.find(p => p.id === cache.currentId)
   // The reader's progress can differ from the last author preview.
-  const currentId = !editing ? null : current?.kind === 'scene' || !current ? observed?.id ?? current?.id ?? null : current.id
+  const currentId = !editing || otherPageId ? null : current?.kind === 'scene' || !current ? observed?.id ?? current?.id ?? null : current.id
   const marks = item ? readProgramBookmarks(item) : []
   const setMarks = async (next: readonly ProgramBookmark[]) => {
     const state = useEditorStore.getState()
@@ -169,17 +172,30 @@ export function useProgramLocations(documentId: string | null, rootInstanceId: s
     const initial = state.courseBridge.read()
     await state.navigateCourseView(async doc => {
       const world = runtimeAuthorWorld(doc)
+      const sameSource = (view: CourseV10ViewState) => view.activeDocumentId === documentId && view.snapshot?.epoch === initial.snapshot?.epoch
+        && runtimeAuthorWorld(doc) === world && useEditorStore.getState().canvasMode === 'edit'
+        && sourceOf(view.editingProject?.instances[root]) === html
+      const before = state.courseBridge.read()
+      if (!world || doc !== documentId || !sameSource(before) || before.selectedInstanceId !== initial.selectedInstanceId) return
+      if (otherPageId) {
+        const project = before.editingProject
+        if (!project?.rootIds.includes(otherPageId) || !pageLocationPrograms(project, otherPageId).includes(root)) return
+        state.courseBridge.selectSurface(doc, otherPageId)
+        state.setEditingScope('scene')
+      }
+      const target = state.courseBridge.read()
       const active = () => {
         const view = state.courseBridge.read()
-        return view.selectedInstanceId === initial.selectedInstanceId && view.surfaceId === initial.surfaceId
-          && view.activeStateId === initial.activeStateId && view.snapshot?.epoch === initial.snapshot?.epoch
-          && doc === documentId && activeProgram(view, root) && runtimeAuthorWorld(doc) === world
-          && useEditorStore.getState().canvasMode === 'edit' && sourceOf(view.editingProject?.instances[root]) === html
+        return sameSource(view) && activeProgram(view, root) && view.rootInstanceId === target.rootInstanceId
+          && view.interactionSelection === target.interactionSelection && view.surfaceId === target.surfaceId
+          && view.activeStateId === target.activeStateId
       }
-      if (!world || !active()) return
-      if (!await world.revealAuthorLocation(root, place.location))
-        throw new Error('当前画面无法直接到达该位置，请在试运行中查看。')
+      // Let the new workspace commit its projection. The host then awaits the live mount.
+      if (otherPageId) await new Promise<number>(resolve => requestAnimationFrame(resolve))
       if (!active()) return
+      const reached = await world.revealAuthorLocation(root, place.location)
+      if (!active()) return
+      if (!reached) throw new Error('当前画面无法直接到达该位置，请在试运行中查看。')
       entry.select(id)
       const needle = norm(query || place.title)
       const trial = place.kind === 'trial'
