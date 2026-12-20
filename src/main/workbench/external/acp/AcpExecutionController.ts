@@ -168,7 +168,7 @@ export class AcpExecutionController {
         messages: [...current.messages, { messageId: `${turn.taskId}:reply`, role: 'assistant', text: turn.finalText, createdAt: Date.now(), attachmentIds: [], runId: turn.runId }] }));
       const active = () => this.turn === turn && this.authorityGeneration === turn.generation;
       if (result.stopReason === 'end_turn' && active() && turn.html && htmlDocuments) {
-        const receipt = await turn.html.receive(htmlDocuments, turn.runId, turn.finalText, active);
+        const receipt = await turn.html.receive(htmlDocuments, turn.runId, active);
         if (receipt && active()) await this.emit(turn, HTML_DRAFT_COMMIT_ITEM_ID, 'edit', receipt);
       }
       await this.emit(turn, 'end', 'run.end', { status: cancelled ? 'stopped' : 'completed', label: cancelled ? '原生会话已停止' : '原生 Agent 本轮结束', phase: 'ended' });

@@ -15,6 +15,7 @@ import { ExecutionHtmlReplyAction, type HtmlReplyTarget } from './ExecutionHtmlR
 import { ExecutionDelegationCard, type ExecutionDelegationTimeline } from './ExecutionDelegationChildren'
 import { htmlDraftDocumentId, isExecutionDelegationItem, isHtmlDraftNotice } from '../../shared/workbench/executionTimelineReadModel'
 import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
+import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 
 export interface ExecutionTimelineProps {
   projection: ExecutionProjection
@@ -108,6 +109,17 @@ async function completeText(item: DisplayItem, part: number, readBody: ReadBody)
   if (page.hasMore || page.offset !== 0 || page.text.length !== page.total) throw new Error('回复未读取完整，请重试。')
   return page.text
 }
+// The built-in creation receipt is immutable. Only the matching open tab knows the current file and unsaved edits.
+const draftCreationText = '可继续编辑，尚未保存。'
+function useDraftTab(documentId: string) {
+  return useWorkspaceMediaSource().workbookTabs?.tabs.find(tab => tab.kind === 'document' && tab.documentId === documentId)
+}
+function DraftStatus({ documentId }: { documentId: string }) {
+  const tab = useDraftTab(documentId)
+  if (!tab) return '创建时尚未保存。'
+  if (!tab.path) return draftCreationText
+  return tab.dirty ? '有未保存的修改。' : '已保存，可继续编辑。'
+}
 function WindowTextContent({ item, part, readBody, snapshotVersion, target }: { item: DisplayItem; part: Extract<ExecutionTimelineBodyWindow['parts'][number], { kind: 'text' }>; readBody: ReadBody; snapshotVersion?: object; target?: HtmlReplyTarget }) {
   const [limit, setLimit] = useState(TEXT_PAGE), [loaded, setLoaded] = useState<ExecutionTimelineBodyPage | null>(null), [error, setError] = useState('')
   const ticket = useRef(0), sequence = useRef(item.sequence), snapshot = useRef(snapshotVersion), loadedSnapshot = useRef(snapshotVersion)
@@ -123,8 +135,10 @@ function WindowTextContent({ item, part, readBody, snapshotVersion, target }: { 
   }, [item.runId, item.itemId, item.sequence, part.part, limit, readBody, snapshotVersion])
   const shown = loaded && loadedSnapshot.current === snapshotVersion && loaded.sequence >= item.sequence ? loaded : part
   const reply = item.type === 'text'
+  const draftId = item.source === 'builtin' && part.part === 0 && shown.text.startsWith(draftCreationText) && htmlDraftDocumentId(item)
   return <>
-    {reply ? <ExecutionReplyContent text={shown.text} /> : <pre className="execution-timeline__content">{shown.text}</pre>}
+    {reply ? <ExecutionReplyContent text={shown.text} /> : <pre className="execution-timeline__content">{draftId
+      ? <><DraftStatus documentId={draftId} />{shown.text.slice(draftCreationText.length)}</> : shown.text}</pre>}
     {shown.hasMore && <button type="button" onClick={() => setLimit(value => value + TEXT_PAGE)}>继续读取内容（剩余 {shown.total - shown.offset - shown.text.length} 字符）</button>}
     {error && <p role="alert">{error}</p>}
     {reply && shown.total > 0 && <ReplyCopyAction version={item.sequence} target={target} text={shown.text}
@@ -164,8 +178,9 @@ function QuestionRecord({ item, ended }: { item: DisplayItem; ended: boolean }) 
     {item.data.error && item.data.status !== 'answered' && <p>{readableExecutionData(item.data.error)}</p>}
   </article>
 }
-function OpenDraftButton({ documentId, name, onLocateDocument }: Pick<ExecutionTimelineProps, 'onLocateDocument'> & { documentId: string; name?: string }) {
+function OpenDraftButton({ documentId, name: initialName, onLocateDocument }: Pick<ExecutionTimelineProps, 'onLocateDocument'> & { documentId: string; name?: string }) {
   const surface = useWorkbenchSurface()
+  const name = useDraftTab(documentId)?.name ?? initialName
   const [failed, setFailed] = useState(false)
   return <>
     <button type="button" className="execution-timeline__file-result" title={name} disabled={!onLocateDocument} onClick={async () => {
@@ -176,7 +191,7 @@ function OpenDraftButton({ documentId, name, onLocateDocument }: Pick<ExecutionT
         surface?.showDocument()
       } catch { setFailed(true) }
     }}><FileText size={15} /><span>打开草稿{name ? `：${readableExecutionData(name)}` : ''}</span><ArrowRight size={14} /></button>
-    {failed && <p role="alert">无法打开这份网页草稿，请检查它是否已关闭。</p>}
+    {failed && <p role="alert">无法打开这份草稿，请检查它是否已关闭。</p>}
   </>
 }
 const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, facts, ended, endStatus, parentLabel, runCommitSequence, readBlob, readBody, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, expanded, onExpanded, snapshotVersion, delegation }: Omit<ExecutionTimelineProps, 'projection'> & {
@@ -191,7 +206,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   if (item.type === 'tool' && item.source === 'builtin' && item.data.question) return <QuestionRecord item={item} ended={ended} />
   const incompleteAfterEnd = Boolean(ended && ['running', 'executing', 'pending', 'queued', 'stopping', 'waiting', 'approval'].includes(item.data.status ?? ''))
   const draftId = htmlDraftDocumentId(item)
-  if (draftId || isHtmlDraftNotice(item)) return <article data-execution-item={`${item.runId}:${item.itemId}`} className="execution-timeline__card execution-timeline__card--document-commit" aria-label={draftId ? '网页草稿' : '网页接收提示'}>
+  if (draftId || isHtmlDraftNotice(item)) return <article data-execution-item={`${item.runId}:${item.itemId}`} className="execution-timeline__card execution-timeline__card--document-commit" aria-label={draftId ? item.data.label === '草稿已创建' ? '草稿' : '网页草稿' : '网页接收提示'}>
     <header><strong>{readableExecutionData(item.data.label || (draftId ? '网页草稿已创建' : '未自动打开网页'))}</strong></header>
     <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} />
     {draftId && <OpenDraftButton documentId={draftId} name={item.data.documentName} onLocateDocument={onLocateDocument} />}
@@ -484,7 +499,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     if (!latestRequest || latestRequest === latestSeen.current || latestRequest.conversationId !== page.conversationId) return
     latestSeen.current = latestRequest; latest()
   }, [latestRequest, page.conversationId])
-  useEffect(() => { if (imageResults && workspaceId) void imageResults.list({ workspaceId, conversationId: page.conversationId }).catch(() => {}) }, [imageResults, workspaceId, page.conversationId])
+  useEffect(() => { if (imageResults && workspaceId && page.conversationId) void imageResults.list({ workspaceId, conversationId: page.conversationId }).catch(() => {}) }, [imageResults, workspaceId, page.conversationId])
   const observed = useRef(new Set<string>())
   const firstVisibleCallback = useRef(onFirstVisible); firstVisibleCallback.current = onFirstVisible
   useEffect(() => {

@@ -7,7 +7,7 @@ import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import path from 'node:path'
 import { promises as fs, realpathSync } from 'node:fs'
 import type { AgentFileContext, AgentFileMutationName, AgentFileOutcome, AgentFileService as AgentFilePort, AgentFileToolName } from '../../../core/tools/AgentFileTools'
-import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas } from '../../../core/tools/AgentFileTools'
+import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, namedFile, sourceDraft } from '../../../core/tools/AgentFileTools'
 import { scopedArtifactParent } from './HostArtifactDeliveryService'
 import { officeContentSchemas, type OfficeContentToolName } from '../../../core/tools/OfficeContentTools'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
@@ -43,7 +43,7 @@ function createKind(name: string, requested?: 'markdown' | 'text' | 'html' | 'co
   return kind
 }
 function creationInput(raw: unknown) {
-  const input = agentFileSchemas['file.create'].parse(raw)
+  const input = namedFile.parse(raw)
   validateWorkspaceEntryName(input.name)
   const extension = input.kind === 'course-v10' ? '.glx' : input.kind === 'markdown' ? '.md' : input.kind === 'html' ? '.html' : ''
   if ((input.kind === 'course-v10' && path.extname(input.name) === '')
@@ -236,6 +236,7 @@ export class AgentFileService implements AgentFilePort {
     if (context.permission === 'read-only') throw new Error('只读任务不能修改文件')
     let paths: string[]
     if (name === 'file.create') {
+      if (sourceDraft.safeParse(raw).success) return { paths: [], outside: false }
       const input = creationInput(raw), preflight = await this.preflightCreate(context, input)
       paths = [path.join(preflight.directory, input.name)]
     } else if (name === 'file.archive') {
@@ -815,6 +816,17 @@ export class AgentFileService implements AgentFilePort {
       if (scope.prepareParent)
         await scopedArtifactParent(context.workspaceRoot, path.dirname(scope.paths[sourceCount]!), () => context.assertActive?.())
       return this.organize(context, name, raw, operationId, scope.paths, sourceCount)
+    }
+    const draft = sourceDraft.safeParse(raw)
+    if (draft.success) {
+      if (context.permission === 'read-only') throw new Error('只读任务不能创建草稿')
+      const snapshot = await this.host.createSourceDraft(draft.data.kind, draft.data.content,
+        context.draftResources ?? { assets: {}, components: {} }, context.runId, operationId, () => context.assertActive?.())
+      const { documentId, model, binding } = snapshot
+      const documentResult = this.host.registry.get(documentId).lookupOperation(operationId)!
+      const name = binding.kind === 'untitled' ? binding.suggestedName : path.basename(binding.path)
+      return { data: { documentId, name, operationId, saved: false, dirty: true, status: documentResult.status, documentResult },
+        opened: { documentId, kind: model.kind, name, writable: true } }
     }
     const input = creationInput(raw)
     const kind = createKind(input.name, input.kind)

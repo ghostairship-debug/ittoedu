@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { documentRelativePathSchema } from '../../shared/document/resources'
 import type { ConversationHome } from '../../shared/workbench/conversations'
 import type { ExecutionPermissionMode } from '../../shared/workbench/executionPermission'
-import type { DocumentKind } from '../../shared/workbench/document'
+import type { DocumentKind, DocumentResources } from '../../shared/workbench/document'
 import type { ModelJsonObject } from '../../shared/workbench/modelProvider'
 import type { OfficeContentToolName } from './OfficeContentTools'
 import type { ToolResult } from '../../shared/workbench/tools'
@@ -14,6 +14,9 @@ const path = z.string().min(1).max(32767)
 const version = z.string().min(1)
 const content = z.string()
 const paths = z.array(path).min(1)
+export const sourceDraft = z.strictObject({ kind: z.enum(['html', 'text', 'markdown']), content: content.min(1), from: z.string().min(1).optional().describe('从当前网页另建副本时填文档 target，继承人改和引用。') })
+export const namedFile = z.object({ path: path.optional(), name: z.string().min(1), kind: z.enum(['markdown', 'text', 'html', 'course-v10']).optional(),
+    prepareParent: z.literal(true).optional().describe('在工作区内按需创建目标父目录。') }).strict()
 export const agentFileSchemas = {
   'file.list': z.object({ path: path.optional(), cursor: z.string().uuid().optional(), limit: z.number().int().min(1).optional() }).strict(),
   'file.search': z.object({ path: path.optional(), cursor: z.string().uuid().optional(), query: z.string().min(1), limit: z.number().int().min(1).optional() }).strict(),
@@ -23,8 +26,7 @@ export const agentFileSchemas = {
   'file.archive': z.object({ commit: z.string().regex(/^[0-9a-f]{40}$/), paths: z.array(documentRelativePathSchema).min(1),
     destination: documentRelativePathSchema.regex(/\.zip$/i) }).strict(),
   'file.reconcile': z.object({ path, choice: z.enum(['disk', 'local']), expectedVersion: version.nullable().optional() }).strict(),
-  'file.create': z.object({ path: path.optional(), name: z.string().min(1), kind: z.enum(['markdown', 'text', 'html', 'course-v10']).optional(),
-    prepareParent: z.literal(true).optional().describe('在工作区内按需创建目标父目录。') }).strict(),
+  'file.create': z.union([sourceDraft, namedFile]),
   'file.read': z.object({ path, cursor: z.string().min(1).optional(), limit: z.number().int().min(1).optional(), view: z.enum(['author', 'raw']).optional() }).strict(),
   'file.grep': z.object({ path: path.optional(), query: z.string().min(1), cursor: z.string().uuid().optional(), limit: z.number().int().min(1).optional() }).strict(),
   'file.write': z.discriminatedUnion('mode', [
@@ -56,7 +58,7 @@ const fileDescriptors = (Object.keys(agentFileSchemas) as AgentFileToolName[]).m
     'file.open': '打开 Markdown、UTF-8 源文件（含 JSON/CSV/代码/无后缀文件）、HTML 或 果铃工程并取得正式文档句柄；已有未保存稿和 History 保留，不执行源代码。二进制与办公压缩格式需相应入口。当前任务权限决定可否修改。',
     'file.observe': '比较正式文档当前稿与磁盘版本，返回真实版本差异、可选处理及正文片段；软件固定本次比较的文档、当前位置与版本。limit 可扩大文本显示范围，不执行源文件。file.read 仍读当前稿。外部修改造成保存冲突时，先查看此比较，再用 file.reconcile 采纳磁盘或保留当前稿。',
     'file.reconcile': '处理 file.observe 已比较的文件变化。choice=disk 采纳磁盘内容，保留正式撤回历史；choice=local 保留当前稿，并允许后续 file.save 保存覆盖刚比较的磁盘版本。软件沿用同任务最近比较的版本，无需抄文档 ID；expectedVersion 可省略，提供时必须与该比较一致。只协调当前文档，未执行保存。正文、文件位置或磁盘再次变化时重新比较；只读权限不能执行。',
-    'file.create': '新建并打开正式文档。kind 可省略，按扩展名自动识别；显式 kind=markdown/html/course-v10 且 name 无后缀时，软件补对应标准后缀。kind=text 适用任意 UTF-8 数据/源文件（.json/.csv/.svg/.xml/.yaml/代码/无后缀），.md、.glx 和二进制扩展名不可用此 kind。已有完整内容用 file.write mode=create 写入保存。path 指定父文件夹，name 只填写单独的文件名称；path 省略时放在工作空间根目录。新课件回执 course.surfaces[] 给出已建页面的 surfaceId、正式 path 和可直接使用的整页 target。',
+    'file.create': '新建可编辑草稿用 kind 和 content，不传 name 或 path，不落盘。新建磁盘空文件传 name。kind 可省略，按扩展名自动识别；显式 kind=markdown/html/course-v10 且 name 无后缀时，软件补对应标准后缀。kind=text 适用任意 UTF-8 数据/源文件（.json/.csv/.svg/.xml/.yaml/代码/无后缀），.md、.glx 和二进制扩展名不可用此 kind。已有完整内容用 file.write mode=create 写入保存。path 指定父文件夹，name 只填写单独的文件名称；path 省略时放在工作空间根目录。新课件回执 course.surfaces[] 给出已建页面的 surfaceId、正式 path 和可直接使用的整页 target。',
     'file.read': fileReadDescription,
     'file.versions': '按工作空间相对路径查这份文件保存过的本地版本。按版本名称和实际日期核对，无法唯一确认请用户选择。路径用 / 分隔。',
     'file.archive': '仅将选定的本地历史版本文件打包为 ZIP。commit 和 paths 取自 file.versions，仅收录用户要交付的完整文件，destination 用工作空间相对路径。保留当前文件，不对外发送。',
@@ -108,6 +110,9 @@ export interface AgentFileContext {
   readOnlyRoots?: readonly string[]
   /** Frozen HTML for an independent copy. Never part of the model's call. */
   htmlCopySource?: string
+  draftResources?: DocumentResources
+  /** Last source the author saw or supplied, before any concurrent edits were merged. */
+  sourceBasis?: (documentId: string, epoch: string) => number | string | undefined
   htmlCopyFrom?: string
   /** The ordinary web editor reads the author's work before the playback wrapper. */
   preferHtmlAuthorSource?: boolean

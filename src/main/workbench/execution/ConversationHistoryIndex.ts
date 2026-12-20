@@ -35,12 +35,12 @@ export function pageHistoryAttachments(run: ExecutionRunRecord, index: number, c
 
 /** Only called for a delivery linked to the current document. Remove just
  * its manuscript, retaining any accompanying explanation, even on long pages. */
-export function deliveredReplyExcerpt(run: ExecutionRunRecord, sourceId: string, file?: string, included?: readonly PageSource[]) {
+export function deliveredReplyExcerpt(run: ExecutionRunRecord, sourceId: string, file?: string, included?: readonly PageSource[], created?: string) {
   const index = run.requests.findLast(request => !request.kind)?.assistantMessageIndex
   if (index === undefined || contextMessageId(run.runId, index) !== sourceId) return
   const reply = executionFinalReply(run)
   const source = reply && primaryHtmlReply(reply)
-  if (!reply || !source) return
+  if (!reply || !source || created !== undefined && source !== created) return
   if (file && !run.tools.some(tool => {
     const data = tool.result?.kind === 'read' ? tool.result.data as { path?: string; saved?: boolean } | null : null
     return tool.call.name === 'file.write' && data?.saved && data.path === file

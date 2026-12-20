@@ -2634,7 +2634,7 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** File paths are authorized by Main; opened source uses this same admission, planner, CAS and Session writer. */
   commitOpenedSource(input: { runId: string; operationId: string; call: ModelToolCall; snapshot: DocumentSnapshot;
-    target: Extract<ToolTarget, { kind: 'markdown-range' }>; content: string; approvedOutside: boolean;
+    target: Extract<ToolTarget, { kind: 'markdown-range' }>; content: string; rebased?: boolean; approvedOutside: boolean;
     assertActive?: () => void }): Promise<ToolResult> {
     return this.executeIdentifiedCall(input.runId, input.operationId, input.call, async (operationId, requestDigest) => {
       const known = this.findReceipt(input.runId, operationId, requestDigest)
@@ -2652,7 +2652,7 @@ export class DocumentToolGateway implements ToolGateway {
       const handle = this.capturedHandle(input.runId, input.snapshot, input.target, false)
       return this.applyCanonicalMutations(input.runId, operationId, requestDigest,
         [{ name: 'text.replace', input: { target: 'host-source-operation', content: input.content } }], input.call.input,
-        { handle, assertActive: input.assertActive, replaceFile: input.call.name === 'file.write' })
+        { handle, assertActive: input.assertActive, replaceFile: !input.rebased && input.call.name === 'file.write' })
     })
   }
 

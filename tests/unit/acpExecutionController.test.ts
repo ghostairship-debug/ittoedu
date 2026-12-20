@@ -101,7 +101,7 @@ describe('ordinary HTML files from a native turn', () => {
     assert.equal(receipts.length, 1);
     assert.equal(htmlDraftDocumentId(receipts[0]), opened.documentId);
     assert.match(receipts[0].data.text!, /保留当前未保存/);
-    assert.doesNotMatch(receipts[0].data.text!, /文件不同/);
+    assert.equal(f.read().messages.at(-1)?.text, '做好了。\n```html\n' + page + '\n```');
     assert.equal(f.prompt.mock.calls.length, 1);
     assert.equal(f.documents.registry.size, 1);
     const current = await f.documents.internalAPI.read(opened.documentId);
@@ -117,12 +117,30 @@ describe('ordinary HTML files from a native turn', () => {
     await mkdir(folder); await writeFile(entry, page);
     const older = page.replace('窗外的雨', '草图');
     const [receipt] = await f.end(older);
-    assert.match(receipt.data.text!, /文件不同/);
+    assert.equal(receipt.data.text, path.relative(f.cwd, entry));
     assert.equal(f.read().messages.at(-1)?.text, older);
     const current = await f.documents.internalAPI.read(htmlDraftDocumentId(receipt)!);
     assert.equal(current.binding.kind === 'file' && current.binding.path, await realpath(entry));
     assert.equal(current.model.kind === 'text' && current.model.source, page);
     assert.equal(current.undoDepth, 0);
+  });
+
+  it('follows a completed ACP diff with or without a different page pasted in chat', async () => {
+    for (const reply of ['', page.replace('窗外的雨', '草图')]) {
+      const f = await files(), entry = path.join(f.cwd, 'station.html');
+      await f.controller.send(f.input);
+      f.emit({ sessionUpdate: 'tool_call', toolCallId: 'diff', kind: 'other' });
+      await writeFile(entry, page);
+      await writeFile(path.join(f.cwd, 'unrelated.html'), reply || page);
+      f.emit({ sessionUpdate: 'tool_call_update', toolCallId: 'diff', status: 'completed',
+        content: [{ type: 'diff', path: 'station.html', newText: page }] });
+      const [receipt] = await f.end(reply);
+      const current = await f.documents.internalAPI.read(htmlDraftDocumentId(receipt)!);
+      assert.equal(current.binding.kind === 'file' && current.binding.path, await realpath(entry));
+      assert.equal(current.model.kind === 'text' && current.model.source, page);
+      assert.equal(f.documents.registry.size, 1);
+      assert.equal(current.undoDepth, 0);
+    }
   });
 
   it('discovers a shell-created entry beside an older page or in an existing empty site folder', async () => {
@@ -156,16 +174,21 @@ describe('ordinary HTML files from a native turn', () => {
     }
   });
 
-  it('without tool events only associates a new file with the matching HTML answer', async () => {
-    for (const same of [true, false]) {
+  it('does not attribute an unreported file to a matching reply, read or edit elsewhere', async () => {
+    for (const mode of ['answer', 'read', 'elsewhere', 'outside', 'failed']) {
       const f = await files();
       await f.controller.send(f.input);
-      await writeFile(path.join(f.cwd, 'index.html'), page);
-      const answer = same ? page : page.replace('窗外的雨', '草图');
-      const receipts = await f.end(answer);
-      assert.equal(receipts.some(htmlDraftDocumentId), same);
-      assert.equal(f.documents.registry.size, same ? 1 : 0);
-      assert.equal(f.read().messages.at(-1)?.text, answer);
+      const entry = path.join(f.cwd, 'index.html');
+      await writeFile(entry, page);
+      if (mode !== 'answer') {
+        const location = mode === 'outside' ? '../outside.html' : mode === 'elsewhere' ? 'notes.txt' : entry;
+        f.emit({ sessionUpdate: 'tool_call', toolCallId: 'op', kind: mode === 'read' ? 'read' : 'edit',
+          status: mode === 'failed' ? 'failed' : 'completed', locations: [{ path: location }] });
+      }
+      assert.deepEqual(await f.end(page), []);
+      assert.equal(f.documents.registry.size, 0);
+      assert.equal(f.read().messages.at(-1)?.text, page);
+      assert.equal(await readFile(entry, 'utf8'), page);
     }
   });
 

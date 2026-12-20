@@ -5,7 +5,7 @@ import { hostArtifactSaveRegistration } from './HostArtifactTools'
 import { htmlActionToolRegistrations } from './HtmlActionTools'
 import { pptxImportRegistration } from './CourseImportTools'
 import { workbenchServiceToolCatalog, workbenchServiceSchemas } from './WorkbenchServiceTools'
-import { agentFileRegistrations, agentFileSchemas, fileReadDescription, isAgentFileTool } from './AgentFileTools'
+import { agentFileRegistrations, namedFile, sourceDraft, fileReadDescription, isAgentFileTool } from './AgentFileTools'
 import { programmaticToolRegistrations } from './ProgrammaticTools'
 import { taskNoteInputSchema } from './TaskNoteTools'
 import { skillReadTool, skillListTool } from './SkillTools'
@@ -434,7 +434,7 @@ const generalToolDescriptions: Readonly<Record<string, string>> = {
   'batch': '把多项已加载的文档修改作为同一逻辑操作提交。operations[].name 使用当前公开的规范工具名，input 使用该工具的真实参数；每项仍由原解析器与文档权限校验，失败不扩大目标范围。',
   'listChildren': '分页读取已授权文档或对象的直接子项及短句柄；读取范围不增加写权限。',
   'file.open': '打开 Markdown、UTF-8 数据与源文件（含 JSON、CSV、代码和无后缀文件）或 HTML，取得正式文档句柄；保留当前未保存稿与 History，不执行源代码。其他文件格式按需展开对应能力。当前任务权限决定可否修改。',
-  'file.create': '新建并打开文档。kind 可省略并由扩展名识别；markdown/html 无后缀时补标准后缀，text 适用普通 UTF-8 数据与源码。已有完整内容时用 file.write mode=create 写入保存。path 是父文件夹，name 是单独的文件名；省略 path 使用工作空间根目录。',
+  'file.create': '用 kind 和 content 新建并打开可编辑的未存稿，无需 name 或 path。磁盘空文件用 name。kind 可省略并由扩展名识别；markdown/html 无后缀时补标准后缀，text 适用普通 UTF-8 数据与源码。已有完整内容时用 file.write mode=create 写入保存。path 是父文件夹，name 是单独的文件名；省略 path 使用工作空间根目录。',
   'file.read': fileReadDescription,
   'delegate.agent': '把能独立交付且可与主线重叠的工作交给原生子任务，发出后继续独立主线；单步或强依赖修改直接完成。默认继承冻结模型，model 可选择已有费用授权的模型。goal 是独立目标，sharedBrief 补充共同约定，sources 冻结已授权来源。capabilityProfile 与 skills 独立声明子任务需要披露的能力与 Skill，不增加权限。文件交付用 outputs 声明实际相对文件；需要工具但只交文字时用 delivery:text，宿主封存完整最终正文，无需另写报告文件。返回 job，准备后提供 childRunId；用 job.wait、delegate.read 回读真实成果并审阅，ready 不代表已正式应用或保存。并发服从当前实际容量，排队时不重复派工。',
   'delegate.resume': '续接已结束的原生子任务自身历史。job 是原返回引用，goal/sharedBrief 说明本次修订；sources 重新冻结当前来源。capabilityProfile 与 skills 可独立声明本次披露，不扩大权限。文件交付用 outputs 声明实际相对文件；delivery:text 由宿主封存完整最终正文。未知执行结果不重跑；原封存成果保持可读，不恢复旧目录或取消权。返回的新 job 不代表成果已经完成。',
@@ -477,7 +477,7 @@ export function projectTaskToolDefinition<T extends { name: string; description:
     workbenchServiceSchemas['delegate.resume'].options[0].omit({ target: true }),
     workbenchServiceSchemas['delegate.resume'].options[1].omit({ target: true }),
   ]))
-  if (tool.name === 'file.create') schema = describeInput(agentFileSchemas['file.create'].extend({ kind: z.enum(['markdown', 'text', 'html']).optional() }))
+  if (tool.name === 'file.create') schema = describeInput(z.union([sourceDraft, namedFile.extend({ kind: z.enum(['markdown', 'text', 'html']).optional() })]))
   if (tool.name === 'task.note') {
     schema = describeInput(taskNoteInputSchema.omit({ experienceFlow: true }))
     const properties = schema.properties as Record<string, any>

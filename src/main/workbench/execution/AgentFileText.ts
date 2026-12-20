@@ -9,6 +9,7 @@ import { htmlAuthorRead, htmlAuthorReadHint } from '../../../core/tools/htmlAuth
 import { TextDriver } from '../../../core/drivers/TextDriver'
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
+import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { scopedArtifactParent } from './HostArtifactDeliveryService'
@@ -117,6 +118,26 @@ export class AgentFileText {
     return this.host.fileCoordinator.withFileOperation(async () => {
       await this.host.assertFileAvailable(filename)
       const current = await this.source(filename)
+      const snapshot = current.snapshot
+      const observed = snapshot && context.sourceBasis?.(snapshot.documentId, snapshot.epoch)
+      let base = typeof observed === 'string' ? observed : undefined
+      if (snapshot && typeof observed === 'number' && observed !== snapshot.revision) {
+        const session = this.host.registry.get(snapshot.documentId)
+        const first = session.committedChangesSince(observed).find(change => change.runId !== context.runId)
+        if (first) {
+          const basis = session.readRevision(first.result.beforeRevision)
+          if (!basis || !isSourceDocumentModel(basis.model)) throw new Error('无法取得写入依据，请重新读取当前稿。')
+          base = basis.model.source
+        }
+      }
+      if (base !== undefined && base !== current.source) {
+        // The last authored version may differ from its successful commit:
+        // that commit also retained the user's changes. Keep them on the next rewrite.
+        const source = /\.html?$/i.test(filename) ? (text: string) => htmlAuthorRead(text).source : (text: string) => text
+        const plan = planDocumentSourceMerge(source(base), source(current.source), source(content))
+        if (plan.conflicts.length) throw new Error('当前稿同处已修改，未覆盖。请先读当前内容，再按实际差异调整。')
+        return this.commit(context, filename, current, mergedDocumentSource(plan), operationId, undefined, true)
+      }
       return this.commit(context, filename, current, content, operationId)
     })
   }
@@ -147,7 +168,7 @@ export class AgentFileText {
   }
 
   private async commit(context: AgentFileContext, filename: string, current: Source, next: string, operationId: string,
-    edit?: { from: number; to: number; newText: string }): Promise<AgentFileOutcome> {
+    edit?: { from: number; to: number; newText: string }, rebased = false): Promise<AgentFileOutcome> {
     if (current.snapshot) {
       const snapshot = current.snapshot
       const approvedOutside = context.permission !== 'full' && !isInsideRoot(context.workspaceRoot, filename)
@@ -158,7 +179,7 @@ export class AgentFileText {
       context.assertActive?.()
       const receipt = await this.host.tools.commitOpenedSource({ runId: context.runId, operationId, call: context.operationCall,
         snapshot, target: { kind: 'markdown-range', from: edit?.from ?? 0, to: edit?.to ?? current.source.length },
-        content: edit?.newText ?? next, approvedOutside, assertActive: context.assertActive })
+        content: edit?.newText ?? next, rebased, approvedOutside, assertActive: context.assertActive })
       if (receipt.kind === 'error') throw new Error(receipt.message)
       if (receipt.kind !== 'document-operation') throw new Error('正式文档事务未返回修改回执')
       const result = receipt.result

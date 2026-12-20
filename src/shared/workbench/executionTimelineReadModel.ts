@@ -135,7 +135,7 @@ export function isExecutionDelegationItem(item: Pick<ExecutionItem, 'type' | 'so
 
 /** A built-in draft has a commit. Opening an Agent's file only observes an existing write. */
 export function htmlDraftDocumentId(item: Pick<ExecutionItem, 'source' | 'type' | 'itemId' | 'data'>): string | undefined {
-  if (item.itemId !== HTML_DRAFT_COMMIT_ITEM_ID) return
+  if (item.itemId !== HTML_DRAFT_COMMIT_ITEM_ID && !(item.source === 'builtin' && item.itemId.startsWith(HTML_DRAFT_COMMIT_ITEM_ID + ':'))) return
   if (item.source === 'external-mcp') return item.type === 'edit' && item.data.status === 'ready' ? item.data.documentId : undefined
   return item.type === 'document.commit' && (item.data.applicationStatus ?? item.data.status) === 'applied' ? item.data.documentId : undefined
 }

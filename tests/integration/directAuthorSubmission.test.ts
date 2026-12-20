@@ -130,10 +130,9 @@ it('rewrites one standalone program field through Main, retaining its unsaved pl
   expect(model.project.instances[instanceId]!.authoring!.records!.mark!.overrides.geometry).toEqual(geometry)
 })
 
-it('does not duplicate an ordinary answer or overwrite edits on a repeated acknowledgement or open', async () => {
+it('does not duplicate an explicitly requested page or overwrite edits on a repeated acknowledgement or open', async () => {
   const page = '<h1>草稿</h1><button onclick="this.remove()">继续</button>'
   const { documents, service, input, send, requests, commits } = await fixture(response(page))
-  delete input.directOutput
   const run = await service.engine.wait((await send()).run!.runId)
   expect(run.status, run.failure?.message).toBe('completed')
   const [draft] = documents.registry.list()

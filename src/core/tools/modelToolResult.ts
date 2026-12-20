@@ -288,6 +288,8 @@ export function contentApplyFact(name: string, result?: ToolResult): Omit<Conten
 
 export function operationFact(name: string, result?: ToolResult): DocumentOperationResult | null {
   if (result?.kind === 'document-operation') return result.result
+  if (name === 'file.create' && result?.kind === 'read' && record(result.data)
+    && operationReceipt(result.data.documentResult)) return result.data.documentResult
   if (name === 'course.createFromHtml' && result?.kind === 'read' && record(result.data)
     && record(result.data.import) && result.data.import.kind === 'document-operation'
     && operationReceipt(result.data.import.result)) return result.data.import.result

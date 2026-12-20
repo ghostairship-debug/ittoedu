@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { committedFact } from '../../src/core/tools/modelToolResult'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
-import { ordinaryDelivery } from '../../src/main/workbench/execution/ordinaryReply'
+import { writtenPages } from '../../src/main/workbench/execution/ordinaryReply'
 import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
@@ -19,6 +20,7 @@ import { modelToolWireName as wire } from '../../src/main/workbench/providers/Op
 import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionSendInput, ExecutionSendResult, ExecutionWorkspace } from '../../src/shared/workbench/executionDesktop'
+import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import { HTML_DRAFT_COMMIT_ITEM_ID } from '../../src/shared/workbench/executionEvents'
 import { htmlDraftDocumentId } from '../../src/shared/workbench/executionTimelineReadModel'
 import { htmlReplyCandidates } from '../../src/shared/html/htmlReplyCandidates'
@@ -32,7 +34,19 @@ const page = '<!doctype html><html><body><h1>开放日</h1><button onclick="this
 const scheduleText = '开放日报名 9 席。首次点击报名后禁用按钮，防止重复报名。'
 const scheduleAnswer = '第一次点击时会把按钮的 disabled 设为 true，此后浏览器不再处理点击。完整代码如下。\n\n~~~html\n' + page + '\n~~~'
 
+const readFileCall = (path = '排期.txt'): Call => ({ name: 'file.read', input: { path } })
+const draftCall = (content = page, from?: string): Call => ({ name: 'file.create', input: { kind: 'html', content, ...(from && { from }) } })
+const patchCall = (body: Body, oldText: string, newText: string): Call => ({
+  name: 'file.patch', input: { target: frozenPage(body).target, oldText, newText },
+})
+
 const example = '首次点击后 disabled 会阻止重复报名。示例：\n\n~~~html\n' + page + '\n~~~'
+
+function draftReceipt(service: ExecutionDesktopService, run: ExecutionRunRecord) {
+  const created = run.tools.find(tool => tool.call.name === 'file.create')
+  const itemId = created ? HTML_DRAFT_COMMIT_ITEM_ID + ':' + created.callId : HTML_DRAFT_COMMIT_ITEM_ID
+  return service.events.findEvent(run.input.conversationId, run.runId + ':' + itemId)
+}
 
 // Capture the provider's serialized body. Responses are local SSE, including real wire aliases.
 async function desktop(reply: (body: Body, index: number) => Reply | Promise<Reply>) {
@@ -77,7 +91,7 @@ async function desktop(reply: (body: Body, index: number) => Reply | Promise<Rep
       fileContext: { references: [], openFiles: [] }, ...extra }) as ExecutionSendResult
     expect(sent.run, sent.submission.failure?.message).toBeDefined()
     const run = await service.engine.wait(sent.run!.runId)
-    const receipt = await service.events.findEvent(conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)
+    const receipt = await draftReceipt(service, run)
     sends.push({ text, runId: run.runId, status: run.status, reply: run.messages.at(-1)?.content, receipt: receipt?.data,
       documents: documents.registry.list().map(({ documentId, epoch, revision, binding, dirty, model, undoDepth }) =>
         ({ documentId, epoch, revision, binding, dirty, undoDepth, source: model.kind === 'text' ? model.source : undefined })) })
@@ -96,7 +110,7 @@ async function desktop(reply: (body: Body, index: number) => Reply | Promise<Rep
 
 it('carries the referenced cover through a clarification without asking for the attachment again', async () => {
   const html = page.replace('<h1>', '<img src="封面.png"><h1>')
-  const { documents, service, send, bodies } = await desktop((_, i) => i ? html : '把图片放在封面还是末页？')
+  const { documents, service, send, bodies } = await desktop((_, i) => ['把图片放在封面还是末页？', draftCall(html), html][i])
   const bytes = await sharp({ create: { width: 12, height: 9, channels: 3, background: 'green' } }).png().toBuffer()
   const photo = await service.attachments.receiveBytes({ name: '封面.png', bytes, source: { kind: 'drop' } })
   await send('用这张照片做一个开放日网页。', {
@@ -104,15 +118,16 @@ it('carries the referenced cover through a clarification without asking for the 
   })
   expect(documents.registry.list()).toHaveLength(0)
   await send('放封面。请交付完整网页。')
-  expect(bodies).toHaveLength(2)
+  expect(bodies).toHaveLength(3)
+  expect(names(bodies[1])).toContain(wire('file.create'))
   const [draft] = documents.registry.list()
   expect(draft).toMatchObject({ dirty: true, binding: { kind: 'untitled' }, model: { source: html } })
   expect(draft.model.kind === 'text' && draft.model.resources?.assets).toEqual({ '封面.png': new Uint8Array(bytes) })
 })
 
-it('can receive a complete reply after a committed draft was missing its photo', async () => {
+it('can deliver a new draft after a committed draft was missing its photo', async () => {
   const html = page.replace('<h1>', '<img src="灯笼.png"><h1>')
-  const { documents, service, send, bodies } = await desktop(() => html)
+  const { documents, service, send, bodies } = await desktop((_, i) => [draftCall(html), html, draftCall(html), html][i])
   const incomplete = await send('做一份开放日网页，封面用灯笼.png。', {}, 'partial')
   expect(incomplete.remainingGoal?.join('')).toContain('灯笼.png')
   const bytes = await sharp({ create: { width: 8, height: 10, channels: 3, background: 'red' } }).png().toBuffer()
@@ -120,8 +135,8 @@ it('can receive a complete reply after a committed draft was missing its photo',
   await send('这是刚才缺的图，用它做封面。请交付完整网页。', {
     attachments: [{ attachmentId: photo.id, representationId: 'original-image', delivery: 'source', role: 'reference' }],
   })
-  expect(bodies).toHaveLength(2)
-  expect(JSON.stringify(bodies[1])).not.toContain(bytes.toString('base64'))
+  expect(bodies).toHaveLength(4)
+  expect(JSON.stringify(bodies.slice(2))).not.toContain(bytes.toString('base64'))
   const drafts = documents.registry.list()
   expect(drafts).toHaveLength(2)
   const model = drafts[1]!.model
@@ -129,37 +144,43 @@ it('can receive a complete reply after a committed draft was missing its photo',
 })
 
 it('keeps a located source and one draft when the model asks to inspect an already supplied read', async () => {
-  const replies: Reply[] = [{ name: 'tools.load', input: { names: ['file.read'] } }, { name: 'file.read', input: {} }, page]
+  const replies: Reply[] = [{ name: 'tools.load', input: { names: ['file.read'] } }, readFileCall(), draftCall(), page]
   const { documents, workspace, send, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
   await writeFile(join(workspace.rootPath, '排期.txt'), '开放日限额 9 席。')
   const run = await send('根据排期.txt 做一个报名网页。')
   expect(parameters(bodies[1], 'file.read')).toEqual(parameters(bodies[0], 'file.read'))
   expect(JSON.stringify(bodies[1])).not.toContain('project.read')
-  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'read', data: { text: '开放日限额 9 席。' } })
+  expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { text: '开放日限额 9 席。' } })
   expect(documents.registry.list()).toMatchObject([{ binding: { kind: 'untitled' }, dirty: true, model: { source: page } }])
 })
 
 it('receives a page described by its intended use without treating the description as a read request', async () => {
   const reply = '使用方法见下方。\n\n~~~html\n' + page + '\n~~~\n\n断网可用。'
-  const answers = ['请把网页发来。', '请提供想看的网页。', '示例：\n\n~~~html\n' + page + '\n~~~', reply]
+  const answers = ['请把网页发来。', '请提供想看的网页。', '示例：\n\n~~~html\n' + page + '\n~~~', draftCall(), reply]
   const { documents, send, bodies } = await desktop((_, index) => answers[index])
   await send('请读一个断网可用的网页。')
   await send('我有一个网页想请你看看。')
   const source = await send('我想要一个断网可用的网页的源码。')
   expect(source.messages.at(-1)?.content).toBe(answers[2])
   expect(documents.registry.list()).toEqual([])
-  await send('我想要一个断网可用的 HTML 计分小网页，给亲子运动会投屏。')
-  expect(bodies).toHaveLength(4)
-  expect(bodies[3].tools).toBeUndefined()
+  const made = await send('我想要一个断网可用的 HTML 计分小网页，给亲子运动会投屏。')
+  expect(bodies).toHaveLength(5)
+  for (const body of bodies.slice(0, 4)) expect(names(body)).toContain(wire('file.create'))
+  expect(made.messages.at(-1)?.content).toBe(reply)
+  expect(made.tools).toMatchObject([{ call: draftCall() }])
   expect(documents.registry.list()).toMatchObject([{ binding: { kind: 'untitled' }, dirty: true, model: { source: page } }])
 })
 
-it('edits the received untitled web page in place from the human revision', async () => {
+it('patches the current untitled web page from the human revision without needing a filename', async () => {
   const human = page.replace('开放日', '校园开放日')
   const updated = human.replace('9 席', '4 席')
-  const { documents, send, bodies } = await desktop((_, index) => index ? updated : page)
+  const { documents, send, bodies } = await desktop((_, index) => {
+    if (!index) return draftCall()
+    if (index === 1) return page
+    return index === 2 ? { name: 'file.patch', input: { oldText: '9 席', newText: '4 席' } } : updated
+  })
   await send('做一页开放日报名网页，有可点击的报名按钮。')
-  expect(bodies[0].tools).toBeUndefined()
+  expect(names(bodies[0])).toContain(wire('file.create'))
   const [draft] = documents.registry.list()
   const { documentId, epoch } = draft
   await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: draft.revision, operationId: randomUUID(), actor: 'human',
@@ -168,11 +189,12 @@ it('edits the received untitled web page in place from the human revision', asyn
   const follow = await send('只把名额改为四席，保留我改的标题。', {
     documents: [{ documentId, epoch, revision: current.revision, writable: [{ kind: 'document' }] }],
   })
-  expect(follow.tools).toMatchObject([{ origin: 'host', call: { name: 'text.replace', input: { content: updated } } }])
-  expect(bodies).toHaveLength(2)
-  expect(bodies[1].tools).toBeUndefined()
-  expect(JSON.stringify(bodies[1].messages)).not.toMatch(/currentDocuments|material\.list|task\.note|<h1>开放日<\/h1>/)
-  expect(bodies[1].messages.some(message => String(message.content).includes(human))).toBe(true)
+  expect(follow.tools).toMatchObject([{ call: { name: 'text.replace' }, result: { result: { status: 'applied', documentId } } }])
+  expect(follow.messages.at(-1)?.content).toBe(updated)
+  expect(bodies).toHaveLength(4)
+  expect(names(bodies[2])).toContain(wire('file.patch'))
+  expect(JSON.stringify(bodies[2].messages)).not.toMatch(/currentDocuments|material\.list|task\.note|<h1>开放日<\/h1>/)
+  expect(bodies[2].messages.some(message => String(message.content).includes(human))).toBe(true)
   expect(documents.registry.list()).toMatchObject([{ documentId, dirty: true, model: { source: updated }, undoDepth: current.undoDepth + 1 }])
 })
 
@@ -181,13 +203,13 @@ it.each(['搜索文件正文', 'file.grep search current files for text', 'file_
     { name: 'tools.load', input: {} },
     { name: 'tools.load', input: { query } },
     { name: 'tools.load', input: { families: ['external'], names: ['web.search'] } },
-    { name: 'file.grep', input: { path: '排期.txt', query: '报名' } }, page,
+    { name: 'file.grep', input: { path: '排期.txt', query: '报名' } }, draftCall(), page,
   ]
   const { documents, workspace, send, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
   documents.tools.configureHostServices({ web: { search: async () => ({ sources: [] }), open: async () => ({ text: '' }) } })
   await writeFile(join(workspace.rootPath, '排期.txt'), '开放日报名 9 席')
   const run = await send('查找排期.txt 中的报名人数，做一页开放日网页。')
-  expect(bodies).toHaveLength(5)
+  expect(bodies).toHaveLength(6)
   expect(parameters(bodies[0], 'tools.load')).toMatchObject({ properties: { query: {}, names: {} } })
   expect(JSON.stringify(parameters(bodies[0], 'tools.load'))).not.toContain('families')
   for (const body of bodies.slice(0, 2)) expect(names(body)).toEqual(expect.arrayContaining(['file.read', 'tools.load'].map(wire)))
@@ -199,7 +221,8 @@ it.each(['搜索文件正文', 'file.grep search current files for text', 'file_
   expect(JSON.stringify(bodies.slice(0, 3))).not.toContain('web.search')
   for (const body of bodies.slice(3)) expect(names(body)).toEqual(expect.arrayContaining(['file.grep', 'web.search'].map(wire)))
   expect(JSON.stringify(bodies)).not.toMatch(/web\.open|file\.trash|工具族|机械装配|project\.read|office\.edit/)
-  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'read' })
+  expect(run.tools[3].result).toMatchObject({ kind: 'read' })
+  expect(run.tools[4].call).toEqual(draftCall())
   expect(JSON.stringify(bodies[4].messages)).toContain('开放日报名 9 席')
   expect(documents.registry.list()).toMatchObject([{ model: { source: page } }])
 })
@@ -207,22 +230,23 @@ it.each(['搜索文件正文', 'file.grep search current files for text', 'file_
 it('receives a separate unsaved page after lookup without changing the protected source', async () => {
   const replies: Reply[] = [
     { name: 'tools.load', input: {} }, { name: 'tools.load', input: { query: '搜索文件正文' } },
-    { name: 'file.read', input: {} }, page,
+    readFileCall(), draftCall(), page,
   ]
   const { documents, workspace, send, bodies, service } = await desktop((_, i) => replies[i] ?? '结束。')
   const original = join(workspace.rootPath, '排期.txt'), source = '开放日限额 9 席。报名后禁用按钮。'
   await writeFile(original, source)
   const run = await send('请根据排期.txt 另建一份未保存的报名网页草稿。不要修改原稿。')
-  expect(bodies).toHaveLength(4)
+  expect(bodies).toHaveLength(5)
   expect(names(bodies[0])).toContain(wire('tools.load'))
   expect(names(bodies[1])).not.toContain(wire('file.grep'))
   expect(names(bodies[2])).toEqual(expect.arrayContaining(['file.read', 'file.grep'].map(wire)))
   expect(JSON.stringify(bodies[3].messages)).toContain(source)
-  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'read', data: { text: source } })
+  expect(run.tools[2].result).toMatchObject({ kind: 'read', data: { text: source } })
+  expect(run.tools[3].call).toEqual(draftCall())
   expect(run.messages.at(-1)?.content).toBe(page)
   expect(await readFile(original, 'utf8')).toBe(source)
   expect(await readdir(workspace.rootPath)).toEqual(['排期.txt'])
-  const receipt = await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)
+  const receipt = await draftReceipt(service, run)
   expect(receipt).toMatchObject({ type: 'document.commit', data: { applicationStatus: 'applied' } })
   expect(documents.registry.list()).toMatchObject([{ documentId: htmlDraftDocumentId(receipt!),
     binding: { kind: 'untitled' }, dirty: true, model: { source: page } }])
@@ -233,7 +257,7 @@ it.each([
   ['请按排期.txt 做一页报名网页，另存为「开放日.html」。', '开放日.html'],
   ['请按排期.txt 做一页报名网页，不要修改原稿，另存为「家长版.html」。', '家长版.html'],
 ])('uses the explicit file operation and reuses the saved page for %s', async (instruction, filename) => {
-  const replies: Reply[] = [{ name: 'file.read', input: {} }, { name: 'tools.load', input: { names: ['file.write'] } },
+  const replies: Reply[] = [readFileCall(), { name: 'tools.load', input: { names: ['file.write'] } },
     { name: 'file.write', input: { mode: 'create', path: filename, content: page } }, scheduleAnswer,
     { name: 'file.read', input: {} }, '页面报名后，按钮会禁用。']
   const { documents, workspace, send, bodies, service } = await desktop((_, i) => replies[i] ?? '结束。')
@@ -255,7 +279,8 @@ it.each([
   expect((await readdir(workspace.rootPath)).sort()).toEqual([filename, '排期.txt'].sort())
   const path = join(workspace.rootPath, filename)
   expect(await readFile(path, 'utf8')).toBe(page)
-  const receipt = await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)
+  expect(writtenPages(run)).toEqual([join(workspace.rootPath, filename)])
+  const receipt = await draftReceipt(service, run)
   expect(receipt).toBeTruthy()
   expect(documents.registry.list()).toMatchObject([{ documentId: htmlDraftDocumentId(receipt!),
     binding: { kind: 'file', path }, dirty: false, model: { source: page } }])
@@ -273,6 +298,17 @@ it.each([
   expect(await readFile(path, 'utf8')).toBe(page)
 })
 
+it('does not infer a missing read path from the prompt when no file is bound', async () => {
+  const { documents, workspace, send, bodies } = await desktop((_, i) => i ? scheduleAnswer : { name: 'file.read', input: {} })
+  await writeFile(join(workspace.rootPath, '排期.txt'), scheduleText)
+  const run = await send(makePage)
+  expect(run.tools).toMatchObject([{ call: { name: 'file.read', input: {} }, result: { kind: 'error' } }])
+  expect(run.tools[0].call.input).toEqual({})
+  expect(JSON.stringify(bodies[1].messages)).not.toContain(scheduleText)
+  expect(documents.registry.list()).toEqual([])
+  expect(await readdir(workspace.rootPath)).toEqual(['排期.txt'])
+})
+
 it.each(['『活动通知.html」', '「活动通知.html」'])('does not infer a missing write path from %s', async name => {
   const { workspace, send, bodies, documents } = await desktop((_, i) => i
     ? '请确认另存文件名。' : { name: 'file.write', input: { mode: 'create', content: page } })
@@ -287,7 +323,7 @@ it.each(['『活动通知.html」', '「活动通知.html」'])('does not infer 
 })
 
 it('reads a single reference without an author-supplied ID or workflow and receives the answer', async () => {
-  const { documents, send, service, bodies } = await desktop((_, i) => i ? page : { name: 'material.read', input: {} })
+  const { documents, send, service, bodies } = await desktop((_, i) => [{ name: 'material.read', input: {} }, draftCall(), page][i])
   const ids = new Set<string>()
   const unexpected = async (): Promise<never> => { throw new Error('Text reference only') }
   documents.tools.configureHostServices({
@@ -300,11 +336,13 @@ it('reads a single reference without an author-supplied ID or workflow and recei
   const run = await send('根据附件做一页报名网页。', {
     attachments: [{ attachmentId: file.id, representationId: 'original-text', delivery: 'source', role: 'reference' }],
   })
-  expect(run.tools, JSON.stringify(run.tools[0]?.result)).toMatchObject([{ call: { input: { attachmentId: file.id } }, result: { kind: 'read' } }])
-  expect(bodies).toHaveLength(2)
-  for (const body of bodies) expect(names(body)).toEqual(['material.read', 'tools.load'].map(wire))
+  expect(run.tools, JSON.stringify(run.tools[0]?.result)).toMatchObject([
+    { call: { input: { attachmentId: file.id } }, result: { kind: 'read' } }, { call: draftCall() },
+  ])
+  expect(bodies).toHaveLength(3)
+  for (const body of bodies) expect(names(body)).toEqual(expect.arrayContaining(['material.read', 'tools.load', 'file.create'].map(wire)))
   expect(JSON.stringify(bodies)).not.toMatch(/material\.(?:list|extract|find)/)
-  expect(JSON.stringify(bodies)).not.toMatch(/workflow|GLX|机械装配|工具族|file\.write/)
+  expect(JSON.stringify(bodies)).not.toMatch(/workflow|GLX|机械装配|工具族/)
   expect(JSON.stringify(bodies[1].messages)).toContain(scheduleText)
   expect(documents.registry.list()).toMatchObject([{ model: { source: page } }])
 })
@@ -315,14 +353,14 @@ it.each([
   ['按排期.txt 写完整网页，先别自动打开工作稿。', 'read-only', page],
   ['看排期.txt 做一个网页。', 'read-only', page],
 ] as const)('keeps a full runnable example in chat for %s', async (instruction, permission, answer) => {
-  const { documents, workspace, send, bodies, service } = await desktop((_, i) => i ? answer : { name: 'file.read', input: {} })
+  const { documents, workspace, send, bodies, service } = await desktop((_, i) => i ? answer : readFileCall())
   await writeFile(join(workspace.rootPath, '排期.txt'), '报名 9 席')
   const run = await send(instruction, { permission })
   expect(run.tools).toMatchObject([{ result: { kind: 'read', data: { text: '报名 9 席' } } }])
   expect(bodies).toHaveLength(2)
   expect(run.messages.at(-1)?.content).toBe(answer)
   expect(documents.registry.list()).toEqual([])
-  expect(await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)).toBeFalsy()
+  expect(await draftReceipt(service, run)).toBeFalsy()
 })
 
 it.each([
@@ -332,7 +370,8 @@ it.each([
   ['请根据排期.txt 另建一份未保存的报名网页草稿。不要修改原稿。', true, true, 'workspace'],
 ] as const)('protects the material against an attempted patch (%s)', async (instruction, protectedSource, separateDraft, permission) => {
   const replies: Reply[] = [{ name: 'file.read', input: { path: '排期.txt' } }, { name: 'tools.load', input: { names: ['file.patch'] } },
-    { name: 'file.patch', input: { path: '排期.txt', oldText: '9 席', newText: '18 席' } }, separateDraft ? page : '已查看。']
+    { name: 'file.patch', input: { path: '排期.txt', oldText: '9 席', newText: '18 席' } },
+    ...(separateDraft ? [draftCall(), page] : ['已查看。'])]
   const { workspace, send, documents, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
   const path = join(workspace.rootPath, '排期.txt')
   await writeFile(path, scheduleText)
@@ -344,7 +383,7 @@ it.each([
   expect(run.tools[0]?.result).toMatchObject({ kind: 'read', data: { text: scheduleText } })
   if (original) {
     expect(documents.registry.get(original.documentId).read()).toMatchObject({ revision: original.revision, model: { source: scheduleText } })
-    expect(run.tools.at(-1)).toMatchObject({ notInvokedReason: 'kept-current',
+    expect(run.tools[2]).toMatchObject({ notInvokedReason: 'kept-current',
       result: { kind: 'read', data: { status: 'not-started', applied: false } } })
   } else expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'error' })
   expect(documents.registry.list().filter(d => d.binding.kind === 'untitled')).toMatchObject(separateDraft ? [{ model: { source: page } }] : [])
@@ -386,25 +425,34 @@ const describeWithCode = {
 }
 
 const makePage = '请读排期.txt，做一张能点击的报名网页，附上说明，先留着编辑，不写盘。'
-it('patches an untitled page from an ordinary diff without resending the whole work', async () => {
+it('keeps an ordinary diff in chat and applies only the requested patch without resending the whole work', async () => {
   const source = page.replace('<h1>', '\n<h1>').replace('</h1>', '</h1>\n')
   const heading = '<h1>校园开放日</h1>'
   const styled = '<h1 style="color:blue;text-decoration:underline">校园开放日</h1>'
   const diff = ['--- a/未命名.html', '+++ b/未命名.html', '@@ -2 +2 @@', '-' + heading, '+' + styled].join('\n')
-  const { documents, send, bodies, workspace } = await desktop((_, i) => i ? diff : source)
+  const { documents, send, bodies, workspace } = await desktop((body, i) => {
+    if (i === 3) return patchCall(body, heading, styled)
+    return [draftCall(source), source, diff][i] ?? diff
+  })
   await send('做一页开放日网页。')
   const [{ documentId, epoch, revision }] = documents.registry.list()
   const human = source.replace('开放日', '校园开放日')
   await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
     mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
   const session = documents.registry.get(documentId), before = session.read()
-  const run = await send('把标题改为蓝色并加下划线，保存前先问我。', {
-    documents: [{ documentId, epoch, revision: before.revision, writable: [{ kind: 'document' }] }],
-  })
-  expect(bodies).toHaveLength(2)
-  expect(names(bodies[1])).toEqual([])
-  expect(bodies[1].messages.some(m => String(m.content).includes(human))).toBe(true)
-  expect(run.tools).toMatchObject([{ origin: 'host', call: { name: 'text.replace' },
+  const target = { documents: [{ documentId, epoch, revision: before.revision, writable: [{ kind: 'document' as const }] }] }
+  const preview = await send('标题改为蓝色并加下划线的补丁是什么？', target)
+  expect(preview.messages.at(-1)?.content).toBe(diff)
+  expect(preview.tools).toEqual([])
+  expect(session.read()).toMatchObject({ revision: before.revision, undoDepth: before.undoDepth, model: { source: human } })
+  const run = await send('把标题改为蓝色并加下划线，保存前先问我。', target)
+  expect(bodies).toHaveLength(5)
+  for (const body of bodies.slice(2, 4)) {
+    expect(names(body)).toContain(wire('file.patch'))
+    expect(body.messages.some(m => String(m.content).includes(human))).toBe(true)
+  }
+  expect(run.messages.at(-1)?.content).toBe(diff)
+  expect(run.tools).toMatchObject([{ call: { name: 'text.replace', input: { content: styled } },
     result: { kind: 'document-operation', result: { status: 'applied', documentId } } }])
   expect(session.read()).toMatchObject({ revision: before.revision + 1, undoDepth: before.undoDepth + 1,
     model: { source: human.replace(heading, styled) } })
@@ -420,21 +468,22 @@ function linkedRegistrationDraft(documents: DocumentHostService) {
   }, undefined, () => true)
 }
 
-it('preserves the writable pinned original when the ordinary answer is a separate family draft', async () => {
+it('preserves the writable pinned original when the model creates a separate family draft', async () => {
   const source = '<!doctype html><html><body><h1>教师通知</h1><p>9 席</p></body></html>'
   const copy = source.replace('教师通知', '家长通知').replace('9 席', '6 席')
-  const { documents, workspace, send, bodies, service } = await desktop(() => copy)
+  const { documents, workspace, send, bodies, service } = await desktop((_, i) => i ? copy : draftCall(copy))
   const session = await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, '通知.html')
   const { documentId, epoch, revision, undoDepth } = session.read()
   const run = await send('根据当前网页另做一份六席的家长版草稿，原稿不动。', {
     permission: 'workspace', documents: [{ documentId, epoch, revision, pinned: true, writable: [{ kind: 'document' }] }],
   })
   expect(run.input.documents[0].writable).toEqual([{ kind: 'document' }])
-  expect(bodies).toHaveLength(1)
-  expect(bodies[0].tools).toBeUndefined()
+  expect(bodies).toHaveLength(2)
+  expect(names(bodies[0])).toContain(wire('file.create'))
+  expect(run.tools).toMatchObject([{ call: draftCall(copy) }])
   expect(run.messages.at(-1)?.content).toBe(copy)
   expect(session.read()).toMatchObject({ documentId, epoch, revision, undoDepth, model: { source } })
-  const receipt = await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)
+  const receipt = await draftReceipt(service, run)
   expect(receipt).toMatchObject({ type: 'document.commit', data: { applicationStatus: 'applied' } })
   expect(documents.registry.list()).toMatchObject([
     { documentId }, { documentId: htmlDraftDocumentId(receipt!), binding: { kind: 'untitled' }, dirty: true, model: { source: copy } },
@@ -443,20 +492,23 @@ it('preserves the writable pinned original when the ordinary answer is a separat
 })
 
 it.each([
-  { save: true, writable: false }, { save: false, writable: false },
-  { save: true, writable: true }, { save: false, writable: true },
-])('keeps the pinned human draft and receives a distinct family page (save=$save, writable=$writable)', async ({ save, writable }) => {
+  { save: true, writable: false, copyFromDraft: true }, { save: false, writable: false, copyFromDraft: true },
+  { save: true, writable: true, copyFromDraft: true }, { save: false, writable: true, copyFromDraft: true },
+  { save: false, writable: true, copyFromDraft: false },
+])('keeps the pinned human draft and receives a distinct family page (save=$save, writable=$writable, source=$copyFromDraft)', async ({ save, writable, copyFromDraft }) => {
   const authored = (save ? linkedRegistration : page).replace('开放日', '校园开放日')
   const human = patchHtmlAuthoringRecords(authored, {
     heading: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 },
       { tag: 'h1', index: 0 }], textIndex: 0, baseline: '校园开放日' }, overrides: { geometry: { translateX: 55 } } },
   })
   const copy = authored.replace('9 席', '6 席')
-  const { documents, workspace, send, bodies, service } = await desktop((_, i) => {
-    if (!i) return page
-    if (i === 1) return save ? { name: 'tools.load', input: { names: ['file.write'] } } : copy
-    if (i === 2) return { name: 'file.write', input: { mode: 'create', path: '家长版.html', content: copy } }
-    return '完成。'
+  const { documents, workspace, send, bodies, service } = await desktop((body, i) => {
+    if (!i) return draftCall()
+    if (i === 1) return page
+    if (i === 2) return save ? { name: 'tools.load', input: { names: ['file.write'] } }
+      : draftCall(copy, copyFromDraft ? frozenPage(body).target : undefined)
+    if (i === 3 && save) return { name: 'file.write', input: { mode: 'create', path: '家长版.html', content: copy } }
+    return copy
   })
   await send('做一页开放日网页。')
   if (save) await writeFile(join(workspace.rootPath, 'registration.js'), registrationScript)
@@ -464,27 +516,29 @@ it.each([
   await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
     mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
   const before = documents.registry.get(documentId).read()
-  const run = await send('请根据当前网页另建一份家长版网页草稿，不要修改原稿。' + (save ? '另存为「家长版.html」。' : ''), {
+  const instruction = copyFromDraft ? '请根据当前网页另建一份家长版网页草稿，不要修改原稿。' : '独立新建一份六席的家长版网页，不沿用当前布局。'
+  const run = await send(instruction + (save ? '另存为「家长版.html」。' : ''), {
     permission: 'workspace', documents: [{ documentId, epoch, revision: before.revision, pinned: true,
       writable: writable ? [{ kind: 'document' }] : [] }],
   })
   expect(documents.registry.get(documentId).read()).toMatchObject({
     revision: before.revision, undoDepth: before.undoDepth, dirty: true, model: { source: human },
   })
+  if (!writable) {
+    expect(frozenPage(bodies[2]).writable).toEqual([])
+    expect(names(bodies[2])).not.toContain(wire('file.patch'))
+  }
   if (save) {
-    expect(frozenPage(bodies[1]).draftSource.text).toBe(authored)
-    if (!writable) {
-      expect(frozenPage(bodies[1]).writable).toEqual([])
-      expect(names(bodies[1])).not.toContain(wire('file.patch'))
-    }
-    expect(names(bodies[2])).toContain(wire('file.write'))
+    expect(frozenPage(bodies[2]).draftSource.text).toBe(authored)
+    expect(names(bodies[3])).toContain(wire('file.write'))
   } else {
-    expect(bodies).toHaveLength(2)
-    expect(names(bodies[1])).toEqual([])
-    expect(bodies[1].messages.some(m => String(m.content).includes(authored))).toBe(true)
+    expect(bodies).toHaveLength(4)
+    expect(bodies[2].messages.some(m => String(m.content).includes(authored))).toBe(true)
+    expect(names(bodies[2])).toContain(wire('file.create'))
+    expect(JSON.stringify(parameters(bodies[2], 'file.create'))).toContain('"from"')
   }
   expect((await readdir(workspace.rootPath)).sort()).toEqual(save ? ['registration.js', '家长版.html'] : [])
-  const receipt = await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)
+  const receipt = await draftReceipt(service, run)
   expect(documents.registry.list()).toMatchObject([
     { documentId, epoch, revision: before.revision, undoDepth: before.undoDepth, dirty: true, model: { source: human } },
     { documentId: htmlDraftDocumentId(receipt!), binding: { kind: save ? 'file' : 'untitled' }, dirty: !save },
@@ -492,7 +546,8 @@ it.each([
   const received = documents.registry.get(htmlDraftDocumentId(receipt!)!).read().model
   if (received.kind !== 'text') throw new Error('missing HTML copy')
   expect(received.source).toContain('报名 6 席')
-  expect(readHtmlAuthoringRecords(received.source).heading.overrides.geometry).toEqual({ translateX: 55 })
+  if (copyFromDraft) expect(readHtmlAuthoringRecords(received.source)).toMatchObject({ heading: { overrides: { geometry: { translateX: 55 } } } })
+  else expect(readHtmlAuthoringRecords(received.source)).toEqual({})
 })
 
 it.each([true, false])('copies the pinned dirty document and only patches the copy (writable=%s)', async writable => {
@@ -520,7 +575,7 @@ it.each([true, false])('copies the pinned dirty document and only patches the co
   expect(run.tools[0].call.input).toMatchObject({ sources: ['通知.html'], name: '家长版.html', sourceVersion: 'current' })
   expect(await readFile(original, 'utf8')).toBe(linkedRegistration)
   expect(await readFile(target, 'utf8')).toBe(human.replace('9 席', '6 席'))
-  const receipt = await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)
+  const receipt = await draftReceipt(service, run)
   expect(documents.registry.list()).toMatchObject([
     { documentId, revision: before.revision, undoDepth: before.undoDepth, dirty: true, model: { source: human } },
     { documentId: htmlDraftDocumentId(receipt!), binding: { kind: 'file', path: target }, dirty: false },
@@ -651,7 +706,10 @@ it.each(['file', 'untitled'].flatMap(binding => ['unrelated', 'keep', 'apply'].m
 
 it('shows the author draft and the human change while patching the actual untitled source', async () => {
   const authored = page.replace('<h1>', '<h1 data-cw-author-key="heading">')
-  const { documents, send, bodies } = await desktop((_, i) => i ? authored.replace('报名 9 席', '报名 4 席') : page)
+  const { documents, send, bodies } = await desktop((body, i) => {
+    if (i === 2) return patchCall(body, '报名 9 席', '报名 4 席')
+    return !i ? draftCall() : i === 1 ? page : authored.replace('报名 9 席', '报名 4 席')
+  })
   await send('做一页开放日网页。')
   const [{ documentId, epoch, revision }] = documents.registry.list()
   const human = patchHtmlAuthoringRecords(authored, {
@@ -665,9 +723,9 @@ it('shows the author draft and the human change while patching the actual untitl
   await send('只把报名人数改为 4 席。', {
     documents: [{ documentId, epoch, revision: before.revision, writable: [{ kind: 'document' }] }],
   })
-  expect(bodies).toHaveLength(2)
-  expect(names(bodies[1])).toEqual([])
-  const material = bodies[1].messages.map(m => String(m.content)).find(text => text.includes(authored))
+  expect(bodies).toHaveLength(4)
+  expect(names(bodies[2])).toContain(wire('file.patch'))
+  const material = bodies[2].messages.map(m => String(m.content)).find(text => text.includes(authored))
   expect(material).toContain('"baseline":"开放日"')
   expect(material).toContain('"text":"校园开放日"')
   expect(material).not.toContain(human)
@@ -720,7 +778,11 @@ it.each(['read-only', 'workspace'] as const)('protects a submitted page against 
 it.each([true, false])('keeps a preview in chat with an explanation or a declined change (explained=%s)', async explained => {
   const proposed = page.replace('9 席', '18 席')
   const answer = explained ? '改后效果如下。\n\n~~~html\n' + proposed + '\n~~~' : proposed
-  const { documents, send, service, conversationId } = await desktop((_, i) => i ? answer : page)
+  const { documents, send, service, conversationId } = await desktop((body, i) => {
+    if (!i) return draftCall()
+    if (i === 1) return page
+    return i === 2 && !explained ? patchCall(body, '9 席', '18 席') : answer
+  })
   await send('做一页开放日网页。')
   const [{ documentId, epoch, revision, undoDepth }] = documents.registry.list()
   const pending = send('先展示 18 席的效果，等我确认再改，不写回。', {
@@ -741,13 +803,13 @@ it.each([true, false])('keeps a preview in chat with an explanation or a decline
   expect(run.messages.at(-1)?.content).toBe(answer)
   expect(documents.registry.list()).toMatchObject([{ documentId, revision, undoDepth, model: { source: page } }])
   if (explained) expect(run.tools).toEqual([])
-  else expect(run.tools).toMatchObject([{ origin: 'host', result: { kind: 'error', code: 'user-denied' } }])
+  else expect(run.tools).toMatchObject([{ call: { name: 'text.replace' }, result: { kind: 'error', code: 'user-denied' } }])
 })
 
 function frozenPage(body: Body) {
-  const message = body.messages.find(m => m.role === 'system' && String(m.content).startsWith('本次固定文档'))
+  const message = body.messages.find(m => String(m.content).startsWith('本次固定文档'))
   const content = String(message?.content)
-  const [doc] = JSON.parse(content.slice(content.indexOf('[')))
+  const [doc] = JSON.parse(content.slice(content.indexOf('[')).split('\n')[0])
   return doc
 }
 
@@ -755,8 +817,14 @@ it.each(['selection', 'page', 'deferred'])('uses the picked button as focus with
   const restricted = mode === 'selection'
   const button = '<button onclick="next()">下一位</button>'
   const source = '<html><body>' + button + '<script>let n=0;function next(){n++}</script></body></html>'
-  const { documents, send, bodies, service, workspace } = await desktop((_, i) =>
-    !i ? source : restricted ? button.replace('下一位', '换人') : 'function next(){n+=2}')
+  const answer = restricted ? button.replace('下一位', '换人') : 'function next(){n+=2}'
+  const { documents, send, bodies, service, workspace } = await desktop((body, i) => {
+    if (!i) return draftCall(source)
+    if (i === 1) return source
+    if (i === 2 && mode !== 'deferred') return restricted ? { name: 'text.replace', input: { content: answer } }
+      : patchCall(body, 'function next(){n++}', answer)
+    return answer
+  })
   await send('做一个轮换网页。')
   const [{ documentId, epoch, revision }] = documents.registry.list()
   const from = source.indexOf(button)
@@ -776,9 +844,10 @@ it.each(['selection', 'page', 'deferred'])('uses the picked button as focus with
     expect(documents.registry.get(documentId).read()).toMatchObject({ revision, model: { source } })
     return
   }
-  expect(bodies).toHaveLength(2)
-  expect(bodies[1].tools).toBeUndefined()
-  const material = bodies[1].messages.find(m => String(m.content).includes(source))
+  expect(bodies).toHaveLength(4)
+  expect(names(bodies[2])).toContain(wire(restricted ? 'text.replace' : 'file.patch'))
+  expect(run.tools).toMatchObject([{ result: { kind: 'document-operation', result: { status: 'applied', documentId } } }])
+  const material = bodies[2].messages.find(m => String(m.content).includes(source))
   expect(material?.content).toContain(JSON.stringify(button))
   expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true,
     model: { source: restricted ? source.replace('下一位', '换人') : source.replace('n++', 'n+=2') } })
@@ -795,7 +864,11 @@ it('waits for confirmation on the picked script and accepts the subsequent edit'
   const clue = '// 投中加1分'
   const source = '<html><body><h1>午间挑战</h1><button onclick="addScore()">投中</button><script>let score=0;\n' + clue + '\n' + script + '</script></body></html>'
   const changed = script.replace('score++', 'score+=2')
-  const { documents, service, workspace, send, bodies } = await desktop((_, i) => i ? changed : source)
+  const { documents, service, workspace, send, bodies } = await desktop((body, i) => {
+    if (!i) return draftCall(source)
+    if (i === 1) return source
+    return i === 3 ? patchCall(body, script, changed) : changed
+  })
   await send('做一个投篮计分网页。')
   const [{ documentId, epoch, revision }] = documents.registry.list()
   const from = source.indexOf(clue)
@@ -808,24 +881,26 @@ it('waits for confirmation on the picked script and accepts the subsequent edit'
   const session = documents.registry.get(documentId)
   expect(session.read()).toMatchObject({ revision, model: { source } })
   expect(proposal.input.permission).toBe('read-only')
+  expect(proposal.tools).toEqual([])
   await send('现在确认，改成每球两分。', card)
-  expect(bodies).toHaveLength(3)
-  expect(bodies[2].messages.find(message => String(message.content).includes(source))?.content).toContain(JSON.stringify(clue))
+  expect(bodies).toHaveLength(5)
+  expect(names(bodies[3])).toContain(wire('file.patch'))
+  expect(bodies[3].messages.find(message => String(message.content).includes(source))?.content).toContain(JSON.stringify(clue))
   expect(session.read().model).toMatchObject({ source: source.replace(script, changed) })
 })
 
 it('hands the schedule page to the next turn once and undoes only the seat change', async ({ task }) => {
   const { source, filename, reply } = describeWithCode
   const human = page.replace('开放日', '校园开放日')
-  const { documents, workspace, send, bodies, service } = await desktop((_, i) => {
-    if (!i) return { name: 'file.read', input: {} }
-    return i === 1 ? reply : human.replace('9 席', '4 席')
+  const { documents, workspace, send, bodies, service } = await desktop((body, i) => {
+    if (i === 3) return patchCall(body, '9 席', '4 席')
+    return [readFileCall(filename), draftCall(), reply][i] ?? human.replace('9 席', '4 席')
   })
   const path = join(workspace.rootPath, filename)
   await writeFile(path, source)
   const first = await send(makePage)
-  const receipt = await service.events.findEvent(first.input.conversationId, first.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)
-  expect(first.tools).toMatchObject([{ call: { name: 'file.read' }, result: { data: { text: source } } }])
+  const receipt = await draftReceipt(service, first)
+  expect(first.tools).toMatchObject([{ call: readFileCall(filename), result: { data: { text: source } } }, { call: draftCall() }])
   expect(first.messages.at(-1)?.content).toBe(reply)
   const [draft] = documents.registry.list()
   expect(draft).toMatchObject({ documentId: htmlDraftDocumentId(receipt!), dirty: true, binding: { kind: 'untitled' }, model: { source: page } })
@@ -851,29 +926,31 @@ it('hands the schedule page to the next turn once and undoes only the seat chang
   Object.assign(task.meta, { changes: [draft, current, edited, undone].map(({ documentId, epoch, revision, undoDepth, dirty, model }) =>
     ({ documentId, epoch, revision, undoDepth, dirty, source: model.kind === 'text' ? model.source : undefined })),
     original: await readFile(path, 'utf8'), files: await readdir(workspace.rootPath), operation: follow.tools[0].result })
-  expect(bodies).toHaveLength(3)
-  expect(bodies[2].tools).toBeUndefined()
-  expect(bodies[2].messages.some(m => String(m.content).includes(human))).toBe(true)
-  const opening = JSON.stringify(bodies[2].messages)
+  expect(bodies).toHaveLength(5)
+  expect(names(bodies[3])).toContain(wire('file.patch'))
+  expect(bodies[3].messages.some(m => String(m.content).includes(human))).toBe(true)
+  const opening = JSON.stringify(bodies[3].messages)
   expect(opening).toContain(makePage)
   expect(opening).toContain('第一次点击时')
   expect(opening).not.toMatch(/currentDocuments|material\.list|task\.note|<h1>开放日<\/h1>/)
   expect(opening.match(/<!doctype html>/g)).toHaveLength(1)
-  expect(follow.requests).toHaveLength(1)
-  expect(follow.tools[0].origin).toBe('host')
+  expect(follow.requests).toHaveLength(2)
+  expect(follow.tools[0].providerCallId).toBeTruthy()
 })
 
-it('applies one ordinary full reply to the frozen human draft and keeps the next discussion read-only', async ({ task }) => {
+it('applies one explicit edit alongside the full reply and keeps the next discussion read-only', async ({ task }) => {
   const { source, filename, reply } = describeWithCode
   const human = page.replace('开放日', '周六·开放日报名')
-  const { documents, workspace, send, bodies, service } = await desktop((_, i) => {
-    if (!i) return { name: 'file.read', input: {} }
-    if (i === 2) return '~~~html\r\n' + human.replace('9 席', '12 席') + '\r\n~~~'
+  const { documents, workspace, send, bodies, service } = await desktop((body, i) => {
+    if (!i) return readFileCall(filename)
+    if (i === 1) return draftCall()
+    if (i === 3) return patchCall(body, '9 席', '12 席')
+    if (i === 4) return '~~~html\r\n' + human.replace('9 席', '12 席') + '\r\n~~~'
     return reply
   })
   await writeFile(join(workspace.rootPath, filename), source)
   const first = await send(makePage)
-  const receipt = await service.events.findEvent(first.input.conversationId, first.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)
+  const receipt = await draftReceipt(service, first)
   const session = documents.registry.get(htmlDraftDocumentId(receipt!)!)
   const draft = session.read()
   const { documentId, epoch } = draft
@@ -884,16 +961,17 @@ it('applies one ordinary full reply to the frozen human draft and keeps the next
   const follow = await send('请只把当前网页的名额从 9 席改为 12 席，其他都不要改，先不保存。', target(current.revision))
   const edited = session.read()
   const expected = human.replace('9 席', '12 席')
-  expect(bodies[2].messages.some(m => String(m.content).includes(human))).toBe(true)
+  expect(bodies[3].messages.some(m => String(m.content).includes(human))).toBe(true)
   expect(edited).toMatchObject({ documentId, epoch, dirty: true, model: { source: expected }, undoDepth: current.undoDepth + 1 })
-  expect(follow.requests).toHaveLength(1)
-  expect(follow.tools).toMatchObject([{ origin: 'host', call: { name: 'text.replace', input: { content: expected } },
+  expect(follow.requests).toHaveLength(2)
+  expect(follow.messages.at(-1)?.content).toContain(expected)
+  expect(follow.tools).toMatchObject([{ call: { name: 'text.replace', input: { content: '12 席' } },
     result: { result: { status: 'applied', documentId, beforeRevision: current.revision, revision: edited.revision } } }])
   const discuss = await send('请解释把名额改为 9 席会有什么影响，附上完整 HTML 代码。', target(edited.revision))
   expect(discuss.tools).toEqual([])
   expect(session.read().revision).toBe(edited.revision)
-  expect(bodies[3].messages.some(m => String(m.content).includes(expected))).toBe(true)
-  const context = JSON.stringify(bodies[3].messages)
+  expect(bodies[5].messages.some(m => String(m.content).includes(expected))).toBe(true)
+  const context = JSON.stringify(bodies[5].messages)
   expect(context.match(/<!doctype html>/g)).toHaveLength(1)
   expect(context).toContain('请只把当前网页的名额从 9 席改为 12 席')
   expect(context).not.toContain(follow.runId)
@@ -911,7 +989,7 @@ it('applies one ordinary full reply to the frozen human draft and keeps the next
     if (runId === follow.runId) expect(recovered.status).toBe('completed')
     else expect(recovered.status).not.toBe('completed')
   }
-  expect(bodies).toHaveLength(4)
+  expect(bodies).toHaveLength(6)
   expect(documents.registry.list()).toMatchObject([{ documentId, epoch, revision: undone.revision, model: { source: human } }])
   expect(await readdir(workspace.rootPath)).toEqual([filename])
   expect(await readFile(join(workspace.rootPath, filename), 'utf8')).toBe(source)
@@ -924,18 +1002,22 @@ it('uses the named material before drafting and keeps a requested copy off the h
     if (!index) {
       expect(names(body)).toContain(wire('file.read'))
       expect(JSON.stringify(body.messages)).toContain('排期.txt')
-      return { name: 'file.read', input: {} }
+      return readFileCall()
     }
     if (index === 1) {
       expect(JSON.parse(String(body.messages.at(-1)?.content)).data.text).toBe(scheduleText)
-      return scheduleAnswer
+      return draftCall()
     }
-    return index === 2 ? discussion : reply
+    if (index === 2) return scheduleAnswer
+    if (index === 3) return discussion
+    if (index === 4) return partial
+    if (index === 6) return patchCall(body, '9 席', '12 席')
+    return reply
   })
   const path = join(workspace.rootPath, '排期.txt')
   await writeFile(path, scheduleText)
   const first = await send('请根据排期.txt 做一张点过一次就不能重复报名的网页，先留在工作台修改。')
-  expect(first.tools).toMatchObject([{ call: { name: 'file.read', input: { path: '排期.txt' } }, result: { data: { text: scheduleText } } }])
+  expect(first.tools).toMatchObject([{ call: readFileCall(), result: { data: { text: scheduleText } } }, { call: draftCall() }])
   const [draft] = documents.registry.list()
   const { documentId, epoch } = draft
   const session = documents.registry.get(documentId)
@@ -951,10 +1033,12 @@ it('uses the named material before drafting and keeps a requested copy off the h
   expect(run.tools).toEqual([])
   expect(run.messages.at(-1)?.content).toBe(discussion)
   expect(htmlReplyCandidates(discussion)).toMatchObject([{ source: changed }])
-  expect(ordinaryDelivery(run, discussion, before)).toEqual({ kind: 'chat' })
+  expect(writtenPages(run)).toEqual([])
   const partial = '只需替换按钮这一段。\n~~~html\n<style>button{background:green}</style><button onclick="this.disabled=true">报名 9 席</button>\n~~~'
-  expect(ordinaryDelivery(run, partial, before)).toEqual({ kind: 'chat' })
-  expect(ordinaryDelivery(run, reply, { ...before, revision: before.revision + 1 })).toBeUndefined()
+  const offered = await send('只把按钮这一段发来。', target)
+  expect(offered.messages.at(-1)?.content).toBe(partial)
+  expect(offered.tools).toEqual([])
+  expect(writtenPages(offered)).toEqual([])
   await service.runs.save({ ...run, status: 'running', version: run.version + 1 })
   expect((await service.engine.recover(run.runId))[0].status).toBe('completed')
   expect(session.read()).toMatchObject({ revision: before.revision, undoDepth: before.undoDepth, redoDepth: before.redoDepth, model: { source: human } })
@@ -963,9 +1047,10 @@ it('uses the named material before drafting and keeps a requested copy off the h
   expect(preview.messages.at(-1)?.content).toBe(reply)
   expect(session.read()).toMatchObject({ revision: before.revision, undoDepth: before.undoDepth, redoDepth: before.redoDepth, model: { source: human } })
   const applied = await send('请只把名额改为 12 席，保留其他内容，不保存。', target)
-  expect(applied.tools).toMatchObject([{ origin: 'host', call: { name: 'text.replace', input: { content: changed } } }])
-  expect(bodies).toHaveLength(5)
-  for (const body of bodies.slice(2)) expect(body.messages.some(m => String(m.content).includes(human))).toBe(true)
+  expect(applied.tools).toMatchObject([{ call: { name: 'text.replace', input: { content: '12 席' } },
+    result: { kind: 'document-operation', result: { status: 'applied', beforeRevision: before.revision } } }])
+  expect(bodies).toHaveLength(8)
+  for (const body of bodies.slice(3, 7)) expect(body.messages.some(m => String(m.content).includes(human))).toBe(true)
   expect(session.read()).toMatchObject({ dirty: true, undoDepth: before.undoDepth + 1, model: { source: changed } })
   await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: session.read().revision, operationId: randomUUID(),
     actor: 'human', mutation: { type: 'undo' } })
@@ -974,13 +1059,16 @@ it('uses the named material before drafting and keeps a requested copy off the h
   expect(await readFile(path, 'utf8')).toBe(scheduleText)
 })
 
-it('keeps a topic without a material request tool-free even when the workspace has a namesake', async () => {
+it('does not read a namesake file just because a topic was mentioned', async () => {
   const { workspace, bodies, send } = await desktop(() => '可以先确定开放时间。')
   await writeFile(join(workspace.rootPath, '排期.txt'), scheduleText)
   const text = '报名排期怎么安排？'
-  await send(text)
-  expect(bodies[0].tools).toBeUndefined()
-  expect(bodies[0].messages).toEqual([{ role: 'user', content: [{ type: 'text', text }] }])
+  const run = await send(text)
+  expect(names(bodies[0])).toContain(wire('file.read'))
+  expect(run.tools).toEqual([])
+  expect(JSON.stringify(bodies[0].messages)).toContain(text)
+  expect(JSON.stringify(bodies[0].messages)).not.toContain(scheduleText)
+  expect(await readFile(join(workspace.rootPath, '排期.txt'), 'utf8')).toBe(scheduleText)
 })
 
 it('routes identical source to chat, the bound draft and one discovered save without replay', async () => {
@@ -989,10 +1077,12 @@ it('routes identical source to chat, the bound draft and one discovered save wit
   const reply = '~~~html\n' + changed + '\n~~~'
   const destination = '报名定稿.html'
   const { documents, workspace, bodies, send, service, root } = await desktop((body, i) => {
-    if (!i) return { name: 'file.read', input: {} }
-    if (i === 1) return scheduleAnswer
-    if (i === 4) return { name: 'tools.load', input: { query: '另存为' } }
-    if (i === 5) return { name: 'file.save', input: { target: frozenPage(body).target, destination } }
+    if (!i) return readFileCall()
+    if (i === 1) return draftCall()
+    if (i === 2) return scheduleAnswer
+    if (i === 4) return patchCall(body, '9 席', '12 席')
+    if (i === 6) return { name: 'tools.load', input: { query: '另存为' } }
+    if (i === 7) return { name: 'file.save', input: { target: frozenPage(body).target, destination } }
     return reply
   })
   const schedule = join(workspace.rootPath, '排期.txt')
@@ -1021,29 +1111,29 @@ it('routes identical source to chat, the bound draft and one discovered save wit
   expect(chat.tools).toEqual([])
   expect(chat.messages.at(-1)?.content).toBe(reply)
   expect(htmlReplyCandidates(reply)).toMatchObject([{ source: changed }])
-  expect(ordinaryDelivery(chat, reply, before)).toEqual({ kind: 'chat' })
+  expect(writtenPages(chat)).toEqual([])
   await service.runs.save({ ...chat, status: 'running', version: chat.version + 1 })
   expect((await service.engine.recover(chat.runId))[0].status).toBe('completed')
   expect(session.read()).toMatchObject({ revision: before.revision, undoDepth: before.undoDepth, dirty: true, model: { source: human } })
   const applied = await send(edit + '，保留其他内容，不保存。', target())
   expect(applied.messages.at(-1)?.content).toBe(reply)
-  expect(applied.tools).toMatchObject([{ origin: 'host', call: { name: 'text.replace' } }])
-  expect(ordinaryDelivery(applied, reply, before)).toEqual({ kind: 'applied' })
+  expect(applied.tools).toMatchObject([{ call: { name: 'text.replace' }, result: { result: { status: 'applied', documentId } } }])
+  expect(writtenPages(applied)).toEqual([])
   const edited = session.read()
   expect(edited).toMatchObject({ dirty: true, model: { source: changed }, undoDepth: before.undoDepth + 1 })
   expect(await readdir(workspace.rootPath)).toEqual(['排期.txt'])
   const saved = await send('请将当前网页另存为工作空间 ./ 里的「' + destination + '」，并在回答中附上完整 HTML 全文。', target())
   expect(saved.tools).toMatchObject([{ call: { name: 'tools.load' }, result: { data: { tools: [{ name: 'file.save' }] } } },
     { call: { name: 'file.save' }, result: { data: { status: 'saved', documentId, epoch, savedRevision: edited.revision } } }])
-  expect(names(bodies[4])).not.toContain(wire('file.save'))
-  for (const body of bodies.slice(5)) expect(names(body)).toContain(wire('file.save'))
+  expect(names(bodies[6])).toEqual(expect.arrayContaining(['file.save', 'document.export'].map(wire)))
+  for (const body of bodies.slice(7)) expect(names(body)).toContain(wire('file.save'))
   expect(saved.messages.at(-1)?.content).toBe(reply)
   const pending = { ...saved.tools[1], state: 'executing' as const, result: undefined, receiptTime: undefined }
   await service.runs.save({ ...saved, tools: [saved.tools[0], pending], status: 'running', version: saved.version + 1 })
   const [restored] = await service.engine.recover(saved.runId)
   expect(restored.status).toBe('completed')
   expect(restored.tools[1].result).toEqual(saved.tools[1].result)
-  expect(bodies).toHaveLength(7)
+  expect(bodies).toHaveLength(9)
   expect(documents.registry.list()).toMatchObject([{ documentId, epoch, revision: edited.revision, undoDepth: edited.undoDepth,
     dirty: false, binding: { kind: 'file', path: join(workspace.rootPath, destination) }, model: { source: changed } }])
   expect((await readdir(workspace.rootPath)).sort()).toEqual(['排期.txt', destination].sort())
@@ -1052,7 +1142,7 @@ it('routes identical source to chat, the bound draft and one discovered save wit
 })
 
 it('rejects a whole-draft replacement if the supplied version changed before dispatch', async ({ task }) => {
-  const { documents, send } = await desktop(() => page)
+  const { documents, send } = await desktop((_, i) => i ? page : draftCall())
   await send('做一页开放日报名网页，有可点击的报名按钮。')
   const [draft] = documents.registry.list()
   const { documentId, epoch, revision } = draft
@@ -1076,7 +1166,7 @@ it('rejects a whole-draft replacement if the supplied version changed before dis
 it('keeps a runnable example in chat across lookup recovery and allows manual opening', async () => {
   const { source, filename, instruction } = describeWithCode
   const reply = example
-  const { documents, workspace, send, service, bodies } = await desktop((_, i) => i ? reply : { name: 'file.read', input: {} })
+  const { documents, workspace, send, service, bodies } = await desktop((_, i) => i ? reply : readFileCall(filename))
   await writeFile(join(workspace.rootPath, filename), source)
   const first = await send(instruction)
   expect(first.messages.at(-1)?.content).toBe(reply)
@@ -1087,7 +1177,7 @@ it('keeps a runnable example in chat across lookup recovery and allows manual op
   expect(restored).toMatchObject({ status: 'completed' })
   expect(restored.remainingGoal).toBeUndefined()
   expect(documents.registry.list()).toEqual([])
-  expect(await service.events.findEvent(first.input.conversationId, first.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)).toBeFalsy()
+  expect(await draftReceipt(service, first)).toBeFalsy()
   const [candidate] = htmlReplyCandidates(reply)
   await service.operate({ type: 'open-reply-html', workspaceId: workspace.workspaceId, conversationId: first.input.conversationId,
     runId: first.runId, source: candidate.source })
@@ -1098,20 +1188,25 @@ it('keeps a runnable example in chat across lookup recovery and allows manual op
 it.each([
   '请读排期.txt，梳理报名流程，附上完整 HTML 代码。',
   '按排期.txt 做一页报名网页，另存为开放日.html。',
-])('keeps a full unlabelled page editable and unsaved with workspace authority for %s', async instruction => {
+])('keeps a full unlabelled reply in chat until explicitly opened for %s', async instruction => {
   const { source, filename, reply } = describeWithCode
-  const { documents, workspace, send, service } = await desktop((_, i) => i ? reply : { name: 'file.read', input: {} })
+  const { documents, workspace, send, service } = await desktop((_, i) => i ? reply : readFileCall(filename))
   await writeFile(join(workspace.rootPath, filename), source)
   const run = await send(instruction)
   expect(run.messages.at(-1)?.content).toBe(reply)
   expect(await readdir(workspace.rootPath)).toEqual([filename])
   expect(await readFile(join(workspace.rootPath, filename), 'utf8')).toBe(source)
+  expect(run.tools).toMatchObject([{ call: readFileCall(filename), result: { kind: 'read', data: { text: source } } }])
+  expect(writtenPages(run)).toEqual([])
+  expect(documents.registry.list()).toEqual([])
+  expect(await draftReceipt(service, run)).toBeFalsy()
+  await service.operate({ type: 'open-reply-html', workspaceId: workspace.workspaceId, conversationId: run.input.conversationId,
+    runId: run.runId, source: htmlReplyCandidates(reply)[0].source })
   expect(documents.registry.list()).toMatchObject([{ dirty: true, binding: { kind: 'untitled' }, model: { source: page } }])
-  expect(await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)).toBeTruthy()
 })
 
 it('continues a commission still waiting for the schedule, without delivering the finished page again', async () => {
-  const replies: Reply[] = ['请提供排期。', { name: 'file.read', input: {} }, scheduleAnswer, scheduleAnswer]
+  const replies: Reply[] = ['请提供排期。', readFileCall(), draftCall(), scheduleAnswer, scheduleAnswer]
   const { documents, workspace, send, bodies } = await desktop((_, i) => replies[i] ?? '完成。')
   await send(makePage)
   await writeFile(join(workspace.rootPath, '排期.txt'), scheduleText)
@@ -1119,7 +1214,7 @@ it('continues a commission still waiting for the schedule, without delivering th
   const [draft] = documents.registry.list()
   expect(draft).toMatchObject({ dirty: true, model: { source: page } })
   await send('请继续。')
-  expect(bodies).toHaveLength(4)
+  expect(bodies).toHaveLength(5)
   expect(documents.registry.list()).toMatchObject([{ documentId: draft.documentId, revision: draft.revision }])
 })
 
@@ -1128,13 +1223,14 @@ it('uses the current long draft cursor and explicitly reads the earlier explanat
   const long = page.replace('<button', ' '.repeat(8400) + '<button')
   const answer = reply.replace(page, long)
   const { documents, workspace, send, bodies } = await desktop((body, i) => {
-    if (i === 0) return { name: 'file.read', input: {} }
-    if (i === 1) return answer
-    if (i === 2) {
+    if (i === 0) return readFileCall(filename)
+    if (i === 1) return draftCall(long)
+    if (i === 2) return answer
+    if (i === 3) {
       const doc = frozenPage(body)
       return { name: 'read', input: { target: doc.target, cursor: doc.draftSource.nextCursor } }
     }
-    if (i === 3) {
+    if (i === 4) {
       const entry = JSON.parse(String(body.messages.find(m => m.role === 'assistant')?.content))
       return { name: 'context.read', input: { sourceId: entry.sourceId } }
     }
@@ -1153,12 +1249,12 @@ it('uses the current long draft cursor and explicitly reads the earlier explanat
   const follow = await send('读完当前网页，再回看原答核对名额。', {
     permission: 'read-only', documents: [{ documentId, epoch, revision: current.revision, writable: [] }],
   })
-  const frozen = frozenPage(bodies[2])
+  const frozen = frozenPage(bodies[3])
   expect(frozen).toMatchObject({ writable: [], draftSource: { truncated: true, nextCursor: expect.any(String) } })
-  const next = JSON.parse(String(bodies[3].messages.find(m => m.role === 'tool')?.content))
+  const next = JSON.parse(String(bodies[4].messages.find(m => m.role === 'tool')?.content))
   expect(next.data.text).toEqual(human.slice(frozen.draftSource.text.length))
-  expect(names(bodies[2])).not.toContain(wire('text.replace'))
-  expect(JSON.stringify(bodies.slice(2, 4))).not.toMatch(/currentDocuments|报名 9 席|<h1>开放日<\/h1>/)
+  expect(names(bodies[3])).not.toContain(wire('text.replace'))
+  expect(JSON.stringify(bodies.slice(3, 5))).not.toMatch(/currentDocuments|报名 9 席|<h1>开放日<\/h1>/)
   expect(follow.tools).toMatchObject([
     { call: { name: 'read' }, result: { data: { offset: frozen.draftSource.text.length, text: human.slice(frozen.draftSource.text.length) } } },
     { call: { name: 'context.read' }, result: { data: { sourceId: `run:${first.runId}:${first.requests.at(-1)!.assistantMessageIndex}`, text: answer } } },
@@ -1168,20 +1264,24 @@ it('uses the current long draft cursor and explicitly reads the earlier explanat
 
 it('checks applied and unconfirmed ordinary deliveries after lookup without replay', async ({ task }) => {
   const { source, filename, reply } = describeWithCode
-  const { documents, workspace, service, send, bodies } = await desktop((_, i) => i ? reply : { name: 'file.read', input: {} })
+  const { documents, workspace, service, send, bodies } = await desktop((_, i) => [readFileCall(filename), draftCall(), reply][i])
   await writeFile(join(workspace.rootPath, filename), source)
   const first = await send(makePage)
   const [draft] = documents.registry.list()
+  const created = committedFact('file.create', first.tools[1].result)
+  expect(created).toMatchObject({ status: 'applied', documentId: draft.documentId, revision: draft.revision })
   const outcomes = []
   for (const runId of [first.runId, randomUUID()]) {
-    await service.runs.save({ ...first, runId, status: 'running', version: first.version + 1 })
+    const pending = { ...first.tools[1], state: 'executing' as const, result: undefined, receiptTime: undefined }
+    await service.runs.save({ ...first, tools: [first.tools[0], pending], runId, status: 'running', version: first.version + 1 })
     const [result] = await service.engine.recover(runId)
     outcomes.push({ runId, status: result.status, remaining: result.remainingGoal })
-    expect(result.status).toBe(runId === first.runId ? 'completed' : 'partial')
-    if (runId !== first.runId) expect(result.remainingGoal?.join()).toContain('未重复写入')
+    if (runId === first.runId) expect(result.status).toBe('completed')
+    else expect(result).toMatchObject({ status: 'interrupted', failure: { code: 'application-interrupted' } })
+    expect(committedFact('file.create', result.tools[1].result)).toEqual(runId === first.runId ? created : null)
   }
   Object.assign(task.meta, { outcomes })
-  expect(bodies).toHaveLength(2)
+  expect(bodies).toHaveLength(3)
   expect(documents.registry.list()).toMatchObject([{ documentId: draft.documentId, revision: draft.revision, model: { source: page } }])
 })
 
@@ -1189,10 +1289,11 @@ it('keeps supporting HTML code in an ordinary answer without tools', async () =>
   const { send, bodies, documents, service } = await desktop(() => codeForUnderstanding)
   const run = await send('我想知道按钮禁用的机制，请写出完整的 HTML 源码。', { permission: 'read-only' })
   expect(bodies).toHaveLength(1)
-  expect(bodies[0].tools).toBeUndefined()
+  expect(run.tools).toEqual([])
+  expect(names(bodies[0])).not.toContain(wire('file.create'))
   expect(run.messages.at(-1)?.content).toBe(codeForUnderstanding)
   expect(documents.registry.list()).toEqual([])
-  expect(await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)).toBeFalsy()
+  expect(await draftReceipt(service, run)).toBeFalsy()
 })
 
 // Same grant and source for each conversation. A quoted instruction is just content.
@@ -1206,6 +1307,7 @@ it.each<{
   { target: 'chat', instruction: '读排期.txt 后写两个版本供选择，先不建稿。', reply: alternatives },
   { target: 'chat', instruction: '请读排期.txt，做一页报名网页。', reply: page, permission: 'read-only' },
   { target: 'chat', instruction: '请读排期.txt，先说说需要确认的内容。', reply: '请确认实际开放时间。' },
+  { target: 'chat', instruction: makePage, reply: scheduleAnswer },
   { target: 'draft', instruction: '按排期.txt 另建一份报名网页草稿，暂不保存。', reply: page },
   { target: 'draft', instruction: makePage, reply: scheduleAnswer },
   { target: 'draft', instruction: '按讲解稿.txt 做一页介绍报名规则的网页。', filename: '讲解稿.txt', reply: page },
@@ -1215,12 +1317,17 @@ it.each<{
   instruction, reply, target, permission = 'workspace', filename = '排期.txt',
 }) => {
   const source = scheduleText
-  const { documents, workspace, send, bodies, service } = await desktop((_, i) => i ? reply : { name: 'file.read', input: {} })
+  const { documents, workspace, send, bodies, service } = await desktop((_, i) => {
+    if (!i) return readFileCall(filename)
+    return i === 1 && target === 'draft' ? draftCall() : reply
+  })
   const path = join(workspace.rootPath, filename)
   await writeFile(path, source)
   const run = await send(instruction, { permission })
-  expect(run.tools).toMatchObject([{ call: { name: 'file.read' }, result: { kind: 'read', data: { text: source } } }])
-  expect(bodies).toHaveLength(2)
+  expect(run.tools[0]).toMatchObject({ call: readFileCall(filename), result: { kind: 'read', data: { text: source } } })
+  expect(run.tools.slice(1).map(tool => tool.call)).toEqual(target === 'draft' ? [draftCall()] : [])
+  expect(bodies).toHaveLength(target === 'draft' ? 3 : 2)
+  expect(names(bodies[1]).includes(wire('file.create'))).toBe(permission === 'workspace')
   expect(names(bodies[0])).toContain(wire('file.read'))
   expect(JSON.stringify(bodies[0].messages)).toContain(instruction)
   expect(JSON.stringify(bodies[1].messages)).toContain(source)
@@ -1228,7 +1335,7 @@ it.each<{
   expect(run.messages.at(-1)?.content).toBe(reply)
   expect(await readFile(path, 'utf8')).toBe(source)
   expect(await readdir(workspace.rootPath)).toEqual([filename])
-  const receipt = await service.events.findEvent(run.input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID)
+  const receipt = await draftReceipt(service, run)
   if (target === 'chat') {
     expect(receipt).toBeFalsy()
     expect(documents.registry.list()).toEqual([])

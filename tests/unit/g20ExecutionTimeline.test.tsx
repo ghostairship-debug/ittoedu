@@ -1,12 +1,43 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionTimeline } from '../../src/renderer/workbench/ExecutionTimeline'
-import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionItem, type ExecutionProjection } from '../../src/shared/workbench/executionEvents'
+import { WorkspaceMediaSourceProvider } from '../../src/renderer/lessonWorkspace/workspaceMediaSourceContext'
+import { HTML_DRAFT_COMMIT_ITEM_ID, emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionItem, type ExecutionProjection } from '../../src/shared/workbench/executionEvents'
 import type { ImageResultsDesktopAPI } from '../../src/shared/workbench/imageResultsDesktop'
 
 afterEach(cleanup)
 const item = (index: number, type: ExecutionItem['type'] = 'text', data: ExecutionItem['data'] = {}): ExecutionItem => ({ taskId: 'task', runId: 'run', itemId: `item-${index}`, source: 'builtin', type, time: index, sequence: index + 1, data, content: [] })
 function expand(card: HTMLElement) { const details = card.querySelector('details')!; act(() => { details.open = true; fireEvent(details, new Event('toggle')) }); return details }
+
+it('tracks the same live webpage through Save As and later edits without rewriting its creation receipt', () => {
+  const receipt = '可继续编辑，尚未保存。 草稿已收录网页附件 图例.html'
+  const draft = { ...item(0, 'document.commit', { applicationStatus: 'applied', documentId: 'draft', documentName: '未命名.html' }),
+    itemId: HTML_DRAFT_COMMIT_ITEM_ID, content: [{ kind: 'text' as const, text: receipt }] }
+  const projection = { conversationId: 'chat', cursor: 1, items: [draft] }
+  const locate = vi.fn()
+  const tab = { kind: 'document' as const, id: 'draft', documentId: 'draft', path: '', name: '未命名.html', dirty: true, lesson: null }
+  const saved = { ...tab, path: 'D:/作品/宽版.html', name: '宽版.html', dirty: false }
+  const view = (current?: typeof tab) => <WorkspaceMediaSourceProvider directory={null} workbookTabs={{
+    tabs: [{ ...saved, id: 'other', documentId: 'other', path: 'D:/作品/未命名.html', name: '未命名.html' }, ...(current ? [current] : [])],
+    prepareOfficeFiles: async () => true,
+  }}><ExecutionTimeline projection={projection} onLocateDocument={locate} /></WorkspaceMediaSourceProvider>
+  const { rerender } = render(view(tab))
+  const card = screen.getByRole('article', { name: '网页草稿' })
+  expect(card).toHaveTextContent(receipt)
+  rerender(view(saved))
+  expect(card).toHaveTextContent('已保存')
+  expect(card).not.toHaveTextContent('尚未保存')
+  expect(card).toHaveTextContent('草稿已收录网页附件 图例.html')
+  expect(locate).not.toHaveBeenCalled()
+  fireEvent.click(within(card).getByRole('button', { name: '打开草稿：宽版.html' }))
+  expect(locate.mock.calls).toEqual([['draft']])
+  rerender(view({ ...saved, dirty: true }))
+  expect(card).toHaveTextContent('有未保存的修改')
+  expect(card).not.toHaveTextContent('已保存')
+  rerender(view())
+  expect(card).toHaveTextContent('创建时尚未保存')
+  expect(draft.content[0].text).toBe(receipt)
+})
 
 it('updates saved, ended and parent facts for an unchanged tool item without replacing its mounted card', () => {
   const parent = { ...item(0), itemId: 'parent', data: { label: '原父项' } }
@@ -99,10 +130,12 @@ it('pages 5000 records and preserves scrolled position, focused input, and expan
   items[4999] = item(4999, 'tool', { toolName: 'inspect', input: '{"target":"object"}', status: 'running' })
   let projection: ExecutionProjection = { conversationId: 'conversation', cursor: 5000, items }
   const view = (value: ExecutionProjection) => <><input aria-label="输入要求" /><div className="execution-assistant__history" data-testid="scroll"><ExecutionTimeline projection={value} /></div></>
-  const { container, rerender } = render(view(projection))
-  expect(container.querySelectorAll('[data-execution-item]')).toHaveLength(100)
+  const { rerender } = render(view(projection))
   const region = screen.getByRole('region', { name: '任务过程' })
+  const pageEntries = () => region.querySelectorAll(':scope > [data-execution-item]')
+  expect(pageEntries()).toHaveLength(100)
   expect(region).toHaveAttribute('aria-busy', 'true')
+  expand(within(region).getByRole('article', { name: '工具组' }))
   const tool = screen.getByRole('article', { name: '工具执行' }), details = expand(tool)
   const host = screen.getByTestId('scroll')
   Object.defineProperties(host, { scrollHeight: { configurable: true, value: 10000 }, clientHeight: { configurable: true, value: 300 } })
@@ -119,12 +152,12 @@ it('pages 5000 records and preserves scrolled position, focused input, and expan
   expect(region).not.toHaveAttribute('aria-live')
   projection = { ...projection, cursor: 5003, items: [...projection.items, item(5002, 'run.end', { status: 'completed' })] }
   rerender(view(projection))
-  expect(region).toHaveAttribute('aria-busy', 'false')
+  expect(screen.getByRole('region', { name: '任务过程', busy: false })).toBe(region)
   expect(document.activeElement).toBe(input)
   fireEvent.click(screen.getByRole('button', { name: /读取更早记录/ }))
-  expect(container.querySelectorAll('[data-execution-item]')).toHaveLength(100)
+  expect(pageEntries()).toHaveLength(100)
   fireEvent.click(screen.getByRole('button', { name: /回到最新/ }))
-  expect(container.querySelectorAll('[data-execution-item]')).toHaveLength(100)
+  expect(pageEntries()).toHaveLength(100)
   expect(host.scrollTop).toBe(10000)
 })
 
@@ -136,6 +169,7 @@ it('keeps actual tool arguments, output, differences and errors safe while disti
   let projection = foldExecutionEvents(emptyExecutionProjection('c'), events)
   const locate = vi.fn()
   const { container, rerender } = render(<ExecutionTimeline projection={projection} onLocateDocument={locate} />)
+  expand(screen.getByRole('article', { name: '工具组' }))
   const card = screen.getByRole('article', { name: '工具执行' }); expand(card)
   expect(within(card).getByText('已运行')).toBeInTheDocument()
   expect(within(card).getByText('应用失败')).toBeInTheDocument()
@@ -161,6 +195,7 @@ it('loads large outputs on demand in readable pages and treats external tool com
   const projection: ExecutionProjection = { conversationId: 'external', cursor: 1, items: [external] }
   const readBlob = vi.fn(async () => 'x'.repeat(25000))
   const { rerender } = render(<ExecutionTimeline projection={projection} readBlob={readBlob} />)
+  expand(screen.getByRole('article', { name: '工具组' }))
   const card = screen.getByRole('article', { name: '工具执行' }); expand(card)
   expect(readBlob).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: /读取完整内容/ }))
@@ -169,7 +204,7 @@ it('loads large outputs on demand in readable pages and treats external tool com
   fireEvent.click(screen.getByRole('button', { name: /继续读取内容/ }))
   expect(within(card).getByRole('region', { name: '工具输出' }).querySelector('pre')?.textContent).toHaveLength(24000)
   rerender(<ExecutionTimeline projection={{ ...projection, cursor: 2, items: [{ ...external, data: { ...external.data, status: 'completed' } }, { ...item(1, 'document.save', { saveStatus: 'saved' }), runId: 'manual-save' }] }} readBlob={readBlob} />)
-  expect(screen.getByRole('region', { name: '任务过程' })).toHaveAttribute('aria-busy', 'false')
+  expect(screen.getByRole('region', { name: '任务过程', busy: false })).toBeInTheDocument()
   expect(screen.getByText(/仅显示实际工具事实/)).toBeInTheDocument()
   expect(readBlob).toHaveBeenCalledTimes(1)
 })

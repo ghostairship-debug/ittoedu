@@ -206,10 +206,10 @@ export class ExecutionDesktopService {
     })
     this.engine = new ExecutionEngine({ registry: options.documents.registry, gateway: options.documents.tools, runs: this.runs, events: this.events,
       createHtmlDraft: (source, resources, runId, isCurrent) => options.documents.createHtmlDraft(source, resources, runId, isCurrent),
-      receiveWrittenHtml: async (root, paths, runId, reply, active) => {
+      receiveWrittenHtml: async (root, paths, runId, active) => {
         const entry = await AcpHtmlEntry.begin(root, false)
         entry.observe(runId, { kind: 'edit', status: 'completed', locations: paths.map(path => ({ path })) })
-        return entry.receive(options.documents, runId, reply, active)
+        return entry.receive(options.documents, runId, active)
       },
       subscribeSaves: listener => options.documents.subscribeSaves(listener),
       subscribeDocumentEvents: listener => options.documents.subscribeEvents(listener),
@@ -829,7 +829,7 @@ export class ExecutionDesktopService {
     const prior = current.messages.at(-1)
     const previous = !frozenContext && field && !pinned && prior?.role === 'assistant' && prior.runId
       ? await this.engine.read(prior.runId) : undefined
-    const previousField = previous && !previous.initialPayload?.tools.length && selectedHtmlField(previous.input.documents)
+    const previousField = previous && !previous.tools.length && selectedHtmlField(previous.input.documents)
     const context: InputContext['context'] = frozenContext ? structuredClone(frozenContext)
       : prior && field && previousField && field.documentId === previousField.documentId && field.epoch === previousField.epoch
         && field.authorKey === previousField.authorKey ? [
@@ -1461,6 +1461,13 @@ export class ExecutionDesktopService {
           const received = await this.events.findEvent(input.conversationId, `${run.runId}:${HTML_DRAFT_COMMIT_ITEM_ID}`)
           const documentId = received?.data.documentId
           if (documentId && this.options.documents.registry.has(documentId)) return { documentId, missing: [] }
+          // Only a creation of this exact source owns the open action.
+          for (const tool of run.tools) {
+            if (tool.call.name !== 'file.create' || (tool.call.input as { content?: string } | null)?.content !== input.source) continue
+            const event = await this.events.findEvent(input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID + ':' + tool.callId)
+            const id = event?.data.documentId
+            if (id && this.options.documents.registry.has(id)) return { documentId: id, missing: [] }
+          }
           const page = await this.engine.collectReplyPage(run.input, input.source, true, executionFinalReply(run, 'text') ?? undefined)
           const draft = await this.options.documents.createHtmlDraft(page.source, page.resources, undefined,
             () => !this.closing && (timelineClient?.isCurrent() ?? true))

@@ -365,19 +365,25 @@ export class DocumentHostService {
 
   /** A direct submission or an explicit human import gets its own undoable untitled draft. */
   async createHtmlDraft(source: string, resources: DocumentResources, runId: string | undefined, isCurrent: () => boolean): Promise<DocumentSnapshot> {
-    const assertCurrent = () => { if (!isCurrent()) throw new Error('任务已停止，未创建网页草稿') }
+    return this.createSourceDraft('html', source, resources, runId,
+      runId ? this.tools.operationIdentity(runId, HTML_DRAFT_COMMIT_ITEM_ID) : randomUUID(), () => {
+        if (!isCurrent()) throw new Error('任务已停止，未创建网页草稿')
+      })
+  }
+
+  async createSourceDraft(kind: 'html' | 'text' | 'markdown', source: string, resources: DocumentResources,
+    runId: string | undefined, operationId: string, assertCurrent: () => void) {
     assertCurrent()
-    const blank = await this.internalAPI.create({ kind: 'text', source: '', resources: { assets: {}, components: {} } }, '未命名.html')
+    const name = kind === 'html' ? '未命名.html' : kind === 'markdown' ? '未命名.md' : '未命名.txt'
+    const blank = await this.internalAPI.create({ kind: kind === 'markdown' ? kind : 'text', source: '', resources: { assets: {}, components: {} } }, name)
     const { documentId, epoch, revision } = blank
     try {
       // Creating the session awaits its journal. Recheck before enqueueing the edit.
       assertCurrent()
-      const author = runId
-        ? { operationId: this.tools.operationIdentity(runId, HTML_DRAFT_COMMIT_ITEM_ID), actor: 'agent' as const, runId }
-        : { operationId: randomUUID(), actor: 'human' as const }
+      const author = runId ? { operationId, actor: 'agent' as const, runId } : { operationId, actor: 'human' as const }
       const result = await this.dispatch({ documentId, epoch, baseRevision: revision, ...author,
         mutation: { type: 'command', command: { type: 'markdown.replace', source, resources } } })
-      if (result.status !== 'applied') throw new Error('message' in result ? result.message : '网页草稿没有内容')
+      if (result.status !== 'applied') throw new Error('message' in result ? result.message : '草稿没有内容')
     } catch (error) {
       await this.closeDocument(documentId, true, { epoch, revision })
       throw error
