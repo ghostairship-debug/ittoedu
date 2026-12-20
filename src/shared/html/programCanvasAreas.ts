@@ -1,10 +1,45 @@
 import type { AnyNode } from 'acorn'
-import type { programDataDeclarations } from './programDataRows'
+import type { programDataDeclarations, ProgramDataRows } from './programDataRows'
 import { isFunction, number, property, string, type Syntax } from './programRouteSyntax'
 
 type Groups = ReturnType<typeof programDataDeclarations>
 type Axis = 'x' | 'y'
 export type ClickArea = { group: string; name: string; key: Axis; origin: number; size: number }
+
+function canvasContext(ast: Syntax) {
+  const calls = ast.nodes.filter(node => node.type === 'CallExpression')
+  const contexts = calls.filter(call => call.callee.type === 'MemberExpression' &&
+    property(call.callee.property, call.callee.computed) === 'getContext' && string(call.arguments[0]) === '2d')
+  if (contexts.length !== 1 || contexts[0].callee.type !== 'MemberExpression') return
+  const declaration = ast.parent(contexts[0])
+  if (declaration?.type !== 'VariableDeclarator' || declaration.id.type !== 'Identifier') return
+  const context = ast.ref(declaration.id)
+  if (context) return { context, declaration, calls, surface: ast.ref(contexts[0].callee.object), name: declaration.id.name }
+}
+
+// A direct draw has no business key. Its address is valid only in the
+// exact module used by the editor, never for matching across revisions.
+export function canvasDrawing(ast: Syntax) {
+  const canvas = canvasContext(ast)
+  if (!canvas) return
+  const { context, declaration, name, calls } = canvas
+  const rectangles = new Map<AnyNode, string>()
+  const rows: ProgramDataRows['rows'] = [], values: Groups[number]['values'] = []
+  const keys = ['x', 'y', 'width', 'height']
+  for (const call of calls) {
+    if (call.optional || call.callee.type !== 'MemberExpression' || call.callee.optional ||
+      ast.ref(call.callee.object) !== context || property(call.callee.property, call.callee.computed) !== 'fillRect' ||
+      call.arguments.length !== 4 || !call.arguments.every(arg => Number.isFinite(number(arg)))) continue
+    const fields = call.arguments.map((arg, i) => ({ key: keys[i], value: number(arg)! }))
+    const id = '@' + ast.key(call)
+    rectangles.set(call, id)
+    rows.push({ id, title: '矩形 ' + (rows.length + 1), fields })
+    values.push(new Map(call.arguments.map((arg, i) => [keys[i], { start: arg.start, end: arg.end }])))
+  }
+  const model: ProgramDataRows = { name: name + ' · 矩形绘制', key: ast.key(declaration), rows,
+    drawing: true, orderIssue: '修改绘制参数会作用于每次执行这条语句时画出的矩形。' }
+  return { context, declaration, rectangles, model, values }
+}
 
 // A getter may place the visible box and its hit area around a shared,
 // changing origin. Only the individual row's additive term is writable.
@@ -70,13 +105,9 @@ function rectangle(ast: Syntax, predicate?: AnyNode) {
  * lexical row of the drawing loop and the result of the rectangle lookup. */
 export function canvasLists(ast: Syntax) {
   if (!ast.nodes.some(node => node.type === 'Program' && ast.script(node).code.includes('fillRect'))) return
-  const calls = ast.nodes.filter(node => node.type === 'CallExpression')
-  const contexts = calls.filter(call => call.callee.type === 'MemberExpression' &&
-    property(call.callee.property, call.callee.computed) === 'getContext' && string(call.arguments[0]) === '2d')
-  if (contexts.length !== 1 || contexts[0].callee.type !== 'MemberExpression') return
-  const surface = ast.ref(contexts[0].callee.object), declaration = ast.parent(contexts[0])
-  const context = declaration?.type === 'VariableDeclarator' && ast.ref(declaration.id)
-  if (!surface || !context) return
+  const canvas = canvasContext(ast)
+  if (!canvas?.surface) return
+  const { surface, context, calls } = canvas
   const readers = new Map<AnyNode, AnyNode>()
   const drawn = new Set<string>()
   const hits: { source: AnyNode; call: AnyNode; bounds: Map<string, number> }[] = []

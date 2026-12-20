@@ -1,7 +1,8 @@
 import type { AnyNode } from 'acorn'
 import type { ComponentCompilationInput } from '../../core/components/compilation/types'
+import { canvasDrawing } from '../../shared/html/programCanvasAreas'
 import { programDataDeclarations } from '../../shared/html/programDataRows'
-import { number, property, scripts, string, syntax } from '../../shared/html/programRouteSyntax'
+import { number, property, scripts, syntax } from '../../shared/html/programRouteSyntax'
 
 // Serialized only into the editor's temporary module. Preserve the author's
 // actual objects (including after sorting); never infer identity from a value.
@@ -24,7 +25,8 @@ function canvasRows(path: string) {
       if (!paint.row) return
       // The label can be the frontmost hit. Only expose a handle for a
       // single direct rectangle of that same object under the pointer.
-      const boxes = paints.filter(box => box.row === paint.row && box.movable)
+      const { row } = paint
+      const boxes = paints.filter(box => box.row?.group === row.group && box.row.id === row.id && box.movable)
       if (boxes.length !== 1) return paint.row
       const { x, y, w, h, inverse } = boxes[0], local = point.matrixTransform(inverse)
       if (!(local.x >= x && local.x < x + w && local.y >= y && local.y < y + h)) return paint.row
@@ -82,13 +84,9 @@ export function canvasRowModule(source: string, path: string) {
   if (!source.includes('fillRect') || !source.includes('getContext') || source.startsWith('#!') ||
     /\b(?:requestAnimationFrame|setInterval|__glxRows)\b/.test(source)) return source
   const ast = syntax(scripts(source, 'module').inputs)
-  const contexts = ast.nodes.filter(n => n.type === 'CallExpression' && n.callee.type === 'MemberExpression' &&
-    property(n.callee.property, n.callee.computed) === 'getContext' && string(n.arguments[0]) === '2d')
-  if (contexts.length !== 1) return source
-  const declaration = ast.parent(contexts[0])
-  if (declaration?.type !== 'VariableDeclarator' || declaration.id.type !== 'Identifier') return source
-  const context = ast.ref(declaration.id)
-  if (!context) return source
+  const drawing = canvasDrawing(ast)
+  if (!drawing) return source
+  const { context, declaration, rectangles, model } = drawing
   const lists = programDataDeclarations(ast)
   const edits: { start: number; end: number; text: string }[] = []
   const used = new Set<typeof lists[number]>()
@@ -103,8 +101,9 @@ export function canvasRowModule(source: string, path: string) {
     if (call?.type !== 'CallExpression' || call.callee !== member || call.optional) return source
     if (allowed.has(method)) continue
     if (!['fillRect', 'fillText', 'clearRect'].includes(method) || !call.arguments.length || member.start !== node.start || call.start !== node.start) return source
-    let row = 'void 0'
-    let directXY = false
+    const rectangle = rectangles.get(call)
+    let row = rectangle ? '__glxRows.mark({},' + JSON.stringify(model.key) + ',' + JSON.stringify(rectangle) + ')' : 'void 0'
+    let directXY = !!rectangle
     let loop: AnyNode | undefined = call
     while (loop && loop.type !== 'ForOfStatement') loop = ast.parent(loop)
     if (loop?.left.type === 'VariableDeclaration' && method !== 'clearRect') {
@@ -128,7 +127,7 @@ export function canvasRowModule(source: string, path: string) {
     if (!open) return source
     edits.push({ start: node.start, end: member.end + open[0].length, text: `__glxRows.paint(${node.name},${row},"${method}",${directXY},` })
   }
-  if (!used.size) return source
+  if (!used.size && !rectangles.size) return source
   for (const { model, nodes } of used) nodes.forEach((node, i) => {
     edits.push({ start: node.start, end: node.start, text: '__glxRows.mark(' },
       { start: node.end, end: node.end, text: `,${JSON.stringify(model.key)},${JSON.stringify(model.rows[i].id)})` })

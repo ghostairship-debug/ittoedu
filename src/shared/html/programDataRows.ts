@@ -1,5 +1,5 @@
 import type { AnyNode } from 'acorn'
-import { canvasLists, suggestClickAreas, type ClickArea } from './programCanvasAreas'
+import { canvasDrawing, canvasLists, suggestClickAreas, type ClickArea } from './programCanvasAreas'
 import { isFunction, number, property, scripts, string, syntax, type Syntax } from './programRouteSyntax'
 
 export type Scalar = string | number | boolean
@@ -13,6 +13,7 @@ export interface ProgramDataRows {
   rows: { id: string; title: string; fields: Field[]; offsets?: Partial<Record<'x' | 'y', Field>> }[]
   orderIssue?: string
   localWindow?: boolean
+  drawing?: boolean
 }
 export type ProgramDataEdit =
   | { kind: 'order'; group: string; ids: string[] }
@@ -176,7 +177,14 @@ function spreadSources(ast: Syntax) {
 }
 
 function inspect(html: string, pageName?: string, kind: 'html' | 'module' = 'html') {
-  return programDataDeclarations(syntax(scripts(html, kind).inputs), pageName)
+  const ast = syntax(scripts(html, kind).inputs)
+  const groups = programDataDeclarations(ast, pageName)
+  const drawing = kind === 'module' && html.includes('fillRect') && canvasDrawing(ast)
+  if (drawing && drawing.rectangles.size) groups.push({
+    model: drawing.model, values: drawing.values, nodes: [...drawing.rectangles.keys()],
+    binding: drawing.context, offset: 0, untrackedReads: true,
+  })
+  return groups
 }
 
 function lookupKey(ast: Syntax, source: AnyNode) {
@@ -376,7 +384,7 @@ export function applyProgramDataEdit(html: string, edit: ProgramDataEdit, kind: 
     if (edit.kind === 'cell') {
       const field = model.rows[index]?.fields.find(field => field.key === edit.key)
       const span = values[index]?.get(edit.key)
-      if (!span || !field || field.source && !field.reading || model.localWindow || typeof field.value !== typeof edit.value) return
+      if (!span || !field || field.source && !field.reading || model.drawing || model.localWindow || typeof field.value !== typeof edit.value) return
       if (!edit.reading) return field.reading ? writeProgramValue(html, span, edit.value) : undefined
       const quote = (value: Scalar) => JSON.stringify(value).replace(/</g, '\\u003c')
       const call = 'window.workbook.sheet(' + quote(edit.reading.sheet) + ').cell(' + quote(edit.reading.cell) + ')'

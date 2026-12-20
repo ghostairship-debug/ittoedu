@@ -69,7 +69,7 @@ function ProgramRouteEditor({ source, blocked, onIssue, draft, setDraft }: Acces
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
   const current = pages.find(page => page.id === selected)
-  const cells = useMemo(() => current && list && !list.localWindow ? source.readings?.() ?? [] : [],
+  const cells = useMemo(() => current && list && !list.drawing && !list.localWindow ? source.readings?.() ?? [] : [],
     [current, list, source.readings])
   const route = routes?.pages.find(page => page.id === selected)
   const incoming = routes?.fixed.filter(action => action.target === selected && action.pageId !== selected) ?? []

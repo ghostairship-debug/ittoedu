@@ -122,6 +122,25 @@ it('observes the entry copy only, leaving ambiguous or untracked drawing on the 
   }
 })
 
+it('edits one direct paint in its exact module without treating equal arguments as a shared shape', () => {
+  const code = `const pen=canvas.getContext("2d")
+    pen.fillRect(-5,10,80,2)
+    pen.translate(5,50)
+    pen.fillRect(-5,10,80,2)
+    pen.fillRect(x,10,80,2)
+    function other(pen){pen.fillRect(-5,10,80,2)}`
+  const [drawing] = inspectProgramDataRows(code, undefined, 'module')
+  expect(drawing.rows).toHaveLength(2)
+  const target = { group: drawing.key, id: drawing.rows[1].id }
+  expect(applyProgramDataEdit(code, { ...target, kind: 'move', dx: 2, dy: -15 }, 'module'))
+    .toBe(code.replace('50)\n    pen.fillRect(-5,10', '50)\n    pen.fillRect(-3,-5'))
+  expect(applyProgramDataEdit(code, { ...target, kind: 'field', key: 'height', value: 4 }, 'module'))
+    .toBe(code.replace('2)\n    pen.fillRect(x', '4)\n    pen.fillRect(x'))
+  expect(applyProgramDataEdit(code, { group: drawing.key, kind: 'order', ids: drawing.rows.map(row => row.id).reverse() }, 'module')).toBeUndefined()
+  const source = canvasRowInput({ entry: 'a.js', moduleEntries: ['a.js'], files: { 'a.js': code } })
+  expect(source.files['a.js']).toContain('guoling.canvasRowAt')
+})
+
 it('does not drag a shared coordinate through a single instance', () => {
   const code = 'const common={y:40}, pins=[{id:"a",x:10,...common},{id:"b",x:20,...common}]'
   const [list] = inspectProgramDataRows(code, undefined, 'module')
