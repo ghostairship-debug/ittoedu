@@ -48,7 +48,8 @@ function decode(path: string, bytes: Uint8Array, html: boolean) {
   return text
 }
 
-function unpack(bytes: Uint8Array, entry: string) {
+export function programCopyFiles(entry: string, single: string, bytes: Uint8Array) {
+  if (single) return new Map([[single, bytes]])
   const seen = new Set<string>()
   const files = unzipSync(bytes, { filter({ name }) {
     if (name.endsWith('/') || /(^|\/)(node_modules|\.git|__MACOSX)(\/|$)/.test(name)) return false
@@ -67,13 +68,14 @@ function unpack(bytes: Uint8Array, entry: string) {
 
 /** Compare the two handed-off copies first. An unchanged exported member
  * must never replace a later canvas edit or a newer project reading. */
-export function compareProgramCopies(entry: string, members: string[] | undefined, single: string, base: Uint8Array,
-  incoming: Uint8Array, current: (path: string) => string, protectedPath?: string, records?: ComponentAuthoring['records']) {
-  const original = single ? new Map([[single, base]]) : unpack(base, entry)
-  const returned = single ? new Map([[single, incoming]]) : unpack(incoming, entry)
+type CopyInput = Uint8Array | Map<string, Uint8Array>
+export function compareProgramCopies(entry: string, members: string[] | undefined, single: string, base: CopyInput,
+  incoming: CopyInput, current: (path: string) => string, protectedPath?: string, records?: ComponentAuthoring['records']) {
+  const original = base instanceof Map ? base : programCopyFiles(entry, single, base)
+  const returned = incoming instanceof Map ? incoming : programCopyFiles(entry, single, incoming)
   const comparisons: CopyComparison[] = [], notices: string[] = []
   const paths = new Set([entry, ...members ?? []])
-  if (!single && !original.has(entry)) throw new Error('取出时的 ZIP 中找不到入口 ' + entry)
+  if (!single && !(base instanceof Map) && !original.has(entry)) throw new Error('取出时的 ZIP 中找不到入口 ' + entry)
   if (!single && !members && !returned.has(entry)) throw new Error('外部改后的 ZIP 中找不到入口 ' + entry)
   for (const [path, bytes] of returned) {
     const prior = original.get(path)

@@ -24,6 +24,7 @@ import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import { ProgramFilesDialog } from './ProgramFilesDialog'
 import { ProgramCopyMerge } from './ProgramCopyMerge'
 import type { CopyEdit } from './programCopyFiles'
+import { programCopyOrigin, rememberProgramCopy } from './programCopyHistory'
 import { ProgramWorkbookSettings } from './ProgramWorkbookSettings'
 import { programOffsets, removeProgramOffset } from './programOffsets'
 import type { ProgramOffsetTarget } from './CourseEditorActionsContext'
@@ -94,6 +95,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       : action === 'expand' ? '正在展开网页源码…' : action === 'import' ? '正在导入共享源码…' : '正在查找来源…')
     try {
       const { kernel, target, placement } = capture()
+      const snapshot = useEditorStore.getState().courseView.snapshot
       if (action === 'share') {
         if (target.activeStateId) throw new Error('请回到基础画布放置共享展示。')
         const plan = planProgramView(target, source.id, placement)
@@ -146,15 +148,18 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       } else if (action === 'page') {
         const { html, notices } = await standaloneProgramHtml(target, source.id)
         if (await window.desktopAPI.exportHtml({ suggestedName: '独立网页.html', html }))
-          setNotice(['已另存此网页，按网页自身布局显示，不含课件播放器。', ...notices].join(' '))
+          setNotice(['已另存此网页，按网页自身布局显示，不含课件播放器。',
+            await rememberProgramCopy(target, source.id, snapshot, html), ...notices].join(' '))
       } else if (action === 'canvas') {
         const { notices, ...data } = await packProgramWithCanvas(target, source.id)
         if (await window.desktopAPI.exportBinary({ extension: 'zip', ...data }))
-          setNotice(['已取出含画布修改的源码。', ...notices].join(' '))
+          setNotice(['已取出含画布修改的源码。',
+            await rememberProgramCopy(target, source.id, snapshot, data.bytes), ...notices].join(' '))
       } else if (action === 'extract' && source.format === 'html') {
         const data = await packProgramOriginal(target, source.id)
         if (await window.desktopAPI.exportBinary({ extension: 'zip', ...data }))
-          setNotice('已取出采用时的网页源码。画布内的修改保留在工程中。')
+          setNotice('已取出采用时的网页源码。画布内的修改保留在工程中。' +
+            await rememberProgramCopy(target, source.id, snapshot, data.bytes))
       } else if (action === 'extract' && source.format === 'image') {
         const asset = target.project.assets[source.id], bytes = target.resources.assets[source.id]
         const extension = originalImageExtension(source.name, asset?.mimeType)
@@ -207,7 +212,8 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       if (typeof text !== 'string') throw new Error('当前改动无法对应到「' + path + '」，请在源码中核对。')
       return text
     }
-    return { kernel, target, folder, read, records: instance.authoring?.records }
+    return { kernel, target, folder, read, records: instance.authoring?.records,
+      origin: () => programCopyOrigin(target, id, useEditorStore.getState().courseView.snapshot) }
   }
 
   async function mergeCopy(id: string, edits: CopyEdit[]) {

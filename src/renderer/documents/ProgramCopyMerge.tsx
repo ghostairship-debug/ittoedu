@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { mergedDocumentSource } from '../../shared/document/sourceMerge'
-import { compareProgramCopies, resolvedCopyEdits, type CopyEdit } from './programCopyFiles'
+import { compareProgramCopies, programCopyFiles, resolvedCopyEdits, type CopyEdit } from './programCopyFiles'
+import { programCopyBase, type ProgramCopyOrigin } from './programCopyHistory'
 import { SourceCodeDiff } from '../lessonWorkspace/view/WorkspaceSourceDiff'
 import type { ComponentAuthoring } from '../../shared/contracts/component-platform'
 
@@ -10,7 +11,7 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
   entry: string
   members?: string[]
   protectedPath?: string
-  current(): { read(path: string): string; records?: ComponentAuthoring['records'] }
+  current(): { read(path: string): string; records?: ComponentAuthoring['records']; origin(): ProgramCopyOrigin }
   apply(edits: CopyEdit[]): Promise<void>
   disabled: boolean
 }) {
@@ -19,7 +20,7 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
   const html = path === entry, batch = !path
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
-  const [preview, setPreview] = useState<ReturnType<typeof compareProgramCopies>>()
+  const [preview, setPreview] = useState<ReturnType<typeof compareProgramCopies> & { revision?: number }>()
   const form = useRef<HTMLFormElement>(null)
   const compared = !!preview
   useEffect(() => {
@@ -45,30 +46,32 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
     <label>合回文件<select aria-label="合回文件" value={path} onChange={event => {
       setPath(event.target.value); setPreview(undefined); setIssue('')
     }}>{[entry, ...members ?? []].map(file => <option key={file} value={file}>{file}</option>)}<option value="">{members ? '多个文件（ZIP）' : '源码包（ZIP）'}</option></select></label>
-    <p>{!batch ? '选择同一文件取出时和外部改后的两个版本。仅合并选定文件，不改外部文件。'
-      : members ? '比较两个源码包，按相对路径合回选中的文本文件。新增文件请手动勾选。不删除缺失文件，不更换二进制资源。'
-      : '选择取出时和外部改后的两个源码包。单页工程只合回入口 ' + entry + '。'}</p>
+    <p>选择外部改后的文件。本机会查找这份工程的取出稿。若改自其他版本，请同时选择当时取出的文件。
+      {batch && (members ? '新增文件请手动勾选。不删除缺失文件，不更换二进制资源。' : '单页工程只合回入口 ' + entry + '。')}</p>
     <form ref={form} key={path} onSubmit={event => {
       event.preventDefault()
       const inputs = event.currentTarget.elements
       void run(async () => {
         setPreview(undefined)
-        const [base, incoming] = await Promise.all(['base', 'incoming'].map(async name => {
-          const file = (inputs.namedItem(name) as HTMLInputElement).files?.[0]
-          if (!file) throw new Error('请选择取出时和改后的两份文件。')
-          return new Uint8Array(await file.arrayBuffer())
-        }))
-        const { read, records } = current()
-        setPreview(compareProgramCopies(entry, members, path, base!, incoming!, read, protectedPath, records))
+        const selected = (name: string) => (inputs.namedItem(name) as HTMLInputElement).files?.[0]
+        const base = selected('base'), incoming = selected('incoming')
+        if (!incoming) throw new Error('请选择外部改后的文件。')
+        const returned = programCopyFiles(entry, path, new Uint8Array(await incoming.arrayBuffer()))
+        const { read, records, origin } = current()
+        const original = base ? { files: new Uint8Array(await base.arrayBuffer()), revision: undefined }
+          : await programCopyBase(origin(), returned, protectedPath)
+        const result = compareProgramCopies(entry, members, path, original.files, returned, read, protectedPath, records)
+        setPreview({ ...result, revision: original.revision })
       })
     }}>
-      {(['base', 'incoming'] as const).map(name => <label key={name}>
+      {(['incoming', 'base'] as const).map(name => <label key={name}>
         {name === 'base' ? '取出时的 ' : '外部改后的 '}{batch ? 'ZIP' : html ? 'HTML' : path}
-        <input type="file" name={name} accept={batch ? '.zip' : html ? '.html,.htm' : /\.[a-z0-9]+$/i.exec(path)?.[0]} required onChange={() => { setPreview(undefined); setIssue('') }} />
+        <input type="file" name={name} accept={batch ? '.zip' : html ? '.html,.htm' : /\.[a-z0-9]+$/i.exec(path)?.[0]} required={name === 'incoming'} onChange={() => { setPreview(undefined); setIssue('') }} />
       </label>)}
       <button type="submit">对比改动</button>
     </form>
     {preview && <div>
+      {preview.revision !== undefined && <p>已对比本机记录的第 {preview.revision} 版取出稿。</p>}
       {[...preview.notices, ...notices].map((message, i) => <p key={i} role="alert">{message}</p>)}
       {rows.map((row, index) => <div key={row.path}>
         {batch && <label><input type="checkbox" checked={row.selected} onChange={e => update(index, { selected: e.target.checked })} />

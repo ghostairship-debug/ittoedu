@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { strToU8, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
-import { compareProgramCopies, resolvedCopyEdits } from '../../src/renderer/documents/programCopyFiles'
+import { compareProgramCopies, programCopyFiles, resolvedCopyEdits } from '../../src/renderer/documents/programCopyFiles'
+import { commonCopyFiles } from '../../src/renderer/documents/programCopyHistory'
 import { applyProgramDataEdit, inspectProgramDataRows } from '../../src/shared/html/programDataRows'
 import type { ComponentAuthoring } from '../../src/shared/contracts/component-platform'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
@@ -9,6 +10,22 @@ import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRe
 const entry = 'index.html'
 const pack = (files: Record<string, string>) => zipSync(Object.fromEntries(
   Object.entries(files).map(([path, text]) => [path, strToU8(text)])))
+
+it('keeps an unambiguous member usable when other exported files have forked', () => {
+  const file = 'src/name.js', script = 'const name = "West"'
+  const first = programCopyFiles(entry, '', pack({ [entry]: 'one', [file]: script, 'former.js': '1' }))
+  const second = programCopyFiles(entry, '', pack({ [entry]: 'two', [file]: script, 'new.js': '2' }))
+  const common = commonCopyFiles(commonCopyFiles(first, second), second)
+  expect(common.get(entry)).toBeNull()
+  expect(common.get('former.js')).toBeNull()
+  expect(common.get('new.js')).toBeNull()
+  const base = new Map([[file, common.get(file)!]])
+  const incoming = programCopyFiles(entry, '', pack({ [file]: 'const name = "North"' }))
+  const result = compareProgramCopies(entry, [file], '', base, incoming, () => script)
+  expect(resolvedCopyEdits(result.comparisons)).toEqual([{ path: file, before: script, next: 'const name = "North"' }])
+  expect(compareProgramCopies(entry, [file], '', base, incoming, () => 'const name = "East"')
+    .comparisons[0].plan.conflicts.length).toBeGreaterThan(0)
+})
 
 it('merges new display labels with an unsaved amount on the same record', () => {
   const base = 'const rows=[{id:"A",label:"west",amount:1},{id:"B",label:"east",amount:1}];' +
