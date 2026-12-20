@@ -44,6 +44,40 @@ it('moves addresses and the name definition on insertion without changing the na
   expect(view.sheets[1].cells[0]).toMatchObject({ formula: 'SUM(Data!$A$2:YTD1)', value: 10 })
 })
 
+it('renames the addressed sheet of a defined range independently of the name scope', async () => {
+  const initial = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create', sheets: [
+    { name: '数据', rows: [[2], [4]] },
+    { name: '旧数据', rows: [[21, { formula: 'SUM(Amounts)' }]] },
+  ] })
+  const pkg = new OfficePackage(initial.bytes), xml = pkg.xml(pkg.main())
+  const names = xml.createElementNS(NS.sheet, 'definedNames')
+  xml.documentElement.insertBefore(names, children(xml.documentElement, NS.sheet, 'calcPr')[0] ?? null)
+  for (const [name, formula, scope] of [
+    ['Amounts', '数据!$A$1:$A$2'], ['LocalSource', "'数据'!$A$2", '1'],
+    ['Other', '旧数据!$A$1', '0'], ['Here', '$A$1', '0'],
+  ]) {
+    const item = xml.createElementNS(NS.sheet, 'definedName')
+    item.setAttribute('name', name)
+    if (scope) item.setAttribute('localSheetId', scope)
+    item.textContent = formula
+    names.appendChild(item)
+  }
+  pkg.write(pkg.main())
+  const edited = await applyOfficeContent(pkg.save(), { format: 'xlsx', operation: 'edit', edits: [
+    { type: 'sheetRename', sheet: '数据', name: "O'Brien 数据" },
+    { type: 'sheetAdd', name: '数据' }, { sheet: '数据', cell: 'A1', value: 99 },
+  ] })
+  const saved = new OfficePackage(edited.bytes)
+  const refs = children(saved.xml(saved.main()).documentElement, NS.sheet, 'definedNames')[0]
+  expect(children(refs, NS.sheet, 'definedName').map(n => [n.getAttribute('name'), n.textContent, n.getAttribute('localSheetId') || undefined])).toEqual([
+    ['Amounts', "'O''Brien 数据'!$A$1:$A$2", undefined], ['LocalSource', "'O''Brien 数据'!$A$2", '1'],
+    ['Other', '旧数据!$A$1', '0'], ['Here', '$A$1', '0'],
+  ])
+  const view = inspectOfficeContent(edited.bytes, 'xlsx')
+  if (view.format !== 'xlsx') throw new Error('Expected XLSX')
+  expect(view.sheets[1].cells[1]).toMatchObject({ formula: 'SUM(Amounts)', value: 6 })
+})
+
 it('fills the cell on either side of a name while preserving spacing, strings and valid whole-column ranges', () => {
   const formula = `SUM(YTD1 : A$1, 'Other Sheet'!$A1:YTD1, A1048577:B1, C:$F)&"YTD1:A1"`
   expect(fillRange(rangeBetween('D2', 'E2'), 'right', () => ({ formula }))).toEqual([

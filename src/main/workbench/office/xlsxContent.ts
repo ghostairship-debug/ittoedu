@@ -7,7 +7,7 @@ import type { RowPermutation } from '../../../shared/workbench/workbookStructure
 import { calculateXlsxHeadless, mapXlsxFunctionNames, xlsxFutureFunctionName, type XlsxCalculationSheet } from './xlsxHeadlessCalculation'
 import { editXlsxObject } from './xlsxObjectCompiler'
 import { shiftFormulaReferences } from './xlsxFormulaReferences'
-import { shiftA1Range, shiftAxisInterval, xlsxAxisChange, type XlsxAxisChange } from '../../../shared/workbench/xlsxReferenceSyntax'
+import { parseA1Range, shiftA1Range, shiftAxisInterval, xlsxAxisChange, type XlsxAxisChange } from '../../../shared/workbench/xlsxReferenceSyntax'
 import { editXlsxRules, inspectXlsxRules, shiftXlsxValidations } from './xlsxRuleEngine'
 import { xlsxConditionalStyle, xlsxRuleContains, xlsxValidationFeedback } from '../../../shared/workbench/xlsxRules'
 import { transferXlsxRange } from './xlsxRangeTransfer'
@@ -267,10 +267,18 @@ function assertWorkbookStructureEditable(pkg: OfficePackage) {
   const protection = descendants(pkg.xml(pkg.main()), NS.sheet, 'workbookProtection')[0]
   if (protection && ['1', 'true', 'on'].includes(protection.getAttribute('lockStructure') ?? '')) throw new Error('工作簿结构受保护，请先在原软件中解除结构保护。')
 }
-/** Refuse unsupported dependency changes rather than silently breaking names, charts or formulas. */
-function assertSheetReferencesEditable(pkg: OfficePackage, target: Sheet, operation: 'rename' | 'delete' | 'move') {
-  const deleting = operation === 'delete', moving = operation === 'move'
+/** A direct name binds its whole A1 area to one sheet, independently of localSheetId. */
+function directNamedRange(formula: string) {
+  const match = /^(\s*=?\s*)(?:'((?:[^'\[\]:]|'')+)'|([\p{L}\p{N}_.]+))!(\s*[\w$]+(?:\s*:\s*[\w$]+)?\s*)$/u.exec(formula)
+  if (!match) return
+  const range = parseA1Range(match[4])
+  if (!range || !range.last && !(range.first.row && range.first.column)) return
+  return { sheet: match[2]?.replaceAll("''", "'") ?? match[3], prefix: match[1], area: match[4] }
+}
+function prepareSheetReferences(pkg: OfficePackage, target: Sheet, edit: Extract<XlsxPrimitiveEdit, { type: 'sheetRename' | 'sheetDelete' | 'sheetMove' }>) {
+  const deleting = edit.type === 'sheetDelete', moving = edit.type === 'sheetMove'
   const action = deleting ? '删除' : moving ? '移动' : '改名'
+  const main = pkg.main(), renamed = new Map<Element, string>()
   const escaped = target.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const quoted = target.name.replaceAll("'", "''").replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const reference = new RegExp(`(?:'${quoted}'|(?:^|[^A-Za-z0-9_.])${escaped})\\s*!`, 'i')
@@ -283,6 +291,14 @@ function assertSheetReferencesEditable(pkg: OfficePackage, target: Sheet, operat
       if (name === 'definedName' && deleting && Number(node.getAttribute('localSheetId')) === index && node.hasAttribute('localSheetId')) continue
       if (['f', 'formula', 'formula1', 'formula2', 'definedName', 'calculatedColumnFormula', 'totalsRowFormula'].includes(name ?? '')) {
         const formula = node.textContent ?? ''
+        if (edit.type === 'sheetRename' && part === main && node.namespaceURI === NS.sheet && name === 'definedName') {
+          const ref = directNamedRange(formula)
+          if (ref) {
+            if (ref.sheet.toLocaleLowerCase() === target.name.toLocaleLowerCase())
+              renamed.set(node, ref.prefix + "'" + edit.name.replaceAll("'", "''") + "'!" + ref.area)
+            continue
+          }
+        }
         // 3-D and external references require a dedicated dependency-aware operation.
         // MS-XLSX 2.2.2 excludes operators and delimiters, not Unicode or symbols, from unquoted sheet names.
         if ((!moving && reference.test(formula)) || /(?:'[^']*'|[^ :'\[\]\\?^*\/+&=<>%,-]+):(?:'[^']*'|[^ :'\[\]\\?^*\/+&=<>%,-]+)!/.test(formula) || /'(?:[^']|'')*:(?:[^']|'')*'\s*!/.test(formula)) throw new Error(`工作表 ${target.name} 被公式、名称或图表引用；当前简单${action}不能可靠维护该依赖，请使用专业格式操作。`)
@@ -290,6 +306,7 @@ function assertSheetReferencesEditable(pkg: OfficePackage, target: Sheet, operat
       if (!moving && node.getAttribute('sheet')?.toLocaleLowerCase() === target.name.toLocaleLowerCase()) throw new Error(`工作表 ${target.name} 被透视表或其他结构引用；请先处理依赖。`)
     }
   }
+  for (const [node, formula] of renamed) node.textContent = formula
 }
 function remapSheetPositions(pkg: OfficePackage, previous: Sheet[], current: Sheet[], deleted?: Sheet) {
   const xml = pkg.xml(pkg.main())
@@ -717,19 +734,19 @@ export function editXlsx(pkg: OfficePackage, request: Omit<OfficeRequest<'xlsx',
       if (!sheet) throw new Error(`Excel 工作表不存在：${edit.sheet}`)
       if (edit.type === 'sheetRename') {
         validateSheetName(allSheets, edit.name, sheet.name)
-        if (sheet.name !== edit.name) assertSheetReferencesEditable(pkg, sheet, 'rename')
+        if (sheet.name !== edit.name) prepareSheetReferences(pkg, sheet, edit)
         sheet.node.setAttribute('name', edit.name)
       } else if (edit.type === 'sheetMove') {
         if (edit.index >= allSheets.length) throw new Error('工作表排序位置超出范围。')
         // Reversing 3-D endpoints can require rewriting the reference itself.
         // Preserve the original formula by refusing moves we cannot maintain.
-        assertSheetReferencesEditable(pkg, sheet, 'move')
+        prepareSheetReferences(pkg, sheet, edit)
         const container = sheet.node.parentNode!, remaining = allSheets.filter(value => value !== sheet)
         container.removeChild(sheet.node); container.insertBefore(sheet.node, remaining[edit.index]?.node ?? null)
         remapSheetPositions(pkg, allSheets, sheets(pkg))
-      } else {
+      } else if (edit.type === 'sheetDelete') {
         if (allSheets.length <= 1 || (!sheet.state && allSheets.filter(value => !value.state).length <= 1)) throw new Error('工作簿必须保留至少一张可见工作表。')
-        assertSheetReferencesEditable(pkg, sheet, 'delete')
+        prepareSheetReferences(pkg, sheet, edit)
         deletedSheetIds.add(Number(sheet.sheetId))
         const id = sheet.node.getAttributeNS(NS.officeRelationship, 'id')
         sheet.node.parentNode?.removeChild(sheet.node)
