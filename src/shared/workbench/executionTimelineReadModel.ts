@@ -137,6 +137,8 @@ export function isExecutionDelegationItem(item: Pick<ExecutionItem, 'type' | 'so
 export function htmlDraftDocumentId(item: Pick<ExecutionItem, 'source' | 'type' | 'itemId' | 'data'>): string | undefined {
   if (item.itemId !== HTML_DRAFT_COMMIT_ITEM_ID && !(item.source === 'builtin' && item.itemId.startsWith(HTML_DRAFT_COMMIT_ITEM_ID + ':'))) return
   if (item.source === 'external-mcp') return item.type === 'edit' && item.data.status === 'ready' ? item.data.documentId : undefined
+  if (item.type === 'document.commit' && item.itemId === HTML_DRAFT_COMMIT_ITEM_ID && item.data.status === 'ready')
+    return item.data.documentId
   return item.type === 'document.commit' && (item.data.applicationStatus ?? item.data.status) === 'applied' ? item.data.documentId : undefined
 }
 

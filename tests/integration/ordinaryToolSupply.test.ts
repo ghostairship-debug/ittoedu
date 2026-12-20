@@ -42,6 +42,19 @@ const patchCall = (body: Body, oldText: string, newText: string): Call => ({
 
 const example = '首次点击后 disabled 会阻止重复报名。示例：\n\n~~~html\n' + page + '\n~~~'
 
+function enableDelivery({ documents, root, workspace }: Pick<Awaited<ReturnType<typeof desktop>>, 'documents' | 'root' | 'workspace'>) {
+  documents.tools.configureHostServices({ deliveries: new DocumentDeliveryService({
+    documents: { read: documents.internalAPI.read, saveWithFact: documents.saveWithFact.bind(documents),
+      lookupSave: documents.lookupSave.bind(documents),
+      withFileLease: (id, work) => documents.registry.get(id).withFileLease(lease => work(() => lease.read())) },
+    operations: new DocumentDeliveryOperationStore(join(root, 'delivery')), authorize: async () => {},
+    resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested,
+      () => ({ permission: 'workspace', workspaceRoot: workspace.rootPath })),
+    resolveExportDestination: async () => null, writer: workbenchExportWriter,
+    build: { build: async () => { throw new Error('Unexpected export') } },
+  }) })
+}
+
 function draftReceipt(service: ExecutionDesktopService, run: ExecutionRunRecord) {
   const created = run.tools.find(tool => tool.call.name === 'file.create')
   const itemId = created ? HTML_DRAFT_COMMIT_ITEM_ID + ':' + created.callId : HTML_DRAFT_COMMIT_ITEM_ID
@@ -1284,16 +1297,7 @@ it('routes identical source to chat, the bound draft and one discovered save wit
   })
   const schedule = join(workspace.rootPath, '排期.txt')
   await writeFile(schedule, scheduleText)
-  documents.tools.configureHostServices({ deliveries: new DocumentDeliveryService({
-    documents: { read: documents.internalAPI.read, saveWithFact: documents.saveWithFact.bind(documents),
-      lookupSave: documents.lookupSave.bind(documents),
-      withFileLease: (id, work) => documents.registry.get(id).withFileLease(lease => work(() => lease.read())) },
-    operations: new DocumentDeliveryOperationStore(join(root, 'delivery')), authorize: async () => {},
-    resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested,
-      () => ({ permission: 'workspace', workspaceRoot: workspace.rootPath })),
-    resolveExportDestination: async () => null, writer: workbenchExportWriter,
-    build: { build: async () => { throw new Error('Unexpected export') } },
-  }) })
+  enableDelivery({ documents, root, workspace })
   await send(makePage)
   const [{ documentId, epoch, revision }] = documents.registry.list()
   const session = documents.registry.get(documentId)
@@ -1541,6 +1545,53 @@ it.each<{
     expect(documents.registry.list()).toMatchObject([{ documentId: htmlDraftDocumentId(receipt!), binding: { kind: 'untitled' },
       dirty: true, model: { source: page } }])
   }
+})
+
+it.each([false, true])('previews a new page in the live conversation before settlement, explicit save %s', async save => {
+  const path = 'evening/index.html', updated = page.replace('9 席', '8 席')
+  let before: string | undefined, current: { target?: string; dirty?: boolean } | undefined
+  const h = await desktop((body, i): Reply => {
+    if (!i) return { name: 'file.write', input: { mode: 'create', path, content: page } }
+    if (i === 1) {
+      before = h.documents.registry.list()[0]?.documentId
+      return { name: 'file.patch', input: { path, oldText: '9 席', newText: '8 席' } }
+    }
+    if (i === 2) {
+      const facts = String(body.messages.findLast(m => m.role === 'user' && String(m.content).includes('"currentDocuments"'))?.content)
+      current = JSON.parse(facts.slice(facts.indexOf('{'))).currentDocuments[0]
+      if (save) return { name: 'file.save', input: { target: current?.target } }
+    }
+    return '人数调整好了。'
+  })
+  enableDelivery(h)
+  await h.service.operate({ type: 'timeline', conversationId: h.conversationId, consumerId: 'live' },
+    { id: 'view', isCurrent: () => true })
+  const run = await h.send('新建 evening/index.html，再改成 8 席。' + (save ? '保存。' : '最后一次改动暂不保存。'))
+  expect(before).toBeTruthy()
+  const delivery = await draftReceipt(h.service, run)
+  const preview = await h.service.events.findEvent(h.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID + ':preview')
+  expect(preview?.data).toMatchObject({ status: 'ready', documentId: before })
+  expect(preview?.data.applicationStatus).toBeUndefined()
+  expect(delivery?.data).toMatchObject({ applicationStatus: 'applied', documentId: before })
+  expect(current).toMatchObject({ target: expect.any(String), dirty: true })
+  expect(names(h.bodies[0])).not.toContain(wire('file.save'))
+  expect(names(h.bodies[2])).toContain(wire('file.save'))
+  expect(h.documents.registry.list()).toMatchObject([{ documentId: before, dirty: !save, undoDepth: 1, model: { source: updated } }])
+  expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(save ? updated : page)
+  await h.service.releaseTimelineClient('view')
+})
+
+it.each([true, false])('does not choose between pages at settlement, written together %s', async together => {
+  const write = (path: string): Call => ({ name: 'file.write', input: { mode: 'create', path, content: page } })
+  const batch = [write('one.html'), write('two.html')]
+  const h = await desktop((_, i) => (together ? [batch] : batch)[i] ?? '两份网页。')
+  await h.service.operate({ type: 'timeline', conversationId: h.conversationId, consumerId: 'live' },
+    { id: 'view', isCurrent: () => true })
+  const run = await h.send('给两组各做一份日程网页。')
+  expect(writtenPages(run)).toHaveLength(2)
+  expect(h.documents.registry.list()).toHaveLength(together ? 0 : 1)
+  expect((await draftReceipt(h.service, run))?.data.status).toBe('partial')
+  await h.service.releaseTimelineClient('view')
 })
 
 it('continues from actual saved files and a later unsaved patch without replaying either', async () => {

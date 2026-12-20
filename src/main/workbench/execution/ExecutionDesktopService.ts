@@ -206,6 +206,7 @@ export class ExecutionDesktopService {
     })
     this.engine = new ExecutionEngine({ registry: options.documents.registry, gateway: options.documents.tools, runs: this.runs, events: this.events,
       createHtmlDraft: (source, resources, runId, isCurrent) => options.documents.createHtmlDraft(source, resources, runId, isCurrent),
+      viewingConversation: id => [...this.timelineViews.values()].some(views => [...views.values()].some(view => view.conversationId === id)),
       receiveWrittenHtml: async (root, paths, runId, active) => {
         const entry = await AcpHtmlEntry.begin(root, false)
         entry.observe(runId, { kind: 'edit', status: 'completed', locations: paths.map(path => ({ path })) })

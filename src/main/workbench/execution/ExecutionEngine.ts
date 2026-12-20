@@ -159,6 +159,7 @@ export interface ExecutionEngineOptions {
   diagnoseRequestPrefix?: boolean
   initialCompiler?: PayloadCompiler
   createHtmlDraft?(source: string, resources: DocumentResources, runId: string, isCurrent: () => boolean): Promise<DocumentSnapshot>
+  viewingConversation?(conversationId: string): boolean
   receiveWrittenHtml?(root: string, paths: string[], runId: string, active: () => boolean): Promise<ExecutionEventInput['data'] | undefined>
   programmatic?: ProgrammaticToolRunner
   /** The existing conversation owner persists a user preference; this loop keeps only ordered accepted facts. */
@@ -226,6 +227,7 @@ interface ActiveRun {
   workspaceInput?: { source?: string }
   deliveredReplies?: Map<string, string>
   openingCatalog?: boolean
+  previewedPage?: boolean
   htmlCatalog?: 'draft' | 'file'
   htmlFileAtSend?: { documentId: string; path: string; revision: number; target: string }
   /** Same source as the sent document, including the software-owned edits
@@ -566,7 +568,9 @@ function needsMaterialReader(attachments: NonNullable<ExecutionStart['inputConte
 function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, active?: ActiveRun,
   attachments = active?.record.input.inputContext?.attachments, workspaceInput = active?.workspaceInput,
   history = active?.record.input.inputContext?.context.length): ModelToolDefinition[] {
-  const quick = new Set(['file.list', 'file.read', 'file.create', 'file.write', 'file.patch', 'file.open', 'programmatic.execute', LOAD_TOOLS])
+  // A path edit can attach the live document without a file.open call.
+  // The gateway supplies file.save only once a writable target exists.
+  const quick = new Set(['file.list', 'file.read', 'file.create', 'file.write', 'file.patch', 'file.open', 'file.save', 'programmatic.execute', LOAD_TOOLS])
   if (history) quick.add('context.read')
   // A supplied original may need an ordinary program to read or transform it.
   // Only advertise execution already available under this run's grant.
@@ -580,7 +584,6 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
   if (active && [...active.documentNames.values()].some(name => /\.html?$/i.test(name)))
     for (const name of previewActions(active)) quick.add(name)
   if (active?.documentNames.size) {
-    quick.add('file.save')
     quick.add('document.export')
     if (project) for (const name of [...draftProjectTools, 'task.note', 'file.copy', 'file.trash']) quick.add(name)
     if (active.record.tools.some(tool => {
@@ -5810,14 +5813,24 @@ export class ExecutionEngine {
     if (prior.status !== 'completed' && !(prior.status === 'partial' && delivery?.data.applicationStatus === 'applied')) return
     return { prior, delivery }
   }
-  private async receiveWrittenPages(record: ExecutionRunRecord, active: () => boolean) {
+  private async receiveWrittenPages(record: ExecutionRunRecord, active: () => boolean, preview = false) {
     const paths = writtenPages(record)
-    if (!paths.length || !record.input.workspaceRoot || !this.options.receiveWrittenHtml) return
+    if (!paths.length || !record.input.workspaceRoot || !this.options.receiveWrittenHtml || preview && paths.length !== 1) return
     const eventId = record.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID
-    if (await this.options.events.findEvent(record.input.conversationId, eventId)) return
+    if (preview && !record.tools.some(tool => tool.call.name === 'file.write'
+      && (tool.call.input as { mode?: string } | null)?.mode === 'create' && tool.result?.kind === 'read'
+      && (tool.result.data as { path?: string } | null)?.path === paths[0] && serviceToolOutcome(tool.call.name, tool.result)?.status === 'written')) return
+    if (!preview && await this.options.events.findEvent(record.input.conversationId, eventId)) return
     const result = await this.options.receiveWrittenHtml(record.input.workspaceRoot, paths, record.runId, active)
       .catch((error): ExecutionEventInput['data'] => ({ status: 'partial', label: '文件已写入，未能自动打开网页',
         text: error instanceof Error ? error.message : paths.join('、') }))
+    // A preview can navigate to a saved file, but has no final delivery identity.
+    // The full set of pages and the current draft are checked again at settlement.
+    if (preview) {
+      if (result?.status !== 'ready' || !active()) return
+      await this.event(record, HTML_DRAFT_COMMIT_ITEM_ID, 'document.commit', result, 'snapshot', eventId + ':preview')
+      return true
+    }
     if (result) await this.event(record, HTML_DRAFT_COMMIT_ITEM_ID, 'document.commit',
       result.status === 'ready' ? { ...result, applicationStatus: 'applied', status: 'applied' } : result,
       'snapshot', eventId)
@@ -6909,6 +6922,10 @@ export class ExecutionEngine {
           },
         })
         await this.deliverObservationRound(active, calls.slice(observationsDeliveredThrough))
+        if (active.openingCatalog && !active.previewedPage && this.options.viewingConversation?.(record.input.conversationId)
+          && calls.some(tool => serviceToolOutcome(tool.call.name, tool.result)?.status === 'written'))
+          active.previewedPage = await this.receiveWrittenPages(record, () => !active.stopped && !active.controller.signal.aborted, true)
+            .catch(() => undefined)
         if (await this.applySteering(active)) continue
         // A standalone calculation generally supplies the next authoring step.
         // Observe it once, without blocking a batch or any unrelated background job.
