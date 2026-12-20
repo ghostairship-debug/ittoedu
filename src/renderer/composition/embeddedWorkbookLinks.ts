@@ -139,6 +139,7 @@ export function useEmbeddedWorkbookLinks() {
   const editing = useRef(new Set<string>())
   const session = useMemo(() => ({
     active: true, checks: new Map<string, symbol>(),
+    mismatch: null as { key: string; statusMessage: string } | null,
     trusted: new Map<string, { address: string; version: string; moves?: WorkbookStructureEdit[] }>(),
     // One accepted DOCX per open document, epoch and asset. Never infer an
     // ancestor from the path or from a locally edited copy after reopening.
@@ -166,6 +167,13 @@ export function useEmbeddedWorkbookLinks() {
         !(origin?.embedded && ownProject(directory, doc.binding.path, origin.path)))))
   }
   function notice(key: string, message: string) {
+    // Two originals in the same GLX can produce identical status text. Only
+    // retire this original's own warning if it is still on the status bar.
+    if (!message && session.mismatch?.key === key) {
+      const { statusMessage } = session.mismatch
+      session.mismatch = null
+      if (useEditorStore.getState().statusMessage === statusMessage) kernel.setFeedback({ statusMessage: null })
+    }
     setNotices(current => current[key] === message || (!message && !current[key]) ? current : { ...current, [key]: message })
   }
 
@@ -269,7 +277,9 @@ export function useEmbeddedWorkbookLinks() {
           const message = '来源与工程中采用的版本不同，请核对后刷新' + (format === 'xlsx' ? '工作簿。' :
             format === 'html' ? '网页。' : format === 'design.json' ? '设计稿。' : format === 'image' ? '图片。' : '文档。')
           notice(key, message)
-          kernel.setFeedback({ statusMessage: path + ' · ' + message })
+          const statusMessage = path + ' · ' + message
+          session.mismatch = { key, statusMessage }
+          kernel.setFeedback({ statusMessage })
           return
         }
         if (editing.current.has(key)) {

@@ -62,6 +62,27 @@ it('keeps a missing manual Excel source local to the link when opening a standal
   expect(host.operations).toHaveLength(0)
 })
 
+it.each([null, '已保留其他页面的输入。'])('retires only the manual refresh warning when the next status is %s', async next => {
+  const [local, incoming] = await Promise.all([sheet(20), sheet(19)])
+  const { project, path } = manualWorkbook(local)
+  let refreshing = false
+  const { host, panel } = await open(project, { book: local }, req => {
+    if (req.type !== 'workspace-links' || req.request.action !== 'read') throw new Error(req.type)
+    if (refreshing && next) state().courseKernel.setFeedback({ statusMessage: next })
+    return { bytes: incoming, version: version(incoming) }
+  })
+  const source = () => panel('view', 'book')
+  await waitFor(() => expect(source().notice).toContain('来源与工程中采用的版本不同'))
+  expect(state().statusMessage).toBe(path + ' · ' + source().notice)
+  expect(host.operations).toHaveLength(0)
+  refreshing = true
+  await act(async () => { await source().apply({ action: 'refresh' }) })
+  expect(source().notice).toBeFalsy()
+  expect(state().statusMessage).toBe(next)
+  expect(source().link).toMatchObject({ mode: 'manual', path, version: version(incoming) })
+  expect(host.first.read().undoDepth).toBe(1)
+})
+
 it('does not replace manual workbook edits with a later disk save, then adopts the compared Git revision', async () => {
   const [local, stored, recent] = await Promise.all([sheet(1), sheet(2), sheet(3)])
   const { project, path } = manualWorkbook(local, 'before'), commit = 'a'.repeat(40)

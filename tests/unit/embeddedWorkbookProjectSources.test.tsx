@@ -106,6 +106,21 @@ it('follows two same-named workbooks in one GLX save without projecting unrelate
   expect(projectBook).toHaveBeenCalledTimes(2)
 })
 
+it('keeps the other workbook warning when two originals in a GLX have the same displayed source', async () => {
+  const { panel, store, notify } = await open()
+  for (const id of ['left', 'right']) await act(async () => { await panel(id).apply({ action: 'pause' }) })
+  store(await sheet(11), await sheet(12))
+  await notify()
+  await waitFor(() => expect(panel('right').notice).toContain('来源与工程中采用的版本不同'))
+  expect(panel('left').notice).toBe(panel('right').notice)
+  const warning = path + ' · ' + panel('right').notice
+  await act(async () => { await panel('left').apply({ action: 'refresh' }) })
+  expect(panel('left').notice).toBeFalsy()
+  expect(state().statusMessage).toBe(warning)
+  await act(async () => { await panel('right').apply({ action: 'refresh' }) })
+  expect(state().statusMessage).toBeNull()
+})
+
 it('checks the chosen original and its structural edits through refresh, relocation, Git and switching back to XLSX', async () => {
   const { host, panel, book, reads, notify, store } = await open()
   const left = await sheet(11), right = await sheet(30)
