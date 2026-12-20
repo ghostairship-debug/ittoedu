@@ -365,7 +365,7 @@ const lookupSchema = loadToolsSchema.extend({ query: z.string().optional() })
 const namedLoadSchema = z.toJSONSchema(lookupSchema.omit({ families: true })) as ModelJsonObject
 function withNamedDiscovery(tools: ModelToolDefinition[], hint = '') {
   return tools.map(tool => tool.name !== LOAD_TOOLS ? tool : { ...tool, inputSchema: namedLoadSchema,
-    description: '用 query 按用途查找，关键词可用空格分隔。唯一匹配直接展开参数，多项用 names 选择。' + hint })
+    description: '用 query 按用途查找，关键词可用空格分隔。唯一匹配直接展开参数，多项用 names 选择。空调用看可查范围。' + hint })
 }
 
 function searchOperations(candidates: Map<string, string>, query: string) {
@@ -440,6 +440,9 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
   history = active?.record.input.inputContext?.context.length): ModelToolDefinition[] {
   const quick = new Set(['file.list', 'file.read', 'file.create', 'file.write', 'file.patch', 'file.open', 'programmatic.execute', LOAD_TOOLS])
   if (history) quick.add('context.read')
+  // A supplied original may need an ordinary program to read or transform it.
+  // Only advertise execution already available under this run's grant.
+  if (attachments?.some(item => item.representationId === 'original-file')) quick.add('compute.run')
   if (!workspaceInput || active?.record.workflow) quick.add('workflow')
   const delivered = active?.record.workflow?.status === 'completed'
   if (delivered) for (const name of ['programmatic.read', 'file.observe', 'file.reconcile']) quick.add(name)
@@ -461,7 +464,12 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
     quick.add('image.preview')
     quick.add('artifact.save')
   }
-  if (imageJob || active?.record.tools.some(tool => tool.call.name === 'compute.run' && tool.result?.kind === 'read')) {
+  const computation = active?.record.tools.some(tool => tool.call.name === 'compute.run' && tool.result?.kind === 'read')
+  if (computation) {
+    quick.add('artifact.save')
+    quick.add('context.read')
+  }
+  if (imageJob || computation) {
     for (const name of ['job.wait', 'job.status', 'job.cancel']) quick.add(name)
   }
   const requested = (name: string) => active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? '')
@@ -2219,8 +2227,6 @@ export class ExecutionEngine {
       const candidates = await this.options.gateway.discoverRunToolNames(runId)
       assertActive()
       const query = input.query?.trim()
-      if (!query) return { loaded: [], hint: '用 query 搜索用途，例如“搜索 正文”。'
-        + (candidates.includes('skills.list') ? '查看已有方法可查 skills。' : '') }
       const operations = new Map(candidates.map(name => [name, toolRegistration(name)?.description ?? '']))
       const host = await this.runTools(runId, active.permission, workspaceRoot,
         active.programCatalog ? 'glx' : executionContextToolProfile(active.record.input), active.loadedHostFamilies, active.loadedHostNames)
@@ -2229,9 +2235,11 @@ export class ExecutionEngine {
         operations.set(tool.name, tool.description)
       if (this.options.files && workspaceRoot && active.permission !== 'read-only')
         operations.set(createCourseFromHtmlTool.name, createCourseFromHtmlTool.description)
-      const matches = searchOperations(operations, query)
-      if (matches.length !== 1) return { loaded: [], tools: matches,
-        ...(!matches.length && { hint: '未匹配，请换用较短的用途关键词或工具名。' }) }
+      const matches = query ? searchOperations(operations, query) : []
+      if (!matches.length) return { loaded: [], tools: [],
+        queries: [...new Set([...operations.keys()].map(name => name.split('.')[0]))],
+        hint: (query ? '未匹配。' : '') + '可用 query 查这些名称或具体用途。' }
+      if (matches.length !== 1) return { loaded: [], tools: matches }
       names = [matches[0].name]
     }
     if (workspaceRoot && this.options.files?.workspaceScripts && active.permission !== 'read-only'
@@ -4430,7 +4438,8 @@ export class ExecutionEngine {
     const simpleProgram = !record.workflow && !record.steering?.length && (
       active.programCatalog && !active.loadedHostFamilies?.size && !active.loadedHostNames?.size
       || active.namedDiscovery && (active.workspaceInput || active.htmlCatalog || active.officeCatalog)
-        && !active.tools.some(tool => tool.name === 'compute.run' || tool.name === 'delegate.agent' || tool.name === 'workflow'))
+        && !active.tools.some(tool => tool.name === 'delegate.agent' || tool.name === 'workflow')
+        && !record.tools.some(tool => tool.call.name === 'compute.run'))
     const changedWork = Object.fromEntries(Object.entries(currentWork).filter(([key, value]) => {
       if (simpleProgram && (key === 'assembly' || !active.currentWorkFacts && (key === 'goalSource' || value === null
         || Array.isArray(value) && !value.length || key === 'workingNote' && Object.values(workingNote).every(v => Array.isArray(v) && !v.length)))) return false
@@ -4973,8 +4982,13 @@ export class ExecutionEngine {
                     originalImageRead: { sourceId: input.sourceId, imageIndexes: [0] } } } }
                 }
               }
+              // Resolve the public submitted script through the same owned
+              // receipt as its result. Other host-side arguments stay private.
+              const code = originalTool?.call.name === 'compute.run' && input.field?.path[0] === 'input'
+                ? (originalTool.call.input as { code?: unknown }).code : undefined
+              const value = typeof code === 'string' ? { input: { code } } : readableToolResult
               const message: ModelChatMessage | undefined = draft ? unfinished ? { role: 'assistant', content: unfinished.argumentsText } : undefined
-                : rawTool ? readableToolResult ? { role: 'tool', content: JSON.stringify(readableToolResult) } : undefined : source.messages[identity.index]
+                : rawTool ? value ? { role: 'tool', content: JSON.stringify(value) } : undefined : source.messages[identity.index]
               if (!message) throw new Error('该上下文位置不存在')
               const read = readContextMessage(message, rawTool ? { ...input, imageIndexes: undefined } : input)
               const observationData = originalTool?.result?.kind === 'read' && originalTool.result.data && typeof originalTool.result.data === 'object'

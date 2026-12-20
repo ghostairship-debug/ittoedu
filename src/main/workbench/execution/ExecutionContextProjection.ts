@@ -155,6 +155,10 @@ export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records
     ? projectProgrammaticModelResult(tool, records)! : tool.call.name === 'project.apply'
       ? projectContentApplyNavigation(tool.result, sourceId) : tool.call.name === 'tools.load'
         ? projectToolCatalogResult(tool, records, sourceId)! : tool.result, { sourceId })
+  if (tool.call.name === 'compute.run' && projected.kind === 'read' && typeof (tool.call.input as { code?: unknown }).code === 'string') {
+    projected = { ...projected, data: { ...projected.data as object,
+      codeRead: { tool: 'context.read', input: { sourceId: sourceId + '#/input/code' } } } }
+  }
   if (projected.kind === 'read' && projected.data && typeof projected.data === 'object'
     && (isViewObservationTool(tool.call.name) || isHtmlActionTool(tool.call.name))) {
     const data = projected.data as { actionReceipt?: import('../../../shared/workbench/toolPorts').ActionReceiptFacts; detail?: string; image?: unknown }

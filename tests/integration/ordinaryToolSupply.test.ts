@@ -213,6 +213,7 @@ it.each(['搜索文件正文', 'file.grep search current files for text', 'file_
   expect(parameters(bodies[0], 'tools.load')).toMatchObject({ properties: { query: {}, names: {} } })
   expect(JSON.stringify(parameters(bodies[0], 'tools.load'))).not.toContain('families')
   for (const body of bodies.slice(0, 2)) expect(names(body)).toEqual(expect.arrayContaining(['file.read', 'tools.load'].map(wire)))
+  expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { queries: expect.arrayContaining(['file', 'web']) } })
   expect(JSON.stringify(bodies[1].messages)).not.toContain('file.grep')
   expect(JSON.stringify(bodies[2].messages.at(-1))).toContain('file.grep')
   expect(names(bodies[2])).toContain(wire('file.grep'))

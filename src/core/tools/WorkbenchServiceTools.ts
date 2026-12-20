@@ -119,7 +119,7 @@ export const workbenchServiceRegistrations = [
     targets: () => [], handler: (context, input) => context.host.jobLogs(context.runId, { ...jobRef(input), after: input.after, limit: input.limit }) }),
   registerService(serviceDescriptor('job.cancel', 'read'), { capability: 'read', effect: 'job-cancel', family: 'jobs', supports: context => supportsWorkbenchService(context, 'jobs'),
     targets: () => [], handler: (context, input) => context.host.jobCancel(context.runId, jobRef(input)) }),
-  registerService(serviceDescriptor('compute.run', 'edit'), { capability: 'write', effect: 'compute-job', family: 'jobs', supports: context => supportsWorkbenchService(context, 'compute'),
+  registerService(serviceDescriptor('compute.run', 'edit'), { capability: 'write', effect: 'compute-job', family: 'jobs', supports: context => context.fileAccess !== 'read' && supportsWorkbenchService(context, 'compute'),
     targets: () => [], handler: (context, input) => context.host.runCompute(context.runId, context.operationId, { language: 'python', ...input }) }),
   registerService(serviceDescriptor('delegate.start', 'edit'), { capability: 'write', effect: 'delegation-job', family: 'jobs', supports: context => supportsWorkbenchService(context, 'delegation'),
     targets: () => [], handler: (context, input) => context.host.runDelegate(context.runId, context.operationId, input) }),

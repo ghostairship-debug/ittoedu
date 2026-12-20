@@ -57,7 +57,7 @@ export const hostArtifactSaveRegistration = registerArtifact({ name: 'artifact.s
   manual: { label: '保存成果文件', group: 'edit', targetKinds: [] },
 }, {
   capability: 'save', effect: 'artifact-delivery', family: 'jobs',
-  supports: context => context.workbenchServices !== false && (!('artifacts' in context) || context.artifacts !== false),
+  supports: context => context.fileAccess !== 'read' && context.workbenchServices !== false && (!('artifacts' in context) || context.artifacts !== false),
   targets: () => [],
   handler: (context, input) => context.host.saveArtifact(context.runId, context.operationId, context.requestDigest, input),
 })

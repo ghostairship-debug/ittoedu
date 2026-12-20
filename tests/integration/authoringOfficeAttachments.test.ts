@@ -7,6 +7,7 @@ import { expect, it } from 'vitest'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
+import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -60,7 +61,11 @@ it('gives opening chat the visible recalculated sheet, keeps the original availa
   const materials = new AttachmentService({ directory: join(root, 'materials') })
   const original = await materials.receiveBytes({ name: '周末.xlsx', bytes: new Uint8Array(await book.xlsx.writeBuffer()), source: { kind: 'drop' } })
   const host = new DocumentHostService(join(root, 'documents'))
-  host.tools.configureHostServices(attachmentHostToolServices(materials, host))
+  const compute = new ComputeJobService({ directory: join(root, 'compute'), backend: {
+    kind: 'pyodide', availability: async () => ({ available: true }),
+    start: async () => { throw new Error('Discussion started an unrequested calculation') },
+  } })
+  host.tools.configureHostServices({ ...attachmentHostToolServices(materials, host), compute })
   const requests: ModelRequest[] = []
   const provider: ModelProvider = { async *stream(request) {
     requests.push(request)
@@ -79,7 +84,12 @@ it('gives opening chat the visible recalculated sheet, keeps the original availa
     const result = await engine.wait(run.runId)
     expect(result.status, JSON.stringify(result.failure)).toBe('completed')
     expect(result.initialPayload?.explicitAttachments[0]?.previewCharacters).toBeGreaterThan(0)
-    expect(requests[0].tools?.some(tool => tool.name === 'material.read')).toBe(true)
+    expect(requests[0].tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['material.read', 'compute.run']))
+    expect(result.tools).toEqual([])
+    const readOnly = await engine.start({ ...result.input, conversationId: 'readonly', taskId: 'readonly', permission: 'read-only' })
+    await engine.wait(readOnly.runId)
+    expect(requests[1].tools?.map(tool => tool.name)).toContain('material.read')
+    expect(requests[1].tools?.map(tool => tool.name)).not.toContain('compute.run')
     const payload = JSON.stringify(requests[0].messages.filter(message => message.role === 'user'))
     expect(payload).toContain('C2 =A2-B2 → 5')
     expect(payload).toContain('仅列开头')

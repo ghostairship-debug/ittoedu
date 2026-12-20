@@ -92,24 +92,48 @@ async function fixture(provider: ModelProvider) {
   return { engine, gateway, runs, input, compute, computeStart, delegation, delegatedRun }
 }
 
+it('reads the exact submitted script from its receipt without scanning message positions or executing again', async () => {
+  let turn = 0
+  const code = 'print("可供修改的原稿 🧾")\n# ' + 'a'.repeat(13000)
+  const provider: ModelProvider = { async *stream(request) {
+    if (!turn++) { yield reply(request, 'compute.run', { code, outputNames: [] }); return }
+    const last = lastReceipt(request)
+    if (turn === 2 && last.kind === 'read') {
+      const input = (last.data as { codeRead?: { input?: object } }).codeRead?.input
+      if (input) { yield reply(request, 'context.read', { ...input, maxChars: code.length }); return }
+    }
+    yield reply(request)
+  } }
+  const h = await fixture(provider)
+  const started = await h.engine.start(h.input)
+  const ended = await h.engine.wait(started.runId)
+  expect(ended.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['compute.run', 'context.read'])
+  expect(ended.tools.find(t => t.call.name === 'context.read')?.result).toMatchObject({ kind: 'read', data: { text: code, truncated: false } })
+  expect(h.computeStart).toHaveBeenCalledOnce()
+})
+
 it.each(['compute.run', 'delegate.start'] as const)('discloses owned job controls after a named %s receipt is durable', async producer => {
   let turn = 0, job = '', acknowledgedBeforeDisclosure = false
+  let initial: string[] = []
   const provider: ModelProvider = { async *stream(request) {
     const names = namesIn(request)
     if (++turn === 1) {
-      for (const name of continuationTools) expect(names).not.toContain(name)
+      // A general run already offers its connected job controls. The
+      // producer receipt determines which job can actually be managed.
+      initial = names
+      expect(initial).toEqual(expect.arrayContaining(continuationTools))
       yield reply(request, 'tools.load', { names: producer === 'compute.run' ? [producer] : [producer, 'delegate.read'] }); return
     }
     if (turn === 2) {
       expect(names).toContain(producer)
-      for (const name of continuationTools) expect(names).not.toContain(name)
+      expect(names).toEqual(expect.arrayContaining(continuationTools))
       yield reply(request, producer, producer === 'compute.run' ? { code: 'print(42)', outputNames: [] }
         : { goal: 'Produce an answer', materials: [], expectedArtifacts: ['answer.txt'] }); return
     }
     if (turn === 3) {
       expect(acknowledgedBeforeDisclosure).toBe(true)
       expect(names).toEqual(expect.arrayContaining(continuationTools))
-      for (const name of ['job.logs', 'delegate.agent', 'local.run']) expect(names).not.toContain(name)
+      for (const name of ['job.logs', 'delegate.agent', 'local.run']) expect(names.includes(name)).toBe(initial.includes(name))
       job = jobIn(request)
       yield reply(request, 'job.wait', { job, milliseconds: 1000 }); return
     }
@@ -144,7 +168,7 @@ it.each(['ordinary-read', 'forged-job', 'foreign-run'] as const)('does not disco
   const provider: ModelProvider = { async *stream(request) {
     if (++turn === 1) { yield reply(request, 'tools.load', { names: [producer] }); return }
     if (turn === 2) { yield reply(request, producer, producer === 'compute.run' ? { code: 'print(42)', outputNames: [] } : {}); return }
-    for (const name of continuationTools) expect(namesIn(request)).not.toContain(name)
+    expect(namesIn(request)).toEqual(expect.arrayContaining(continuationTools))
     yield reply(request)
   } }
   const h = await fixture(provider), execute = h.gateway.execute.bind(h.gateway)
@@ -169,7 +193,7 @@ it('keeps the producer receipt and allows explicit tools.load after automatic di
     if (turn === 2) { yield reply(request, 'compute.run', { code: 'print(42)', outputNames: [] }); return }
     if (turn === 3) {
       expect(attempted).toBe(1)
-      expect(namesIn(request)).not.toContain('job.wait')
+      expect(namesIn(request)).toContain('job.wait')
       job = jobIn(request)
       yield reply(request, 'tools.load', { names: ['job.wait'] }); return
     }
