@@ -208,7 +208,11 @@ export function FlowWorkspace({ documentId, project, surfaceId, inline, toolbarC
     return () => toc.destroy()
   }, [inPlace, surfaceId, surface.flow?.layout.toc, runtime.navigation, commitContentEdit, onStatus, globalEditing, readOnly, project.playback?.hostNavigation])
   const observationMount=useRef<HTMLDivElement>(null),observationRoot=useRef<HTMLDivElement>(null),observationContent=useRef<HTMLDivElement>(null)
-  const viewSession=useRef<PlaybackViewSession|null>(null),[observationHost,setObservationHost]=useState<HTMLElement|null>(null)
+  const viewSession=useRef<PlaybackViewSession|null>(null)
+  // A retiring portal must not mount the next page's editor and consume its chapter selection.
+  const viewOwner = useMemo(() => ({ documentId, surfaceId, inPlace, world: runtime.world }), [documentId, surfaceId, inPlace, runtime.world])
+  const [mountedView, setMountedView] = useState<{ owner: typeof viewOwner; host: HTMLElement } | null>(null)
+  const observationHost = mountedView?.owner === viewOwner ? mountedView.host : null
   const readBaseScale = () => viewSession.current?.fitScale(surfaceId) ?? 1
   const readContentScale = () => {
     if (inPlace && workspace.current) {
@@ -312,16 +316,16 @@ export function FlowWorkspace({ documentId, project, surfaceId, inline, toolbarC
   }
   useLayoutEffect(()=>{
     const mount=observationMount.current;if(!mount)return
-    if (inPlace) {
-      setObservationHost(mount)
+    if (viewOwner.inPlace) {
+      setMountedView({ owner: viewOwner, host: mount })
       // React removes the portal before the document editor's passive cleanup
       // releases its NodeViews. Park only this retiring body's live roots first.
-      return () => runtime.world.beforeProjectionRemoval(mount)
+      return () => viewOwner.world.beforeProjectionRemoval(mount)
     }
     const session=new PlaybackViewSession();viewSession.current=session
-    setObservationHost(session.mount(mount))
+    setMountedView({ owner: viewOwner, host: session.mount(mount) })
     return()=>{viewSession.current=null;session.destroy()}
-  },[documentId,surfaceId,inPlace,runtime.world])
+  },[viewOwner])
   const focusedBody = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
     if (!inline || !layoutBody || !editor.current || readOnly || focusedBody.current === layoutBody) return
@@ -559,7 +563,7 @@ export function FlowWorkspace({ documentId, project, surfaceId, inline, toolbarC
     return registerFlowMenuCapture(capture)
   }, [documentId, surfaceId, bridge, flush])
   useEffect(() => {
-    if (inPlace) return
+    if (inPlace || !observationHost) return
     const focus = (request: FlowBlockFocusRequest) => {
       const value = latest.current
       if (value.globalEditing || request.documentId !== documentId || request.surfaceId !== surfaceId || request.revision !== value.project.revision) return false
@@ -576,7 +580,7 @@ export function FlowWorkspace({ documentId, project, surfaceId, inline, toolbarC
       return true
     })
     return () => { releaseFocus(); releaseSelection() }
-  }, [inPlace, documentId, surfaceId, project.revision])
+  }, [inPlace, documentId, surfaceId, project.revision, observationHost])
   // Gestures read the starting projection. The bridge detaches edits and their inputs at commit.
   const captureGestureTarget = () => captureBodyTarget()
   const edit = async (edits: ComponentEdit[], target = captureGestureTarget(), gesture = false) => {

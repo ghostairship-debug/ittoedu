@@ -6,6 +6,7 @@ import * as sessions from '../../src/renderer/document/editorSession'
 import { createV10StoreHost } from '../helpers/courseV10StoreHost'
 import { ComponentNavigationOwner, type ComponentObservationBinding } from '../../src/renderer/components/ComponentNavigationOwner'
 import { TEXT_DEFINITION } from '../../src/components/text/adapters'
+import { DOCUMENT_BLOCK_DEFINITION } from '../../src/components/document-block'
 import { createTextComponentData } from '../../src/components/text/data'
 import { createImageData } from '../../src/components/image'
 import type { CourseProjectV10 } from '../../src/shared/contracts/component-platform'
@@ -14,12 +15,12 @@ import {serializeDocumentMarkdown} from '../../src/shared/document/markdown'
 import {prepareDocumentClipboard} from '../../src/renderer/document/documentClipboard'
 import {createFlowDocumentResourcePort,prepareFlowDocumentResourceTransaction} from '../../src/renderer/document/flowDocumentResources'
 const probe = vi.hoisted(()=>({state:{} as Record<string,unknown>,runtime:{} as Record<string,unknown>}))
-vi.mock('../../src/renderer/store/editorStore',()=>({useEditorStore:Object.assign((select:(state:typeof probe.state)=>unknown)=>select(probe.state),{getState:()=>probe.state})}))
+vi.mock('../../src/renderer/store/editorStore',()=>({selectActiveSlideContentEdit:()=>null,useEditorStore:Object.assign((select:(state:typeof probe.state)=>unknown)=>select(probe.state),{getState:()=>probe.state})}))
 vi.mock('../../src/renderer/components/CourseV10RuntimeView',()=>({useCourseV10Runtime:()=>probe.runtime}))
 vi.mock('../../src/renderer/ui/useAssetObjectUrls',()=>({useAssetObjectUrls:()=>({})}))
 vi.mock('../../src/renderer/workbench/NativeSelectionContext',()=>({NativeSelectionContext:()=>null}))
 import { FlowWorkspace } from '../../src/renderer/ui/FlowWorkspace'
-import { drainFlowWorkspace } from '../../src/renderer/document/flowWorkspaceRegistry'
+import { drainFlowWorkspace, requestFlowBlockSelection } from '../../src/renderer/document/flowWorkspaceRegistry'
 import { FlowMediaCropEditor } from '../../src/renderer/ui/flow/FlowMediaCropEditor'
 const geometry = ['getClientRects','getBoundingClientRect'] as const
 const descriptors = geometry.map(key=>Object.getOwnPropertyDescriptor(Range.prototype,key))
@@ -60,6 +61,34 @@ async function workspaceFixture(project:CourseProjectV10,selectedInstanceIds:rea
     registerObservation:(id:string,binding:ComponentObservationBinding)=>navigation.registerObservation(id,binding)}
   return {host,documentId,navigation,drafts}
 }
+it('keeps a cross-page chapter selection in the mounted Flow editor after an earlier heading', async () => {
+  const definitionId = DOCUMENT_BLOCK_DEFINITION.id
+  const heading = (id: string) => ({ id, definitionId, data: { type: 'heading', level: 2, content: { inlines: [{ type: 'text', text: id }] } } })
+  const project = createTestProjectFromLegacy({ schemaVersion: 10, id: 'cross', revision: 0, title: '导览',
+    definitions: { [definitionId]: DOCUMENT_BLOCK_DEFINITION }, global: { underlay: [], overlay: [] }, assets: {},
+    surfaces: [{ id: 'flow', kind: 'flow', title: '出发', childIds: ['start'] },
+      { id: 'next', kind: 'flow', title: '交接', childIds: ['intro', 'notice'] }],
+    instances: { start: heading('start'), intro: heading('intro'),
+      notice: { id: 'notice', definitionId, childIds: [], data: { type: 'section',
+        title: { inlines: [{ type: 'text', text: '接收' }] }, collapsedByDefault: false } } } })
+  const { host, documentId } = await workspaceFixture(project)
+  const factory = vi.spyOn(sessions, 'createLayoutEditor')
+  const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  const scrolled: HTMLElement[] = []
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value(this: HTMLElement) { scrolled.push(this) } })
+  disposers.push(() => { if (scroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scroll)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView') })
+  const body = (surfaceId: string) => <FlowWorkspace documentId={documentId} project={project} surfaceId={surfaceId} onSelectImageAsset={async () => null} />
+  const ui = render(body('flow'))
+  host.bridge.selectInstances(documentId, ['notice'], 'next')
+  requestFlowBlockSelection({ documentId, surfaceId: 'next', blockId: 'notice' })
+  ui.rerender(body('next'))
+  const editor = factory.mock.results.at(-1)!.value
+  expect(editor.readSelection()).toMatchObject({ kind: 'object', blockId: 'notice' })
+  expect(scrolled.at(-1)).toBe(ui.container.querySelector('[data-flow-block-id="notice"]'))
+  expect(host.bridge.read().selectedInstanceIds).toEqual(['notice'])
+  expect(host.first.read().undoDepth).toBe(0)
+})
 it('waits for the Flow body ACK during drain and preserves rejected input with the original document target',async()=>{
   const project:CourseProjectV10=createTestProjectFromLegacy({schemaVersion:10,id:'flow-ack',revision:0,title:'讲义',definitions:{[TEXT_DEFINITION.id]:TEXT_DEFINITION},
     instances:{body:{id:'body',definitionId:TEXT_DEFINITION.id,data:JSON.parse(JSON.stringify(createTextComponentData('原文')))}},
@@ -91,7 +120,7 @@ it('waits for the Flow body ACK during drain and preserves rejected input with t
   expect(await drainFlowWorkspace(documentId)).toMatchObject({ok:false})
   expect(ui.getAllByRole('alert').some(element=>element.textContent?.includes('正式ACK拒绝'))).toBe(true)
   expect(editor.view.state.doc.textContent).toBe('保留新原文')
-  expect(drafts.mock.calls.at(-1)).toEqual([expect.objectContaining({source:expect.stringContaining('保留新原文'),diagnostics:expect.any(Array)}),documentId])
+  expect(drafts.mock.calls.at(-1)).toEqual([expect.objectContaining({source:expect.stringContaining('保留新原文'),diagnostics:expect.any(Array)}),documentId,'flow'])
   expect(editCaptured.mock.calls[1][0]).toMatchObject({documentId,epoch:target.epoch})
   expect(host.model().project).toEqual(accepted)
   expect(host.first.read().undoDepth).toBe(1)
@@ -99,6 +128,9 @@ it('waits for the Flow body ACK during drain and preserves rejected input with t
 it('binds the original Flow observation session while rendering floating children and preserving custom teacher chrome',async()=>{
   vi.spyOn(HTMLElement.prototype,'clientWidth','get').mockReturnValue(1280)
   vi.spyOn(HTMLElement.prototype,'clientHeight','get').mockReturnValue(720)
+  vi.spyOn(HTMLElement.prototype,'offsetWidth','get').mockReturnValue(1280)
+  vi.spyOn(HTMLElement.prototype,'offsetHeight','get').mockReturnValue(720)
+  vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockReturnValue(new DOMRect(0,0,1280,720))
   const project:CourseProjectV10=createTestProjectFromLegacy({schemaVersion:10,id:'observation',revision:0,title:'Flow',definitions:{[TEXT_DEFINITION.id]:TEXT_DEFINITION,
     group:{id:'group',role:'content',implementation:{kind:'builtin',key:'guoling.group'}},'guoling.navigation':{id:'guoling.navigation',role:'content',professionalBuiltinKey:'guoling.navigation',implementation:{kind:'source',language:'javascript',source:'export default 1'}}},
     instances:{body:{id:'body',definitionId:TEXT_DEFINITION.id,data:JSON.parse(JSON.stringify(createTextComponentData('正文')))},
@@ -114,7 +146,9 @@ it('binds the original Flow observation session while rendering floating childre
   })
   const renderInstance=vi.fn((id:string)=><div key={id} data-testid={id}/>)
   probe.runtime.renderInstance=renderInstance
-  const ui=render(<FlowWorkspace documentId={documentId} project={project} surfaceId="flow" toolbarContainer={document.createElement('div')} onSelectImageAsset={async()=>null}/>)
+  const toolbar = document.createElement('div')
+  const workspace = () => <FlowWorkspace documentId={documentId} project={host.model().project} surfaceId="flow" toolbarContainer={toolbar} onSelectImageAsset={async()=>null}/>
+  const ui=render(workspace())
   expect(renderInstance).toHaveBeenCalledWith('child',project,'free')
   expect(bindings).toHaveLength(1)
   act(()=>bindings[0].setZoom(2))
@@ -122,15 +156,26 @@ it('binds the original Flow observation session while rendering floating childre
   const content=ui.container.querySelector<HTMLElement>('[data-playback-content]')!,teacher=ui.container.querySelector<HTMLElement>('[data-flow-overlay-id="teacher"]')!
   expect(content.style.transform).toContain('scale(2)');expect(content.contains(teacher)).toBe(false)
   expect(ui.queryByTestId('teacher-controller-authoring-chrome')).toBeNull();expect(editCaptured).not.toHaveBeenCalled()
+  // jsdom leaves the scale list uncomputed. Use its actual zoom for the browser's linear matrix.
+  const styleOf = window.getComputedStyle.bind(window)
+  vi.spyOn(window,'getComputedStyle').mockImplementation(element => {
+    const style = styleOf(element)
+    const zoom = element === content && style.transform.match(/scale\(([\d.]+)\)/)?.[1]
+    if (zoom) style.transform = `matrix(${zoom},0,0,${zoom},0,0)`
+    return style
+  })
   const move=async(id:string)=>{
-    const overlay=ui.container.querySelector<HTMLElement>(`[data-flow-overlay-id="${id}"]`)!,button=id==='teacher' ? overlay : overlay.querySelector<HTMLButtonElement>('button')!
-    button.setPointerCapture=()=>{}
-    fireEvent.pointerDown(button,{clientX:100,clientY:200,pointerId:1})
-    fireEvent.pointerMove(button,{clientX:120,clientY:220,pointerId:1})
-    await act(async()=>fireEvent.pointerUp(button,{clientX:120,clientY:220,pointerId:1}))
+    const overlay=ui.container.querySelector<HTMLElement>(id==='teacher' ? '[data-flow-controller-selection]' : `[data-flow-overlay-id="${id}"]`)!
+    const handle=overlay.querySelector('[data-handle="move"]')!
+    overlay.setPointerCapture=()=>{}
+    fireEvent.pointerDown(handle,{clientX:100,clientY:200,pointerId:1})
+    fireEvent.pointerMove(overlay,{clientX:120,clientY:220,pointerId:1})
+    await act(async()=>fireEvent.pointerUp(overlay,{clientX:120,clientY:220,pointerId:1}))
   }
   await move('group');await waitFor(()=>expect(host.model().project.instances.group.frame?.transform).toEqual([1,.2,.3,1,40,50]))
   expect(capture.mock.calls.at(-1)![0]).toEqual([expect.objectContaining({type:'frame.set',instanceId:'group',frame:expect.objectContaining({transform:[1,.2,.3,1,40,50]})})])
+  host.bridge.selectInstances(documentId,['teacher'],'flow')
+  ui.rerender(workspace())
   await move('teacher');await waitFor(()=>expect(host.model().project.instances.teacher.frame?.transform).toEqual([1,0,0,1,25,26]))
   expect(capture.mock.calls.at(-1)![0]).toEqual([expect.objectContaining({type:'frame.set',instanceId:'teacher',frame:expect.objectContaining({transform:[1,0,0,1,25,26]})})])
   expect(host.first.read().undoDepth).toBe(2)
@@ -161,7 +206,7 @@ it('explicitly discards restored valid rejected source and its resource preparat
   const ui=render(<FlowWorkspace documentId={documentId} project={project} surfaceId="flow" onSelectImageAsset={async()=>null}/>)
   expect(await drainFlowWorkspace(documentId)).toMatchObject({ok:false})
   await act(async()=>fireEvent.click(ui.getByRole('button',{name:'丢弃待修草稿'})))
-  expect(drafts).toHaveBeenCalledWith(null,documentId);expect(editCaptured).not.toHaveBeenCalled()
+  expect(drafts).toHaveBeenCalledWith(null,documentId,'flow');expect(editCaptured).not.toHaveBeenCalled()
   expect(host.model().project).toEqual(project);expect(host.first.read().undoDepth).toBe(0)
   expect(()=>prepareFlowDocumentResourceTransaction(target,'flow',changed.content.blocks,[pasted.prepared])).toThrow('准备已失效')
   expect(await drainFlowWorkspace(documentId)).toEqual({ok:true})
