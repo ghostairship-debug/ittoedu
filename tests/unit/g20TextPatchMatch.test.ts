@@ -24,6 +24,9 @@ it('never widens a supplied range and preserves intended exact replacement bytes
 it('keeps raw ranges explicit and never patches a hidden copy or jumps across the playback wrapper', () => {
   const block = '<script id="cw-html-authoring-records" type="application/json">{"version":1,"records":{}}</script>'
   const raw = '前' + block + '甲\r\n乙'
+  expect(matchHtmlTextPatch(raw, raw, '整稿')).toMatchObject({ from: 0, to: raw.length, text: '整稿' })
+  expect(matchHtmlTextPatch(raw, raw.replace('\r\n', '\n'), '新\n稿')).toMatchObject({ from: 0, to: raw.length, text: '新\r\n稿' })
+  expect(() => matchHtmlTextPatch(raw, block + '甲', '局部')).toThrow('不存在')
   expect(matchHtmlTextPatch(raw, '甲\n乙', '新')).toMatchObject({ from: 1 + block.length, to: raw.length })
   expect(() => matchHtmlTextPatch(raw, 'version', 'v')).toThrow('不存在')
   expect(() => matchHtmlTextPatch(raw, '前甲', '新')).toThrow('跨过')

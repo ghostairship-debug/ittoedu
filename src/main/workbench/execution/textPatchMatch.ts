@@ -45,7 +45,9 @@ export function matchTextPatch(source: string, oldText: string, newText: string,
 export function matchHtmlTextPatch(source: string, oldText: string, newText: string, range?: { from: number; to: number }) {
   if (!range) {
     const view = htmlAuthorRead(source)
-    if (view.omitted?.length) {
+    // An entire raw document already identifies one range, including its
+    // playback records. Only partial literals need the author-only search.
+    if (view.omitted?.length && normalize(oldText) !== normalize(source)) {
       const match = matchTextPatch(view.source, oldText, newText)
       range = rawPageRange(view, match)
       // Adjacent in the view does not mean contiguous in the actual file.
