@@ -1,4 +1,4 @@
-import { componentSurfaces, componentContainers } from '../shared/contracts/component-platform/project'
+import { componentRootInstance, componentSurfaces, componentContainers } from '../shared/contracts/component-platform/project'
 import { captureCourseDocumentReference, workbenchSelection } from './workbench/SelectionContextController'
 import { CourseEditorFrame } from './documents/CourseEditorChromeContext'
 import { CourseLightToolbar } from './documents/CourseLightToolbar'
@@ -147,6 +147,10 @@ function CourseWorkspaces(props: ComponentProps<typeof Workspace>) {
   const contentDraft = useEditorStore(state => state.slideContentEdit)
   return <>{view.views.map(document => {
     const active = document.documentId === view.activeDocumentId
+    // SlideLocationWorkspace keeps visited root slides mounted. Parking a live
+    // iframe across their hidden toggle can leave it without a layout box on return.
+    const { project } = document.model
+    const retainedSlide = active && document.surfaceId && componentRootInstance(project, document.surfaceId)?.container?.kind === 'slide'
     const epoch = view.documents.find(snapshot => snapshot.documentId === document.documentId)?.epoch
     const renderProject = (effectiveProject: CourseProjectV10) => projectWithBackgroundPreview(
       projectWithSlideContentDraft(effectiveProject, contentDraft, { documentId: document.documentId, epoch,
@@ -162,7 +166,7 @@ function CourseWorkspaces(props: ComponentProps<typeof Workspace>) {
         onSelect={id => bridge.selectInstances(document.documentId, id ? [id] : [])}
         onSelectInstances={(ids, surfaceId) => bridge.selectInstances(document.documentId, ids, surfaceId)}
         onSurfaceSelect={id => bridge.selectSurface(document.documentId, id)}
-        projectionKey={`${active}:${document.surfaceId}`}
+        projectionKey={retainedSlide ? `slides:${project.id}` : `${active}:${document.surfaceId}`}
         renderWorkspace={() => active ? <Workspace {...props} /> : null} />
     </div>
   })}</>
