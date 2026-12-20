@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject, type PointerEvent } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject, type PointerEvent } from 'react'
 import { Copy, X } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
@@ -13,6 +13,8 @@ import { beginElementDrag, inspectHtmlAt, probeLabel, probeSelector, resolveHtml
 import { htmlPickedOrigin, lineAt } from './htmlSourceClues'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import './htmlElementInspector.css'
+
+const CssAnimationFields = lazy(() => import('./CssAnimationFields'))
 
 type Hit = Awaited<ReturnType<typeof inspectHtmlAt>>[number]
 interface InspectorProps {
@@ -92,6 +94,7 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
     try { await navigator.clipboard.writeText(JSON.stringify(location)); setStatus('已复制位置，可粘贴到对话中') }
     catch { setError('复制失败，可在下方选择元素路径。') }
   }
+  const [motionPending, setMotionPending] = useState(false)
   const hasEdits = Object.keys(edits).length > 0
   const [textTarget, setTextTarget] = useState<HtmlSelectedTarget>()
   useEffect(() => {
@@ -109,7 +112,7 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
     }).catch(() => { /* Source editing remains available without a confirmed text field. */ })
     return () => { live = false; setTextTarget(undefined); onTextTarget?.(null) }
   }, [probe, node, selectedClue, hasEdits, lease.leaseId, lease.loadId, committed.revision, onTextTarget])
-  useEffect(() => { onPending(hasEdits || busy); return () => onPending(false) }, [hasEdits, busy, onPending])
+  useEffect(() => { onPending(hasEdits || motionPending || busy); return () => onPending(false) }, [hasEdits, motionPending, busy, onPending])
   const apply = async (openAi = false) => {
     if (busy || !node?.address) return
     setBusy(true); setError('')
@@ -161,7 +164,11 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
     </div>}
     {linked.length ? <details><summary>元素路径</summary><code>{probeSelector(probe)}</code></details>
       : <code title={probeSelector(probe)}>{probeSelector(probe)}</code>}
-    {!node && !title && <p>运行时元素或结构已变化。可复制位置，或核对下方源码线索后再交给 AI。</p>}
+    {probe.animation && <Suspense fallback={null}>
+      <CssAnimationFields analysis={analysis} observation={probe.animation} committed={committed}
+        disabled={busy || hasEdits} onPending={setMotionPending} close={close} />
+    </Suspense>}
+    {!node && !title && !probe.animation && <p>运行时元素或结构已变化。可复制位置，或核对下方源码线索后再交给 AI。</p>}
     {!!clues.length && <label className="html-inspector__clues">修改范围
       <select value={clue ?? ''} disabled={busy} onChange={event => {
         const index = event.currentTarget.value === '' ? null : Number(event.currentTarget.value)
@@ -173,11 +180,11 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
       </select>
     </label>}
     {selectedClue && <p>仅选中{selectedClue.label}片段，修改可能影响其他元素。<code>{selectedClue.preview}</code></p>}
-    {address && <SourceAction committed={committed} analysis={analysis} reveal={reveal} address={address} busy={busy}
+    {address && <SourceAction committed={committed} analysis={analysis} reveal={reveal} address={address} busy={busy || motionPending}
       textTarget={!selectedClue && !hasEdits ? textTarget : undefined}
       applyFirst={hasEdits && !selectedClue && continueWithAi ? () => void apply(true) : undefined}
       label={selectedClue ? label + ' 相关' + selectedClue.label : label + ' 元素源码'} />}
-    {node && !selectedClue && <fieldset disabled={busy}>
+    {node && !selectedClue && <fieldset disabled={busy || motionPending}>
       {text && <label>文字<textarea aria-label="文字" rows={2} value={edits.text ?? text.value} onChange={event => change('text', event.target.value)} /></label>}
       {groups.map(([name, fields]) => name === '矢量' && !svg ? null : <details key={name} open={name === '外观' || name === '矢量'}>
         <summary>{name}</summary>
@@ -311,7 +318,7 @@ export function HtmlElementInspector({ frame, initial, view = { left: 0, top: 0,
       {hits.length > 1 && <nav aria-label="元素层级">
         {whole >= 0 && <button type="button" aria-pressed={index === whole} onClick={() => choose(whole)}>选回整图</button>}
         {hits.map(({ probe, node }, i) => <button key={i} type="button" aria-pressed={i === index}
-          onClick={() => choose(i)}>{probe.behind ? '下层 · ' : probe.receiver ? '控件 · ' : ''}{probeLabel(probe)}</button>)}
+          onClick={() => choose(i)}>{probe.behind ? '下层 · ' : probe.receiver ? '控件 · ' : ''}{probeLabel(probe)}{probe.animation && ' · ' + probe.animation.name}</button>)}
       </nav>}
       <ElementProperties key={serial.current + ':' + index} {...props} hit={hit} onPending={setPendingProperties} />
     </aside>}

@@ -6,16 +6,12 @@ type Paint = {
   variables?: { property: string; selector: string }[]
 }
 
-/** Read the selected element only. Keep the CSS declaration alongside its
- * actual paint or position, as a percentage and a used pixel value can differ. */
-export function elementPaintOrigin(element: Element, colorsOnly = false): Paint[] {
-  const doc = element.ownerDocument, view = doc.defaultView
-  if (!view || !(element instanceof view.HTMLElement || element instanceof view.SVGElement)) return []
-  const rules: CSSStyleRule[] = []
+function visitStyleRules(view: Window & typeof globalThis, layers: boolean, accept: (rule: CSSStyleRule | CSSKeyframesRule) => void) {
+  const doc = view.document
   const visit = (list: CSSRuleList) => {
     for (const rule of list) {
-      if (rule instanceof view.CSSStyleRule) rules.push(rule)
-      else if (colorsOnly && rule instanceof view.CSSLayerBlockRule) visit(rule.cssRules)
+      if (rule instanceof view.CSSStyleRule || view.CSSKeyframesRule && rule instanceof view.CSSKeyframesRule) accept(rule)
+      else if (layers && rule instanceof view.CSSLayerBlockRule) visit(rule.cssRules)
       else if (rule instanceof view.CSSMediaRule && view.matchMedia(rule.conditionText).matches) visit(rule.cssRules)
       else if (rule instanceof view.CSSSupportsRule && view.CSS.supports(rule.conditionText)) visit(rule.cssRules)
     }
@@ -24,6 +20,42 @@ export function elementPaintOrigin(element: Element, colorsOnly = false): Paint[
     if (sheet.disabled || sheet.media.mediaText && !view.matchMedia(sheet.media.mediaText).matches) continue
     try { visit(sheet.cssRules) } catch { /* Cross-origin sheets have no readable source here. */ }
   }
+}
+
+/** A running CSS animation can belong to a group built by script. Report the
+ * active definition and the duration owner independently, never a DOM write. */
+export function elementAnimationOrigin(element: Element) {
+  const view = element.ownerDocument.defaultView
+  if (!view?.CSSAnimation || !view.CSSKeyframesRule) return
+  const animations = element.getAnimations().filter((a): a is CSSAnimation =>
+    a instanceof view.CSSAnimation && a.effect instanceof view.KeyframeEffect && !a.effect.pseudoElement)
+  if (animations.length !== 1) return
+  const [animation] = animations, name = animation.animationName
+  const effect = animation.effect as KeyframeEffect
+  const duration = effect.getTiming().duration
+  if (typeof duration !== 'number' || !Number.isFinite(duration)) return
+  const definitions: CSSKeyframesRule[] = [], owners: CSSStyleRule[] = []
+  visitStyleRules(view, true, rule => {
+    if (rule instanceof view.CSSKeyframesRule) {
+      if (rule.name === name) definitions.push(rule)
+    } else if (Array.from(rule.style).includes('animation-duration') && element.matches(rule.selectorText)) owners.push(rule)
+  })
+  const embedded = (rule: CSSRule) => rule.parentStyleSheet?.ownerNode?.nodeName.toLowerCase() === 'style'
+  const [owner] = owners
+  const selector = owners.length === 1 && embedded(owner) && owner.style.animationDuration &&
+    !Array.from((element as HTMLElement).style).includes('animation-duration') ? owner.selectorText : undefined
+  const offsets = definitions.length === 1 && embedded(definitions[0])
+    ? effect.getKeyframes().map(frame => frame.computedOffset) : []
+  return { name, duration, selector, offsets }
+}
+
+/** Read the selected element only. Keep the CSS declaration alongside its
+ * actual paint or position, as a percentage and a used pixel value can differ. */
+export function elementPaintOrigin(element: Element, colorsOnly = false): Paint[] {
+  const doc = element.ownerDocument, view = doc.defaultView
+  if (!view || !(element instanceof view.HTMLElement || element instanceof view.SVGElement)) return []
+  const rules: CSSStyleRule[] = []
+  visitStyleRules(view, colorsOnly, rule => { if (rule instanceof view.CSSStyleRule) rules.push(rule) })
 
   const sources = (node: Element, property: string) => {
     // A variable in a shorthand can leave a declared longhand empty in

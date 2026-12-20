@@ -1,7 +1,7 @@
-import type { HtmlElementProbe, HtmlPointProbeRequest } from '../../shared/workbench/htmlPreview'
+import { HTML_PREVIEW_TARGET_MAX, type HtmlElementProbe, type HtmlPointProbeRequest } from '../../shared/workbench/htmlPreview'
 import { createAuthoringFrameGeometry } from '../../components/web/authoringFrame'
 import type { ComponentAuthorGeometry } from '../../shared/contracts/component-platform/runtime'
-import { elementPaintOrigin } from './elementPaintOrigin'
+import { elementAnimationOrigin, elementPaintOrigin } from './elementPaintOrigin'
 
 const styleNames = ['color', 'background-color', 'font-size', 'font-weight', 'line-height', 'text-align',
   'border-radius', 'border', 'padding', 'margin', 'gap', 'width', 'height', 'opacity', 'display',
@@ -154,10 +154,11 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
       const selected = ancestors && (element === control || element === front)
       const markup = selected && markupOf?.(element)
       const paint = selected && elementPaintOrigin(element)
+      const animation = layers && style && style.animationName !== 'none' && elementAnimationOrigin(element)
       const directText = textOf(element)
       const textTarget = ancestors && points.length === 1 && element === front && directText && textTargetOf?.(element)
       probes.push({ path: pathOf(element, siblings), rect: { x, y, width, height },
-        dynamic, directText, ...(textTarget ? { textTarget } : {}), ...(drag ? { drag } : {}),
+        dynamic, directText, ...(animation ? { animation } : {}), ...(textTarget ? { textTarget } : {}), ...(drag ? { drag } : {}),
         ...(control === element ? { receiver: true } : {}), ...(behind ? { behind: true as const } : {}),
         ...(markup ? { markup } : {}), ...(paint && paint.length ? { paint } : {}),
         styles: style ? styleNames.map(name => [name, style.getPropertyValue(name).slice(0, 160)]) : [] })
@@ -174,11 +175,20 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
     // Only the inspector asks for the stack. The page keeps its pointer
     // receiver and dropping an image still uses the foreground paragraph.
     if (layers && ancestors && front && doc.elementsFromPoint) {
+      const animatedGroups = new Set<Element>()
       for (const lower of doc.elementsFromPoint(point.x, point.y)) {
         if (probes.length >= 10) break
         if (seen.has(lower) || lower.contains(front) || front.contains(lower)
           || lower === doc.body || lower === doc.documentElement) continue
         add(lower, true)
+        // SVG hit testing can report a <use> but omit its animated group.
+        for (let parent = lower.parentElement; parent && parent !== doc.body && !seen.has(parent); parent = parent.parentElement) {
+          if (parent.getAnimations?.().some(item => 'animationName' in item)) animatedGroups.add(parent)
+        }
+      }
+      for (const group of animatedGroups) {
+        if (probes.length >= HTML_PREVIEW_TARGET_MAX) break
+        if (!seen.has(group)) add(group, true)
       }
     }
     if (ancestors) break

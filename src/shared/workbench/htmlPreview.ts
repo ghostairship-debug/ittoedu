@@ -66,6 +66,10 @@ export const htmlElementProbeSchema = z.object({
     depth: revision, script: revision,
     keys: z.array(z.tuple([z.string().max(80), z.string().max(160)])).max(32),
   }).strict().optional(),
+  animation: z.object({
+    name: text, duration: z.number().finite().nonnegative(), selector: text.optional(),
+    offsets: z.array(z.number().min(0).max(1)),
+  }).strict().optional(),
   paint: z.array(z.object({
     property: id, value: text, declaration: text, selector: text,
     variables: z.array(z.object({ property: text, selector: text }).strict()).optional(),
