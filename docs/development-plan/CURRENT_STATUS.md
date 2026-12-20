@@ -4,7 +4,7 @@
 
 ## 接手现场
 
-当前主窗口已按用户指令接管普通委托、按需用工具的续改、自动解析和原生映射。接续时按[当前入口](NEXT_EXECUTION.md)先做这条主线。原生子智能体并行处理局部问题。外部 LangGraph 研发停派。工作区的执行检查点及本机实证保留。
+**现行目标见[执行入口](NEXT_EXECUTION.md)。** 主窗口亲自贯通普通聊天中由 AI 自选答复与操作、软件按真实交付自动映射、同稿再编辑。迁移尚待产品验证。下列原答回放保留为历史与映射证据，不再授权从普通聊天正文写稿。子智能体并行处理局部问题，独验分开，外部 LangGraph 研发停派。
 
 - [小满缝补社同稿](../../output/ai-native-ultra/ordinary-main/海报同稿.md)已贯通普通首答、落盘文件、断网手改、图层、窄宽切换、冷开、局部段落接续和再交付。原先衣身首拖未动，旧拾取下拖压字，印章缩宽压店名，收到无 ID 段落也没写回。已逐处复现与回验。首创由独验实发，续改为本地模拟。试选状态在撤销时重置。图下说明避让只覆盖正常排版中的相邻段落。[再交独收](../../output/ai-native-ultra/poster-second/独收.md)窄屏操作仍需回滚看结果。[导出提示](../../output/ai-native-ultra/notice/export-layout/README.md)已移出发送按钮区域。
 - [随消息交入的文件](../../output/ai-native-ultra/ordinary-main/附件依赖.md)按普通网页的实际引用收齐样式、入口和嵌套脚本，区分当前、旧稿和历史同名原件。手改标题后单价续改生效，另存四件冷开与单 HTML 盲收均可点出 36 元。续改请求里相同依赖仍有重复。
@@ -32,7 +32,7 @@
 | [J02 同名场次](../../output/ai-native-ultra/j02-live/README.md) | 4 次请求收齐。改对东门并保留两处手改，提交后选区曾丢失。另有同稿试玩隔离和[并发冲突](../../output/ai-native-ultra/file-compare-delta/review.md)局部证据 |
 | [书店换料](../../output/ai-native-ultra/book-live/README.md) | 18 次请求收齐。模型沿原脚本更新排期，验收者另存，依赖有人工准备。不同于上述内嵌表回填的冷开验收 |
 
-服务金额和积分扣减明细未知。[J06 前次独验](../../output/ai-native-ultra/new-j06/README.md)的外部通路限制已更新。独验可用现有订阅独立登录，按[现行范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)开展可比部分。[布巷](../../output/glx-recursive-1218/audit/现版累计独算.md)两组都在果铃内，GLX 已计操作多 28.543 秒、未缓存输入多 659,737。保留[单件网页体积代价](../../output/playwright/independent-1219/README.md)，333,455 对 973 字节。局部改善不代表整件净收益。
+[J06 首组独立对照](../../output/ai-native-ultra/independent-compare-r2/README.md)已完成同一委托的首创与两次改编。双方均可独立接手，果铃两次改编需人工从回复取件。客户端累计仅快约 18 秒，计入取件间隔后先后翻转。外部自主浏览器受限，缓存占比不同，费用未知。未证明整件净收益。后续回放不改首次结果。按[现行授权](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)继续未证事项。[布巷](../../output/glx-recursive-1218/audit/现版累计独算.md)仅为内部比较，另保留[单件网页体积代价](../../output/playwright/independent-1219/README.md)。
 
 ## 未完承诺
 

@@ -4,11 +4,14 @@
 
 ## 现在先做什么
 
-**主窗口亲自贯通自然创作、软件自动解析与原生映射。** 从普通委托和已有材料出发，普通回答足够就直接接入，需要作者明确操作、跨文件处理或观察结果时按需使用通用工具。保留聊天与自动写回，错写和漏接都要查。软件接收自然原答、局部代码与实际文件，自动生成能直接编辑的结构。主窗口承担关键架构、实现、调试与同稿验收，断开模型实点、双击、拖动和深改，再验证换会话续作、保留手改、撤销、冷开和交付。接续先恢复这条主线，不让模型或用户另做装配与登记。
+**当前 Goal 由主窗口亲自贯通。** 同一聊天入口，从空稿开始创作，在同稿中讨论、改动并解释，断开模型直接编辑，再换作者保留手改续作和独立交付。以 [A1 的写入边界](ai-native/02-authoring.md#a1) 和 [V2 的同稿验收](ai-native/08-acceptance.md#v2) 为准。普通聊天的语义判断归 AI。软件提供可用材料和操作，接收真实成果，负责原生化与人机共编。
 
-- **普通创作与续改。** 先对照同稿标题的正常交付与演示答复，核实授权、实际变更与位置，保住手改、撤销、冷开及独立交付。不能从说明猜写入，不能靠拒收正常改动过关。保留[原始失败与有效成果](CURRENT_STATUS.md#接手现场)，海报续作回执未知，该请求及依赖它的第二次通知暂停。
+1. **先让 AI 真能动手。** 在普通聊天的实际请求中核对可写的空稿、未存选区和工程。恢复可用的创建、定点修改和文件操作，保留纯答与多轮能力。让 AI 自选，无需用户切模式、模型查内部编号或先搜索工具。
+2. **同时移除从正文自动写稿的路径。** 一并覆盖普通收尾、工具后收尾和中断恢复。保留已绑定输出、实际文件、主动导入和已应用回执。先在同一稿上证明建议不写、实际操作会写、同一成果不重复写。原来要求仅凭聊天片段替换的用例，分成文本无副作用与用户要求修改时真交付两项。
+3. **沿原稿走完。** 核对断模点选、拖改、未存手改、再次续作、撤销、冷开与配套文件独收。以整件能继续生产判断，禁止用改测试、手工从回答抄文件或关闭自动接入过关。保留[首败与未决回执](CURRENT_STATUS.md#接手现场)。
+
 - **局部问题并行解决。** 子智能体分别处理局部错写、专业编辑与独验，主窗口负责必要的接口和集成。程序调序、灯社、书店改表和普通段落图文回验沿用[已有回执](CURRENT_STATUS.md#接手现场)。不重复已验动作，不重发旧委托。
-- **独立对照并行。** G27／J06 已授权独验通过同一订阅的独立客户端正常登录。先核意向和回执，按[第五节](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)推进可比首稿、交付和完整配对。单端缺某能力只限制相应结论。保护封存题，不重发。
+- **独立对照。** 首组三轮已完成，记录见[当前状态](CURRENT_STATUS.md)。两次人工取件不得抹去。后续先以已知稿核对真实交付和再编辑，再由独验按[第五节](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)推进未证的独立比较。保护封存题，不重发已结或未知请求。
 
 ## 需要从产品中退出的设计
 
@@ -16,10 +19,10 @@
 
 | 当前责任处 | 清理与替代 | 最小可见结果 |
 |---|---|---|
-| [普通回复](../../src/main/workbench/execution/ordinaryReply.ts)与[执行入口](../../src/main/workbench/execution/ExecutionEngine.ts) | 退出中文句式猜模式、权限、写域和路径。用户原话交给 AI，软件解析交回的作品。应用只依据明确操作、有效稿、授权与可确定落点。保留自动接稿和版本冲突保护 | 同一稿改引号不会从讨论扩大为整页替换。“别存到”不补保存目标。普通回答能直接交付 |
-| [工具目录](../../src/core/tools/ToolCatalog.ts)、[资料披露](../../src/core/tools/DocumentToolGateway.ts)与[附件](../../src/main/workbench/execution/directHtml.ts) | 退出默认交稿工具、强制策划、优先委派、指定模板与双份交付引导。已知材料直接提供，不凭文件名宣称离线可用。保留按需能力、主动选用的流程和原生 Agent 环境 | 首包无果铃工具也能接稿，查询未命中不丢原件，不要求先发现工具 |
+| [执行循环](../../src/main/workbench/execution/ExecutionEngine.ts)、[回复处理](../../src/main/workbench/execution/ordinaryReply.ts)与[文本替换](../../src/main/workbench/execution/reportedTextChange.ts) | 移除从正文、箭头、句子、文件名或代码块生成建稿、替换和配套文档的判断。实际编辑、绑定返回和工作副本增量复用现有事务。核查 [附件处理](../../src/main/workbench/execution/directHtml.ts) 与恢复消费者 | 同样内容只贴在聊天里不动稿，真实编辑一次生效，回贴不重复。失败不误报成功 |
+| [工具目录](../../src/core/tools/ToolCatalog.ts)、[资料披露](../../src/core/tools/DocumentToolGateway.ts)与[文件操作](../../src/main/workbench/execution/AgentFileText.ts) | 不凭提到了哪个文件或像不像问题清空工具、引导工作流。直接提供已有操作和材料，复用 Agent 环境，不强制专用交稿、策划或双份输出 | 在同一权限和目标下，讨论与修改都有可用操作。可直接创建和改动，不必先发现工具，未存稿不丢 |
 | [上下文](../../src/main/workbench/execution/ExecutionContextProjection.ts)、[回读](../../src/main/workbench/execution/ContextReadTool.ts)与[原稿](../../src/main/workbench/execution/AgentFileText.ts) | 退出按调用顺序猜资料失效。区分作者源码、手改和软件外壳。按来源、表示、版本及区间给稿，正文续读沿同一坐标。保留传输上限、历史和旧游标保护 | 给足已知工作内容，跨观察与查表仍能接回同版。原图不以缩略图冒充。勿仅为节省字节重发 I15 |
-| [讲演](../../src/shared/html/slideStepReveals.ts)、[页面](../../src/shared/html/independentHtmlSlides.ts)、[试算](../../src/shared/workbench/xlsxTrialDecision.ts) | 自动映射已有结构、运行行为和公式。退出根据措辞新增显隐、凭类名强拆页面、把 IF 真解释成达标 | 双栏保真，原有分步仍生效，ALARM 保留原义，无需模型标注 |
+| [讲演](../../tests/integration/inlineSlideReveals.test.ts)、[页面](../../src/shared/html/independentHtmlSlides.ts)、[试算](../../src/shared/workbench/xlsxTrialDecision.ts) | 自动映射已有结构、运行行为和公式。退出根据措辞新增显隐、凭类名强拆页面、把 IF 真解释成达标 | 双栏保真，原有分步仍生效，ALARM 保留原义，无需模型标注 |
 | [调序](../../src/shared/html/programRoutes.ts)、[选区](../../src/shared/html/htmlSourceLocator.ts)、[重写](../../src/shared/html/htmlRewrite.ts) | 修可靠绑定、级联作用域和三方合并，退出凭同字、下标、当下唯一 class 或尾空格判定身份及覆盖意愿。保留自动映射、源码反写与手改 | a/b/c 题序改成 a/c/b 后 3+3 仍答 6、固定跳转 2+2 仍答 4。脚本将同文 b 提到 a 前，点 b 只改 b。仅格式差异保住手改 |
 | [数据定位](../../src/shared/html/programDataContext.ts)、[原表刷新](../../src/renderer/documentFiles/html/useXlsxChartSources.ts)、[外部回接](../../src/renderer/documents/ProgramCopyMerge.tsx) | 退出排名抹掉其他来源、用复用的表地址自动重绑。软件沿有效基稿合并，已知基稿无需人找双份。保留 Office 原件深编与冲突保护 | 改名仍可刷新，删表后重建不误接。撤销、重开及取出仍可用 |
 | [工程收集](../../src/main/workbench/htmlImport/workspaceProgramFiles.ts)与[程序数据](../../src/shared/html/programDataRows.ts) | 不按样稿的目录或固定语法写法追补。用实际入口、依赖、结构、运行命中定位。保留现有可编辑范围和必要兼容路径 | 非标准入口、动态资源可重建，画布操作仍可回源。只保住程序外框不能签深编 |
