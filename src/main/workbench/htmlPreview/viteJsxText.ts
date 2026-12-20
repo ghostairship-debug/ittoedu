@@ -3,7 +3,7 @@ import path from 'node:path'
 import { parseSourceSyntax, type SourceSyntaxNode } from '../../../core/components/compilation/liveSourceReferences'
 import type { HtmlJsxText, HtmlPreviewRequest } from '../../../shared/workbench/htmlPreview'
 import { resolveHtmlPreviewResource } from './htmlPreviewResources'
-import { locateJsxData, type JsxModule } from './viteJsxData'
+import { locateJsxData, type JsxModule } from '../../../core/course/jsxData'
 import { locateVueText } from './viteVueText'
 
 type Lookup = Pick<Extract<HtmlPreviewRequest, { type: 'html-preview.jsx-text' }>, 'call' | 'tag' | 'value'>

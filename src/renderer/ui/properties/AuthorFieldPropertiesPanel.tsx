@@ -1,5 +1,6 @@
 import { ImageIcon, Layers3, Type } from 'lucide-react'
 import { useEffect, useEffectEvent, useId, useState } from 'react'
+import type { programJsxValues } from '../../../core/course/programJsxText'
 import type { ComponentAuthorField } from '../../../shared/contracts/component-platform/runtime'
 import { equalComponentValue } from '../../../shared/componentValue'
 import { programValueLocations } from '../../../shared/html/programDataContext'
@@ -23,6 +24,8 @@ export interface AuthorFieldPropertiesContext {
   readonly trialFigure?: TrialFigureContext
   readonly lessonPath?: LessonPathContext
   readonly program?: { html: string; field: ComponentAuthorField; modules?: { path: string; text: string }[]
+    original?: { version: string; contains(path: string): boolean; find(): ReturnType<typeof programJsxValues>
+      change(file: { path: string; text: string }, source: string): Promise<void> }
     workbook?: { documentId: string; selection: Extract<CourseInteractionSelection, { kind: 'author-field' }>
       find(text: string): ReturnType<typeof matchingWorkbookCells>
       context(assetId: string, version: string): Promise<ReturnType<typeof workbookCellContext> | undefined> }
@@ -101,20 +104,34 @@ function WorkbookMatches({ documentId, selection, find, context }: Workbook) {
 }
 
 function ProgramValues({ program }: { program: Program }) {
-  const { html, field, modules = [], workbook } = program
+  const { html, field, modules = [], workbook, original } = program
   const search = () => [{ path: '', text: html }, ...modules].flatMap(file =>
     programValueLocations(file.text, field, file.path).map(location => ({ ...location, file })))
+  // The selected field supplies a source hint once. Rebuilding the project
+  // must not retarget an old input to the next value at the same address.
+  const [source] = useState(() => ({ version: original?.version, hits: original?.find() }))
   const [lookup, setLookup] = useState<{ html: string; locations: ReturnType<typeof search> }>()
   // The old caption may disappear or match a different record after the edit.
   // Never run that search again until the person asks.
   const changed = lookup && (lookup.html !== html || lookup.locations.some(({ file }) =>
     file.path && !modules.some(m => m.path === file.path && m.text === file.text)))
+  const originals = source.version === original?.version ? source.hits ?? [] : []
   const locations = !changed && lookup ? lookup.locations : []
   return <>
     {workbook && <WorkbookMatches {...workbook} />}
+    {originals.length > 0 && <p className="property-hint">原件中的引用候选。请核对表达式，修改会影响所有使用该值的位置。</p>}
+    {original && originals.map(({ file, label, via, value, start, end }) =>
+      <PropertyDraftFieldBoundary key={file.path + ':' + start}
+        fieldKey={['original', original.version, file.path, String(start), label]}>
+        <small>{file.path} · {via} 引用</small>
+        <BufferedInput label={label} value={value} type={typeof value === 'number' ? 'number' : 'text'}
+          preserveWhitespace={typeof value === 'string'}
+          onCommit={next => original.change(file, writeProgramValue(file.text, { start, end },
+            typeof value === 'number' ? Number(next) : next))} />
+      </PropertyDraftFieldBoundary>)}
     <button type="button" className="secondary-button" aria-expanded={!!lookup}
       onClick={() => setLookup(lookup ? undefined : { html, locations: search() })}>
-      {lookup ? '收起源码数据' : '查找同值的源码数据'}
+      {lookup ? '收起源码数据' : originals.length ? '查找运行页的同值数据' : '查找同值的源码数据'}
     </button>
     {changed ? <p className="property-hint" role="status">源码已更新。请试运行核对结果，继续修改时重新点选画面。</p>
       : lookup && <p className="property-hint">{locations.length
@@ -122,7 +139,9 @@ function ProgramValues({ program }: { program: Program }) {
       : '未找到相同值的数据项。程序计算出的结果可在「页序」核对原始数据。'}</p>}
     {locations.map(location => <PropertyDraftFieldBoundary key={location.file.path + ':' + location.start}
       fieldKey={[location.file.path || 'html', String(location.start), location.label]}>
-      {location.file.path && <small>{location.file.path}</small>}
+      {location.file.path && <small>{location.file.path}
+        {original && !original.contains(location.file.path) && '（仅改运行副本，不写入原件）'}
+      </small>}
       <code style={{ display: 'block', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
         {location.before}<mark>{location.file.text.slice(location.start, location.end)}</mark>{location.after}
       </code>

@@ -4,7 +4,7 @@ import { parseSourceSyntax, type SourceSyntaxNode as Node } from '../../../core/
 import { decodeHtmlEntities, indexHtmlElements, parseHtmlStartTag, scanHtmlSource, type HtmlElementIndexEntry } from '../../../shared/html/htmlSourceScanner'
 import type { HtmlJsxText, HtmlPreviewRequest } from '../../../shared/workbench/htmlPreview'
 import { resolveHtmlPreviewResource } from './htmlPreviewResources'
-import { arrayOwner, exportedConstant, ownField, unwrap, type JsxModule } from './viteJsxData'
+import { arrayOwner, exportedConstant, ownField, unwrap, type JsxModule } from '../../../core/course/jsxData'
 import type { ViteJsxMaps } from './viteJsxText'
 
 type Lookup = Pick<Extract<HtmlPreviewRequest, { type: 'html-preview.jsx-text' }>, 'call' | 'tag' | 'value'>

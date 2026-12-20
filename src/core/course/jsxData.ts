@@ -1,4 +1,4 @@
-import type { SourceSyntaxNode as Node } from '../../../core/components/compilation/liveSourceReferences'
+import type { SourceSyntaxNode as Node } from '../components/compilation/liveSourceReferences'
 
 export type JsxModule = { name: string; source: string; tree: Node }
 type Binding = { value: Node; module?: JsxModule }
@@ -99,6 +99,18 @@ function bindings(root: Node) {
     }
   }
   return { constant, readOnly, parents }
+}
+
+/** A direct JSX property can be inspected in the author's module even
+ * without the development server. Other expressions need runtime data. */
+export function importedJsxField(tree: Node, expression: Node, imported: Context['imported']) {
+  const ref = member(unwrap(expression))
+  if (!ref) return
+  const binding = bindings(tree).constant(ref.owner, { imported })
+  if (!binding?.module) return
+  const field = ownField(binding.value, ref.field)
+  if (field?.type === 'Literal' && (typeof field.value === 'string' || typeof field.value === 'number'))
+    return { module: binding.module, field, value: field.value }
 }
 
 /** Resolve the named export, never a same-valued string elsewhere in the file. */

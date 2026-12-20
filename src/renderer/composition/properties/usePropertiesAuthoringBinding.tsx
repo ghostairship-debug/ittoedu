@@ -33,7 +33,7 @@ import { planTableLinkInsertion } from '../../../core/course/insertTableLink'
 import { setTableTrial } from '../../../core/course/tableTrial'
 import { useCourseTableSources } from '../XlsxCourseTables'
 import { bindWorkbookProgram, extractEmbeddedWorkbook, readEmbeddedWorkbook, setWorkbookView } from '../embeddedWorkbook'
-import { editOfficeField, extractEmbeddedOffice, inspectFieldWord, inspectFieldWorkbook, readEmbeddedOffice, setOfficeView } from '../embeddedOffice'
+import { commitEmbeddedEdits, editOfficeField, extractEmbeddedOffice, inspectFieldWord, inspectFieldWorkbook, readEmbeddedOffice, setOfficeView } from '../embeddedOffice'
 import { designJumpPages } from '../../../core/course/embeddedDesign'
 import { editDesignField, extractEmbeddedDesign, readEmbeddedDesign, setDesignLayerJump } from '../embeddedDesign'
 import { isContentProgramImplementation } from '../../../shared/contentProgramImplementation'
@@ -54,13 +54,15 @@ import { resolveWorkspaceRoute } from '../../ui/workspaces/WorkspaceRouteContext
 import { componentClickNavigationEdits, componentClickNavigationView } from '../../../shared/componentInteractionData'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { authorSpotStyleEdits } from '../../../core/components/authoring/componentAuthorEdits'
+import { planProgramMemberEdit, programCanvasEntry, programMemberText } from '../../../core/course/embeddedProgramFiles'
+import { programJsxValues } from '../../../core/course/programJsxText'
 import { programScriptEntries } from '../../../core/course/programTextSource'
 import type { WebData } from '../../../components/web/data'
 import { readRuntimeAuthorSpots } from '../runtime/runtimeLightEditCommands'
 import { componentWorkNavigationScenes } from '../../interactions/componentInteractionAuthoring'
 import { componentEntranceMotionEdits, componentExitMotionEdits, componentMotionPropertiesView } from '../../../shared/componentMotionAuthoring'
 import { previewComponentMotion } from '../../interactions/componentMotionPreview'
-import { interactionSelectionIdentity, selectionMatchesSpot } from '../../documents/interactionSelection'
+import { interactionSelectionIdentity, selectedTextNeighbors, selectionMatchesSpot } from '../../documents/interactionSelection'
 import { requestAuthorFieldAction } from '../../editing/commands/objectContextMenu'
 import { lessonProjection } from '../../../components/web/lessonPages'
 import { prepareWebReadoutScopeEdits } from '../../../components/web/authoringRecords'
@@ -344,6 +346,7 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     const modules = lessonHtml && instance && !instance.authoring?.programLink
       ? programScriptEntries(instance.data as WebData) : []
     const { documentId, project } = read
+    const directory = !instance?.authoring?.programLink && instance?.authoring?.programOriginal
     return { kind: 'author-field', draftBindingKey: key, fieldKind: graphic ? 'graphic' : selected.field.kind, trialFigure, lessonPath,
       fill: graphic === 'SVG' && documentId && !disabledReason ? {
         documentId, selection: selected, onStale: () => report(STALE),
@@ -357,6 +360,41 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
       program: !disabledReason && !graphic && lessonHtml && selected.field.kind === 'text' && binding?.baseline.trim()
         && !selected.field.scope?.['document:path'] && !selected.field.scope?.['html:frame'] ? {
         html: lessonHtml, modules, field: { ...selected.field, binding }, onStale: () => report(STALE),
+        original: directory && instance && documentId && !read.activeStateId && window.desktopAPI?.embeddedProgram ? {
+          version: directory.version,
+          contains: path => directory.files.some(f => f.path === path),
+          find() {
+            const spots = readRuntimeAuthorSpots(documentId, instance.id)
+            const spot = spots.find(s => selectionMatchesSpot(selected, s) && s.bindingStatus === 'bound')
+            const tag = binding.path.at(-1)?.tag
+            if (!tag || !spot || !directory.files.some(f => /\.[jt]sx$/i.test(f.path))) return []
+            const { assets } = read.resources
+            const canvas = programCanvasEntry(instance, assets)
+            if (!canvas) return []
+            const files = directory.files.flatMap(({ path, assetId }) => {
+              const bytes = assets[assetId]
+              if (!bytes || !/\.(?:[jt]sx?|json)$/i.test(path)) return []
+              return [{ path, source: canvas.changed.get(path) ?? programMemberText(path, bytes) }]
+            })
+            // A local caption can mask the runtime value and equal a different source field.
+            return programJsxValues(files, tag, binding.baseline, selectedTextNeighbors(spot, spots))
+          },
+          async change(file, source) {
+            const target = liveTarget(), id = instance.id
+            const current = target.project.instances[id]
+            const original = current?.authoring?.programOriginal
+            const member = original?.files.find(f => f.path === file.path)
+            const bytes = member && target.resources.assets[member.assetId]
+            if (!current || !bytes || current.authoring?.programLink || original?.version !== directory.version
+              || target.activeStateId || componentIsLocked(target.project, id)) throw new Error(STALE)
+            const canvas = programCanvasEntry(current, target.resources.assets)
+            if (!canvas || (canvas.changed.get(file.path) ?? programMemberText(file.path, bytes)) !== file.text)
+              throw new Error(STALE)
+            const plan = await planProgramMemberEdit(target, id, { [file.path]: source }, window.desktopAPI!.embeddedProgram!)
+            await commitEmbeddedEdits(kernel, target, plan.edits, plan.readPaths)
+            if (plan.notices.length) feedback({ kind: 'status', message: plan.notices.join(' ') })
+          },
+        } : undefined,
         workbook: documentId && instance?.authoring?.workbookProgram && project ? {
           documentId, selection: selected, find: text => matchingWorkbookCells(project, instance, text),
           context: async (assetId, version) => {
