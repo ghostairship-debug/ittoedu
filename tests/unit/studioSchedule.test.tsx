@@ -138,6 +138,89 @@ describe('local workspace schedules', () => {
     expect(api.send).toHaveBeenCalledOnce()
   })
 
+  it('recovers a late running receipt on clock remount and skips the next slot without losing its identity', async () => {
+    const { api, ports } = await plan()
+    api.send.mockRejectedValueOnce(new Error('lost ACK'))
+    await run(ports)
+    const [lost] = readStudioTasks(workspaceId)
+    expect(lost.last?.status).toBe('unknown')
+    vi.setSystemTime(first + 180000)
+    api.submission.mockResolvedValue({ state: 'accepted', runId: 'late' })
+    api.run.mockResolvedValue({ status: 'running' })
+    const clock = render(<StudioClock {...ports} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const [found] = readStudioTasks(workspaceId)
+    expect(found).toMatchObject({ paused: true, last: { submissionId: lost.last!.submissionId, status: 'running' } })
+    expect(found.last?.message).toBeUndefined()
+    clock.unmount()
+    render(<StudioSchedule {...ports} />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '恢复' })) })
+    expect(readStudioTasks(workspaceId)[0].paused).toBe(false)
+    vi.setSystemTime(lost.next!)
+    await run(ports)
+    expect(readStudioTasks(workspaceId)[0]).toMatchObject({ last: found.last, skipped: lost.next })
+    expect(api.send).toHaveBeenCalledOnce()
+  })
+
+  it('keeps an unresolved submission paused until resume finds its real completion, then sends only a fresh slot', async () => {
+    const { api, ports } = await plan()
+    api.send.mockRejectedValueOnce(new Error('lost ACK'))
+    await run(ports)
+    const [lost] = readStudioTasks(workspaceId)
+    const panel = render(<StudioSchedule {...ports} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const resume = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: '恢复' })) })
+    await resume()
+    expect(readStudioTasks(workspaceId)[0]).toEqual(lost)
+    expect(screen.getByRole('alert')).toHaveTextContent('回执')
+    api.submission.mockResolvedValue({ state: 'accepted', runId: 'original' })
+    await resume()
+    expect(api.submission).toHaveBeenLastCalledWith({ workspaceId, conversationId: lost.last!.conversationId,
+      submissionId: lost.last!.submissionId })
+    expect(api.run).toHaveBeenCalledWith('original')
+    expect(readStudioTasks(workspaceId)[0]).toMatchObject({ paused: false, last: { status: 'completed' } })
+    expect(api.send).toHaveBeenCalledOnce()
+    panel.unmount()
+    vi.setSystemTime(lost.next!)
+    await run(ports)
+    expect(api.send).toHaveBeenCalledTimes(2)
+    expect(readStudioTasks(workspaceId)[0].last?.submissionId).not.toBe(lost.last!.submissionId)
+  })
+
+  it('protects an already resumed unknown occurrence in storage without blocking another plan', async () => {
+    const { api, ports, view } = await plan()
+    api.send.mockRejectedValueOnce(new Error('lost ACK'))
+    await run(ports)
+    const [lost] = readStudioTasks(workspaceId)
+    await updateStudioTasks(workspaceId, tasks => { tasks[0].paused = false }) // Older clients allowed this.
+    await addStudioTask(workspaceId, lost.next!, 'once', '另一份简报', scheduleRoute(view))
+    vi.setSystemTime(lost.next!)
+    await run(ports)
+    expect(readStudioTasks(workspaceId)).toMatchObject([
+      { text: '另一份简报', last: { status: 'completed' } },
+      { last: lost.last, skipped: lost.next },
+    ])
+    expect(api.send).toHaveBeenCalledTimes(2)
+    expect(api.send.mock.calls[1][0]).toMatchObject({ text: '另一份简报', permission: 'read-only' })
+  })
+
+  it('does not replace an acknowledged run with a late empty lookup from another window', async () => {
+    const { api, ports } = await plan()
+    let finishLookup!: (value: null) => void
+    let checking!: Promise<void>
+    api.submission.mockImplementationOnce(() => new Promise(resolve => { finishLookup = resolve }))
+    api.send.mockImplementationOnce(async () => {
+      vi.setSystemTime(first + 180000)
+      checking = checkStudioReceipts(ports)
+      return { submission: { state: 'accepted', runId: 'r1' }, run: { status: 'running' } }
+    })
+    await run(ports)
+    finishLookup(null)
+    await checking
+    expect(readStudioTasks(workspaceId)[0]).toMatchObject({ paused: false, last: { status: 'running' } })
+    expect(api.send).toHaveBeenCalledOnce()
+  })
+
   it('rechecks deletion while the host is creating a conversation', async () => {
     const { api, ports } = await plan()
     api.createConversation.mockImplementationOnce(async () => {

@@ -101,8 +101,9 @@ export async function addStudioTask(workspaceId: string, first: number, frequenc
   })
 }
 
-function active(last: Receipt | undefined) {
-  return last && ['preparing', 'submitting', 'queued', 'running'].includes(last.status)
+/** An unconfirmed send still owns its slot until the host reports what happened. */
+export function pendingStudioReceipt(last: Receipt | undefined) {
+  return last && ['preparing', 'submitting', 'queued', 'running', 'unknown'].includes(last.status)
 }
 
 function receiptState(submission: ExecutionSubmissionRecord, run?: ExecutionRunRecord | null): Pick<Receipt, 'status' | 'message'> {
@@ -116,9 +117,12 @@ function receiptState(submission: ExecutionSubmissionRecord, run?: ExecutionRunR
 async function record(task: StudioTask, outcome: Pick<Receipt, 'status' | 'message'>) {
   await updateStudioTasks(task.workspaceId, tasks => {
     const current = tasks.find(item => item.id === task.id)
-    if (!current?.last || current.last.submissionId !== task.last?.submissionId || !active(current.last)) return
+    if (!current?.last || current.last.submissionId !== task.last?.submissionId || !pendingStudioReceipt(current.last)) return
+    // A missing or late lookup cannot undo an acknowledged submission.
+    if (outcome.status === 'unknown' && current.last.status !== 'submitting') return
     if (current.last.status === 'running' && outcome.status === 'queued') return
-    Object.assign(current.last, outcome)
+    current.last.status = outcome.status
+    current.last.message = outcome.message
     if (['failed', 'unknown', 'partial'].includes(outcome.status) && current.next) current.paused = true
   })
 }
@@ -127,7 +131,7 @@ async function record(task: StudioTask, outcome: Pick<Receipt, 'status' | 'messa
 export async function checkStudioReceipts({ workspaceId, api }: SchedulePorts, taskId?: string) {
   for (const task of readStudioTasks(workspaceId)) {
     const last = task.last
-    if (!last || !active(last) || (taskId && task.id !== taskId)) continue
+    if (!last || !pendingStudioReceipt(last) || (taskId && task.id !== taskId)) continue
     const uncertain = Date.now() >= last.scheduled + 120000
     if (!last.conversationId) {
       if (uncertain) await record(task, { status: 'missed', message: '创建会话前中断，未补发。' })
@@ -137,7 +141,9 @@ export async function checkStudioReceipts({ workspaceId, api }: SchedulePorts, t
     if (submission) {
       const run = submission.runId ? await api.run(submission.runId) : null
       await record(task, receiptState(submission, run))
-    } else if (uncertain) await record(task, { status: 'unknown', message: '没有可核对的回执，请查看会话。未补发。' })
+    } else if (uncertain && last.status === 'submitting') {
+      await record(task, { status: 'unknown', message: '没有可核对的回执，请查看会话。未补发。' })
+    }
   }
 }
 
@@ -174,13 +180,7 @@ async function dispatchStudioTask(task: StudioTask, ports: SchedulePorts, live: 
   } catch (error) {
     if (invoked) {
       await checkStudioReceipts(ports, task.id).catch(() => undefined)
-      await updateStudioTasks(workspaceId, tasks => {
-        const current = tasks.find(item => item.id === task.id)
-        if (current?.last?.submissionId !== last.submissionId || current.last.status !== 'submitting') return
-        current.last.status = 'unknown'
-        current.last.message = '提交回执未确认，请查看独立会话。未自动重发。'
-        if (current.next) current.paused = true
-      })
+      await record(task, { status: 'unknown', message: '提交回执未确认，请查看独立会话。未自动重发。' })
     } else await record(task, { status: 'failed', message: error instanceof Error ? error.message : '提交失败' })
   } finally { if (created && live()) ports.onCreated() }
 }
@@ -195,7 +195,7 @@ export async function tickStudioTasks(ports: SchedulePorts, mountedAt: number, l
       if (task.paused || !task.next || task.next > now) continue
       const scheduled = task.next
       task.next = nextStudioTime(task, now)
-      if (active(task.last)) { task.skipped = scheduled; continue }
+      if (pendingStudioReceipt(task.last)) { task.skipped = scheduled; continue }
       const missed = scheduled < mountedAt || now >= scheduled + 60000
       task.last = { submissionId: crypto.randomUUID(), scheduled, status: missed ? 'missed' : 'preparing' }
       if (!missed) due.push(task)

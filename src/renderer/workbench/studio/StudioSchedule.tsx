@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CalendarClock, Pause, Play, Trash2 } from 'lucide-react'
 import type { ExecutionDesktopAPI } from '../../../shared/workbench/executionDesktop'
 import type { ExecutionSettingsAPI } from '../../../shared/workbench/executionSettingsDesktop'
-import { addStudioTask, changedEvent, checkStudioReceipts, nextStudioTime, readStudioTasks, scheduleKey, scheduleRoute,
+import { addStudioTask, changedEvent, checkStudioReceipts, nextStudioTime, pendingStudioReceipt, readStudioTasks, scheduleKey, scheduleRoute,
   scheduleZone, tickStudioTasks, updateStudioTasks, type StudioFrequency, type StudioTask } from './studioScheduleStore'
 import './studioSchedule.css'
 
@@ -50,7 +50,7 @@ export function StudioClock({ workspaceId, api, settingsAPI, onCreated }: Studio
         if (task) void checkStudioReceipts(ports, task.id).catch(error => { if (live) changed(errorText(error)) })
       } catch (error) { if (live) changed(errorText(error)) }
     })
-    // An empty or paused schedule must not poll or add another execution event stream.
+    // Stop when there are neither future slots nor outstanding receipts to resolve.
     const stop = () => {
       unsubscribe?.(); unsubscribe = undefined
       clearInterval(timer); timer = undefined
@@ -59,7 +59,7 @@ export function StudioClock({ workspaceId, api, settingsAPI, onCreated }: Studio
     const reconcile = () => {
       try {
         const pending = readStudioTasks(workspaceId).some(task => (!task.paused && task.next !== null)
-          || task.last && ['preparing', 'submitting', 'queued', 'running'].includes(task.last.status))
+          || pendingStudioReceipt(task.last))
         if (!pending) { stop(); return }
         if (timer !== undefined) return
         timer = window.setInterval(refresh, 5000)
@@ -151,14 +151,18 @@ function SchedulePanel({ workspaceId, api, settingsAPI, onCreated }: StudioSched
     setConfirmed(false); setText(''); setStatus('计划已启用，结果将在独立会话中显示。')
   })
   const changeTask = (previous: StudioTask, remove = false) => run(async () => {
-    if (!remove && previous.paused && (!settingsAPI || scheduleRoute(await settingsAPI.read()).route !== previous.route ||
-      scheduleZone() !== previous.zone)) throw new Error('模型配置或时区已变化，请重新创建计划。')
+    if (!remove && previous.paused) {
+      if (!settingsAPI || scheduleRoute(await settingsAPI.read()).route !== previous.route ||
+        scheduleZone() !== previous.zone) throw new Error('模型配置或时区已变化，请重新创建计划。')
+      await checkStudioReceipts({ workspaceId, api, settingsAPI, onCreated }, previous.id)
+    }
     await updateStudioTasks(workspaceId, items => {
       const index = items.findIndex(item => item.id === previous.id)
       const task = items[index]
       if (!task || task.paused !== previous.paused || task.next !== previous.next) throw new Error('计划状态已更新，请再次操作。')
       if (remove) { items.splice(index, 1); return }
       if (task.paused) {
+        if (task.last?.status === 'unknown') throw new Error('上次提交回执仍未确认，计划保持暂停。请查看独立会话。')
         task.next = nextStudioTime(task, Date.now())
         if (!task.next) throw new Error('该时间已过，请新建计划。')
       }
