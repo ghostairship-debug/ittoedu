@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { chromium } from 'playwright'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -68,6 +69,7 @@ it('saves an inert author data region plus the shared consumer and strips it onc
   const saved = patchHtmlAuthoringRecords(source, records)
   expect(saved).toContain('type="application/json"')
   expect(saved).not.toContain('id="cw-html-frame-bootstrap"')
+  expect(saved).not.toContain('cw-author-input-')
   expect(refreshHtmlAuthoringConsumer(saved)).toBe(saved)
   expect(saved).not.toContain('changed </script>')
   expect(readHtmlAuthoringRecords(saved)).toEqual(records)
@@ -78,7 +80,9 @@ it('saves an inert author data region plus the shared consumer and strips it onc
   const script = doc.getElementById(HTML_AUTHORING_CONSUMER_ID)!.textContent!
   new Function('window', 'document', script)(doc.defaultView!, doc)
   expect([...doc.querySelectorAll('p')].map(node => node.textContent)).toEqual(['same', 'changed </script> only B'])
-  ;(doc.defaultView as any).__cwHtmlAuthoringConsumer.dispose()
+  const replay = Reflect.get(doc.defaultView!, '__cwHtmlAuthoringConsumer')
+  expect(replay.hit).toBeUndefined()
+  replay.dispose()
   frame.remove()
 })
 
@@ -225,6 +229,23 @@ it('keeps manual geometry when an exactly mapped HTML text value changes', async
   expect(readHtmlAuthoringRecords(restyled.source)[value.authorKey].overrides.geometry?.width).toBeUndefined()
 })
 
+// The ordinary export can apply an offset through CSS or Web Animations.
+async function coldParagraphs(source: string) {
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  try {
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.setContent(source)
+    const paragraphs = await page.locator('p').evaluateAll(nodes => nodes.map(p => ({
+      text: p.textContent, width: p.style.width, translate: getComputedStyle(p).translate,
+      parent: p.parentElement?.id, className: p.className,
+    })))
+    expect(errors).toEqual([])
+    return paragraphs
+  } finally { await browser.close() }
+}
+
 it('anchors a repeated static object and keeps its geometry through structure text, style and move on a cold consumer', async () => {
   const original = '<html><body><p>same</p><p>same</p></body></html>'
   const frame = document.createElement('iframe'); document.body.append(frame)
@@ -274,13 +295,10 @@ it('anchors a repeated static object and keeps its geometry through structure te
     const records = readHtmlAuthoringRecords(currentSource())
     expect(records[selected.authorKey]).toMatchObject({ binding: { baseline: 'source changed' }, overrides: { geometry: { translateX: 25 } } })
     expect(records[selected.authorKey].overrides.geometry?.width).toBeUndefined()
-    doc.open(); doc.write(currentSource()); doc.close()
-    new Function('window', 'document', doc.getElementById(HTML_AUTHORING_CONSUMER_ID)!.textContent!)(doc.defaultView!, doc)
-    expect([...doc.querySelectorAll('p')].map(node => node.textContent)).toEqual(['source changed', 'same'])
-    expect(doc.querySelector('p')!.style.translate).toContain('25px')
-    expect(doc.querySelector('p')!.style.width).toBe('140px')
-    expect(doc.querySelectorAll('p')[1]!.style.translate).toBe('')
-    ;(doc.defaultView as any).__cwHtmlAuthoringConsumer.dispose()
+    expect(await coldParagraphs(currentSource())).toMatchObject([
+      { text: 'source changed', translate: '25px', width: '140px' },
+      { text: 'same', translate: 'none' },
+    ])
   } finally { frame.remove() }
 })
 
@@ -384,16 +402,9 @@ it('keeps runtime classes through an unrelated source edit and a move into a run
   expect(readHtmlAuthoringRecords(current())[key].binding.path).toEqual(record.binding.path)
   nodes = flattenHtmlSourceNodes(inspectHtmlSource(current()).roots)
   await apply({ type: 'move', target: nodes.find(node => node.attributes.id === 'b')!.address!, parent: nodes.find(node => node.attributes.id === 'dest')!.address!, index: 0 })
-  const frame = document.createElement('iframe'); document.body.append(frame)
-  const doc = frame.contentDocument!
-  try {
-    doc.open(); doc.write(current()); doc.close()
-    new Function('document', doc.getElementById('program')!.textContent!)(doc)
-    new Function('window', 'document', doc.getElementById(HTML_AUTHORING_CONSUMER_ID)!.textContent!)(doc.defaultView!, doc)
-    expect(doc.querySelector('#dest p')!.className).toBe('ready')
-    expect((doc.querySelector('#b') as HTMLElement).style.translate).toContain('25px')
-    ;(doc.defaultView as any).__cwHtmlAuthoringConsumer.dispose()
-  } finally { frame.remove() }
+  expect(await coldParagraphs(current())).toMatchObject([
+    { parent: 'dest', className: 'ready', translate: '25px' },
+  ])
 })
 
 it('compiles one real HTML pointer stream through the iframe and parent matrices into one Session history', async () => {

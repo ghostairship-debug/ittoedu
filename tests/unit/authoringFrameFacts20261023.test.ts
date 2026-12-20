@@ -5,7 +5,8 @@ import { build } from 'esbuild'
 
 let browser: Browser, page: Page, script: string
 beforeAll(async () => {
-  browser = await chromium.launch({ headless: true }); page = await browser.newPage({ viewport: { width: 1000, height: 700 } })
+  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  page = await browser.newPage({ viewport: { width: 1000, height: 700 } })
   const bundle = await build({ stdin: { contents: `export { createDomAuthoring, domAuthoringFactorySource } from './src/components/web/authoringDom';
     export { createNestedDomAuthoring } from './src/components/web/nestedAuthoringDom';
     export { createAuthoringFrameGeometry } from './src/components/web/authoringFrame';`, resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', globalName: 'AuthorFacts' })

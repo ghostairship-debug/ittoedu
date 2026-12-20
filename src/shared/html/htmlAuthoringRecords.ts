@@ -100,7 +100,7 @@ function pageTextOnly(records: HtmlAuthoringRecords, sources: HtmlFrameSources) 
 }
 
 function authoringConsumerSource(mode: 'shared' | 'standalone' | 'page'): string {
-  const factory = mode === 'shared' ? 'bridge.domFactory' : domAuthoringFactorySource(false)
+  const factory = mode === 'shared' ? 'bridge.domFactory' : domAuthoringFactorySource(false, mode === 'page' ? 'playback' : 'edit')
   const load = `const w=window;const data=JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent);w.__cwHtmlAuthoringConsumer?.dispose();w.__cwHtmlAuthoringRecords=data.records;`
   if (mode === 'page') return load + `w.__cwHtmlAuthoringConsumer=(${factory})(document.documentElement,{records:()=>w.__cwHtmlAuthoringRecords,imageLayout,inlineGraphics:'frame'});`
   return load + `const bridge=w.__cwHtmlFrameAuthoring;bridge?.setRecords(data.records);bridge?.setSources(data.sources??{});w.__cwHtmlAuthoringConsumer=(${createNestedDomAuthoring.toString()})(document.documentElement,${factory},{records:()=>w.__cwHtmlAuthoringRecords,imageLayout,inlineGraphics:'frame',shadowRoot:host=>bridge?.shadowRoot(host),resourceReference:value=>bridge?.resourceReference(value),resolveResource:value=>bridge?.resolveResource(value),matchesResource:(value,live)=>bridge?.matchesResource(value,live)??false},(${createAuthoringFrameGeometry.toString()}));`

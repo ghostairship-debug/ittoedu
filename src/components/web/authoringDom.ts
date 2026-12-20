@@ -94,12 +94,8 @@ export function textBlockAddress(binding: ComponentAuthorBinding, scope: Compone
   return { path, scope: normalized }
 }
 
-/**
- * The same finite DOM content adapter runs in the component realm and in saved
- * HTML. Keep runtime dependencies inside this function: HTML embeds its source.
- * It never submits edits and never recreates author nodes or executes programs.
- */
-export function createDomAuthoring(root: HTMLElement, options: {
+type Target = DomAuthorObservation['node']
+interface DomAuthorOptions {
   records(): Record<string, ComponentAuthorRecord>
   sourceHtml?(): string | undefined
   inlineGraphics?: boolean | 'frame'
@@ -116,10 +112,14 @@ export function createDomAuthoring(root: HTMLElement, options: {
   /** Early HTML bootstrap may retain closed roots without changing their mode. */
   shadowRoot?(host: Element): ShadowRoot | null | undefined
   report?(authorKey: string, status: 'bound' | 'unmounted' | 'unresolved'): void
-}, paintStack: typeof componentPaintStack = componentPaintStack, mutationRoots = authoringMutationRoots, cssAxes = splitCssAxes,
-readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = htmlAuthorClasses, imageStyle = htmlInlineImageStyle,
-shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImageLayout) {
-  type Target = DomAuthorObservation['node']
+}
+
+/** One resolver and redraw loop for both saved HTML and editing. Keep runtime
+ * dependencies explicit because the standalone document embeds this function. */
+function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
+  mutationRoots = authoringMutationRoots, cssAxes = splitCssAxes,
+  readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = htmlAuthorClasses, imageStyle = htmlInlineImageStyle,
+  shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImageLayout) {
   type Container = Element | ShadowRoot
   type Path = ComponentAuthorBinding['path']
   type Property = { original: string | null; applied: string | null; priority?: string; computed?: string }
@@ -145,23 +145,12 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
     try { return work() } finally { lookup = undefined }
   }
   const doc = root.ownerDocument, win = doc.defaultView!
-  type PaintScope = NonNullable<Parameters<typeof componentPaintStack>[5]>
-  let paintScope: PaintScope | undefined
-  const withReadScope = <Value,>(read: () => Value): Value => {
-    if (paintScope) return read()
-    const current: PaintScope = { prepared: new Map(), restore: [], paint: new Map(), shown: new Map(), linearTransform }
-    paintScope = current
-    try { return withLookup(read) } finally {
-      try { for (const restore of current.restore.reverse()) restore() } finally { paintScope = undefined }
-    }
-  }
   const descriptions = new WeakMap<Node, { scope: string; observation: DomAuthorObservation }>()
   const observedNodes = new Map<string, Target>()
   // Keep only the last detached batch, without retaining the detached DOM.
   // A list may first paint an empty loading state, then rebuild on another tick.
   const detached = new Map<string, Omit<DomAuthorObservation, 'node'>>()
   const previews = new Map<string, { node: Target; record: ComponentAuthorRecord; geometry: ComponentAuthorGeometry }>()
-  const previewOwners = new Map<string, string>()
   const active = new Map<string, Applied>(), statuses = new Map<string, string>()
   // A floated illustration belongs to the text record. Keep the program's
   // child indices and editable text runs independent of this projection.
@@ -175,7 +164,6 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
   const sourceChildren = (parent: Container | DocumentFragment) => parent.firstElementChild && illustrations.has(parent.firstElementChild)
     ? [...parent.children].filter(child => !displayOnly(child)) : parent.children
   const sourceNodes = (parent: ParentNode) => [...parent.childNodes].filter(node => !displayOnly(node))
-  const contentSiblings = (element: Element) => sourceNodes(element).filter(child => child.nodeType === 1 || child.textContent?.trim())
   const liveButtons = new WeakMap<ComponentAuthorBinding, WeakRef<HTMLButtonElement> | null>()
   let disposed = false, queued = false, refreshing = false, observationActive = true, dirty = false
   let explicitActive = true, runtimeActive = true
@@ -230,142 +218,6 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
   }
   const authorValueOf = (node: Target) => node.nodeType === 3 ? options.originalText?.(node as Text) ?? valueOf(node)
     : options.resourceReference?.(valueOf(node)) ?? valueOf(node)
-  const visibleBounds = (node: Node) => {
-    if (node.nodeType !== 1 && node.nodeType !== 3) return null
-    const element = elementOf(node as Target), style = win.getComputedStyle(element)
-    if (style.visibility === 'hidden' || style.visibility === 'collapse') return null
-    const paintedColor = (value: string) => Boolean(value && value !== 'none' && value !== 'transparent'
-      && !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(value) && !/\/\s*0(?:\.0+)?\s*\)$/.test(value))
-    if (node.nodeType === 3) {
-      if (!node.textContent?.trim()) return null
-      const paint = element.namespaceURI === 'http://www.w3.org/2000/svg'
-        ? paintedColor(style.fill) && Number(style.fillOpacity || '1') > 0
-          || paintedColor(style.stroke) && Number(style.strokeOpacity || '1') > 0 && parseFloat(style.strokeWidth || '1') > 0
-        : paintedColor(style.getPropertyValue('-webkit-text-fill-color') || style.color)
-          || style.backgroundClip === 'text' && (paintedColor(style.backgroundColor) || style.backgroundImage !== 'none')
-          || Boolean(style.textShadow && style.textShadow !== 'none')
-      if (!paint) return null
-    }
-    const range = node.nodeType === 3 ? doc.createRange() : undefined
-    range?.selectNodeContents(node)
-    const rect = range ? range.getBoundingClientRect?.() : element.getBoundingClientRect()
-    let left = rect?.left ?? -Infinity, top = rect?.top ?? -Infinity
-    let right = rect?.right ?? Infinity, bottom = rect?.bottom ?? Infinity
-    const clip = (x: number, y: number, width: number, height: number, horizontal = true, vertical = true) => {
-      if (horizontal) { left = Math.max(left, x); right = Math.min(right, x + width) }
-      if (vertical) { top = Math.max(top, y); bottom = Math.min(bottom, y + height) }
-    }
-    const establishesPositionedBlock = (css: CSSStyleDeclaration) => Boolean(
-      css.transform && css.transform !== 'none' || css.perspective && css.perspective !== 'none'
-      || css.filter && css.filter !== 'none' || css.backdropFilter && css.backdropFilter !== 'none'
-      || css.translate && css.translate !== 'none' || css.rotate && css.rotate !== 'none' || css.scale && css.scale !== 'none'
-      || /(?:^|\s)(?:layout|paint|strict|content)(?:\s|$)/.test(css.contain)
-      || /(?:^|,|\s)(?:transform|perspective|filter)(?:\s|,|$)/.test(css.willChange))
-    const containingBlock = (positioned: Element, fixed: boolean): Element => {
-      for (let parent = parentOf(positioned); parent; parent = parentOf(parent)) {
-        const css = win.getComputedStyle(parent)
-        if (establishesPositionedBlock(css) || !fixed && css.position && css.position !== 'static') return parent
-      }
-      return doc.documentElement
-    }
-    // Out-of-flow descendants escape overflow boxes between themselves and
-    // their actual containing block. Opacity, clip-path and display still apply.
-    let overflowContainingBlock: Element | undefined
-    const rootStyle = win.getComputedStyle(doc.documentElement)
-    const bodyOverflowOnViewport = rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible'
-      || !rootStyle.overflowX && !rootStyle.overflowY
-    for (let current: Element | null = element; current; current = parentOf(current)) {
-      const css = win.getComputedStyle(current)
-      // Match the paint reader: zero-opacity ancestors leave layout boxes but no content.
-      if (css.display === 'none' || css.opacity !== '' && Number(css.opacity) === 0 || css.contentVisibility === 'hidden') return null
-      const box = current.getBoundingClientRect()
-      const sx = current instanceof win.HTMLElement && current.offsetWidth ? box.width / current.offsetWidth : 1
-      const sy = current instanceof win.HTMLElement && current.offsetHeight ? box.height / current.offsetHeight : 1
-      if (current === overflowContainingBlock) overflowContainingBlock = undefined
-      const horizontal = /^(hidden|clip|auto|scroll)$/.test(css.overflowX), vertical = /^(hidden|clip|auto|scroll)$/.test(css.overflowY)
-      if (horizontal || vertical) {
-        const viewport = current === doc.documentElement || current === doc.body && bodyOverflowOnViewport
-        if (viewport) clip(0, 0, win.innerWidth, win.innerHeight, horizontal, vertical)
-        else if (!overflowContainingBlock) clip(box.left, box.top, box.width, box.height, horizontal, vertical)
-      }
-      const oldClip = /^(?:absolute|fixed)$/.test(css.position) && /^rect\(([^)]+)\)$/.exec(css.clip)
-      if (oldClip) {
-        const edges = oldClip[1]!.split(/[\s,]+/).filter(Boolean).map((value, index) => value === 'auto'
-          ? index === 1 ? box.width / sx : index === 2 ? box.height / sy : 0 : parseFloat(value))
-        if (edges.length === 4 && edges.every(Number.isFinite)) clip(box.left + edges[3]! * sx, box.top + edges[0]! * sy, (edges[1]! - edges[3]!) * sx, (edges[2]! - edges[0]!) * sy)
-      }
-      const inset = /^inset\(([^)]+)\)$/.exec(css.clipPath)
-      if (inset) {
-        const values = inset[1]!.split(/\s+round\s+/)[0]!.trim().split(/\s+/)
-        const edges = [values[0], values[1] ?? values[0], values[2] ?? values[0], values[3] ?? values[1] ?? values[0]]
-          .map((value, index) => parseFloat(value!) * (value!.endsWith('%') ? (index % 2 ? box.width : box.height) / 100 : index % 2 ? sx : sy))
-        if (edges.every(Number.isFinite)) clip(box.left + edges[3]!, box.top + edges[0]!, box.width - edges[1]! - edges[3]!, box.height - edges[0]! - edges[2]!)
-      }
-      if (left >= right || top >= bottom) return null
-      if (!overflowContainingBlock && (css.position === 'fixed' || css.position === 'absolute')) overflowContainingBlock = containingBlock(current, css.position === 'fixed')
-    }
-    return { x: left, y: top, width: right - left, height: bottom - top }
-  }
-  const visible = (node: Node) => Boolean(visibleBounds(node))
-  const paintIgnore = '[data-html-preview-edit-markers]'
-  type PaintRect = { x: number; y: number; width: number; height: number }
-  const intersectRect = (a: PaintRect, b: PaintRect): PaintRect | null => {
-    const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y)
-    const right = Math.min(a.x + a.width, b.x + b.width), bottom = Math.min(a.y + a.height, b.y + b.height)
-    return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null
-  }
-  /** A layout box can survive below another page or modal. Read the same paint
-   * stack as hit(), including pointer-events:none decorations, without letting
-   * the editor's own hint layer become an occluder. */
-  const painted = (node: Node, region?: PaintRect, sample?: (x: number, y: number) => void,
-    exposed?: readonly { x: number; y: number }[]): boolean => {
-    const bounds = visibleBounds(node)
-    if (!bounds) return false
-    if (typeof doc.elementsFromPoint !== 'function') return true
-    const element = elementOf(node as Target), range = node.nodeType === 3 ? doc.createRange() : undefined
-    range?.selectNodeContents(node)
-    const boxes = range ? [...range.getClientRects()] : [element.getBoundingClientRect()]
-    const viewport = { x: 0, y: 0, width: win.innerWidth, height: win.innerHeight }
-    const pending = boxes.flatMap(box => {
-      let clipped = intersectRect(box, bounds)
-      if (clipped) clipped = intersectRect(clipped, viewport)
-      if (clipped && region) clipped = intersectRect(clipped, region)
-      return clipped ? [clipped] : []
-    })
-    let found = false
-    const seen = new Set<string>()
-    while (pending.length) {
-      const box = pending.pop()!, key = `${box.x},${box.y},${box.width},${box.height}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      const dx = Math.min(.5, box.width / 4), dy = Math.min(.5, box.height / 4)
-      const points = exposed ? exposed.filter(({ x, y }) => x >= box.x && x < box.x + box.width
-        && y >= box.y && y < box.y + box.height).map(({ x, y }) => [x, y])
-        : [[box.x + box.width / 2, box.y + box.height / 2], [box.x + dx, box.y + dy],
-        [box.x + box.width - dx, box.y + dy], [box.x + dx, box.y + box.height - dy], [box.x + box.width - dx, box.y + box.height - dy]]
-      const blockers = new Set<Element>()
-      for (const [x, y] of points) {
-        const top = paintStack(root, x!, y!, paintIgnore, shadowOf, paintScope)[0]
-        if (top === element || top && graphic(node) && node.contains(top)) {
-          if (!sample) return true
-          sample(x!, y!)
-          found = true
-        } else if (top && !exposed) blockers.add(top)
-      }
-      // Follow the actual occluder's edges rather than dropping a partially
-      // visible line just because its centre (or a fixed inset) is covered.
-      for (const blocker of blockers) {
-        const overlap = intersectRect(box, blocker.getBoundingClientRect())
-        if (!overlap) continue
-        const right = box.x + box.width, bottom = box.y + box.height, ox = overlap.x + overlap.width, oy = overlap.y + overlap.height
-        if (overlap.x > box.x) pending.push({ x: box.x, y: box.y, width: overlap.x - box.x, height: box.height })
-        if (ox < right) pending.push({ x: ox, y: box.y, width: right - ox, height: box.height })
-        if (overlap.y > box.y) pending.push({ x: box.x, y: box.y, width: box.width, height: overlap.y - box.y })
-        if (oy < bottom) pending.push({ x: box.x, y: oy, width: box.width, height: bottom - oy })
-      }
-    }
-    return found
-  }
   const contextValueOf = (element: Container) => {
     if (lookup?.contexts.has(element)) return lookup.contexts.get(element)!
     const value = readContextValue(element)
@@ -387,8 +239,6 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
   const eligible = (node: Node): node is Target => node.nodeType === 1 && !illustrations.has(node) && ((node as Element).localName === 'img' || movableDrawing(node))
     || node.nodeType === 3 && Boolean(node.nodeValue?.trim()) && Boolean(node.parentElement ?? hostOf(node.parentNode))
       && !elementOf(node as Text).closest('script,style,noscript,template,textarea,title,option,[contenteditable],[data-html-preview-edit-markers]')
-  const sourceTarget = (node: Node): node is Target => eligible(node) && !displayOnly(node)
-  const targets = () => nodesWithin(root).filter(sourceTarget)
   // A control's unique label remains the content address. Its ring, ornament
   // and click area share the actual control's frame, never a copied DOM tree.
   const controlSelector = 'button,a[href],[role="button"],[role="link"]'
@@ -461,36 +311,7 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
     const label = field.closest('text')
     if (label && within(label) && nodesWithin(label).filter(eligible).length === 1) return label
   }
-  const labelOf = (owner: HTMLElement) => {
-    if (owner.dataset.cwMoveAnchor) return figureLabel(owner)
-    if (owner.querySelector(controlSelector + ',input,select,textarea,[contenteditable]')) return
-    const fields = nodesWithin(owner).filter(eligible)
-    const content = fields.filter(node => {
-      const element = elementOf(node)
-      return !element.closest('[aria-hidden="true"]') && !(element.localName === 'img' && element.getAttribute('alt') === '')
-    })
-    // An icon can be the control's only painted text. aria-hidden excludes
-    // it from the accessible name, but it still anchors the shared frame.
-    const labels = !content.length && fields.length === 1 ? fields
-      : content.length > 1 ? content.filter(node => node.nodeType !== 3 || !/^[\s\p{S}\uFE0F]+$/u.test(node.nodeValue ?? '')) : content
-    if (labels.length !== 1 || labels[0]!.nodeType !== 3) return
-    // Do not reinterpret an old saved leaf translation as a button move.
-    for (const field of fields) {
-      const key = descriptions.get(field)?.observation.authorKey
-      const previous = key && options.records()[key]?.overrides.geometry
-      if (previous && !previous.control && Object.keys(previous).length) return
-    }
-    return labels[0]
-  }
   const ordered = (scope: ComponentAuthorScope) => JSON.stringify(Object.entries(scope).sort(([a], [b]) => a.localeCompare(b)))
-  const newKey = () => {
-    if (typeof win.crypto.randomUUID === 'function') return `dom-${win.crypto.randomUUID()}`
-    // Saved file/opaque frames can expose getRandomValues without the secure-
-    // context randomUUID convenience method. Keys remain local software data.
-    const bytes = win.crypto.getRandomValues(new Uint8Array(16))
-    bytes[6] = (bytes[6]! & 15) | 64; bytes[8] = (bytes[8]! & 63) | 128
-    return `dom-${[...bytes].map(value => value.toString(16).padStart(2, '0')).join('')}`
-  }
 
   // React keys and explicit data IDs identify repeated program items. Read the
   // current committed tree, never mutate its fibers or treat hook state as data.
@@ -1143,6 +964,7 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
     }
     for (const [name, value] of Object.entries(styles)) applyStyle(name, value)
   }
+  const input: { repaint?(): void } = {}
   const refresh = () => withLookup(() => {
     if (disposed || refreshing) return
     refreshing = true
@@ -1234,8 +1056,259 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
         }
         status(key, result.status)
       }
-    } finally { refreshing = false; if (inputPaintTarget !== undefined) refreshInputPaint() }
+    } finally { refreshing = false; input.repaint?.() }
   })
+  const enqueue = () => {
+    dirty = true
+    if (queued || disposed || !observationActive) return
+    queued = true
+    queueMicrotask(() => {
+      queued = false
+      if (!disposed && observationActive && dirty) { dirty = false; refresh(); options.onChange?.() }
+    })
+  }
+  const updateActive = () => {
+    const value = explicitActive && runtimeActive
+    if (observationActive === value || disposed) return
+    observationActive = value
+    if (value && dirty) enqueue()
+  }
+  const setActive = (value: boolean) => { explicitActive = value; updateActive() }
+  const activity = (event: Event) => {
+    const value = (event as CustomEvent<{ active: boolean; visible: boolean }>).detail
+    if (value && typeof value.active === 'boolean' && typeof value.visible === 'boolean') { runtimeActive = value.active && value.visible; updateActive() }
+  }
+  win.addEventListener('__runtime.activity', activity)
+  const initialActivity = (win as Window & { __guolingRuntimeActivity?: { active: boolean; visible: boolean } }).__guolingRuntimeActivity
+  if (initialActivity) { runtimeActive = initialActivity.active && initialActivity.visible; updateActive() }
+  const observer = new win.MutationObserver(changes => {
+    // Opaque-frame hints are regular DOM children. Their redraw is software
+    // chrome, not an authored change that should trigger scan -> redraw again.
+    if (mutationRoots(changes).length) enqueue()
+  })
+  const observedRoots = new Set<HTMLElement | ShadowRoot>()
+  function syncObservedRoots(): void {
+    const current = new Set(contentRoots())
+    if ([...observedRoots].some(value => !current.has(value))) { observer.disconnect(); observedRoots.clear() }
+    for (const value of current) if (!observedRoots.has(value)) {
+      observer.observe(value, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true }); observedRoots.add(value)
+    }
+  }
+  refresh()
+  const playback = {
+    refresh,
+    /** Pause observation only. Explicit reads/record application retain their existing semantics. */
+    setActive,
+    roots: contentRoots,
+    /** Follow only a record that still resolves to its own live object. */
+    boundTarget(key: string) {
+      const node = statuses.get(key) === 'bound' && active.get(key)?.node
+      return node && within(node) ? node : undefined
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      observer.disconnect()
+      win.removeEventListener('__runtime.activity', activity)
+      for (const state of active.values()) restore(state)
+      active.clear(); previews.clear(); observedNodes.clear()
+    },
+  }
+  return { playback, input, get disposed() { return disposed },
+    doc, win, withLookup, descriptions, observedNodes, active, previews, parentOf, shadowOf, within, elementOf,
+    sourceNodes, nodesWithin, displayOnly, containerOf, ordered, scopeOf, pathFor, eligible, authorValueOf, resolve,
+    graphic, shape, symbolInstance, movableDrawing, controlOf, controlSelector, textBlockOf, figureOf, figureLabel,
+    svgLabelOf, flowSpace, currentImageStep, blockAddress, cssAxes, imageLayout }
+}
+
+/** Only the editor needs paint reads, selection, gestures and input overlays. */
+export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
+  paintStack: typeof componentPaintStack = componentPaintStack, session = mountDomRecords(root, options)) {
+  const { playback, input,
+    doc, win, withLookup, descriptions, observedNodes, active, previews, parentOf, shadowOf, within, elementOf,
+    sourceNodes, nodesWithin, displayOnly, containerOf, ordered, scopeOf, pathFor, eligible, authorValueOf, resolve,
+    graphic, shape, symbolInstance, movableDrawing, controlOf, controlSelector, textBlockOf, figureOf, figureLabel,
+    svgLabelOf, flowSpace, currentImageStep, blockAddress, cssAxes, imageLayout } = session
+  const { refresh } = playback
+  type PaintScope = NonNullable<Parameters<typeof componentPaintStack>[5]>
+  let paintScope: PaintScope | undefined
+  const withReadScope = <Value,>(read: () => Value): Value => {
+    if (paintScope) return read()
+    const current: PaintScope = { prepared: new Map(), restore: [], paint: new Map(), shown: new Map(), linearTransform }
+    paintScope = current
+    try { return withLookup(read) } finally {
+      try { for (const restore of current.restore.reverse()) restore() } finally { paintScope = undefined }
+    }
+  }
+  const previewOwners = new Map<string, string>()
+  const contentSiblings = (element: Element) => sourceNodes(element).filter(child => child.nodeType === 1 || child.textContent?.trim())
+  const visibleBounds = (node: Node) => {
+    if (node.nodeType !== 1 && node.nodeType !== 3) return null
+    const element = elementOf(node as Target), style = win.getComputedStyle(element)
+    if (style.visibility === 'hidden' || style.visibility === 'collapse') return null
+    const paintedColor = (value: string) => Boolean(value && value !== 'none' && value !== 'transparent'
+      && !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(value) && !/\/\s*0(?:\.0+)?\s*\)$/.test(value))
+    if (node.nodeType === 3) {
+      if (!node.textContent?.trim()) return null
+      const paint = element.namespaceURI === 'http://www.w3.org/2000/svg'
+        ? paintedColor(style.fill) && Number(style.fillOpacity || '1') > 0
+          || paintedColor(style.stroke) && Number(style.strokeOpacity || '1') > 0 && parseFloat(style.strokeWidth || '1') > 0
+        : paintedColor(style.getPropertyValue('-webkit-text-fill-color') || style.color)
+          || style.backgroundClip === 'text' && (paintedColor(style.backgroundColor) || style.backgroundImage !== 'none')
+          || Boolean(style.textShadow && style.textShadow !== 'none')
+      if (!paint) return null
+    }
+    const range = node.nodeType === 3 ? doc.createRange() : undefined
+    range?.selectNodeContents(node)
+    const rect = range ? range.getBoundingClientRect?.() : element.getBoundingClientRect()
+    let left = rect?.left ?? -Infinity, top = rect?.top ?? -Infinity
+    let right = rect?.right ?? Infinity, bottom = rect?.bottom ?? Infinity
+    const clip = (x: number, y: number, width: number, height: number, horizontal = true, vertical = true) => {
+      if (horizontal) { left = Math.max(left, x); right = Math.min(right, x + width) }
+      if (vertical) { top = Math.max(top, y); bottom = Math.min(bottom, y + height) }
+    }
+    const establishesPositionedBlock = (css: CSSStyleDeclaration) => Boolean(
+      css.transform && css.transform !== 'none' || css.perspective && css.perspective !== 'none'
+      || css.filter && css.filter !== 'none' || css.backdropFilter && css.backdropFilter !== 'none'
+      || css.translate && css.translate !== 'none' || css.rotate && css.rotate !== 'none' || css.scale && css.scale !== 'none'
+      || /(?:^|\s)(?:layout|paint|strict|content)(?:\s|$)/.test(css.contain)
+      || /(?:^|,|\s)(?:transform|perspective|filter)(?:\s|,|$)/.test(css.willChange))
+    const containingBlock = (positioned: Element, fixed: boolean): Element => {
+      for (let parent = parentOf(positioned); parent; parent = parentOf(parent)) {
+        const css = win.getComputedStyle(parent)
+        if (establishesPositionedBlock(css) || !fixed && css.position && css.position !== 'static') return parent
+      }
+      return doc.documentElement
+    }
+    // Out-of-flow descendants escape overflow boxes between themselves and
+    // their actual containing block. Opacity, clip-path and display still apply.
+    let overflowContainingBlock: Element | undefined
+    const rootStyle = win.getComputedStyle(doc.documentElement)
+    const bodyOverflowOnViewport = rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible'
+      || !rootStyle.overflowX && !rootStyle.overflowY
+    for (let current: Element | null = element; current; current = parentOf(current)) {
+      const css = win.getComputedStyle(current)
+      // Match the paint reader: zero-opacity ancestors leave layout boxes but no content.
+      if (css.display === 'none' || css.opacity !== '' && Number(css.opacity) === 0 || css.contentVisibility === 'hidden') return null
+      const box = current.getBoundingClientRect()
+      const sx = current instanceof win.HTMLElement && current.offsetWidth ? box.width / current.offsetWidth : 1
+      const sy = current instanceof win.HTMLElement && current.offsetHeight ? box.height / current.offsetHeight : 1
+      if (current === overflowContainingBlock) overflowContainingBlock = undefined
+      const horizontal = /^(hidden|clip|auto|scroll)$/.test(css.overflowX), vertical = /^(hidden|clip|auto|scroll)$/.test(css.overflowY)
+      if (horizontal || vertical) {
+        const viewport = current === doc.documentElement || current === doc.body && bodyOverflowOnViewport
+        if (viewport) clip(0, 0, win.innerWidth, win.innerHeight, horizontal, vertical)
+        else if (!overflowContainingBlock) clip(box.left, box.top, box.width, box.height, horizontal, vertical)
+      }
+      const oldClip = /^(?:absolute|fixed)$/.test(css.position) && /^rect\(([^)]+)\)$/.exec(css.clip)
+      if (oldClip) {
+        const edges = oldClip[1]!.split(/[\s,]+/).filter(Boolean).map((value, index) => value === 'auto'
+          ? index === 1 ? box.width / sx : index === 2 ? box.height / sy : 0 : parseFloat(value))
+        if (edges.length === 4 && edges.every(Number.isFinite)) clip(box.left + edges[3]! * sx, box.top + edges[0]! * sy, (edges[1]! - edges[3]!) * sx, (edges[2]! - edges[0]!) * sy)
+      }
+      const inset = /^inset\(([^)]+)\)$/.exec(css.clipPath)
+      if (inset) {
+        const values = inset[1]!.split(/\s+round\s+/)[0]!.trim().split(/\s+/)
+        const edges = [values[0], values[1] ?? values[0], values[2] ?? values[0], values[3] ?? values[1] ?? values[0]]
+          .map((value, index) => parseFloat(value!) * (value!.endsWith('%') ? (index % 2 ? box.width : box.height) / 100 : index % 2 ? sx : sy))
+        if (edges.every(Number.isFinite)) clip(box.left + edges[3]!, box.top + edges[0]!, box.width - edges[1]! - edges[3]!, box.height - edges[0]! - edges[2]!)
+      }
+      if (left >= right || top >= bottom) return null
+      if (!overflowContainingBlock && (css.position === 'fixed' || css.position === 'absolute')) overflowContainingBlock = containingBlock(current, css.position === 'fixed')
+    }
+    return { x: left, y: top, width: right - left, height: bottom - top }
+  }
+  const visible = (node: Node) => Boolean(visibleBounds(node))
+  const paintIgnore = '[data-html-preview-edit-markers]'
+  type PaintRect = { x: number; y: number; width: number; height: number }
+  const intersectRect = (a: PaintRect, b: PaintRect): PaintRect | null => {
+    const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y)
+    const right = Math.min(a.x + a.width, b.x + b.width), bottom = Math.min(a.y + a.height, b.y + b.height)
+    return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null
+  }
+  /** A layout box can survive below another page or modal. Read the same paint
+   * stack as hit(), including pointer-events:none decorations, without letting
+   * the editor's own hint layer become an occluder. */
+  const painted = (node: Node, region?: PaintRect, sample?: (x: number, y: number) => void,
+    exposed?: readonly { x: number; y: number }[]): boolean => {
+    const bounds = visibleBounds(node)
+    if (!bounds) return false
+    if (typeof doc.elementsFromPoint !== 'function') return true
+    const element = elementOf(node as Target), range = node.nodeType === 3 ? doc.createRange() : undefined
+    range?.selectNodeContents(node)
+    const boxes = range ? [...range.getClientRects()] : [element.getBoundingClientRect()]
+    const viewport = { x: 0, y: 0, width: win.innerWidth, height: win.innerHeight }
+    const pending = boxes.flatMap(box => {
+      let clipped = intersectRect(box, bounds)
+      if (clipped) clipped = intersectRect(clipped, viewport)
+      if (clipped && region) clipped = intersectRect(clipped, region)
+      return clipped ? [clipped] : []
+    })
+    let found = false
+    const seen = new Set<string>()
+    while (pending.length) {
+      const box = pending.pop()!, key = `${box.x},${box.y},${box.width},${box.height}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      const dx = Math.min(.5, box.width / 4), dy = Math.min(.5, box.height / 4)
+      const points = exposed ? exposed.filter(({ x, y }) => x >= box.x && x < box.x + box.width
+        && y >= box.y && y < box.y + box.height).map(({ x, y }) => [x, y])
+        : [[box.x + box.width / 2, box.y + box.height / 2], [box.x + dx, box.y + dy],
+        [box.x + box.width - dx, box.y + dy], [box.x + dx, box.y + box.height - dy], [box.x + box.width - dx, box.y + box.height - dy]]
+      const blockers = new Set<Element>()
+      for (const [x, y] of points) {
+        const top = paintStack(root, x!, y!, paintIgnore, shadowOf, paintScope)[0]
+        if (top === element || top && graphic(node) && node.contains(top)) {
+          if (!sample) return true
+          sample(x!, y!)
+          found = true
+        } else if (top && !exposed) blockers.add(top)
+      }
+      // Follow the actual occluder's edges rather than dropping a partially
+      // visible line just because its centre (or a fixed inset) is covered.
+      for (const blocker of blockers) {
+        const overlap = intersectRect(box, blocker.getBoundingClientRect())
+        if (!overlap) continue
+        const right = box.x + box.width, bottom = box.y + box.height, ox = overlap.x + overlap.width, oy = overlap.y + overlap.height
+        if (overlap.x > box.x) pending.push({ x: box.x, y: box.y, width: overlap.x - box.x, height: box.height })
+        if (ox < right) pending.push({ x: ox, y: box.y, width: right - ox, height: box.height })
+        if (overlap.y > box.y) pending.push({ x: box.x, y: box.y, width: box.width, height: overlap.y - box.y })
+        if (oy < bottom) pending.push({ x: box.x, y: oy, width: box.width, height: bottom - oy })
+      }
+    }
+    return found
+  }
+  const sourceTarget = (node: Node): node is Target => eligible(node) && !displayOnly(node)
+  const targets = () => nodesWithin(root).filter(sourceTarget)
+  const labelOf = (owner: HTMLElement) => {
+    if (owner.dataset.cwMoveAnchor) return figureLabel(owner)
+    if (owner.querySelector(controlSelector + ',input,select,textarea,[contenteditable]')) return
+    const fields = nodesWithin(owner).filter(eligible)
+    const content = fields.filter(node => {
+      const element = elementOf(node)
+      return !element.closest('[aria-hidden="true"]') && !(element.localName === 'img' && element.getAttribute('alt') === '')
+    })
+    // An icon can be the control's only painted text. aria-hidden excludes
+    // it from the accessible name, but it still anchors the shared frame.
+    const labels = !content.length && fields.length === 1 ? fields
+      : content.length > 1 ? content.filter(node => node.nodeType !== 3 || !/^[\s\p{S}\uFE0F]+$/u.test(node.nodeValue ?? '')) : content
+    if (labels.length !== 1 || labels[0]!.nodeType !== 3) return
+    // Do not reinterpret an old saved leaf translation as a button move.
+    for (const field of fields) {
+      const key = descriptions.get(field)?.observation.authorKey
+      const previous = key && options.records()[key]?.overrides.geometry
+      if (previous && !previous.control && Object.keys(previous).length) return
+    }
+    return labels[0]
+  }
+  const newKey = () => {
+    if (typeof win.crypto.randomUUID === 'function') return `dom-${win.crypto.randomUUID()}`
+    // Saved file/opaque frames can expose getRandomValues without the secure-
+    // context randomUUID convenience method. Keys remain local software data.
+    const bytes = win.crypto.getRandomValues(new Uint8Array(16))
+    bytes[6] = (bytes[6]! & 15) | 64; bytes[8] = (bytes[8]! & 63) | 128
+    return `dom-${[...bytes].map(value => value.toString(16).padStart(2, '0')).join('')}`
+  }
   const describe = (node: Node): DomAuthorObservation | null => {
     if (!eligible(node) || !within(node)) return null
     // The pointer can land on the right-hand fragment. Keep its caret node
@@ -1469,42 +1542,6 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
           binding: block.anchor.record.binding, scope: block.anchor.record.scope } } : {}), boxInsets: measured.boxInsets, sourceOffset }
     } catch { return undefined }
   }
-  const enqueue = () => {
-    dirty = true
-    if (queued || disposed || !observationActive) return
-    queued = true
-    queueMicrotask(() => {
-      queued = false
-      if (!disposed && observationActive && dirty) { dirty = false; refresh(); options.onChange?.() }
-    })
-  }
-  const updateActive = () => {
-    const value = explicitActive && runtimeActive
-    if (observationActive === value || disposed) return
-    observationActive = value
-    if (value && dirty) enqueue()
-  }
-  const setActive = (value: boolean) => { explicitActive = value; updateActive() }
-  const activity = (event: Event) => {
-    const value = (event as CustomEvent<{ active: boolean; visible: boolean }>).detail
-    if (value && typeof value.active === 'boolean' && typeof value.visible === 'boolean') { runtimeActive = value.active && value.visible; updateActive() }
-  }
-  win.addEventListener('__runtime.activity', activity)
-  const initialActivity = (win as Window & { __guolingRuntimeActivity?: { active: boolean; visible: boolean } }).__guolingRuntimeActivity
-  if (initialActivity) { runtimeActive = initialActivity.active && initialActivity.visible; updateActive() }
-  const observer = new win.MutationObserver(changes => {
-    // Opaque-frame hints are regular DOM children. Their redraw is software
-    // chrome, not an authored change that should trigger scan -> redraw again.
-    if (mutationRoots(changes).length) enqueue()
-  })
-  const observedRoots = new Set<HTMLElement | ShadowRoot>()
-  function syncObservedRoots(): void {
-    const current = new Set(contentRoots())
-    if ([...observedRoots].some(value => !current.has(value))) { observer.disconnect(); observedRoots.clear() }
-    for (const value of current) if (!observedRoots.has(value)) {
-      observer.observe(value, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true }); observedRoots.add(value)
-    }
-  }
   const inputPaintName = `cw-author-input-${Math.random().toString(36).slice(2)}`
   let inputPaintStyle: CSSStyleSheet | undefined, inputPaintRoot: Document | ShadowRoot | undefined
   let inputPaintTarget: string | Node | undefined
@@ -1521,7 +1558,11 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
     const range = doc.createRange(); range.selectNodeContents(node)
     highlightRegistry.set(inputPaintName, new HighlightType(range))
   }
-  const suppressText = (target?: string | Node) => { inputPaintTarget = target; refreshInputPaint() }
+  const suppressText = (target?: string | Node) => {
+    inputPaintTarget = target
+    input.repaint = target === undefined ? undefined : refreshInputPaint
+    refreshInputPaint()
+  }
   const textStyle = (node: Node) => {
     if (shape(node)) return { fill: win.getComputedStyle(node).fill }
     if (node.nodeType !== 3) return undefined
@@ -1550,20 +1591,11 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
     }
     return result
   }
-  refresh()
   return {
-    refresh,
-    /** Pause observation only. Explicit reads/record application retain their existing semantics. */
-    setActive,
-    roots: contentRoots,
+    ...playback,
     /** Paint visibility only; hidden source content and its author records remain intact. */
     visible,
     withReadScope,
-    /** Follow only a record that still resolves to its own live object. */
-    boundTarget(key: string) {
-      const node = statuses.get(key) === 'bound' && active.get(key)?.node
-      return node && within(node) ? node : undefined
-    },
     painted(node: Node, region?: PaintRect, sample?: (x: number, y: number) => void) {
       return withReadScope(() => painted(node, region, sample))
     },
@@ -1601,7 +1633,7 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
     geometry,
     suppressText,
     previewGeometry(authorKey: string, value: ComponentAuthorGeometry | null) {
-      if (disposed) return
+      if (session.disposed) return
       if (value === null) {
         previews.delete(previewOwners.get(authorKey) ?? authorKey)
         previewOwners.delete(authorKey)
@@ -1723,13 +1755,20 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
       })
     },
     paintedElementAt(x: number, y: number): Element | undefined { return withReadScope(() => paintStack(root, x, y, paintIgnore, shadowOf, paintScope)[0]) },
-    dispose() { if (disposed) return; disposed = true; highlightRegistry?.delete(inputPaintName); if (inputPaintRoot) inputPaintRoot.adoptedStyleSheets = inputPaintRoot.adoptedStyleSheets.filter(sheet => sheet !== inputPaintStyle); observer.disconnect(); win.removeEventListener('__runtime.activity', activity); for (const state of active.values()) restore(state); active.clear(); previews.clear(); observedNodes.clear() },
+    dispose() {
+      if (session.disposed) return
+      highlightRegistry?.delete(inputPaintName)
+      if (inputPaintRoot) inputPaintRoot.adoptedStyleSheets = inputPaintRoot.adoptedStyleSheets.filter(sheet => sheet !== inputPaintStyle)
+      playback.dispose()
+    },
   }
 }
 
 /** Keep the embedded and in-process consumers on the same paint reader. */
-export function domAuthoringFactorySource(includeImageLayout = true): string {
+export function domAuthoringFactorySource(includeImageLayout = true, mode: 'edit' | 'playback' = 'edit'): string {
   // Ordinary HTML supplies this once in the consumer, only if needed.
   const layout = includeImageLayout ? htmlImageLayoutSource() : 'options.imageLayout??null'
-  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()}),${layout}))`
+  const session = `(${mountDomRecords.toString()})(root,options,(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()}),${layout})`
+  if (mode === 'playback') return `((root,options)=>${session}.playback)`
+  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),${session}))`
 }
