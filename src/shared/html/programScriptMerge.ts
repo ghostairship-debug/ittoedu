@@ -1,3 +1,4 @@
+import { parseExpressionAt } from 'acorn'
 import { mergedDocumentSource, planDocumentSourceMerge, type DocumentSourceMerge } from '../document/sourceMerge'
 import { programDataDeclarations } from './programDataRows'
 import { scripts, syntax } from './programRouteSyntax'
@@ -105,17 +106,37 @@ function mergeRows(base: Rows, local: Rows, remote: Rows, competing: Set<string>
 
 export function planProgramScriptMerge(base: string, local: string, remote: string, kind: 'html' | 'module' = 'module') {
   if (base === local || base === remote || local === remote) return planDocumentSourceMerge(base, local, remote)
-  const parsed = (text: string) => syntax(scripts(text, kind).inputs)
-  const ast = parsed(base)
+  const parsed = (text: string) => {
+    const { inputs, data, opaque } = scripts(text, kind)
+    for (const block of data) {
+      try {
+        JSON.parse(block.code)
+        inputs.push({ ...block, root: parseExpressionAt(block.code, 0, { ecmaVersion: 'latest' }), module: false })
+      } catch { opaque.push({ from: block.offset, to: block.offset + block.code.length }) }
+    }
+    inputs.sort((a, b) => a.offset - b.offset)
+    return { ast: syntax(inputs), opaque }
+  }
+  const { ast, opaque } = parsed(base)
   const groups = programDataDeclarations(ast, undefined, true)
   // The matching record logic owns its rows. In surrounding script, two
   // authors changing one literal must not synthesize a third value.
-  const values = ast.nodes.flatMap(node => {
-    if (node.type !== 'Literal' && node.type !== 'TemplateElement') return []
+  const values = opaque
+  for (const node of ast.nodes) {
     const script = ast.script(node)
-    if (script.attribute) return [] // Decoded attribute offsets differ from raw HTML.
-    return [{ from: script.offset + node.start, to: script.offset + node.end }]
-  }).sort((a, b) => a.from - b.from)
+    const attr = script.attribute?.valueSpan
+    if (attr) {
+      // Entity decoding changes JS offsets. Keep the raw handler together.
+      if (node === script.root) values.push({ from: attr.start, to: attr.end })
+      continue
+    }
+    // Lists without a declaration cannot be paired by position on reorder.
+    // Matched rows below are merged separately and skip this outer range.
+    if (node.type === 'Literal' || node.type === 'TemplateElement'
+      || node.type === 'ArrayExpression' && node.elements.some(item => item?.type === 'ObjectExpression'))
+      values.push({ from: script.offset + node.start, to: script.offset + node.end })
+  }
+  values.sort((a, b) => a.from - b.from)
   let cursor = 0
   function between(start: number, end: number, mine: string, theirs: string) {
     const spans = []
@@ -125,7 +146,7 @@ export function planProgramScriptMerge(base: string, local: string, remote: stri
     }
     return planDocumentSourceMerge(base.slice(start, end), mine, theirs, spans)
   }
-  const declarations = (text: string) => programDataDeclarations(parsed(text), undefined, true)
+  const declarations = (text: string) => programDataDeclarations(parsed(text).ast, undefined, true)
   if (!groups.length) return between(0, base.length, local, remote)
   const mine = declarations(local), theirs = declarations(remote)
   const plan: DocumentSourceMerge = { base: '', edits: [], conflicts: [] }

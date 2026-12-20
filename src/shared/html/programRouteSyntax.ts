@@ -2,7 +2,7 @@ import { parse, type AnyNode } from 'acorn'
 import { scanHtmlSource, type HtmlAttributeSpan } from './htmlSourceScanner'
 
 type Input = { code: string; offset: number; attribute?: HtmlAttributeSpan; label?: string }
-export type Script = Input & { root: AnyNode; module: boolean; documentSource?: string }
+export type Script = Input & { root: AnyNode; module: boolean; documentSource?: string; dataId?: string }
 export const string = (node?: AnyNode | null) =>
   node?.type === 'Literal' && typeof node.value === 'string' ? node.value
     : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : undefined
@@ -20,24 +20,31 @@ export const isFunction = (node?: AnyNode) => node?.type === 'FunctionDeclaratio
 // performing a click. Keep attribute offsets in decoded JS until final encoding.
 export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string) {
   const inputs: Script[] = []
+  const data: { code: string; offset: number; dataId: string }[] = []
+  const opaque: { from: number; to: number }[] = []
   const labels = new Map<string, string>()
   const read = (input: Input, module = false) => {
     try {
       inputs.push({ ...input, module, documentSource: kind === 'html' ? html : entryHtml, root: parse(input.code, {
         ecmaVersion: 'latest', sourceType: module ? 'module' : 'script', allowReturnOutsideFunction: !!input.attribute,
       }) })
-    } catch { /* Preserve scripts the editor cannot parse. */ }
+    } catch {
+      opaque.push({ from: input.offset, to: input.attribute?.valueSpan?.end ?? input.offset + input.code.length })
+    }
   }
   if (kind === 'module') {
     read({ code: html, offset: 0 }, true)
-    return { inputs, labels }
+    return { inputs, labels, data, opaque }
   }
   const { tokens } = scanHtmlSource(html)
   for (const [i, token] of tokens.entries()) {
     if (token.rawKind === 'script') {
       const attrs = tokens[i - 1].attributes ?? []
       const type = attrs.find(a => a.name === 'type')?.decodedValue?.toLowerCase().trim()
-      if (attrs.some(a => a.name === 'src') || type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/.test(type)) continue
+      if (attrs.some(a => a.name === 'src')) continue
+      if (type === 'application/json') data.push({ code: html.slice(token.span.start, token.span.end),
+        offset: token.span.start, dataId: attrs.find(a => a.name === 'id')?.decodedValue ?? '' })
+      if (type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/.test(type)) continue
       read({ code: html.slice(token.span.start, token.span.end), offset: token.span.start }, type === 'module')
     }
     if (token.kind !== 'start-tag') continue
@@ -50,7 +57,7 @@ export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtm
       read({ code: attribute.decodedValue, offset: attribute.valueSpan.start, attribute, label })
     }
   }
-  return { inputs, labels }
+  return { inputs, labels, data, opaque }
 }
 
 /** Track a variable by its lexical declaration. A loop counter, a click

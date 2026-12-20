@@ -785,6 +785,54 @@ it('uses the last supplied full source when refining an already merged draft', a
   expect(await readFile(filename, 'utf8')).toBe(source)
 })
 
+it.each(['map.js', 'map.html'])('protects one script value during a concurrent whole-file write to %s', async path => {
+  const code = 'const color="#42627c";document.body.style.background=color'
+  const source = path.endsWith('.js') ? code : '<body><script>' + code + '</script></body>'
+  const local = source.replace('#42627c', '#82627c')
+  const { workspace, documents, send } = await fixture([
+    { name: 'file.write', input: { path, mode: 'replace', content: source.replace('#42627c', '#42627d') } },
+    '已更换色值。'
+  ], 'supported', async turn => {
+    if (turn === 1) await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision,
+      actor: 'human', operationId: randomUUID(), mutation: { type: 'command', command: { type: 'markdown.replace', source: local } } })
+  })
+  const filename = join(workspace.rootPath, path)
+  await writeFile(filename, source)
+  const { documentId, epoch, revision } = await documents.open(filename)
+  const run = await send('调一下背景色', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] }, 'partial')
+  expect(run.tools[0].result).toMatchObject({ kind: 'error', message: expect.stringContaining('同处') })
+  expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true, undoDepth: 1, model: { source: local } })
+  expect(await readFile(filename, 'utf8')).toBe(source)
+})
+
+it('keeps an unsaved manual coordinate with its key through a file reorder and another write', async () => {
+  const code = 'const stops=[{code:"a",x:15},{code:"b",x:30}];const ink="green"'
+  const source = '<body><canvas></canvas><script>' + code + '</script></body>'
+  const local = source.replace('x:15', 'x:61')
+  const reordered = source.replace(/\[(\{.*?\}),(\{.*?\})\]/, '[$2,$1]')
+  const { workspace, documents, send } = await fixture([
+    ...['purple', 'violet'].map(ink => ({ name: 'file.write' as const,
+      input: { path: 'map.html', mode: 'replace', content: reordered.replace('green', ink) } })), '已调序和改色。'
+  ], 'supported', async turn => {
+    if (turn === 1) await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision,
+      actor: 'human', operationId: randomUUID(), mutation: { type: 'command', command: { type: 'markdown.replace', source: local } } })
+  })
+  const filename = join(workspace.rootPath, 'map.html')
+  await writeFile(filename, source)
+  const { documentId, epoch, revision } = await documents.open(filename)
+  const run = await send('交换两个站点的顺序，把绿色改成紫色。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  expect(run.tools.map(t => t.result?.kind)).toEqual(['read', 'read'])
+  const session = documents.registry.get(documentId)
+  const moved = reordered.replace('x:15', 'x:61')
+  expect(session.read()).toMatchObject({ dirty: true, undoDepth: 3, model: { source: moved.replace('green', 'violet') } })
+  for (const text of [moved.replace('green', 'purple'), local]) {
+    await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: session.read().revision, operationId: randomUUID(),
+      actor: 'human', mutation: { type: 'undo' } })
+    expect(session.read().model).toMatchObject({ source: text })
+  }
+  expect(await readFile(filename, 'utf8')).toBe(source)
+})
+
 it.each(['other', 'same', 'after-read'] as const)('rebases a whole file write on the source the author saw (%s)', async mode => {
   const path = 'market.html'
   const source = '<html><body><h1>晨光</h1><p>9:00 开门</p><footer>西门</footer></body></html>'

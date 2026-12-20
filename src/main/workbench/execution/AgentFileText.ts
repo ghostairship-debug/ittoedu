@@ -9,6 +9,7 @@ import { htmlAuthorRead, htmlAuthorReadHint } from '../../../core/tools/htmlAuth
 import { TextDriver } from '../../../core/drivers/TextDriver'
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
+import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
@@ -135,8 +136,11 @@ export class AgentFileText {
       if (base !== undefined && base !== current.source) {
         // The last authored version may differ from its successful commit:
         // that commit also retained the user's changes. Keep them on the next rewrite.
-        const source = /\.html?$/i.test(filename) ? (text: string) => htmlAuthorRead(text).source : (text: string) => text
-        const plan = planDocumentSourceMerge(source(base), source(current.source), source(content))
+        const html = /\.html?$/i.test(filename)
+        const source = html ? (text: string) => htmlAuthorRead(text).source : (text: string) => text
+        const plan = html || /\.[cm]?js$/i.test(filename)
+          ? planProgramScriptMerge(source(base), source(current.source), source(content), html ? 'html' : 'module')
+          : planDocumentSourceMerge(base, current.source, content)
         if (plan.conflicts.length) throw new Error('当前稿同处已修改，未覆盖。请先读当前内容，再按实际差异调整。')
         return this.commit(context, filename, current, mergedDocumentSource(plan), operationId, undefined, true)
       }

@@ -12,6 +12,28 @@ const revise = (text: string) => text.replace(/\[(\{[^}]+\}),(\{[^}]+\})\]/g, '[
 const local = move(base), remote = revise(base), expected = revise(local)
 
 describe('returning a program copy', () => {
+  it('follows keyed rows inside source containers instead of transferring the first position', () => {
+    const rows = '[{"code":"a","x":15},{"code":"b","x":15}]'
+    const moved = rows.replace('15', '61')
+    const swap = (list: string) => list.replace(/\[(\{.*?\}),(\{.*?\})\]/, '[$2,$1]')
+    for (const source of [
+      (list: string) => '<script>const map = Object.freeze(' + list + ')</script>',
+      (list: string) => '<script type="application/json" id="map">{"points":' + list + '}</script>',
+    ]) {
+      const plan = planProgramScriptMerge(source(rows), source(moved), source(swap(rows)), 'html')
+      expect(plan.conflicts).toEqual([])
+      expect(mergedDocumentSource(plan)).toBe(source(swap(moved)))
+    }
+    const raw = (list: string) => 'render(' + list + ', options)'
+    expect(planProgramScriptMerge(raw(rows), raw(moved), raw(swap(rows))).conflicts.length).toBeGreaterThan(0)
+  })
+
+  it.each(["'", '&quot;'])('keeps raw handler coordinates with %s delimiters', quote => {
+    const button = (ink: string) => '<button onclick="paint(' + quote + ink + quote + ')">色</button>'
+    const plan = planProgramScriptMerge(button('#42627c'), button('#82627c'), button('#42627d'), 'html')
+    expect(plan.conflicts).toHaveLength(1)
+  })
+
   it('merges separate script values without combining characters inside one literal', () => {
     for (const script of ['const ink="#42627c", alt="#ffaacc"', base]) {
       const color = script === base ? '#ffce72' : '#42627c'

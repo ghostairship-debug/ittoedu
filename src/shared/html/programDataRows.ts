@@ -48,6 +48,11 @@ function declaration(cursor: AnyNode, ast: Syntax) {
   const keys: string[] = []
   for (;;) {
     const parent = ast.parent(cursor)
+    const input = ast.script(cursor)
+    if (input.dataId !== undefined && cursor === input.root) {
+      const name = JSON.stringify([input.dataId, ...keys])
+      return { name, binding: name, external: true }
+    }
     if (parent?.type === 'AssignmentExpression' && parent.operator === '=' && parent.right === cursor &&
       parent.left.type === 'MemberExpression' && parent.left.object.type === 'Identifier') {
       const root = parent.left.object.name, key = property(parent.left.property, parent.left.computed)
@@ -266,12 +271,16 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
     untrackedReads: boolean }[] = []
   for (const node of ast.nodes) {
     if (node.type !== 'ArrayExpression' || !node.elements.length || ast.script(node).attribute) continue
-    const list = owner(node, ast)
+    // A named call can wrap the actual array. Match its input for source
+    // merging only. The result of the call need not expose the same records.
+    const parent = ast.parent(node)
+    const wrapped = forMerge && parent?.type === 'CallExpression' && parent.arguments.length === 1 && parent.arguments[0] === node
+    const list = owner(wrapped ? parent : node, ast)
     if (!list || list.name === pageName) continue
     const rows: ProgramDataRows['rows'] = [], nodes: AnyNode[] = [], values: Map<string, Span>[] = []
     // An immediate map can redefine a lookup field on its result.
     const paired = canvas && (list.binding === canvas.drawing || list.binding === canvas.hit)
-    const reads = (forMerge || paired) && ast.parent(node)?.type !== 'MemberExpression'
+    const reads = !wrapped && !list.external && (forMerge || paired) && parent?.type !== 'MemberExpression'
       ? lookupKeys(ast, list.binding, canvas?.readers) : undefined
     let unresolved = false
     for (const row of node.elements) {
