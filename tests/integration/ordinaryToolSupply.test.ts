@@ -198,6 +198,21 @@ it('patches the current untitled web page from the human revision without needin
   expect(documents.registry.list()).toMatchObject([{ documentId, dirty: true, model: { source: updated }, undoDepth: current.undoDepth + 1 }])
 })
 
+it('finds the project conversion across mixed search terms without creating a file on discovery', async () => {
+  const replies: Reply[] = [
+    { name: 'tools.load', input: { query: 'HTML import project 新建 文件 offline' } },
+    { name: 'tools.load', input: { query: 'editable GLX工程' } },
+    { name: 'tools.load', input: { names: ['course.createFromHtml'] } }, '可以。'
+  ]
+  const { workspace, send, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
+  const run = await send('网页能在这里继续做成工程吗？')
+  for (const lookup of run.tools.slice(0, 2)) expect(lookup.result).toMatchObject({
+    kind: 'read', data: { tools: expect.arrayContaining([expect.objectContaining({ name: 'course.createFromHtml' })]) },
+  })
+  expect(names(bodies[3])).toContain(wire('course.createFromHtml'))
+  expect(await readdir(workspace.rootPath)).toEqual([])
+})
+
 it.each(['搜索文件正文', 'file.grep search current files for text', 'file_grep'])('looks up %s without listing unrelated names, then reads source and receives one page', async query => {
   const replies: Reply[] = [
     { name: 'tools.load', input: {} },

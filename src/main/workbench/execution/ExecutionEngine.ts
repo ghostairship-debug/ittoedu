@@ -369,7 +369,8 @@ function withNamedDiscovery(tools: ModelToolDefinition[], hint = '') {
 }
 
 function searchOperations(candidates: Map<string, string>, query: string) {
-  const terms = query.toLowerCase().split(/\s+/)
+  // English operation names and file extensions need no space beside Chinese text.
+  const terms = [...new Set(query.toLowerCase().split(/\s+|(?<=\w)(?=\p{Script=Han})|(?<=\p{Script=Han})(?=\w)/u))]
   // A query can include the operation's name alongside prose. Resolve it
   // against this run's catalog only. Several names still require a choice.
   const named = [...candidates.keys()].filter(name => {
@@ -377,16 +378,22 @@ function searchOperations(candidates: Map<string, string>, query: string) {
     return id.includes('.') && (terms.includes(id) || terms.includes(id.replaceAll('.', '_')))
   })
   if (named.length) return named.slice(0, 5).map(name => ({ name }))
-  return [...candidates].flatMap(([name, description]) => {
+  const matches = [...candidates].flatMap(([name, description]) => {
     const action = toolLabel(name)
     const manual = toolRegistration(name)?.manual?.label
     const label = action === '执行操作' ? manual ?? '' : action
     const title = [name, label, manual].join(' ').toLowerCase()
     const purpose = description.split(/[。；\n]/, 1)[0].toLowerCase()
-    if (!terms.every(term => title.includes(term) || purpose.includes(term))) return []
-    return [{ name, score: terms.filter(term => title.includes(term)).length,
-      ...(!label || label === name ? {} : { label }) }]
-  }).sort((a, b) => b.score - a.score).slice(0, 5).map(({ score: _, ...match }) => match)
+    const hits = terms.filter(term => title.includes(term) || purpose.includes(term)).length
+    if (!hits) return []
+    const match = { name, ...(!label || label === name ? {} : { label }) }
+    return [{ match, hits, score: terms.filter(term => title.includes(term)).length }]
+  }).sort((a, b) => b.hits - a.hits || b.score - a.score)
+  // Keep exact searches narrow. If no operation covers the whole query,
+  // return the strongest partial matches instead of repeating the directory.
+  const full = matches[0]?.hits === terms.length
+  return matches.filter(item => !full || item.hits === terms.length).slice(0, 5)
+    .map(({ match }) => match)
 }
 /** A selection travels with the task up to this size; larger ones stay readable through paged `read`. */
 const SELECTION_PREVIEW_CHARS = 4000
