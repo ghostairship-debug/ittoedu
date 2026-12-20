@@ -710,6 +710,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   finishInlineRef.current = finishInline
   const setEditing = async (next: boolean) => {
     if (inlineComposing) return
+    // The mode button is disabled during the switch. Return history shortcuts
+    // to the pane before that blur, without taking focus on a later frame ACK.
+    if (!next) container.current?.focus({ preventScroll: true })
     const target = selectedTarget.current
     if (contentEditingRef.current && target?.report.kind === 'text') { const value = textDrafts.find(target, source)?.value ?? target.report.rawText; await finishInline(value) }
     // A failed field remains in its document draft owner; it does not own the
