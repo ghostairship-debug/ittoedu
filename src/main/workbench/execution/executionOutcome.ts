@@ -366,7 +366,7 @@ const delivered = (tool: ExecutionToolRecord) => !failedTool(tool) && !internalA
 
 /** Only calls still in flight or with an unconfirmed original external effect
  * are unfinished operations. Definite rejections remain in the audit history. */
-function unresolvedToolFailures(record: ExecutionRunRecord): ExecutionToolRecord[] {
+export function unresolvedToolFailures(record: ExecutionRunRecord): ExecutionToolRecord[] {
   return record.tools.filter((tool,index)=>{
     const retired = (tool as SettledExecutionTool).retiredReadAttempt
     if (retired) return retired.verificationRequired && !record.tools.slice(index+1).some(later=>sameObservedTarget(tool,later))

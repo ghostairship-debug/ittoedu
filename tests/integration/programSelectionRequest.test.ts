@@ -38,7 +38,7 @@ let at=0, people=1
 function go(i){ if(people<2) return; at=i }
 const next=()=>go(at+1), fixed=()=>go(2), view=()=>pages[at]
 </script>`
-it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded', 'review', 'readonly'] as const)('uses the current program for the first request (%s)', async mode => {
+it.each(['text', 'style', 'named', 'resumed', 'routes', 'changed', 'removePage', 'embedded', 'review', 'readonly'] as const)('uses the current program for the first request (%s)', async mode => {
   const review = mode === 'review' || mode === 'readonly'
   const root = await mkdtemp(join(tmpdir(), 'program-focus-'))
   await loadBuiltinComponentSource('guoling.html-program')
@@ -55,7 +55,8 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'
   const structural = mode === 'routes' || mode === 'changed' || mode === 'removePage' || mode === 'embedded'
   project.instances[instanceId]!.data = { html: structural ? routed : html }
   const snapshot = await host.internalAPI.create({ kind: 'course-v10', project, resources: { components: {}, assets: {} } }, '徒步.glx')
-  const manual = mode === 'named' || mode === 'routes' || mode === 'removePage' ? null : captureCourseAuthorFields(snapshot, rootId,
+  const named = mode === 'named' || mode === 'resumed'
+  const manual = named || mode === 'routes' || mode === 'removePage' ? null : captureCourseAuthorFields(snapshot, rootId,
     { instanceId, fields: mode === 'style' ? [field('east', 1), field('west', 2)] : [field('west', 2)] })
   const chips = splitComposerReferences([captureDocumentReference(snapshot, true, null, manual)])
   expect(chips[0]?.selection).toBeUndefined()
@@ -63,7 +64,15 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'
   const refs = await Promise.all(chips.map(chip => continueDocumentTargets(session, chip, new Set())))
   const targets = refs.flatMap(chip => chip.selection ?? [])
   let turn = 0
+  let interrupted = mode === 'resumed'
   const provider: ModelProvider = { async *stream(request) {
+    if (interrupted) {
+      interrupted = false
+      yield { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture',
+        responseId: request.requestId, nativeResponse: {}, finishReason: 'stop', toolCalls: [],
+        assistant: { role: 'assistant', content: '标题还没改。' } }
+      return
+    }
     const names = request.tools?.map(tool => tool.name)
     if (review) {
       expect(names).toContain('project.read')
@@ -96,7 +105,7 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'
       }
       input = mode === 'removePage' ? { routes: [{ kind: 'delete', id: 'b', redirect: 'a' }], finish: true }
         : { routes: [{ kind: 'condition', key, value: 3 }], finish: true }
-    } else if (mode === 'named') {
+    } else if (named) {
       expect(ref.related[0]).toMatchObject({ path: 'entry.html', text: expect.stringContaining('春日徒步') })
       input = { path: ref.related[0].path, edits: [{ old: '春日徒步', new: '春日郊游' }], finish: true }
     } else {
@@ -123,13 +132,18 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'
     runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
     initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } }, serializePayload: serializeModelPayload }) })
   try {
-    const started = await engine.start({ conversationId: mode, taskId: mode, selection, permission: review ? 'read-only' : 'workspace', workspaceRoot: root,
+    let started = await engine.start({ conversationId: mode, taskId: mode, selection, permission: review ? 'read-only' : 'workspace', workspaceRoot: root,
       ...(mode === 'review' && { fileContext: { references: [{ path: join(root, '说明.docx'), scope: 'file' as const, pinned: true }], openFiles: [] } }),
       instruction: mode === 'removePage' ? '删除小溪，指向小溪的按钮改到集合' : structural ? '保持我调过的页序，改成至少三人才能出发' :
-        mode === 'named' ? '把春日徒步改成春日郊游' : mode === 'style' ? '把这两个按钮的字换成蓝色'
+        named ? '把春日徒步改成春日郊游' : mode === 'style' ? '把这两个按钮的字换成蓝色'
           : mode === 'review' ? '把按钮改成蓝色，等我确认再改。' : mode === 'readonly' ? '只读，检查当前网页' : '把这处改成启程',
       documents: [{ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, selection: targets,
         writable: mode === 'readonly' ? [] : [{ kind: 'document' }, ...targets] }] })
+    if (mode === 'resumed') {
+      const previous = await engine.wait(started.runId)
+      started = await engine.resume(previous.runId, previous.input)
+      expect(started.taskContinuedFrom).toBe(previous.runId)
+    }
     const ended = await engine.wait(started.runId)
     if (review) {
       expect(ended.input.permission).toBe('read-only')

@@ -40,7 +40,7 @@ import { modelAcceptsImages } from '../../../shared/workbench/modelProvider'
 import { effectiveModelProtocol } from '../../../shared/workbench/modelRouting'
 import { captureMainTiming, ExecutionEventStore, type ExecutionTimingMark, type ExecutionTimingStage } from './ExecutionEventStore'
 import { conflictsWithUnresolvedEffects, type UnresolvedEffect } from './executionEffectScope'
-import { committed, fileCreated, persistedToolWork, executionCompletionIssues, executionExitDecision, executionFinalReply, textDeliveryBody, runningExecutionJobs, runEndSummary, serviceToolOutcome, toolFailed,
+import { committed, fileCreated, persistedToolWork, executionCompletionIssues, executionExitDecision, executionFinalReply, textDeliveryBody, runningExecutionJobs, unresolvedToolFailures, runEndSummary, serviceToolOutcome, toolFailed,
   currentContentRepaired, verifiableContentDiagnostics, savedSelection, trustedRunDocumentIds, writtenCompanion, type SettledExecutionTool, type SettledExecutionRun } from './executionOutcome'
 export { trustedRunDocumentIds } from './executionOutcome'
 import { applicationEventFacts, committedFact, contentApplyFact, currentSave, knownApplication, reconciledToolResult, saveFact } from './executionToolFacts'
@@ -568,9 +568,10 @@ const programPreview = z.union([
   viewObserveInputSchema.options[1].pick({ path: true, project: true, detail: true, viewport: true, purpose: true }),
 ])
 function programEditingTools(tools: ModelToolDefinition[], selection: readonly ToolTarget[], scripts: boolean, active?: ActiveRun,
-  base = active?.programEdit, routes = active?.programRoutes, readOnly = active?.permission === 'read-only') {
+  base = active?.programEdit, routes = active?.programRoutes, readOnly = active?.permission === 'read-only',
+  hasPriorJob = active?.tools.some(tool => tool.name.startsWith('job.'))) {
   const expanded = (name: string) => active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? '')
-  const jobs = active?.record.tools.some(tool => tool.call.name === 'compute.run')
+  const jobs = hasPriorJob || active?.record.tools.some(tool => tool.call.name === 'compute.run')
   const preview = active && active.documentNames.size > 1
   const quick = new Set(programActions)
   // Let the author try the new draft without searching for the preview service.
@@ -2898,7 +2899,8 @@ export class ExecutionEngine {
         && !frozen.context?.length && history.every(item => item.provenance.kind === 'history')
       const ordinaryProgram = !!(this.options.initialCompiler && single
         && (frozen.permission === 'read-only' || single.writable.some(target => target.kind === 'document'))
-        && !continuation && !frozen.contentOutput && !frozen.directOutput && !frozen.workflow && !frozen.orchestration
+        && (!continuation || continuation.sameTask && !verifiedLineage?.at(-1)?.workflow)
+        && !frozen.contentOutput && !frozen.directOutput && !frozen.workflow && !frozen.orchestration
         && !frozen.studioProposal && !frozen.skills?.length && !frozen.webAuthorization && !options?.delegatedBy
         && !options?.frozenReview && !frozen.fileContext?.officeCard && !frozen.materials && frozen.capabilityProfile !== 'general'
         && (single.selection ?? []).every(scope => scope.kind === 'course-surface' && !scope.stateId
@@ -2964,7 +2966,7 @@ export class ExecutionEngine {
           writable.push({ kind: scope.kind, target: handle }); writableByScope.set(JSON.stringify(scope), handle)
         }
         const programContext = ordinaryProgram || permission !== 'read-only' && writable.some(entry => entry.kind === 'document')
-        const webEntry = frozen.documents.length === 1 && !continuation && toolProfile === 'glx'
+        const webEntry = frozen.documents.length === 1 && (!continuation || ordinaryProgram) && toolProfile === 'glx'
           && programContext ? projectEntryDirectory(snapshot.model, document.selection) : undefined
         const source = !textOnly && ordinaryProgram && webEntry
           ? programSelectionContext(snapshot.model, webEntry, document.selection ?? [], frozen.instruction, saved) : undefined
@@ -2976,7 +2978,7 @@ export class ExecutionEngine {
           // S04-T06: the selected content travels with the task, so a local edit needs no first read.
           // A continuation must still observe the current document before any side effect.
           let content: { text: string; total: number; truncated: boolean; nextCursor?: string; authoring?: unknown } | undefined
-          if (!continuation && !(ordinaryProgram && scope.kind === 'course-surface' && source?.observed.length)) try {
+          if ((!continuation || ordinaryProgram) && !(ordinaryProgram && scope.kind === 'course-surface' && source?.observed.length)) try {
             const preview = await this.options.gateway.previewTarget(runId, handle, SELECTION_PREVIEW_CHARS)
             content = { text: preview.text, total: preview.total, truncated: preview.truncated,
               ...(preview.nextCursor && { nextCursor: preview.nextCursor }), ...(preview.authoring && { authoring: preview.authoring }) }
@@ -3254,7 +3256,10 @@ export class ExecutionEngine {
       }
       const programCatalog = !!(!textOnly && ordinaryProgram && reference && 'webEntry' in reference && reference.webEntry)
       if (programCatalog) {
-        tools = programEditingTools(tools, single?.selection ?? [], !!(reference && 'projectScripts' in reference && reference.projectScripts), undefined, programEdit, programRoutes, permission === 'read-only')
+        const hasPriorJob = verifiedLineage?.some(run => continuationReads.includes(run.runId)
+          && run.tools.some(tool => tool.call.name === 'compute.run' && tool.result?.kind === 'read'))
+        tools = programEditingTools(tools, single?.selection ?? [], !!(reference && 'projectScripts' in reference && reference.projectScripts), undefined,
+          programEdit, programRoutes, permission === 'read-only', hasPriorJob)
         const sourceHint = reference.selection.some(item => 'focus' in item)
           ? 'focus 是所选实例，related 是线索。' : 'webEntry 指向当前网页，related 是线索。'
         automatic[0] = { role: 'system', content: permission === 'read-only'
@@ -3300,7 +3305,7 @@ export class ExecutionEngine {
         tools = officeReferenceTools(tools)
         automatic[0] = { role: 'system', content: '按用户要求处理引用的当前稿，保留未保存的手改。只问不改，按回执区分已修改与已保存。' }
       }
-      const namedDiscovery = officeCatalog || !!(desktop && frozen.selectionSource && frozen.inputContext
+      const namedDiscovery = officeCatalog || !!((desktop || programCatalog && userSubmission) && frozen.selectionSource && frozen.inputContext
         && (openingCatalog || htmlCatalog || fieldCatalog || programCatalog))
       if (editSelection) tools = selectedTextTools(tools)
       if (namedDiscovery) tools = withNamedDiscovery(tools, openingCatalog && !workspaceInput ? imageHint : '')
@@ -4100,6 +4105,8 @@ export class ExecutionEngine {
       if (!previous) break
       original = previous
     }
+    // A later receipt can settle a pending job in this or a subsequent run.
+    const unresolved = new Set(unresolvedToolFailures({ ...record, tools: lineage.flatMap(run => run.tools) }))
     const unavailableOriginal = original.goalContinuationRunId && !lineage.some(run => run.runId === original.goalContinuationRunId)
     return JSON.stringify({ originalGoal: unavailableOriginal ? original.workingNote?.goal ?? original.input.instruction : original.input.instruction,
       ...(unavailableOriginal ? { originalGoalAbbreviated: true, originalGoalRunId: original.goalContinuationRunId,
@@ -4112,7 +4119,8 @@ export class ExecutionEngine {
         ...(value.messageIndex === undefined ? { state: 'accepted-not-yet-applied' } : { sourceId: contextMessageId(run.runId, value.messageIndex), state: 'applied' }) }))),
       observations: { counts: readCounts, sources: [...webSources.values()],
         notice: '仅以上范围实际读过；原正文和搜索结果可按 run 消息位置用 context.read 回读。旧来源不授予新运行权限，不必为结束任务重复读取已足够的资料。' },
-      pending: lineage.flatMap(run => run.tools.filter(tool => this.unresolvedTool(tool))
+      pending: lineage.flatMap(run => run.tools.filter(tool => this.unresolvedTool(tool)
+        && (serviceToolOutcome(tool.call.name, tool.result)?.status !== 'pending' || unresolved.has(tool)))
         .map(tool => ({ ...fact(tool), state: tool.state, action: this.possiblyInvokedTool(tool)
           ? '查询回执并重新观察；不要重放原调用' : '原调用尚未发起；重新观察后可规划剩余工作' }))),
       uncertainRequests: lineage.flatMap(run => run.requests.filter(request => request.state === 'sending' || request.failure?.outcome === 'unknown')
@@ -6149,7 +6157,8 @@ export class ExecutionEngine {
    * that still describes this draft. A save or a visual check is separate. */
   private async finishProgramEdit(active: ActiveRun): Promise<boolean> {
     const { record } = active
-    if (!(active.programCatalog || active.contentOutput) || record.workflow || record.steering?.length || record.delegatedBy || record.taskContinuedFrom) return false
+    if (!(active.programCatalog || active.contentOutput) || record.workflow || record.steering?.length || record.delegatedBy
+      || record.taskContinuedFrom && !active.programCatalog) return false
     const last = record.tools.at(-1)
     if (!last || last.origin === 'host' || last.state !== 'returned'
       || last.call.name !== 'text.replace' && last.call.name !== 'project.apply'
