@@ -38,7 +38,7 @@ let at=0, people=1
 function go(i){ if(people<2) return; at=i }
 const next=()=>go(at+1), fixed=()=>go(2), view=()=>pages[at]
 </script>`
-it.each(['text', 'style', 'named', 'resumed', 'routes', 'changed', 'removePage', 'embedded', 'review', 'readonly'] as const)('uses the current program for the first request (%s)', async mode => {
+it.each(['dynamic', 'dynamic-conflict', 'text', 'style', 'named', 'resumed', 'routes', 'changed', 'removePage', 'embedded', 'review', 'readonly'] as const)('uses the current program for the first request (%s)', async mode => {
   const review = mode === 'review' || mode === 'readonly'
   const root = await mkdtemp(join(tmpdir(), 'program-focus-'))
   await loadBuiltinComponentSource('guoling.html-program')
@@ -53,11 +53,14 @@ it.each(['text', 'style', 'named', 'resumed', 'routes', 'changed', 'removePage',
       frame: { transform: [1, 0, 0, 1, 10, 10], width: 350, height: 300 } }
   }
   const structural = mode === 'routes' || mode === 'changed' || mode === 'removePage' || mode === 'embedded'
-  project.instances[instanceId]!.data = { html: structural ? routed : html }
+  const dynamic = mode === 'dynamic' || mode === 'dynamic-conflict'
+  const rendered = html.replace('class="caption">出发</button>\n', 'class="caption"></button>\n')
+    .replace('.onclick=vote', '.textContent="出发"')
+  project.instances[instanceId]!.data = { html: structural ? routed : dynamic ? rendered : html }
   const snapshot = await host.internalAPI.create({ kind: 'course-v10', project, resources: { components: {}, assets: {} } }, '徒步.glx')
   const named = mode === 'named' || mode === 'resumed'
   const manual = named || mode === 'routes' || mode === 'removePage' ? null : captureCourseAuthorFields(snapshot, rootId,
-    { instanceId, fields: mode === 'style' ? [field('east', 1), field('west', 2)] : [field('west', 2)] })
+    { instanceId, fields: mode === 'style' ? [field('east', 1), field('west', 2)] : dynamic ? [{ ...field('west', 2), sourceRegion: undefined }] : [field('west', 2)] })
   const chips = splitComposerReferences([captureDocumentReference(snapshot, true, null, manual)])
   expect(chips[0]?.selection).toBeUndefined()
   const session = host.registry.get(snapshot.documentId)
@@ -108,6 +111,28 @@ it.each(['text', 'style', 'named', 'resumed', 'routes', 'changed', 'removePage',
     } else if (named) {
       expect(ref.related[0]).toMatchObject({ path: 'entry.html', text: expect.stringContaining('春日徒步') })
       input = { path: ref.related[0].path, edits: [{ old: '春日徒步', new: '春日郊游' }], finish: true }
+    } else if (dynamic) {
+      const original = ref.selection.at(-1)
+      if (!turn) {
+        expect(original.content.text).toBe('出发')
+        input = { target: original.writableTarget, content: '启程' }
+      } else if (turn === 1) {
+        const reply = JSON.parse(String(request.messages.find(message => message.role === 'tool')!.content))
+        expect(reply.currentText, JSON.stringify(reply)).toEqual({ writableTarget: reply.affected[0], text: '启程' })
+        expect(reply.currentText.writableTarget).not.toBe(original.writableTarget)
+        if (mode === 'dynamic-conflict') {
+          const latest = session.read()
+          if (latest.model.kind !== 'course-v10') throw new Error('Expected GLX')
+          const command = captureComponentOperation(latest.model.project, [{ type: 'authoring.set', instanceId,
+            path: ['records', 'west', 'overrides', 'text'], value: '现场暂缓' }])
+          await host.internalAPI.dispatch({ documentId: latest.documentId, epoch: latest.epoch, actor: 'human',
+            operationId: crypto.randomUUID(), baseRevision: latest.revision, mutation: { type: 'command', command } })
+        }
+        input = { target: reply.currentText.writableTarget, content: reply.currentText.text + '！', finish: true }
+      } else {
+        const conflict = JSON.parse(String(request.messages.findLast(message => message.role === 'tool')!.content))
+        expect(conflict).toEqual({ kind: 'error', code: 'target-conflict', message: expect.stringMatching(/现场暂缓.*启程！/) })
+      }
     } else {
       const west = ref.selection.at(-1)
       expect(west).toMatchObject({ content: { text: '出发' }, focus: { element: { path: 'entry.html',
@@ -122,10 +147,10 @@ it.each(['text', 'style', 'named', 'resumed', 'routes', 'changed', 'removePage',
       input = mode === 'text' ? { target: west.writableTarget, content: '启程', finish: true }
         : { path: west.focus.element.path, edits: [{ old: '.caption{color:green}', new: '.caption{color:blue}' }] }
     }
-    const calls = !turn++ ? [{ id: 'edit', name: mode === 'text' ? 'text.replace' : 'project.apply', argumentsText: JSON.stringify(input) }] : []
+    const calls = turn++ < (dynamic ? 2 : 1) ? [{ id: 'edit-' + turn, name: dynamic || mode === 'text' ? 'text.replace' : 'project.apply', argumentsText: JSON.stringify(input) }] : []
     yield { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: request.requestId,
       nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls,
-      assistant: { role: 'assistant', content: calls.length ? '' : '已修改', ...(calls.length ? { tool_calls: calls.map(call => ({
+      assistant: { role: 'assistant', content: calls.length ? '' : mode === 'dynamic-conflict' ? '保留现场暂缓。' : '已修改', ...(calls.length ? { tool_calls: calls.map(call => ({
         id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
   } }
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
@@ -134,7 +159,7 @@ it.each(['text', 'style', 'named', 'resumed', 'routes', 'changed', 'removePage',
   try {
     let started = await engine.start({ conversationId: mode, taskId: mode, selection, permission: review ? 'read-only' : 'workspace', workspaceRoot: root,
       ...(mode === 'review' && { fileContext: { references: [{ path: join(root, '说明.docx'), scope: 'file' as const, pinned: true }], openFiles: [] } }),
-      instruction: mode === 'removePage' ? '删除小溪，指向小溪的按钮改到集合' : structural ? '保持我调过的页序，改成至少三人才能出发' :
+      instruction: dynamic ? '先把这个按钮改成启程，再在刚改的文字后加叹号，分两次撤销。' : mode === 'removePage' ? '删除小溪，指向小溪的按钮改到集合' : structural ? '保持我调过的页序，改成至少三人才能出发' :
         named ? '把春日徒步改成春日郊游' : mode === 'style' ? '把这两个按钮的字换成蓝色'
           : mode === 'review' ? '把按钮改成蓝色，等我确认再改。' : mode === 'readonly' ? '只读，检查当前网页' : '把这处改成启程',
       documents: [{ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, selection: targets,
@@ -152,6 +177,20 @@ it.each(['text', 'style', 'named', 'resumed', 'routes', 'changed', 'removePage',
       return
     }
     expect(ended.status, JSON.stringify(ended.failure ?? ended.tools[0]?.result)).toBe(mode === 'changed' ? 'partial' : 'completed')
+    if (dynamic) {
+      if (mode === 'dynamic-conflict') {
+        expect(ended.requests).toHaveLength(3)
+        expect(ended.tools[1]?.result).toMatchObject({ kind: 'error', code: 'target-conflict' })
+        expect(ended.tools[1]?.result).not.toHaveProperty('currentText')
+      } else expect(ended.requests).toHaveLength(2)
+      expect(ended.tools).toHaveLength(2)
+      const after = session.read()
+      if (after.model.kind !== 'course-v10') throw new Error('Expected GLX')
+      expect(after.undoDepth).toBe(2)
+      expect(after.model.project.instances[instanceId]!.authoring?.records?.west?.overrides.text).toBe(mode === 'dynamic-conflict' ? '现场暂缓' : '启程！')
+      expect(after.model.project.instances[instanceId]!.data).toEqual({ html: rendered })
+      return
+    }
     expect(ended.tools).toHaveLength(1)
     expect(ended.requests, JSON.stringify(ended.tools[0]?.result)).toHaveLength(mode === 'style' || mode === 'changed' ? 2 : 1)
     const current = session.read()

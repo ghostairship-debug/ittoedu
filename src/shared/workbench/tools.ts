@@ -104,6 +104,8 @@ export interface PreparedToolImage {
 }
 export type ToolResult =
   | { kind: 'document-operation'; result: DocumentOperationResult; affected: readonly string[]; advisories?: readonly ToolAdvisory[];
+      /** Current local field, read back at the committed revision. Earlier selections remain historical. */
+      currentText?: { writableTarget: string } & ({ text: string } | { total: number })
       templateRows?: { total: number; matched: number; issues: { row: number; page: string; original: string; matches: number; reason: string; from?: string }[] };
       products?: { operationIndex: number; tool?: string; target: string; instanceId: string; name: string; role: string;
         contentOrigin?: 'provided' | 'blank' | 'default' | 'authoring-example';

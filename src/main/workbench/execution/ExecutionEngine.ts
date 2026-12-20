@@ -5481,8 +5481,15 @@ export class ExecutionEngine {
       await this.checkpoint(record)
     }
     if (!active.stopped) await discloseProducedJobTools(this.options.gateway, record.runId, tool)
-    if (tool.result?.kind === 'document-operation') this.options.edits?.finish(tool.callId, tool.result.result)
-    else this.options.edits?.abort(tool.callId, tool.result?.kind === 'error' ? tool.result.message : '工具已结束')
+    if (tool.result?.kind === 'document-operation') {
+      this.options.edits?.finish(tool.callId, tool.result.result)
+      // Only the acknowledged replacement may advance this exact default.
+      // Otherwise a subsequent human edit makes the new handle look like
+      // an attempted target switch before the gateway can report a conflict.
+      if (active.contentOutput && tool.call.name === 'text.replace' && tool.result.currentText
+        && (tool.call.input as { target?: string }).target === active.contentOutput.targetHandle)
+        active.contentOutput.targetHandle = tool.result.currentText.writableTarget
+    } else this.options.edits?.abort(tool.callId, tool.result?.kind === 'error' ? tool.result.message : '工具已结束')
     const serviceOutcome = serviceToolOutcome(tool.call.name, tool.result)
     // An unknown paid image result may still have run upstream. A new call ID must not resend it.
     if (serviceOutcome?.status === 'unknown' || tool.result?.kind === 'error' && /outcome-unknown/.test(tool.result.code)) {

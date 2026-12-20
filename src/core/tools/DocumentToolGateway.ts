@@ -4607,6 +4607,7 @@ export class DocumentToolGateway implements ToolGateway {
       if (before) this.recordAppliedFootprints(runId, before, committed.model, result.revision, sourceSplices, componentSplices, acknowledgedTargets)
     }
     const affected: string[] = []
+    let currentText: Extract<ToolResult, { kind: 'document-operation' }>['currentText']
     const products: NonNullable<Extract<ToolResult, { kind: 'document-operation' }>['products']> = []
     const states: NonNullable<Extract<ToolResult, { kind: 'document-operation' }>['states']> = []
     if (committed) {
@@ -4616,7 +4617,14 @@ export class DocumentToolGateway implements ToolGateway {
         // Deleted/moved intermediate targets are still affected. Do not turn their durable ACK into a failure.
         try {
           const target = acknowledgedTargets.get(documentDigest(group.target)) ?? finalTargets[i]
+          // Program text generated at runtime may have no static source span.
+          // Pair the committed reading with this write's refreshed handle.
+          const text = groups.length === 1 && mutations[i]?.name === 'text.replace' && group.handle.writable
+            && target.kind === 'course-instance' && target.authorField?.kind === 'text' && !target.authorField.sourceRegion
+            ? readTarget(committed.model, target) : undefined
           const refreshed = this.capture(runId, committed, target, group.handle.writable)
+          if (typeof text === 'string') currentText = { writableTarget: refreshed,
+            ...(text.length <= 140 ? { text } : { total: text.length }) }
           affected.push(refreshed)
           if (createdStates.has(i)) refreshedByStep.set(i, { operationIndex, target: refreshed })
           if (run.contentTarget && group.handle === this.handles.get(run.contentTarget)) run.contentTarget = refreshed
@@ -4675,7 +4683,7 @@ export class DocumentToolGateway implements ToolGateway {
         catch { /* Later batch operations may remove an acknowledged target; preserve the durable ACK. */ }
       }
     }
-    return { kind: 'document-operation', result, affected, ...(products.length ? { products } : {}),
+    return { kind: 'document-operation', result, affected, ...(currentText && { currentText }), ...(products.length ? { products } : {}),
       ...(templateRows && committed ? { templateRows } : {}),
       ...(states.length ? { states } : {}), ...(advisories.length ? { advisories } : {}) }
   }
