@@ -606,12 +606,17 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     })
     return { address: JSON.stringify([ordered(ambient), ordered(facts.get(path.length) ?? {}), identity]), keyed, control }
   }
-  const keyedFields = (scan: ScanLookup) => {
+  const keyedFields = (scan: ScanLookup, leafId?: string) => {
     if (scan.keyedFields) return scan.keyedFields
+    // A single hit often asks only about one drawing. Its own id is
+    // always part of the address. Keep every duplicate and build the
+    // full index only if this read also needs a different group.
+    const onlyId = scan.values.size ? undefined : leafId
     const fields = new Map<string, Element[]>()
     for (const node of nodesWithin(root)) {
       if (node.nodeType !== 1) continue
       const element = node as Element
+      if (onlyId && element.getAttribute('id') !== onlyId) continue
       if (element.localName !== 'img' && !graphic(element) && !textAt(element, 0)) continue
       const path = pathFor(element), scope = scopeOf(element)
       const identity = fieldIdentity(path, scope)
@@ -624,7 +629,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
         bucket.push(element); fields.set(entry.address, bucket)
       }
     }
-    scan.keyedFields = fields
+    if (!onlyId) scan.keyedFields = fields
     return fields
   }
   type Resolution = { node?: Target; status: 'bound' | 'unmounted' | 'unresolved'; geometryOnly?: true }
@@ -651,7 +656,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     let values = scan.values.get(group)
     if (!values) {
       const identity = fieldIdentity(record.binding.path, record.scope)
-      let fields = identity && keyedFields(scan).get(identity.address)
+      let fields = identity && keyedFields(scan, path.at(-1)?.attributes?.id).get(identity.address)
       const drawing = record.binding.path.at(-1)
       // Old use records only knew the surrounding scope. Narrow by drawing
       // attributes when present, never by occurrence number.
@@ -1264,7 +1269,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     const { x, y } = path.getBBox()
     return { d, x, y, ...(use && { href: use.href.baseVal }), ...(styled ? { styled: true } : {}) }
   }
-  const visibleBounds = (node: Node) => {
+  const visibleBounds = (node: Node, measured?: DOMRect) => {
     if (node.nodeType !== 1 && node.nodeType !== 3) return null
     const element = elementOf(node as Target), style = win.getComputedStyle(element)
     if (style.visibility === 'hidden' || style.visibility === 'collapse') return null
@@ -1282,7 +1287,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     }
     const range = node.nodeType === 3 ? doc.createRange() : undefined
     range?.selectNodeContents(node)
-    const rect = range ? range.getBoundingClientRect?.() : element.getBoundingClientRect()
+    const rect = range ? range.getBoundingClientRect?.() : measured ?? element.getBoundingClientRect()
     let left = rect?.left ?? -Infinity, top = rect?.top ?? -Infinity
     let right = rect?.right ?? Infinity, bottom = rect?.bottom ?? Infinity
     const clip = (x: number, y: number, width: number, height: number, horizontal = true, vertical = true) => {
@@ -1312,7 +1317,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       const css = win.getComputedStyle(current)
       // Match the paint reader: zero-opacity ancestors leave layout boxes but no content.
       if (css.display === 'none' || css.opacity !== '' && Number(css.opacity) === 0 || css.contentVisibility === 'hidden') return null
-      const box = current.getBoundingClientRect()
+      const box = current === element && !range ? rect : current.getBoundingClientRect()
       const sx = current instanceof win.HTMLElement && current.offsetWidth ? box.width / current.offsetWidth : 1
       const sy = current instanceof win.HTMLElement && current.offsetHeight ? box.height / current.offsetHeight : 1
       if (current === overflowContainingBlock) overflowContainingBlock = undefined
@@ -1340,7 +1345,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     }
     return { x: left, y: top, width: right - left, height: bottom - top }
   }
-  const visible = (node: Node) => Boolean(visibleBounds(node))
+  const visible = (node: Node, measured?: DOMRect) => Boolean(visibleBounds(node, measured))
   const paintIgnore = '[data-html-preview-edit-markers]'
   type PaintRect = { x: number; y: number; width: number; height: number }
   const intersectRect = (a: PaintRect, b: PaintRect): PaintRect | null => {
@@ -1776,7 +1781,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       refresh()
     },
     textStyle,
-    scan(): DomAuthorObservation[] { refresh(); const rules: PathRules = new Map(); return withLookup(() => targets().filter(visible).flatMap(node => {
+    scan(): DomAuthorObservation[] { refresh(); const rules: PathRules = new Map(); return withLookup(() => targets().filter(node => visible(node)).flatMap(node => {
       const value = describe(node)
       if (!value) return []
       const style = textStyle(node)

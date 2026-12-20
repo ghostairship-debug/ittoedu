@@ -16,6 +16,9 @@ const box = (x: number, y: number, width: number, height: number) => ({ x, y, wi
 it('retains one parent-owned edit through a child document reload without changing an identical sibling', () => {
   document.body.innerHTML = '<iframe id="left"></iframe><iframe id="right"></iframe>'
   const left = document.querySelector<HTMLIFrameElement>('#left')!, right = document.querySelector<HTMLIFrameElement>('#right')!
+  // jsdom has no layout. Give both documents a visible viewport for scan().
+  left.getBoundingClientRect = () => box(0, 0, 300, 150)
+  right.getBoundingClientRect = () => box(320, 0, 300, 150)
   let child = write(left); const sibling = write(right)
   let records: Record<string, ComponentAuthorRecord> = {}
   const onDocumentsChanged = vi.fn()

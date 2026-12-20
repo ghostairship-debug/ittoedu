@@ -89,3 +89,18 @@ it('does not let an outside ancestor scope pull nested targets out of a local ad
   expect(adapter.targets(root).map(node => node.textContent)).toEqual(['Local', 'Nested local'])
   expect(adapter.targets(document).map(node => node.textContent)).toEqual(['Local', 'Nested local'])
 })
+
+it('checks all copies of the picked id without hiding other groups from the same read', () => {
+  document.body.innerHTML = '<p id="a">Alpha</p><p id="b">Blue</p><p id="b">Red</p>'
+  const adapter = createDomAuthoring(document.documentElement, { records: () => ({}) })
+  disposers.push(() => adapter.dispose())
+  const [a, b, other] = Array.from(document.querySelectorAll('p'))
+  adapter.withReadScope(() => {
+    expect(adapter.describe(a!.firstChild!)?.bindingStatus).toBe('bound')
+    expect(adapter.describe(b!.firstChild!)?.bindingStatus).toBe('unresolved')
+  })
+  other!.remove()
+  expect(adapter.describe(b!.firstChild!)?.bindingStatus).toBe('bound')
+  b!.after(b!.cloneNode(true))
+  expect(adapter.describe(b!.firstChild!)?.bindingStatus).toBe('unresolved')
+})

@@ -33,8 +33,8 @@ export function createAuthoringFrameGeometry() {
     }
     return linear
   }
-  const frameMatrix = (frame: HTMLIFrameElement, childSize?: { width: number; height: number }): Matrix | undefined => {
-    const view = frame.ownerDocument.defaultView, rect = frame.getBoundingClientRect()
+  const frameMatrix = (frame: HTMLIFrameElement, childSize?: { width: number; height: number }, rect = frame.getBoundingClientRect()): Matrix | undefined => {
+    const view = frame.ownerDocument.defaultView
     if (!view || !rect.width || !rect.height) return
     const css = view.getComputedStyle(frame), number = (value: string) => parseFloat(value) || 0
     if (css.display === 'none' || css.visibility === 'hidden' || css.visibility === 'collapse') return

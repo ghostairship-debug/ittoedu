@@ -114,8 +114,9 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
     if (changedDocuments) options.onDocumentsChanged?.()
   }
   const measureFrameMatrix = (frame: HTMLIFrameElement): Matrix | undefined => {
-    if (!entries.get(frame.ownerDocument)?.adapter.visible(frame)) return undefined
-    return frameFacts.frameMatrix(frame)
+    const rect = frame.getBoundingClientRect()
+    if (!entries.get(frame.ownerDocument)?.adapter.visible(frame, rect)) return undefined
+    return frameFacts.frameMatrix(frame, undefined, rect)
   }
   const frameMatrix = (frame: HTMLIFrameElement): Matrix | undefined => {
     if (readScope?.frames.has(frame)) return readScope.frames.get(frame)
