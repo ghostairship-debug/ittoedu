@@ -1,7 +1,7 @@
 import type { SourceSyntaxNode as Node } from '../components/compilation/liveSourceReferences'
 
 export type JsxModule = { name: string; source: string; tree: Node }
-type Binding = { value: Node; module?: JsxModule }
+type Binding = { value: Node; module?: JsxModule; declarationName?: string }
 type DataText = { from: number; to: number; description: string; module?: JsxModule; jsxAttribute?: boolean }
 type Context = {
   imported: (request: string) => JsxModule | undefined
@@ -215,7 +215,7 @@ export function importedJsxField(tree: Node, expression: Node, imported: Context
   if (!binding?.module) return
   const field = ownField(binding.value, ref.field)
   if (field?.type === 'Literal' && (typeof field.value === 'string' || typeof field.value === 'number'))
-    return { module: binding.module, field, value: field.value }
+    return { module: binding.module, field, value: field.value, owner: binding.declarationName, property: ref.field }
 }
 
 /** Resolve the named export, never a same-valued string elsewhere in the file. */
@@ -225,9 +225,9 @@ export function exportedConstant(module: JsxModule, name: string): Binding | und
   for (const item of tree.body as Node[]) {
     const declaration = item.declaration as Node | undefined
     if (item.type === 'ExportDefaultDeclaration' && name === 'default' && declaration) {
-      if (declaration.type !== 'Identifier') return { module, value: unwrap(declaration) }
+      if (declaration.type !== 'Identifier') return { module, value: unwrap(declaration), declarationName: 'default' }
       const binding = constant(declaration)
-      if (binding) return { ...binding, module }
+      if (binding) return { ...binding, module, declarationName: String(declaration.name) }
     }
     if (item.type !== 'ExportNamedDeclaration' || item.source || item.exportKind === 'type') continue
     const reference = declaration?.type === 'VariableDeclaration'
@@ -235,7 +235,7 @@ export function exportedConstant(module: JsxModule, name: string): Binding | und
       : (item.specifiers as Node[]).find(s => (s.exported as Node).name === name)?.local as Node | undefined
     if (!reference) continue
     const binding = constant(reference)
-    if (binding) return { ...binding, module }
+    if (binding) return { ...binding, module, declarationName: String(reference.name) }
   }
 }
 

@@ -1,5 +1,7 @@
 import { Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { resolveComponentContainerSizing } from '../../shared/componentPresentation'
+import { selectedTextNeighbors } from '../documents/interactionSelection'
+import { rebuiltProgramField } from '../documents/programFieldSource'
 import { equalComponentValue } from '../../shared/componentValue'
 import type { DocumentModel } from '../../shared/workbench/document'
 import { projectWorkbookRuntime } from '../../shared/workbench/workbookRuntime'
@@ -312,26 +314,35 @@ export function CourseV10RuntimeView(props: CourseV10RuntimeViewProps) {
     const source = model.project.instances[instanceId]?.authoring
     if (!source?.programOriginal) return
     const record = source.records?.[field.authorKey]
-    if (record) {
+    const rebuilt = rebuiltProgramField(selected, model.project.instances[instanceId]!, model.resources.assets)
+    if (record && !rebuilt) {
       selectedLabel.current = record.overrides.text === undefined ? null : { key: field.authorKey, text: record.overrides.text }
       return
     }
     const text = selectedLabel.current?.key === field.authorKey ? selectedLabel.current.text : undefined
-    if (text === undefined && !source.records) return
+    if (!rebuilt && text === undefined && !source.records) return
     const restore = () => {
       const live = bridge.read()
       if (live.activeDocumentId !== documentId || live.interactionSelection !== selected) return
-      const matches = world.authorSpots().filter(spot => spot.instanceId === instanceId && spot.kind === 'text'
-        && spot.bindingStatus === 'bound' && spot.binding && spot.binding.textIndex === binding.textIndex
-        && spot.initialValue === (text ?? field.initialValue)
-        && (text !== undefined ? spot.binding.baseline === text : spot.authorKey && source.records?.[spot.authorKey]?.overrides.text === field.initialValue)
-        && equalComponentValue(spot.scope, field.scope) && equalComponentValue(spot.binding.path, binding.path))
+      const spots = world.authorSpots()
+      const matches = spots.filter(spot => {
+        if (spot.instanceId !== instanceId || spot.kind !== 'text' || spot.bindingStatus !== 'bound' || !spot.binding
+          || spot.binding.textIndex !== binding.textIndex || !equalComponentValue(spot.scope, field.scope)
+          || !equalComponentValue(spot.binding.path, binding.path)) return false
+        if (rebuilt) {
+          if (spot.binding.baseline !== rebuilt.baseline) return false
+          const neighbors = selectedTextNeighbors(spot, spots)
+          return neighbors?.before === rebuilt.neighbors?.before && neighbors?.after === rebuilt.neighbors?.after
+        }
+        return spot.initialValue === (text ?? field.initialValue)
+          && (text !== undefined ? spot.binding.baseline === text : spot.authorKey && source.records?.[spot.authorKey]?.overrides.text === field.initialValue)
+      })
       if (matches.length === 1) bridge.selectAuthorSpot(documentId, matches[0]!)
     }
     const stop = world.subscribeAuthorSpots(restore)
     restore()
     return stop
-  }, [model.project, world, documentId, player, props.bridge])
+  }, [model.project, model.resources.assets, world, documentId, player, props.bridge])
   useEffect(() => {
     const pending = new Set<AbortController>(), timers = new Set<ReturnType<typeof setTimeout>>()
     const stop = onComponentMotionPreview(request => {

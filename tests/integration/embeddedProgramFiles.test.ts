@@ -22,6 +22,8 @@ import { captureHtmlClosure } from '../../src/main/workbench/htmlImport/readHtml
 import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
 import { createXlsx } from '../../src/main/workbench/office/xlsxContent'
 import { packProgramOriginal, packProgramWithCanvas, standaloneProgramHtml } from '../../src/renderer/composition/programOriginal'
+import type { CourseInteractionSelection } from '../../src/renderer/documents/interactionSelection'
+import { programFieldCandidates, rebuiltProgramField } from '../../src/renderer/documents/programFieldSource'
 import { projectWorkbookRuntime } from '../../src/shared/workbench/workbookRuntime'
 import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { decodeHtmlSource } from '../../src/shared/html/sourceEncoding'
@@ -59,6 +61,25 @@ async function sample(markup = html, extra: Record<string, string> = {}) {
   return apply(model, planProgramAdoption(model, card(model), { source: { ...prepared, version: read.version,
     paths: read.paths, original: captureProgramOriginal(entry, read.entryBytes, read.siblingFiles) } }))
 }
+
+it('follows a rebuilt JSX source field but never a same-valued export behind the same alias', async () => {
+  const model = await sample()
+  const view = async (origin: string, limit = 2) => apply(model, await planProgramMemberEdit(model, 'card',
+    { [entry]: html + '<p data-gate="' + origin + '">每户 ' + limit + ' 人</p>' }, prepareEmbeddedProgramFiles, {
+      '活动/Guide.tsx': 'import { ' + origin + ' as row } from "./limits.ts"; const view = <p>每户 {row.cap} 人</p>',
+      '活动/limits.ts': 'export const west = { cap: 2 }; export const east = { cap: ' + limit + ' }',
+    }))
+  const selection: CourseInteractionSelection = { kind: 'author-field', instanceId: 'card',
+    field: { kind: 'text', initialValue: '2', binding: { kind: 'dom', path: [{ tag: 'p', index: 0 }], baseline: '2' } } }
+  const neighbors = { instanceId: 'card', authorKey: 'mounted', before: '每户 ', after: ' 人' }
+  const initial = await view('east')
+  const hits = programFieldCandidates(selection, card(initial), initial.resources.assets, 'p', '2', neighbors)
+  expect(hits.map(h => h.label)).toEqual(['row.cap'])
+  const next = await view('east', 3)
+  expect(rebuiltProgramField(selection, card(next), next.resources.assets)?.baseline).toBe('3')
+  const other = await view('west')
+  expect(rebuiltProgramField(selection, card(other), other.resources.assets)).toBeUndefined()
+})
 
 it('retires only explicitly adopted text while retaining its presentation in the same source edit', async () => {
   const model = await sample()

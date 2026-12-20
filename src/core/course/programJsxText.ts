@@ -79,13 +79,13 @@ export function programJsxCandidates(files: readonly File[], tag: string, text: 
 }
 
 type SourceValue = {
-  file: { path: string; text: string }; label: string; via: string
+  file: { path: string; text: string }; label: string; via: string; reference: string
   start: number; end: number; value: string | number
 }
 
 // The production DOM does not identify a JSX call site. Show the actual
 // expression and file to the author, never silently bind a same-valued slot.
-export function programJsxValues(files: readonly File[], tag: string, caption: string,
+export function programJsxValues(files: readonly File[], tag: string, caption: string | undefined,
   neighbors?: { before: string; after: string }) {
   const found: SourceValue[] = []
   const prefix = 'export default '
@@ -108,12 +108,14 @@ export function programJsxValues(files: readonly File[], tag: string, caption: s
         const tree = parseSourceSyntax(body)
         if (tree) return { name: file.path, source: file.source, tree }
       })
-      if (!hit || String(hit.value) !== caption) return
+      if (!hit || (caption !== undefined && String(hit.value) !== caption)) return
       const { name: key, source: text } = hit.module
       const shift = /\.json$/i.test(key) ? prefix.length : 0
       const start = hit.field.start - shift, end = hit.field.end - shift
       if (!found.some(r => r.file.path === key && r.start === start))
         found.push({ file: { path: key, text }, start, end, value: hit.value,
+          // The same local alias may now import a different object.
+          reference: JSON.stringify([path, key, hit.owner, hit.property]),
           label: source.slice(expression.start, expression.end), via: path })
     })
   })

@@ -55,7 +55,7 @@ import { componentClickNavigationEdits, componentClickNavigationView } from '../
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { authorSpotStyleEdits } from '../../../core/components/authoring/componentAuthorEdits'
 import { planProgramMemberEdit, programCanvasEntry, programMemberText } from '../../../core/course/embeddedProgramFiles'
-import { programJsxValues } from '../../../core/course/programJsxText'
+import { programFieldCandidates } from '../../documents/programFieldSource'
 import { programScriptEntries } from '../../../core/course/programTextSource'
 import type { WebData } from '../../../components/web/data'
 import { readRuntimeAuthorSpots } from '../runtime/runtimeLightEditCommands'
@@ -378,17 +378,8 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
             const spots = readRuntimeAuthorSpots(documentId, instance.id)
             const spot = spots.find(s => selectionMatchesSpot(selected, s) && s.bindingStatus === 'bound')
             const tag = binding.path.at(-1)?.tag
-            if (!tag || !spot || !directory.files.some(f => /\.[jt]sx$/i.test(f.path))) return []
-            const { assets } = read.resources
-            const canvas = programCanvasEntry(instance, assets)
-            if (!canvas) return []
-            const files = directory.files.flatMap(({ path, assetId }) => {
-              const bytes = assets[assetId]
-              if (!bytes || !/\.(?:[jt]sx?|json)$/i.test(path)) return []
-              return [{ path, source: canvas.changed.get(path) ?? programMemberText(path, bytes) }]
-            })
-            // A local caption can mask the runtime value and equal a different source field.
-            return programJsxValues(files, tag, binding.baseline, selectedTextNeighbors(spot, spots))
+            return tag && spot ? programFieldCandidates(selected, instance, read.resources.assets, tag,
+              binding.baseline, selectedTextNeighbors(spot, spots)) : []
           },
           async change(file, source) {
             const target = liveTarget(), id = instance.id
