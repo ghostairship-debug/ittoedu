@@ -1,9 +1,14 @@
 import type { ComponentAuthorField, ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import type { DocumentSelection } from '../../shared/document/ports'
 
+/** Surface coordinates describe a click on one rendered revision, never an editable address. */
+export interface CanvasSelectionPoint {
+  surfaceId: string; stateId: string | null; epoch: string; revision: number; x: number; y: number
+}
+
 /** Current author intent. Browser geometry and AI authorization are separate facts. */
 export type CourseInteractionSelection =
-  | { readonly kind: 'objects'; readonly instanceIds: readonly string[] }
+  | { readonly kind: 'objects'; readonly instanceIds: readonly string[]; readonly point?: CanvasSelectionPoint }
   | { readonly kind: 'author-field'; readonly instanceId: string; readonly field: ComponentAuthorField }
   | { readonly kind: 'author-fields'; readonly instanceId: string; readonly fields: readonly ComponentAuthorField[] }
   | { readonly kind: 'document'; readonly selection: DocumentSelection }
@@ -35,7 +40,7 @@ export function authorFieldIdentity(instanceId: string, field: ComponentAuthorFi
 export function interactionSelectionIdentity(selection: CourseInteractionSelection | null | undefined): string {
   return !selection ? '' : selection.kind === 'author-field' ? authorFieldIdentity(selection.instanceId, selection.field)
     : selection.kind === 'author-fields' ? JSON.stringify(['author-fields', selection.fields.map(field => authorFieldIdentity(selection.instanceId, field))])
-    : selection.kind === 'objects' ? JSON.stringify(['objects', selection.instanceIds])
+    : selection.kind === 'objects' ? JSON.stringify(['objects', selection.instanceIds, ...(selection.point ? [selection.point] : [])])
       : JSON.stringify(['document', selection.selection])
 }
 

@@ -158,7 +158,11 @@ export class AcpExecutionController {
     if (htmlDocuments) turn.html = await AcpHtmlEntry.begin(this.options.cwd, !documents.length && !input.fileContext?.references.length);
     if (!this.currentAuthority(authority)) { turn.html?.close(); return this.stopAcceptedBeforePrompt(turn); }
     const documentPrompt = documents.length ? input.text + '\n\n果铃文档引用（当前版本与范围，调用领域工具前重新读取）：\n'
-      + JSON.stringify(documents.map(({ documentId, epoch, revision, writable, selection }) => ({ documentId, epoch, revision, writable, selection }))) : input.text;
+      + JSON.stringify(documents.map(({ documentId, epoch, revision, writable, selection, canvasPoint }) => ({
+        documentId, epoch, revision, writable, selection,
+        canvasPoint: canvasPoint && canvasPoint.epoch === epoch && canvasPoint.revision === revision
+          && selection?.some(scope => scope.kind === 'course-surface' && scope.surfaceId === canvasPoint.surfaceId) ? canvasPoint : undefined,
+      }))) : input.text;
     const fileContext = formatExecutionFileContext(input.fileContext);
     const prompt = documentPrompt + (fileContext ? '\n\n' + fileContext : '');
     const stopObservingSaves = htmlDocuments && turn.html?.excludeWorkbenchSaves(htmlDocuments);

@@ -22,6 +22,7 @@ export interface SelectionCapture {
   /** Only used to map a live Markdown highlight; never a writer or an authorization. */
   source?: string
   visibleContext?: string
+  canvasPoint?: ExecutionDocumentReference['canvasPoint']
   textNeighbors?: ExecutionDocumentReference['textNeighbors']
 }
 export interface ContextualEditRequest { selection: SelectionCapture; instruction: string; contentOutput?: ExecutionContentOutput; draftOnly?: boolean }
@@ -252,6 +253,7 @@ export function usePinnedSelection(documentId: string | null | undefined) {
 }
 export function selectionReference(value: SelectionCapture, writable: boolean, restrictToSelection = value.restrictToSelection === true): ExecutionDocumentReference {
   return { documentId: value.documentId, epoch: value.epoch, revision: value.revision, selection: structuredClone(value.targets),
+    ...(value.canvasPoint && { canvasPoint: value.canvasPoint }),
     ...(value.programRoot && { programRoot: true }), ...(value.textNeighbors && { textNeighbors: value.textNeighbors }),
     writable: writable ? restrictToSelection ? structuredClone(value.targets) : [{ kind: 'document' }] : [] }
 }
@@ -262,6 +264,7 @@ export function captureDocumentReference(snapshot: DocumentSnapshot, writable: b
   const selection = current ? structuredClone(current.targets) : surfaceId ? [{ kind: 'course-surface' as const, surfaceId }] : undefined
   if (selection) for (const target of selection) readTarget(snapshot.model, target)
   return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
+    ...(current?.canvasPoint && { canvasPoint: current.canvasPoint }),
     ...(current?.programRoot && { programRoot: true }), ...(current?.textNeighbors && { textNeighbors: current.textNeighbors }),
     writable: writable ? [{ kind: 'document' }] : [], ...(selection ? { selection } : {}) }
 }

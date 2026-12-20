@@ -43,8 +43,9 @@ export function splitComposerReferences(captured: readonly ExecutionDocumentRefe
     const page = { ...structuredClone(reference), selection: surface ? [surface] : undefined, pinned: false,
       referenceId: surface ? `${reference.documentId}:page:${surface.surfaceId}` : `${reference.documentId}:file`, displayLabel: surface ? '当前页面' : '文档' }
     delete page.textNeighbors
+    const { canvasPoint: _point, ...object } = reference
     return [page, ...targets.filter(target => target.kind !== 'course-surface').map(target => ({
-      ...structuredClone(reference), selection: [structuredClone(target)], pinned: false,
+      ...structuredClone(object), selection: [structuredClone(target)], pinned: false,
       referenceId: `${reference.documentId}:target:${JSON.stringify(target)}`, displayLabel: targetLabel(target),
     }))]
   })
@@ -64,10 +65,15 @@ function respectPinnedScopes(references: ExecutionDocumentReference[]) {
 }
 export function mergeAutomaticReferences(current: readonly ExecutionDocumentReference[], automatic: readonly ExecutionDocumentReference[], removed: ReadonlySet<string> = new Set()): ExecutionDocumentReference[] {
   const merged = new Map<string, ExecutionDocumentReference>()
-  for (const reference of [...current.filter(reference => reference.pinned), ...automatic]) {
+  // Pinning a page fixes its scope. Only a current automatic reference can supply a click.
+  const pins = current.filter(item => item.pinned).map(item => item.canvasPoint ? { ...item, canvasPoint: undefined } : item)
+  for (const reference of [...pins, ...automatic]) {
     if (!reference.pinned && removed.has(referenceIdentity(reference))) continue
     const target = JSON.stringify([reference.documentId, reference.selection ?? []])
-    if (!merged.has(target)) merged.set(target, reference)
+    const fixed = merged.get(target)
+    if (!fixed) merged.set(target, reference)
+    else if (!reference.pinned && reference.canvasPoint && fixed.epoch === reference.epoch)
+      merged.set(target, { ...fixed, canvasPoint: reference.canvasPoint })
   }
   return respectPinnedScopes([...merged.values()])
 }

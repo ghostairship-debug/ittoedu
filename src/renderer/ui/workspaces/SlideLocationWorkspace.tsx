@@ -90,7 +90,7 @@ export interface SlideWorkspacePorts {
   commit(edits: ComponentEdit[], target: CapturedCourseTarget, group?: string): Promise<unknown>
   edit(edits: ComponentEdit[], group?: string): Promise<unknown>
   select(ids: readonly string[]): void
-  selectCanvas?(ids: readonly string[], groupId: string | null): void
+  selectCanvas?(ids: readonly string[], groupId: string | null, point?: GeometryPoint): void
   selectAuthorSpot?(spot: ComponentAuthorSpot): void
   selectSurface(id: string): void
   enterGroup?(id: string): void
@@ -379,10 +379,11 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         offset: geometry.port?.placement?.() ?? { x: 0, y: 0 } }
       return captureGestureTarget()
     }, select: ids => latest.current.ports.select(ids),
-    selectCanvas: (ids, groupId, blankPoint) => {
+    selectCanvas: (ids, groupId, point) => {
       const current = latest.current.ports
-      if (current.selectCanvas) current.selectCanvas(ids, groupId); else current.select(ids)
-      if (blankPoint) setImagePastePoint?.(onCanvas(blankPoint))
+      const position = point ? onCanvas(point) : null
+      if (current.selectCanvas) current.selectCanvas(ids, groupId, position ?? undefined); else current.select(ids)
+      if (!ids.length && point) setImagePastePoint?.(position)
     },
     commit: (edits, target, group) => {
       const frozen = gestureDisplay.current
@@ -604,6 +605,14 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     const hit = await visibleComponentAuthorHit(workspaceRef.current, client, id =>
       hasEmbeddedDocumentView(latest.current.snapshot.project?.instances[id]) ? null : renderRoot(id))
     return hit ?? (group ? { instanceId: group.instanceId, authorKey: null } : null)
+  }
+  // A frame replied for a field that no longer belongs to the mounted view.
+  // Retire the previous pick without starting a drag or guessing a new field.
+  const selectPointOnly = (at: GeometryPoint) => {
+    const current = latest.current.ports
+    publishProgramPick(workspaceRef.current, undefined, null)
+    if (current.selectCanvas) current.selectCanvas([], current.read().activeGroupId ?? null, onCanvas(at) ?? undefined)
+    else current.select([])
   }
   const spotFromHit = (hit: VisibleComponentAuthorHit | null, at: GeometryPoint) => {
     if (!hit) return undefined
@@ -1081,7 +1090,10 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
             }
             const targets = listSlideWorkspaceHitTargets(state()), leaf = visible && targets.find(value => value.instanceId === visible.instanceId)
             const spot = leaf && spotFromHit(visible, at)
-            if (visible?.authorKey && !spot) return
+            if (visible?.authorKey && !spot) {
+              if (!start.additive) selectPointOnly(at)
+              return
+            }
             const now = latest.current.ports.read()
             const intent = visible && resolveGroupSelectionIntent(project, surface.id, visible.instanceId)
             const levelId = intent?.instanceId
@@ -1104,7 +1116,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
             }
             // Apply grouping only after identifying the front leaf; a previous sibling selection never wins.
             pointer.current = pending.ended ? null : pending.id
-            setPreview(authoring.current!.pointerDown(start, mapping(), undefined, target ? { kind: 'object', instanceId: target.instanceId, activeGroupId: now.activeGroupId ?? null } : { kind: 'blank', activeGroupId: now.activeGroupId ?? null }))
+            setPreview(authoring.current!.pointerDown(start, mapping(), undefined, target ? { kind: 'object', instanceId: target.instanceId, activeGroupId: now.activeGroupId ?? null,
+              point: visible?.authorKey === null ? at : undefined } : { kind: 'blank', activeGroupId: now.activeGroupId ?? null }))
             gestureContext.current = pointerContext(latest.current.ports.read())
             if (pending.ended) setPreview(await authoring.current!.pointerUp(pending.latest, mapping()))
             else setPreview(authoring.current!.pointerMove(pending.latest, mapping()))
@@ -1168,11 +1181,15 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           // cannot consume a later gesture's move/up; never clear a new record.
           if (!sameInputContext(pending) || latest.current.ports.read().contentEdit) { deferredPointer.current = null; return }
           deferredPointer.current = null
+          if (!start.additive && id === visible?.instanceId && (candidate ? !currentSpot(candidate) : visible?.authorKey)) {
+            pointer.current = null
+            selectPointOnly(at)
+            return
+          }
           publishProgramPick(workspaceRef.current, id ? original.project?.instances[id] : undefined,
             !start.additive && id === visible?.instanceId ? visible : null)
           const builtin = id && componentDefinitionBuiltinKey(original.project!.definitions[original.project!.instances[id]?.definitionId])
           if (candidate && !wholeNativeKey(builtin || null) && !start.additive) {
-            if (!currentSpot(candidate)) { pointer.current = null; return }
             pointer.current = null; ports.selectAuthorSpot?.(candidate)
             const owner = listSlideWorkspaceHitTargets(state()).find(value => value.instanceId === id)
             if (candidate.geometry && owner && !componentIsLocked(original.project!, id!)) {
@@ -1187,7 +1204,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           const target = id && listSlideWorkspaceHitTargets(state()).find(value => value.instanceId === id)
           if (id && !target) { ports.select([id]); pointer.current = null; return }
           setPreview(authoring.current!.pointerDown(pending.start, mapping(), undefined, target
-            ? { kind: 'object', instanceId: target.instanceId, activeGroupId: original.activeGroupId ?? null }
+            ? { kind: 'object', instanceId: target.instanceId, activeGroupId: original.activeGroupId ?? null,
+              point: visible?.authorKey === null ? at : undefined }
             : { kind: 'blank', activeGroupId: original.activeGroupId ?? null }))
           gestureContext.current = pointerContext(latest.current.ports.read())
           if (pending.ended) setPreview(await authoring.current!.pointerUp(pending.latest, mapping()))

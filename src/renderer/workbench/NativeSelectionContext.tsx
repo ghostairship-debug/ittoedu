@@ -22,7 +22,7 @@ import { usePropertiesContext } from '../ui/properties/PropertiesContextAdapter'
 import type { PropertiesContext } from '../ui/properties/PropertiesContext'
 import type { FlowPropertiesContext } from '../ui/properties/FlowPropertiesPanel'
 import type { PropertiesItemView, PropertiesPatch } from '../ui/properties/SlideNativePropertiesPanel'
-import { captureCourseInstanceSelection, captureCourseAuthorField, captureCourseAuthorFields, usePinnedSelection, workbenchSelection } from './SelectionContextController'
+import { captureSelection, captureCourseInstanceSelection, captureCourseAuthorField, captureCourseAuthorFields, usePinnedSelection, workbenchSelection } from './SelectionContextController'
 import type { ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import { authorFieldIdentity, interactionSelectionIdentity, selectedTextNeighbors, selectionMatchesSpot } from '../documents/interactionSelection'
 import { courseAuthorFieldTarget } from '../../core/tools/ToolTargets'
@@ -253,7 +253,15 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
   useEffect(() => {
     if (!documentId || !ownsDocumentSelection) return
     workbenchSelection.observeSnapshot(documentId, revision, courseView.snapshot, snapshot => {
-      if (!enabled || !locationId || !itemIds.length) return null
+      if (!enabled || !locationId) return null
+      const point = interaction?.kind === 'objects' && interaction.point
+      if (point && point.surfaceId === locationId && point.stateId === (stateId ?? null)
+        && point.epoch === snapshot.epoch && point.revision === snapshot.revision) {
+        const capture = itemIds.length ? captureCourseInstanceSelection(snapshot, locationId, itemIds, undefined, stateId)
+          : captureSelection(snapshot, [{ kind: 'course-surface', surfaceId: locationId }], '当前页面')
+        return { ...capture, canvasPoint: point }
+      }
+      if (!itemIds.length) return null
       if (selectedFields) return captureCourseAuthorFields(snapshot, locationId, selectedFields, stateId)
       if (!selectedFieldValue) return captureCourseInstanceSelection(snapshot, locationId, itemIds, undefined, stateId)
       const capture = captureCourseAuthorField(snapshot, locationId, selectedFieldValue, stateId)

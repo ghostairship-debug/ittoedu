@@ -809,10 +809,12 @@ export class ExecutionDesktopService {
         if (duplicate.epoch !== reference.epoch || duplicate.revision !== reference.revision) throw executionInputError('document-session-changed')
         duplicate.writable = uniqueTargets([...duplicate.writable, ...reference.writable])
         if (!reference.pinned) delete duplicate.pinned
+        if (reference.canvasPoint) duplicate.canvasPoint = reference.canvasPoint
         if (reference.textNeighbors) duplicate.textNeighbors = reference.textNeighbors
         duplicate.selection = uniqueTargets([...(duplicate.selection ?? []), ...(reference.selection ?? [])])
       } else documents.push({ documentId: reference.documentId, epoch: reference.epoch, revision: reference.revision,
         ...(reference.pinned && { pinned: true }),
+        ...(reference.canvasPoint && { canvasPoint: reference.canvasPoint }),
         ...(reference.textNeighbors && { textNeighbors: reference.textNeighbors }),
         writable: reference.writable, ...(reference.selection?.length ? { selection: reference.selection } : {}) })
       preparedReferences.push(reference)

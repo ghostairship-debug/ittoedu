@@ -86,7 +86,13 @@ export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
       },
       edit: (edits, group) => runtime.edit(edits, group),
       select: ids => runtime.selectInstances(ids),
-      selectCanvas: (ids, groupId) => state().courseBridge.selectInstances(runtime.documentId, ids, undefined, groupId),
+      selectCanvas: (ids, groupId, point) => {
+        const { courseView: view, courseBridge } = state()
+        const { snapshot, surfaceId, activeStateId } = view
+        courseBridge.selectInstances(runtime.documentId, ids, undefined, groupId,
+          point && snapshot?.documentId === runtime.documentId && surfaceId
+            ? { x: point.x, y: point.y, surfaceId, stateId: activeStateId, epoch: snapshot.epoch, revision: snapshot.revision } : undefined)
+      },
       selectAuthorSpot: spot => state().courseBridge.selectAuthorSpot(runtime.documentId, spot),
       selectSurface: id => state().courseBridge.selectSurface(runtime.documentId, id),
       enterGroup: id => state().navigateCourseView(documentId => state().courseBridge.enterGroup(documentId, id)),

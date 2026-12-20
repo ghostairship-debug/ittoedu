@@ -8,6 +8,20 @@ import { mergeAutomaticReferences, pinReferences, referenceIdentity, splitCompos
 const reference = (surfaceId: string, instanceIds: string[] = []): ExecutionDocumentReference => ({ documentId: 'project', epoch: 'epoch', revision: 2,
   writable: [{ kind: 'document' }], selection: instanceIds.length ? instanceIds.map(instanceId => ({ kind: 'course-instance', surfaceId, instanceId })) : [{ kind: 'course-surface', surfaceId }] })
 describe('current automatic context and independent pins', () => {
+  it('keeps only the current click with its page without changing a fixed page grant', () => {
+    const point = { surfaceId: 'A', stateId: null, revision: 2, epoch: 'epoch', x: 13, y: 44 }
+    const [page, object] = splitComposerReferences([{ ...reference('A', ['P']), canvasPoint: point }])
+    expect(page!.canvasPoint).toEqual(point)
+    expect(object!.canvasPoint).toBeUndefined()
+    const fixed = { ...page!, pinned: true, writable: [] }
+    const [later] = mergeAutomaticReferences([fixed], splitComposerReferences([{ ...reference('A'), canvasPoint: { ...point, x: 90 } }]))
+    expect(later).toEqual({ ...fixed, canvasPoint: { ...point, x: 90 } })
+    expect(mergeAutomaticReferences([later!], splitComposerReferences([reference('A')]))[0]?.canvasPoint).toBeUndefined()
+    const [previous, current] = mergeAutomaticReferences([later!], splitComposerReferences([reference('B')]))
+    expect(previous).toEqual({ ...fixed, canvasPoint: undefined })
+    expect(current?.canvasPoint).toBeUndefined()
+    expect(fixed.canvasPoint).toEqual(point)
+  })
   it('names separate program fields and keeps one copy of their document grant when pinned', () => {
     const selected = reference('root')
     selected.selection = ['夜读', '20:45'].map((initialValue, index) => ({

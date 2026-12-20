@@ -10,7 +10,7 @@ import { equalComponentValue } from '../../shared/componentValue'
 import type { ComponentOperationBatch } from '../../shared/contracts/component-platform/operations'
 import { containerEditingPath, editingLevelInstanceId, groupEditingPath, normalizeEditingContext, parentEditingGroup, type ContainerEditingContext } from './containerEditingContext'
 import { isNativeFlowLayoutGroup } from '../../shared/flowNativeLayout'
-import { authorFieldFromSpot, interactionInstanceIds, interactionSelectionIdentity, type CourseInteractionSelection } from './interactionSelection'
+import { authorFieldFromSpot, interactionInstanceIds, interactionSelectionIdentity, type CanvasSelectionPoint, type CourseInteractionSelection } from './interactionSelection'
 import type { ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import { projectCourseAdjustment, type CourseAdjustment } from './courseAdjustment'
 
@@ -588,7 +588,7 @@ export class CourseV10DocumentBridge {
   selectInstance(documentId: string, instanceId: string | null): void {
     this.selectInstances(documentId, instanceId ? [instanceId] : [])
   }
-  selectInstances(documentId: string, instanceIds: readonly string[], surfaceId?: string | null, groupContext?: string | null): void {
+  selectInstances(documentId: string, instanceIds: readonly string[], surfaceId?: string | null, groupContext?: string | null, point?: CanvasSelectionPoint): void {
     const view = this.projection(documentId).read(), model = view.draft ?? view.committed?.model
     if (model?.kind !== 'course-v10') return
     const ids = [...new Set(instanceIds)].filter(id => Boolean(model.project.instances[id]))
@@ -596,7 +596,7 @@ export class CourseV10DocumentBridge {
     const context = surfaceId && model.project.rootIds.includes(surfaceId)
       ? normalizeEditingContext(model.project, surfaceId)
       : normalizeEditingContext(model.project, old?.rootInstanceId, surfaceId ?? old?.editingContainerId, old?.path)
-    const target: CourseInteractionSelection | null = ids.length ? { kind: 'objects', instanceIds: ids } : null
+    const target: CourseInteractionSelection | null = ids.length || point ? { kind: 'objects', instanceIds: ids, ...(point && { point }) } : null
     const activeGroupId = groupContext === undefined ? selectionEditingGroup(model.project, context, old, target) : groupContext
     if (activeGroupId && (!groupEditingPath(model.project, context.surfaceId ?? context.rootInstanceId, activeGroupId)
       || ids.some(id => id !== activeGroupId && editingLevelInstanceId(model.project, context.surfaceId ?? context.rootInstanceId, id, activeGroupId, true) !== id)))

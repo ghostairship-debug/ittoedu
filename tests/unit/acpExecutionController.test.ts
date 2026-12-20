@@ -69,6 +69,20 @@ function fixture() {
 
 afterEach(() => vi.restoreAllMocks());
 
+it('passes a current page click to ACP without making it writable or moving it across revisions', async () => {
+  const f = fixture();
+  const canvasPoint = { surfaceId: 'scene', stateId: null, epoch: 'epoch', revision: 2, x: 14, y: 39 };
+  f.input.documents = [2, 3].map(revision => ({ documentId: 'doc' + revision, epoch: 'epoch', revision,
+    selection: [{ kind: 'course-surface', surfaceId: 'scene' }], writable: [], canvasPoint }));
+  await f.controller.send(f.input);
+  const [current, advanced] = JSON.parse(f.prompt.mock.calls[0]![0].split('\n').at(-1)!);
+  assert.deepEqual(current.canvasPoint, canvasPoint);
+  assert.deepEqual(current.writable, []);
+  assert.equal(advanced.canvasPoint, undefined);
+  f.native.resolve({ stopReason: 'end_turn' });
+  await f.controller['settlingTurn'];
+});
+
 describe('ordinary HTML files from a native turn', () => {
   const page = '<!doctype html><html><body><h1>窗外的雨</h1><button onclick="this.textContent=1">开始</button></body></html>';
   async function files() {

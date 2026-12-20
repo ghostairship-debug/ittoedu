@@ -87,6 +87,10 @@ it.each(['dynamic', 'dynamic-conflict', 'text', 'style', 'named', 'resumed', 'ro
     const text = String(payload?.content)
     expect(text).not.toContain('下一次集合安排')
     const [ref] = JSON.parse(text.slice(text.indexOf('[')))
+    if (!turn) {
+      expect(ref.dirty).toBe(session.read().dirty)
+      expect(request.messages[0]?.content).not.toContain('当前稿含未保存的手改')
+    }
     let input
     if (structural) {
       if (mode === 'embedded') {

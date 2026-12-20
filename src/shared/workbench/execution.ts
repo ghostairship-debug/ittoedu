@@ -65,6 +65,7 @@ export interface ExecutionStart extends TaskCapabilitySelection {
   /** User-visible role/connection revisions; host role freezing rejects later changes. */
   disclosedSettings?: DisclosedExecutionSettings
   documents: readonly { documentId: string; epoch?: string; revision?: number; pinned?: boolean;
+    canvasPoint?: ExecutionSendInput['documents'][number]['canvasPoint']
     textNeighbors?: ExecutionSendInput['documents'][number]['textNeighbors']; writable: readonly ToolTarget[]; selection?: readonly ToolTarget[] }[]
   contentOutput?: ExecutionContentOutput
   materials?: ExecutionMaterials

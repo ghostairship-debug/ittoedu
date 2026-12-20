@@ -13,14 +13,14 @@ import { FreeTransformGesture, freeSurfaceTargets, hitFreeObject, marqueeFreeTar
 
 export interface SlideAuthoringPointer { x: number; y: number; additive?: boolean; altKey?: boolean; shiftKey?: boolean }
 /** The original down intent survives a content ACK without repeating its screen hit. */
-export type SlideWorkspacePointerHit = ({ kind: 'object'; instanceId: string } | { kind: 'blank' }) & { activeGroupId?: string | null }
+export type SlideWorkspacePointerHit = ({ kind: 'object'; instanceId: string; point?: GeometryPoint } | { kind: 'blank' }) & { activeGroupId?: string | null }
 interface SlideSpatialProjection { host(id: string): HTMLElement | null; mapping(): AffineMatrix }
 export interface SlideWorkspaceAuthoringState { project: CourseProjectV10; surfaceId: string; documentId: string; selectedInstanceIds: readonly string[]; activeStateId?: string | null; activeGroupId?: string | null; editingScope?: 'scene' | 'global'; spatial?: SlideSpatialProjection }
 export interface SlideWorkspaceAuthoringPorts {
   read(): SlideWorkspaceAuthoringState | null
   capture(): CapturedCourseTarget
   select(ids: readonly string[]): void
-  selectCanvas?(ids: readonly string[], groupId: string | null, blankPoint?: GeometryPoint): void
+  selectCanvas?(ids: readonly string[], groupId: string | null, point?: GeometryPoint): void
   host?(id: string): HTMLElement | null
   commit(edits: ComponentEdit[], target: CapturedCourseTarget, historyGroup: string): Promise<unknown>
   report(message: string): void
@@ -89,9 +89,9 @@ const CLICK_SLOP = 3
 
 /** The mature workspace owns chrome/pan. This service only proposes affine edits. */
 export function createSlideWorkspaceAuthoringController(ports: SlideWorkspaceAuthoringPorts) {
-  type ClickTarget = { instanceId: string; groupId: string | null }
-  const selectOne = ({ instanceId, groupId }: ClickTarget) => {
-    if (ports.selectCanvas) ports.selectCanvas([instanceId], groupId)
+  type ClickTarget = { instanceId: string; groupId: string | null; point?: GeometryPoint }
+  const selectOne = ({ instanceId, groupId, point }: ClickTarget) => {
+    if (ports.selectCanvas) ports.selectCanvas([instanceId], groupId, point)
     else ports.select([instanceId])
   }
   let gesture: { target: CapturedCourseTarget; value: FreeTransformGesture; edits: ComponentEdit[]; origin: GeometryPoint; moved: boolean; click?: ClickTarget
@@ -139,8 +139,9 @@ export function createSlideWorkspaceAuthoringController(ports: SlideWorkspaceAut
       const selectedGroup = leaf?.ancestors.find(id => ids.includes(id) && !inlineSpatialRegion(state.project, state.surfaceId, id))
       selected = selectedGroup ? selectedFreeTargets(targets, ids).filter(target => !locked(target))
         : multiSelectionDragTargets(targets, ids, intent.instanceId, locked)
-      if (selected) click = resolved
-      else { ids = [intent.instanceId]; selectOne(resolved) }
+      const pressed = { ...resolved, point: intent.point }
+      if (selected) click = pressed
+      else { ids = [intent.instanceId]; selectOne(pressed) }
     }
     selected ??= selectedFreeTargets(targets, ids).filter(target => !locked(target))
     if (!selected.length) return cancelGesture()
