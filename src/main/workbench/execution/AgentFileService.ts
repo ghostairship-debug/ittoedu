@@ -3,6 +3,7 @@ import { isNativeProjectFilename, nativeProjectFilename, nativeProjectStem } fro
 import { FileBrowsePages } from './FileBrowsePages'
 import { FileGrepPages } from './FileGrepPages'
 import { AgentFileText } from './AgentFileText'
+import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import path from 'node:path'
 import { promises as fs, realpathSync } from 'node:fs'
@@ -71,6 +72,28 @@ export class AgentFileService implements AgentFilePort {
   // Retain only the last print per run. Subsequent page requests reuse the
   // physical layout, never the anchors of a previous inspect or a stale write.
   private readonly lastPrint = new Map<string, { path: string; version: string; pdf?: WordPreviewPdf }>()
+  // The job's input can differ from the latest inspection. Capturing a job
+  // source must not change the version used by later ordinary edits.
+  private readonly officeInputs = new Map<string, Map<string, { binding: FileArtifactBinding; bytes: Uint8Array }[]>>()
+  captureOfficeInputs(runId: string, jobId: string, file?: { binding: FileArtifactBinding; bytes: Uint8Array }) {
+    const jobs = this.officeInputs.get(runId) ?? new Map()
+    // A job without a file input can also have been generated from a single
+    // inspected original. Resolve that relationship before it starts, never
+    // from a later inspection (in particular not during a continuation).
+    if (!file && jobs.has(jobId)) return
+    const inputs = jobs.get(jobId) ?? []
+    if (file) inputs.push(file)
+    else {
+      const originals = this.officeBindings.get(runId)
+      if (originals?.size !== 1) return
+      const [original] = originals.values()
+      const captured = original.observed.get(original.latest.fileVersion)
+      if (!captured?.bytes || original.observed.size !== 1) return
+      inputs.push({ binding: captured.binding, bytes: captured.bytes })
+    }
+    jobs.set(jobId, inputs)
+    this.officeInputs.set(runId, jobs)
+  }
   private readonly officeBindings = new Map<string, Map<string, {
     latest: FileArtifactBinding
     editedDraftVersion?: string
@@ -97,11 +120,14 @@ export class AgentFileService implements AgentFilePort {
     this.pages.releaseRun(runId); this.grepPages.releaseRun(runId); this.text.releaseRun(runId)
     this.officeBindings.delete(runId); this.capturedOfficeDrafts.delete(runId); this.fileObservations.delete(runId)
     this.officeCards.delete(runId)
+    this.officeInputs.delete(runId)
   }
   hasOfficeDraftReference(filename: string): boolean {
     const key = this.officeKey(path.normalize(filename))
     return [...this.officeCards.values()].some(card => this.officeKey(path.normalize(card.path)) === key)
       || [...this.capturedOfficeDrafts.values()].some(targets => targets.has(key))
+      || [...this.officeInputs.values()].some(jobs => [...jobs.values()].some(inputs =>
+        inputs.some(({ binding }) => this.officeKey(binding.path) === key && officeDraftSession(binding.fileVersion))))
       || [...this.officeBindings.values()].some(bindings => officeDraftSession(bindings.get(key)?.latest.fileVersion))
   }
   captureOfficeDraftTargets(runId: string, fileContext: ExecutionFileContext | undefined): void {
@@ -449,13 +475,14 @@ export class AgentFileService implements AgentFilePort {
       active()
     } }
   }
-  async readAuthorizedFile(context: AgentFileContext, raw: string): Promise<{ path: string; name: string; version: string; bytes: Uint8Array }> {
+  async readAuthorizedFile(context: AgentFileContext, raw: string, jobId?: string): Promise<{ path: string; name: string; version: string; bytes: Uint8Array }> {
     context.assertActive?.()
     const filename = await this.filenameOrDirectory(context, raw, false)
     if (/\.(?:docx|xlsx|pptx)$/i.test(filename)) {
       const office = await this.officeService(), binding = await this.bindOfficeForRun(context.runId, office, filename)
       const bytes = await office.readWorking(binding, { actor: 'ai', assertActive: context.assertActive })
       context.assertActive?.()
+      if (jobId) this.captureOfficeInputs(context.runId, jobId, { binding, bytes })
       return { path: binding.path, name: path.basename(binding.path), version: binding.fileVersion, bytes }
     }
     const binding = await this.host.artifacts.bind(filename)
@@ -487,7 +514,8 @@ export class AgentFileService implements AgentFilePort {
     } else {
       const input = officeContentSchemas[name].parse(raw)
       filename = await this.filename(context, input.path, name === 'office.inspect' ? 'read' : 'write', name !== 'office.inspect', true)
-      if (name !== 'office.inspect' && officeFormat(filename) !== officeContentSchemas[name].parse(raw).content.format) throw new Error('Office 文件原格式与修改内容不符')
+      if ('content' in input && input.content && officeFormat(filename) !== input.content.format)
+        throw new Error('Office 文件原格式与修改内容不符')
     }
     return { paths: [filename], outside: !this.inWriteRoot(context, filename) }
   }
@@ -667,6 +695,23 @@ export class AgentFileService implements AgentFilePort {
     }
     const input = officeContentSchemas[name].parse(raw), filename = scope.paths[0]!
     const known = this.officeBindings.get(context.runId)?.get(this.officeKey(filename))
+    if (name === 'office.acceptCandidate') {
+      const candidate = officeContentSchemas[name].parse(raw), card = this.officeCards.get(context.runId)
+      const job = resolveJobArtifactSource(candidate.source)?.job
+      const inputs = job && this.officeInputs.get(context.runId)?.get(job)
+      const original = inputs ? inputs.find(file => this.officeKey(file.binding.path) === this.officeKey(filename))
+        : candidate.content && candidate.expectedVersion ? known?.observed.get(candidate.expectedVersion) : undefined
+      if (!candidateBytes || !original?.bytes) throw new Error('无法确定成果所依据的原稿，已保留成果和当前稿。')
+      const { binding, bytes } = original
+      if (candidate.expectedVersion && candidate.expectedVersion !== binding.fileVersion)
+        throw new Error('候选的实际原稿与指定版本不符，未覆盖当前稿。')
+      const restricted = card?.restrictToSelection || candidate.onlySelection
+      if (restricted && !card?.selection) throw new Error('候选缺少可证明的冻结选区')
+      const result = await service.acceptFileCandidate(binding, candidateBytes, candidate.content ?? { format: officeFormat(filename) },
+        { assertActive: context.assertActive, expectedVersion: binding.fileVersion, observedBytes: bytes,
+          actor: 'ai', operationId, historyGroup: context.runId, ...(restricted ? { selection: card!.selection } : {}) })
+      return writeOutcome(result, false, false, binding)
+    }
     if (!input.expectedVersion && !known) throw new Error('请先使用 office.inspect 读取当前 Office 内容和可编辑位置，再执行局部修改')
     const observed = known?.observed.get(input.expectedVersion ?? known.latest.fileVersion)
     const current = input.expectedVersion || this.capturedOfficeSession(context.runId, filename)
@@ -674,15 +719,6 @@ export class AgentFileService implements AgentFilePort {
     const binding = observed?.binding ?? (input.expectedVersion ? current! : known!.latest)
     const editContext = { assertActive: context.assertActive, expectedVersion: input.expectedVersion, observedBytes: observed?.bytes,
       actor: 'ai' as const, operationId, historyGroup: context.runId }
-    if (name === 'office.acceptCandidate') {
-      const candidate = officeContentSchemas[name].parse(raw), card = this.officeCards.get(context.runId)
-      if (!candidateBytes || !observed?.bytes) throw new Error('候选缺少已授权成果或本任务观察过的原件版本；请先 office.inspect')
-      const restricted = card?.restrictToSelection || candidate.onlySelection
-      if (restricted && !card?.selection) throw new Error('候选缺少可证明的冻结选区')
-      const result = await service.acceptFileCandidate(binding, candidateBytes, candidate.content,
-        { ...editContext, ...(restricted ? { selection: card!.selection } : {}) })
-      return writeOutcome(result, false, false, binding)
-    }
     const card = this.officeCards.get(context.runId)
     let result
     if (name === 'office.deepEdit') {

@@ -8,7 +8,7 @@ import { WorkspaceFilesError, validateWorkspaceEntryName } from '../WorkspaceFil
 import { AgentFileOutcomeUnknown } from '../../../core/tools/AgentFileTools'
 import { applyOfficeContentOffThread, applyOfficeFieldsOffThread, applyOfficeObjectEditOffThread, inspectOfficeContentOffThread, mergeOfficeDraftOffThread, prepareOfficeFileCandidateOffThread } from './officeContentWorker'
 import type { OfficeExcelCell, OfficeFieldEdit } from '../../../shared/workbench/officeFields'
-import type { OfficeCandidateContent } from '../../../shared/workbench/officeCandidate'
+import type { OfficeCandidatePlan } from '../../../shared/workbench/officeCandidate'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import { officeContentRequestSchema, type OfficeCalculation, type OfficeContentInspection, type OfficeContentRequest, type OfficeContentResult, type OfficeDiagnostic, type OfficeFormat, type OfficeHistoryEntry, type OfficeHistorySnapshot } from '../../../shared/workbench/officeFiles'
 import type { OfficeObjectEdit } from '../../../shared/workbench/officeObjectEdit'
@@ -512,7 +512,7 @@ export class OfficeFileService {
     }
   }
   /** Editor bytes are candidates, never a second physical save path. */
-  async acceptFileCandidate(binding: FileArtifactBinding, bytes: Uint8Array, plan: OfficeCandidateContent,
+  async acceptFileCandidate(binding: FileArtifactBinding, bytes: Uint8Array, plan: OfficeCandidatePlan,
     context: OfficeFileContext & { selection?: OfficeCardTarget['selection'] }): Promise<OfficeFileResult> {
     this.active(context)
     if (!context.operationId || !context.observedBytes || context.expectedVersion !== binding.fileVersion)

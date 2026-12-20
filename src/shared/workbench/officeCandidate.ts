@@ -14,3 +14,6 @@ export const officeCandidateContentSchema = z.strictObject({
   })).min(1),
 })
 export type OfficeCandidateContent = z.infer<typeof officeCandidateContentSchema>
+
+/** With no explicit declaration, derive the changed parts from the observed file. */
+export type OfficeCandidatePlan = { format: OfficeCandidateContent['format']; changes?: OfficeCandidateContent['changes'] }

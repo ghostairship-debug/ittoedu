@@ -49,6 +49,7 @@ export interface HostToolServices {
     readResource(runId: string, resourceId: string): Promise<{ mimeType: string; bytes: Uint8Array }>
   }
   office?: {
+    captureInputs?(runId: string, jobId: string): void
     execute(input: { grant: ToolRunGrant; operationId: string; name: OfficeContentToolName; input: unknown; signal?: AbortSignal
       readImage(source: string): Promise<HostImageInput | null>
       candidateBytes?: Uint8Array; approvedPaths?: readonly string[]; assertActive(): void }): Promise<ToolResult & {
@@ -73,8 +74,8 @@ export interface HostToolServices {
     save(input: { grant: ToolRunGrant; operationId: string; source: HostArtifactResolvedSource; bytes: Uint8Array; prepareParent?: boolean;
       approvedPaths?: readonly string[]; assertActive(): void }): Promise<unknown>
   }
-  computeInputs?: { freeze(runId: string, sources: readonly string[]): Promise<ComputeJobInput['inputs']> }
-  taskInputs?: { freeze(runId: string, sources: readonly string[], options?: { signal?: AbortSignal; sourceVersion?: 'current' | 'disk'; modelRepresentation?: boolean }): Promise<readonly PreparedTaskSource[]> }
+  computeInputs?: { freeze(runId: string, sources: readonly string[], jobId: string): Promise<ComputeJobInput['inputs']> }
+  taskInputs?: { freeze(runId: string, sources: readonly string[], options?: { signal?: AbortSignal; sourceVersion?: 'current' | 'disk'; modelRepresentation?: boolean; jobId?: string }): Promise<readonly PreparedTaskSource[]> }
   /** Existing file authorization freezes source bytes; this port owns no document or write state. */
   mediaFiles?: { read(runId: string, source: string): Promise<HostMediaInput> }
   skills?: SkillServicePort
@@ -784,7 +785,7 @@ export class HostToolCoordinator {
     const jobId = `compute-${documentDigest([runId, operationId])}`
     const paths = script && !project ? [script, ...sources] : sources
     if (paths.length && !this.services.computeInputs) return this.serviceUnavailable('计算输入文件读取尚未接入')
-    const inputs = [...((paths.length ? await this.services.computeInputs!.freeze(runId, paths) : request.inputs) ?? [])]
+    const inputs = [...((paths.length ? await this.services.computeInputs!.freeze(runId, paths, jobId) : request.inputs) ?? [])]
     const members: ComputeProgramMember[] = []
     let scriptBytes: Uint8Array | undefined
     if (project) {
@@ -831,6 +832,7 @@ export class HostToolCoordinator {
       request.dependencies ??= scriptDependencies(request.code)
     }
     this.writableRun(runId)
+    if (!paths.length && !project) this.services.office?.captureInputs?.(runId, jobId)
     const pending = this.services.compute.start({ ...structuredClone(request), ...(inputs.length ? { inputs } : {}),
       ...(request.dependencies?.length ? { scope: run.grant.fileAccess?.workspaceRoot ?? runId } : {}), runId, jobId }, members)
     run.pendingCompute.add(pending)
@@ -876,7 +878,7 @@ export class HostToolCoordinator {
     const jobId = `delegate-${documentDigest([runId, operationId])}`
     const pending = this.services.delegation.startManaged({ ...structuredClone(input), runId, jobId,
       taskId: operationId, workspaceRoot, permission,
-      ...(this.services.taskInputs ? { prepareSources: this.taskSourcePreparation(runId, input.materials ?? [], input.sourceVersion) } : {}) })
+      ...(this.services.taskInputs ? { prepareSources: this.taskSourcePreparation({ runId, jobId }, input.materials ?? [], input.sourceVersion) } : {}) })
     run.pendingDelegation.add(pending)
     try {
       const snapshot = await pending
@@ -900,14 +902,14 @@ export class HostToolCoordinator {
     if (!this.services.delegation?.cancelPending) throw new Error('委派操作取消尚未接入')
     await this.services.delegation.cancelPending(runId, identity.jobId)
   }
-  private taskSourcePreparation(runId: string, sources: readonly string[], sourceVersion?: 'current' | 'disk', target?: DelegationTarget,
+  private taskSourcePreparation({ runId, jobId }: { runId: string; jobId?: string }, sources: readonly string[], sourceVersion?: 'current' | 'disk', target?: DelegationTarget,
     resumeContext?: unknown, readonlySelection = false, hostTaskTargets?: readonly unknown[]) {
     const targetContexts = hostTaskTargets === undefined ? undefined : hostTaskTargetContexts(target, hostTaskTargets)
     return async (signal: AbortSignal): Promise<readonly PreparedTaskSource[]> => {
       signal.throwIfAborted(); this.builtInRun(runId)
       const paths = sources.filter(source => !resolveJobArtifactSource(source))
       if (paths.length && !this.services.taskInputs) throw new Error('任务输入读取服务尚未接入')
-      const frozen = paths.length ? [...await this.services.taskInputs!.freeze(runId, paths, { signal, sourceVersion })] : []
+      const frozen = paths.length ? [...await this.services.taskInputs!.freeze(runId, paths, { signal, sourceVersion, jobId })] : []
       const groups = new Map<string, { kind: 'compute' | 'delegation'; job: string; names: Set<string> }>()
       for (const source of sources) {
         const reference = resolveJobArtifactSource(source)
@@ -954,6 +956,7 @@ export class HostToolCoordinator {
         }
       }
       signal.throwIfAborted(); this.builtInRun(runId)
+      if (jobId && !sources.length && !target) this.services.office?.captureInputs?.(runId, jobId)
       if (target?.paths?.length) {
         const inputs = [...frozen]
         for (const [index, path] of [...new Set([target.path, ...target.paths])].entries()) {
@@ -998,7 +1001,7 @@ export class HostToolCoordinator {
     this.builtInRun(runId)
     if (!sources.length || sources.some(source => resolveJobArtifactSource(source)?.kind !== 'delegation'))
       throw new Error('冻结检查只能读取原候选Job已声明的来源')
-    return this.taskSourcePreparation(runId, sources, undefined, undefined, null, true)(signal)
+    return this.taskSourcePreparation({ runId }, sources, undefined, undefined, null, true)(signal)
   }
   /** Host-only Workflow entry; no model tool accepts frozen runtime authority. */
   async runFrozenReview(runId: string, operationId: string, request: Pick<ReadonlyDelegationIntent, 'goal' | 'sources'>,
@@ -1016,8 +1019,9 @@ export class HostToolCoordinator {
     this.writableRun(runId)
     if (!this.services.delegation?.prepareLocal) throw new Error('本地工具执行服务尚未接入')
     if (intent.sources?.some(source => !resolveJobArtifactSource(source)) && !this.services.taskInputs) throw new Error('任务输入读取服务尚未接入')
-    return this.services.delegation.prepareLocal({ ...this.delegationIdentity(runId, operationId), intent,
-      prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion) })
+    const job = this.delegationIdentity(runId, operationId)
+    return this.services.delegation.prepareLocal({ ...job, intent,
+      prepareSources: this.taskSourcePreparation(job, intent.sources ?? [], intent.sourceVersion) })
   }
   async authorizeLocalRun(runId: string, operationId: string, intent: LocalToolRunIntent): Promise<void> {
     this.writableRun(runId)
@@ -1034,8 +1038,9 @@ export class HostToolCoordinator {
     this.builtInRun(runId)
     if (!this.services.delegation?.startReadonly) return this.serviceUnavailable('只读子任务服务尚未接入')
     if (intent.sources.some(source => !resolveJobArtifactSource(source)) && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
-    return this.startTaskJob(runId, this.services.delegation.startReadonly({ ...this.delegationIdentity(runId, operationId), intent,
-      prepareSources: this.taskSourcePreparation(runId, intent.sources, intent.sourceVersion, undefined, null, true) }))
+    const job = this.delegationIdentity(runId, operationId)
+    return this.startTaskJob(runId, this.services.delegation.startReadonly({ ...job, intent,
+      prepareSources: this.taskSourcePreparation(job, intent.sources, intent.sourceVersion, undefined, null, true) }))
   }
   private nativePermission(runId: string, operationId: string): 'workspace' | 'full' {
     const run = this.writableRun(runId)
@@ -1049,8 +1054,9 @@ export class HostToolCoordinator {
     const availability = await this.services.delegation.acpAvailability?.(intent.executor)
     if (availability && !availability.ready) return { kind: 'error', code: 'delegation-blocked', message: availability.reason }
     this.writableRun(runId)
-    return this.startTaskJob(runId, this.services.delegation.startAcp({ ...this.delegationIdentity(runId, operationId), permission, intent,
-      prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion, undefined, null) }))
+    const job = this.delegationIdentity(runId, operationId)
+    return this.startTaskJob(runId, this.services.delegation.startAcp({ ...job, permission, intent,
+      prepareSources: this.taskSourcePreparation(job, intent.sources ?? [], intent.sourceVersion, undefined, null) }))
   }
   /** Trusted Workflow preparation only; it seals already captured bytes without exposing another model tool. */
   async sealWorkflowSources(runId: string, operationId: string, sources: readonly PreparedTaskSource[]): Promise<ToolResult> {
@@ -1058,7 +1064,7 @@ export class HostToolCoordinator {
     if (!this.services.delegation?.startSnapshot) return this.serviceUnavailable('Workflow 候选封存尚未接入原作业服务')
     return this.startTaskJob(runId, this.services.delegation.startSnapshot({ ...this.delegationIdentity(runId, operationId), sources }))
   }
-  private nativeTaskSourcePreparation(runId: string, intent: NativeDelegationIntent, resumeContext?: unknown,
+  private nativeTaskSourcePreparation(job: { runId: string; jobId: string }, intent: NativeDelegationIntent, resumeContext?: unknown,
     hostTaskTargets?: readonly unknown[]) {
     // Only an explicit HTML input selects a generated original. Never interpret a
     // failed image read as a disk path or expand it to the rest of the image job.
@@ -1069,7 +1075,7 @@ export class HostToolCoordinator {
     }
     const sources = (intent.sources ?? []).filter(source => !images.has(source))
     if (!this.services.taskInputs && sources.some(source => !resolveJobArtifactSource(source))) return
-    const prepare = this.taskSourcePreparation(runId, sources, intent.sourceVersion, intent.target, resumeContext, false, hostTaskTargets)
+    const prepare = this.taskSourcePreparation(job, sources, intent.sourceVersion, intent.target, resumeContext, false, hostTaskTargets)
     if (!images.size) return prepare
     return async (signal: AbortSignal): Promise<readonly PreparedTaskSource[]> => {
       const frozen = [...await prepare(signal)]
@@ -1078,7 +1084,7 @@ export class HostToolCoordinator {
       for (let n = 2; occupied.has(directory); n++) directory = 'assets-' + n
       for (const [source, version] of images) {
         signal.throwIfAborted()
-        const file = await this.readGeneratedImageReference(runId, source)
+        const file = await this.readGeneratedImageReference(job.runId, source)
         signal.throwIfAborted()
         const format = file && /^image\/(jpeg|png|webp)$/.exec(file.mimeType)?.[1]
         if (!file || !format) throw new Error(`第 ${index + 1} 张网页配图不可用，请检查上游图片结果。`)
@@ -1095,13 +1101,14 @@ export class HostToolCoordinator {
     }
     const permission = this.nativePermission(runId, operationId)
     if (!this.services.delegation?.startNative) return this.serviceUnavailable('原生子任务尚未接入现有执行引擎')
-    const prepareSources = this.nativeTaskSourcePreparation(runId, intent, undefined, hostTaskTargets)
+    const job = this.delegationIdentity(runId, operationId)
+    const prepareSources = this.nativeTaskSourcePreparation(job, intent, undefined, hostTaskTargets)
     if (!prepareSources) return this.serviceUnavailable('任务输入读取服务尚未接入')
     const documentGrant = intent.delivery === 'document'
       ? await this.authority.prepareNativeDocument?.(runId, intent.target, hostTaskTargets) : undefined
     if (intent.delivery === 'document' && !documentGrant) return this.serviceUnavailable('正式页面委派尚未接通')
     this.writableRun(runId)
-    return this.startTaskJob(runId, this.services.delegation.startNative({ ...this.delegationIdentity(runId, operationId),
+    return this.startTaskJob(runId, this.services.delegation.startNative({ ...job,
       permission, intent, ...(documentGrant ? { documentGrant } : {}), prepareSources }))
   }
   async delegationModels(runId: string): Promise<ToolResult> {
@@ -1126,13 +1133,14 @@ export class HostToolCoordinator {
     const intent = { ...requested, ...(!requested.target && inheritedTarget ? { target: inheritedTarget } : {}) }
     const resumeContext = !requested.target && !inheritedTarget
       ? taskTargetDeclaration(previous.targetContext) ? previous.targetContext : null : undefined
-    const prepareSources = this.nativeTaskSourcePreparation(runId, intent, resumeContext, originalTargets)
+    const job = this.delegationIdentity(runId, operationId)
+    const prepareSources = this.nativeTaskSourcePreparation(job, intent, resumeContext, originalTargets)
     if (!prepareSources) return this.serviceUnavailable('任务输入读取服务尚未接入')
     const documentGrant = intent.delivery === 'document'
       ? await this.authority.prepareNativeDocument?.(runId, intent.target!, originalTargets) : undefined
     if (intent.delivery === 'document' && !documentGrant) return this.serviceUnavailable('正式页面委派尚未接通')
     this.writableRun(runId)
-    return this.startTaskJob(runId, this.services.delegation.resumeNative({ ...this.delegationIdentity(runId, operationId),
+    return this.startTaskJob(runId, this.services.delegation.resumeNative({ ...job,
       permission, ...(documentGrant ? { documentGrant } : {}),
       sourceRunId: source.runId, sourceJobId: source.jobId, intent, prepareSources }))
   }

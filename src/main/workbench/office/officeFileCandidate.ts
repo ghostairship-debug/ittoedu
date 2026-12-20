@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { unzipSync } from 'fflate'
-import type { OfficeCandidateContent } from '../../../shared/workbench/officeCandidate'
+import type { OfficeCandidateContent, OfficeCandidatePlan } from '../../../shared/workbench/officeCandidate'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import type { PptxObjectPathStep } from '../../../shared/workbench/officeObjectEdit'
 import { children, descendants, NS, OfficePackage } from './officePackage'
@@ -158,7 +158,7 @@ function assertSelection(before: OfficePackage, after: OfficePackage, parts: rea
 }
 
 /** General AI candidate policy is independent of the ordinary PPT canvas whitelist. */
-export function validateOfficeFileCandidate(original: Uint8Array, bytes: Uint8Array, plan: OfficeCandidateContent,
+export function validateOfficeFileCandidate(original: Uint8Array, bytes: Uint8Array, plan: OfficeCandidatePlan,
   selection?: OfficeCardTarget['selection']): { bytes: Uint8Array; changedParts: string[] } {
   verifyZip(bytes)
   const before = new OfficePackage(original), after = new OfficePackage(bytes), main = before.main()
@@ -169,9 +169,10 @@ export function validateOfficeFileCandidate(original: Uint8Array, bytes: Uint8Ar
   const typesBefore = contentTypes(before), typesAfter = contentTypes(after)
   for (const [part, value] of typesBefore) if (after.parts[part] && typesAfter.get(part) !== value) fail('既有部件类型改变：' + part)
   const declarations = new Map<string, OfficeCandidateContent['changes'][number]>()
-  for (const change of plan.changes) {
+  const versionOf = (part: string) => before.parts[part] ? before.partVersion(part) : null
+  for (const change of plan.changes ?? []) {
     if (declarations.has(change.part)) fail('重复的修改声明：' + change.part)
-    if (before.parts[change.part] ? before.partVersion(change.part) !== change.partVersion : change.partVersion !== null) fail('修改声明与已观察的部件版本不符：' + change.part)
+    if (versionOf(change.part) !== change.partVersion) fail('修改声明与已观察的部件版本不符：' + change.part)
     declarations.set(change.part, change)
   }
   for (const part of changed(before, after)) {
@@ -181,6 +182,8 @@ export function validateOfficeFileCandidate(original: Uint8Array, bytes: Uint8Ar
       && signature(before.xml(part).documentElement) === signature(after.xml(part).documentElement)) {
       after.setBinary(part, before.parts[part]!); continue
     }
+    // Only infer after ignoring equivalent XML. Never extend an explicit scope.
+    if (plan.changes === undefined) declarations.set(part, { part, partVersion: versionOf(part) })
     const declaration = declarations.get(part) ?? fail('未声明的部件变化：' + part)
     if (declaration.paths && before.parts[part] && !after.parts[part]
       && !declaration.paths.some(steps => steps.length === 0)) fail('XML 子树范围声明不能删除整个部件：' + part)
@@ -198,7 +201,7 @@ export function validateOfficeFileCandidate(original: Uint8Array, bytes: Uint8Ar
   return { bytes: parts.length ? output : original, changedParts: parts }
 }
 
-export async function prepareOfficeFileCandidate(original: Uint8Array, bytes: Uint8Array, plan: OfficeCandidateContent,
+export async function prepareOfficeFileCandidate(original: Uint8Array, bytes: Uint8Array, plan: OfficeCandidatePlan,
   selection?: OfficeCardTarget['selection']): Promise<OfficeContentResult> {
   const validated = validateOfficeFileCandidate(original, bytes, plan, selection)
   const pkg = new OfficePackage(validated.bytes)

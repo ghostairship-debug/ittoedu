@@ -44,12 +44,13 @@ async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'unified-office-engine-')); roots.push(directory)
   const workspace = path.join(directory, 'workspace'), lesson = path.join(workspace, 'lesson'); await fs.mkdir(lesson, { recursive: true })
   const host = new DocumentHostService(path.join(directory, 'owner'))
-  host.tools.configureHostServices({ ...auxiliary, office: { execute: async ({ grant, operationId, name, input, candidateBytes, readImage, approvedPaths, assertActive, signal }) => {
+  host.tools.configureHostServices({ ...auxiliary, office: { captureInputs: (runId, jobId) => host.agentFiles.captureOfficeInputs(runId, jobId),
+    execute: async ({ grant, operationId, name, input, candidateBytes, readImage, approvedPaths, assertActive, signal }) => {
     const access = grant.fileAccess!
-    const result = await host.agentFiles.executeOffice({ runId: grant.runId, workspaceRoot: access.workspaceRoot!,
-      permission: access.permission, conversationHome: access.conversationHome, conversationHomeRoot: access.conversationHomeRoot,
-      boundPaths: Object.values(access.boundPaths ?? {}), approvedOutsidePaths: approvedPaths, assertActive, signal }, name, input, operationId, candidateBytes, readImage)
-    return { kind: 'read', data: result.data, proofImages: result.proofImages }
+      const result = await host.agentFiles.executeOffice({ runId: grant.runId, workspaceRoot: access.workspaceRoot!,
+        permission: access.permission, conversationHome: access.conversationHome, conversationHomeRoot: access.conversationHomeRoot,
+        boundPaths: Object.values(access.boundPaths ?? {}), approvedOutsidePaths: approvedPaths, assertActive, signal }, name, input, operationId, candidateBytes, readImage)
+      return { kind: 'read', data: result.data, proofImages: result.proofImages }
   } } })
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, initialCompiler,
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
@@ -206,7 +207,7 @@ describe('Office content tools in the general execution engine', () => {
     expect(inspectOfficeContent(saved, 'pptx')).toMatchObject({ slides: [{ shapes: [{ shapeId: picture.shapeId, frame: picture.frame }] }] })
   }, 30_000)
 
-  it('uses authorized reference reads and compute candidates in ordinary Office cards while strict cards reject native writers', async () => {
+  it.each(['explicit', 'observed'])('uses authorized reference reads and compute candidates in ordinary Office cards while strict cards reject native writers (%s)', async basis => {
     const original = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
       { type: 'paragraph', text: 'Original' }, { type: 'paragraph', text: 'Keep neighbor' },
     ] })
@@ -234,7 +235,7 @@ describe('Office content tools in the general execution engine', () => {
         expect(names).toContain('file.read')
         const editSchema = request.tools!.find(tool => tool.name === 'office.edit')!.inputSchema as any
         const deepSchema = request.tools!.find(tool => tool.name === 'office.deepEdit')!.inputSchema as any
-        expect(editSchema.properties.content.properties.format.const).toBe('docx')
+        expect(editSchema.properties.content.anyOf.every((branch: any) => branch.properties.format.const === 'docx')).toBe(true)
         expect(deepSchema.properties.content.anyOf.every((branch: any) => branch.properties.format.const === 'docx')).toBe(true)
         expect(names).toEqual(expect.arrayContaining(['office.inspect', 'office.acceptCandidate', 'tools.load']))
         yield complete(request, 'read-reference', 'file.read', { path: 'reference.txt' })
@@ -250,7 +251,7 @@ describe('Office content tools in the general execution engine', () => {
         const value = JSON.parse(String(receipt?.content)).data
         expect(value?.artifacts, String(receipt?.content)).toBeDefined()
         source = value.artifacts[0].source
-        yield complete(request, 'accept-candidate', 'office.acceptCandidate', { path: filename, expectedVersion: version,
+        yield complete(request, 'accept-candidate', 'office.acceptCandidate', basis === 'observed' ? { path: filename, source } : { path: filename, expectedVersion: version,
           source, content: { format: 'docx', changes: [{ part: main, partVersion: pkg.partVersion(main) }] } })
       } else if (turn === 6) yield complete(request)
       else throw new Error('unexpected continuation')
@@ -292,6 +293,42 @@ describe('Office content tools in the general execution engine', () => {
     expect(computeOwner).toBe(run.runId)
     expect(await fs.readFile(filename)).toEqual(Buffer.from(original.bytes))
   }, 25_000)
+
+  it('merges against the actual job input and never substitutes a later read or a different target', async () => {
+    const { host, workspace } = await fixture({ async *stream() { throw new Error('no model') } })
+    const original = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
+      { type: 'paragraph', text: 'Title' }, { type: 'paragraph', text: 'Note' },
+    ] })
+    const content = (index: number, text: string) => ({ format: 'docx' as const, operation: 'edit' as const,
+      edits: [{ type: 'paragraph' as const, index, text }] })
+    const returned = await applyOfficeContent(original.bytes, content(1, 'Changed note'))
+    const office = new OfficeFileService(host), files = host.agentFiles
+    const a = path.join(workspace, 'a.docx'), b = path.join(workspace, 'b.docx')
+    for (const target of [a, b]) {
+      await fs.writeFile(target, original.bytes)
+      await office.bindWorking(target, true)
+    }
+    const job = 'compute-' + '1'.repeat(64), source = job + '@returned.docx'
+    const run = { runId: 'author', workspaceRoot: workspace, permission: 'workspace' as const }
+    const accept = (runId: string, path: string) => files.executeOffice({ ...run, runId }, 'office.acceptCandidate',
+      { path, source }, 'accept-' + runId + '-' + path.slice(-6), returned.bytes)
+    const inspect = (runId: string, path: string) => files.executeOffice({ ...run, runId }, 'office.inspect', { path }, 'read')
+    await files.readAuthorizedFile(run, a, job)
+    await office.edit(await office.bindWorking(a), content(0, 'Manual title'), { actor: 'human' })
+    await inspect(run.runId, a)
+    await inspect(run.runId, b)
+    const before = await office.bindWorking(a), other = await office.bindWorking(b)
+    await expect(accept(run.runId, b)).rejects.toThrow('所依据的原稿')
+    expect(await office.bindWorking(b)).toEqual(other)
+    await inspect('continuation', a)
+    await expect(accept('continuation', a)).rejects.toThrow('所依据的原稿')
+    expect(await office.bindWorking(a)).toEqual(before)
+    await accept(run.runId, a)
+    const read = async () => inspectOfficeContent(await office.readWorking(await office.bindWorking(a)), 'docx')
+    expect(await read()).toMatchObject({ paragraphs: [{ text: 'Manual title' }, { text: 'Changed note' }] })
+    await office.moveHistory(await office.bindWorking(a), 'undo')
+    expect(await read()).toMatchObject({ paragraphs: [{ text: 'Manual title' }, { text: 'Note' }] })
+  })
 
   it('merges a neighboring human edit and lets the same AI task reread and resolve a real Office conflict', async () => {
     let turn = 0, filename = '', office: OfficeFileService

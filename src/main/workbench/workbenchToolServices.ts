@@ -462,9 +462,10 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     } },
     htmlActions: { execute: (runId, document, action) => workbenchHtmlActions().executeDocumentAction(runId, document, action),
       readResource: (runId, resourceId) => workbenchHtmlActions().readResource(runId, resourceId) },
-    office: { execute: async ({ grant, operationId, name, input, candidateBytes, readImage, approvedPaths, assertActive, signal }) => {
-      const result = await host.agentFiles.executeOffice({ ...fileContext(grant.runId, approvedPaths, assertActive), signal }, name, input, operationId, candidateBytes, readImage)
-      return { kind: 'read', data: result.data, proofImages: result.proofImages }
+    office: { captureInputs: (runId, jobId) => host.agentFiles.captureOfficeInputs(runId, jobId),
+      execute: async ({ grant, operationId, name, input, candidateBytes, readImage, approvedPaths, assertActive, signal }) => {
+        const result = await host.agentFiles.executeOffice({ ...fileContext(grant.runId, approvedPaths, assertActive), signal }, name, input, operationId, candidateBytes, readImage)
+        return { kind: 'read', data: result.data, proofImages: result.proofImages }
     } },
     artifacts: {
       portableHtml: group => preparePortableHtml(group, host.compilation),
@@ -516,10 +517,10 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       authorize: source => host.agentFiles.authorizeTaskInput(fileContext(runId), source),
       directory: (source, signal) => host.agentFiles.taskInputDirectory(fileContext(runId), source, signal),
       opened: filename => host.readOpenedTaskInput(filename),
-      disk: source => host.agentFiles.readAuthorizedFile(fileContext(runId), source),
+      disk: source => host.agentFiles.readAuthorizedFile(fileContext(runId), source, options.jobId),
     }, options) },
-    computeInputs: { freeze: (runId, sources) => freezeComputeInputs(sources,
-      (selected, options) => services.taskInputs!.freeze(runId, selected, options), deliverySignals.get(runId)?.signal) },
+    computeInputs: { freeze: (runId, sources, jobId) => freezeComputeInputs(sources,
+      (selected, options) => services.taskInputs!.freeze(runId, selected, { ...options, jobId }), deliverySignals.get(runId)?.signal) },
     materials: {
       admit: async (runId, sourceIds) => {
         const ids = materialIds.get(runId)

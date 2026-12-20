@@ -6,7 +6,7 @@ import type { OfficeContentInspection, OfficeContentRequest, OfficeContentResult
 import type { OfficeObjectEdit, OfficeObjectSourceInspection, OfficeObjectSourceTarget,
   OfficeScopedObjectSourceInspection, OfficeScopedObjectSourceTarget } from '../../../shared/workbench/officeObjectEdit'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
-import type { OfficeCandidateContent } from '../../../shared/workbench/officeCandidate'
+import type { OfficeCandidatePlan } from '../../../shared/workbench/officeCandidate'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import type { XlsxTrialSelection, XlsxTrialSeries } from '../../../shared/workbench/xlsxTrialSeries'
 import type { EmbeddedWorkbookRequest, EmbeddedWorkbookResult } from '../../../shared/workbench/embeddedWorkbook'
@@ -28,7 +28,7 @@ export type OfficeContentWorkerRequest =
   | { type: 'inspectFields'; bytes: Uint8Array }
   | { type: 'applyFields'; bytes: Uint8Array; edit: OfficeFieldEdit }
   | { type: 'merge'; base: Uint8Array; proposed: OfficeContentResult; latest: Uint8Array; objectEdit?: OfficeObjectEdit }
-  | { type: 'candidate'; base: Uint8Array; bytes: Uint8Array; plan: OfficeCandidateContent; selection?: OfficeCardTarget['selection'] }
+  | { type: 'candidate'; base: Uint8Array; bytes: Uint8Array; plan: OfficeCandidatePlan; selection?: OfficeCardTarget['selection'] }
 export interface OfficeContentWorkerError {
   name: string; message: string; stack?: string; issues?: ZodIssue[]; title?: string; suggestion?: string
   mergeConflict?: { location: string; reason: string }
@@ -172,7 +172,7 @@ export function mergeOfficeDraftOffThread(base: Uint8Array, proposed: OfficeCont
   signal?: AbortSignal, objectEdit?: OfficeObjectEdit): Promise<OfficeContentResult> {
   return run<OfficeContentResult>({ type: 'merge', base, proposed, latest, objectEdit }, signal)
 }
-export function prepareOfficeFileCandidateOffThread(base: Uint8Array, bytes: Uint8Array, plan: OfficeCandidateContent,
+export function prepareOfficeFileCandidateOffThread(base: Uint8Array, bytes: Uint8Array, plan: OfficeCandidatePlan,
   signal?: AbortSignal, selection?: OfficeCardTarget['selection']): Promise<OfficeContentResult> {
   return run<OfficeContentResult>({ type: 'candidate', base, bytes, plan, selection }, signal)
 }
