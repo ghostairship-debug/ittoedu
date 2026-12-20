@@ -4,7 +4,10 @@
 
 ## 接手现场
 
-**现行目标见[执行入口](NEXT_EXECUTION.md)。** 主窗口亲自贯通普通聊天中由 AI 自选答复与操作、软件按真实交付自动映射、同稿再编辑。普通聊天正文已退出写入路径。旧的片段自动写回结论撤销，既往回放仅保留为历史与映射证据。子智能体并行处理局部问题，独验分开，外部 LangGraph 研发停派。
+**执行用户已批准的[架构收敛目标](AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture)。** [先后次序](NEXT_EXECUTION.md)已调整。原主负责同稿共编、原生映射与完整交件。原生子智能体按需分工，独验与监督分开。外部 LangGraph 研发停派。普通聊天正文已退出写入路径，旧的按片段自动写回结论撤销。新指导、辅助映射的净收益和常规出口轻量化仍待实测，不能因修订方案就签收产品。
+
+- [整篇写回与未存手改](../../output/ai-native-ultra/ordinary-boundary/打开后手改.md)与[中断续接](../../output/ai-native-ultra/ordinary-boundary/续接已交文件.md)有本地复验。版本号或部分回读不足以更新全篇合并依据。未据此折算真实模型节省。
+- [电台主持稿](../../output/ai-native-ultra/ordinary-boundary/电台工程接手.md)首稿 39,234 B，经两处手改由 GLX 第四版整件导出 2,432,723 B，播放器和网页组件约占 97.6%。评审中用现有单网页函数另得 39,269 B，离线实点七页往返，不能替通常入口签收。[出航首次拖动](../../output/ai-native-ultra/ordinary-main/GLX同稿.md#L30)历史保存件从 581 B 增到 216,345 B，属于另一条编辑注入路径。两项按[交付范围](ai-native/06-engineering.md#native-delivery)分验。
 
 - [现版接稿与同稿验证](../../output/ai-native-ultra/ordinary-boundary/真实接入与同稿.md)覆盖空稿、已选内容、未存手改和工程。工具完成后的说明和中断恢复均不能凭正文补写。小队原答只留在聊天，真实操作改到 pg07。缝补社由本地替身提交首作源码，断模手改、续改、撤销、冷开与重出有记录。海报自主续改仍暂停。
 - [照相亭独验](../../output/ai-native-ultra/independent-compare-r2/fresh-same-work/README.md)在普通聊天实际创作、讨论、修改并解释，换会话接续未存手改，交出网页与说明。19 发 19 回，合计 287,711 tokens。首次撤销曾让标价与计算不一致，修后仅在同稿离线复演通过。独收者要滚动一次才能换客。[材料与观察图](../../output/ai-native-ultra/ordinary-boundary/材料与概览.md)已修同批读取 TXT 与网页的失败，并保留原图回读，未据此折算实发节省。[第七版断模接手](../../output/ai-native-ultra/ordinary-boundary/照相亭接手.md)实测图层和图文绕排。冷开改一字后曾丢 11 像素位移，中间版卡住，[同稿复验](../../output/ai-native-ultra/joint-photo-receive/pfix复验.md)已通过撤销、重做与再交独收。仅登记 G22 联合项。
@@ -43,16 +46,17 @@
 | [I15 装箱](../../output/ai-native-ultra/i15-live/README.md) | 首败保留。后一次 32 次请求均收齐，1,194,372 tokens。模型最终改对规则，独验者保存导出。[投影对照](../../output/ai-native-ultra/i15-projection/projection.json)仅验证固定前缀的传输变化 |
 | [J02 同名场次](../../output/ai-native-ultra/j02-live/README.md) | 4 次请求收齐。改对东门并保留两处手改，提交后选区曾丢失。另有同稿试玩隔离和[并发冲突](../../output/ai-native-ultra/file-compare-delta/review.md)局部证据 |
 | [书店换料](../../output/ai-native-ultra/book-live/README.md) | 18 次请求收齐。模型沿原脚本更新排期，验收者另存，依赖有人工准备。不同于上述内嵌表回填的冷开验收 |
+| [G16 电台双件](../../output/ai-native-ultra/g16-entry/README.md) | 旧专项 Luna Max 已停，124 发全部收齐，12,344,345 tokens，含缓存输入 10,216,340。两件落盘，交班矛盾仍在，首次合格时间未知。保留[作者规则错误](../../output/ai-native-ultra/g16-cost/交班复核.md)与[点击误投修复](../../output/ai-native-ultra/g16-input/离线复核.md)的区别。此题不重发 |
 
 [J06 首组独立对照](../../output/ai-native-ultra/independent-compare-r2/README.md)已完成同一委托的首创与两次改编。双方均可独立接手，果铃两次改编需人工从回复取件。客户端累计仅快约 18 秒，计入取件间隔后先后翻转。外部自主浏览器受限，缓存占比不同，费用未知。未证明整件净收益。后续回放不改首次结果。按[现行授权](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)继续未证事项。[布巷](../../output/glx-recursive-1218/audit/现版累计独算.md)仅为内部比较，另保留[单件网页体积代价](../../output/playwright/independent-1219/README.md)。
 
-[两组独立复算](../../output/ai-native-ultra/v1-recheck/README.md)中，纸编网页计取件后果铃慢约 76 秒。周转箱组同档 High，双方均交齐，果铃累计交齐早约 209 秒，严格断网接手仍[缺证](../../output/ai-native-ultra/r3-reprint/README.md)。两组未证整体质量、成本与效率优势。[历史独立裸答](../../output/ai-native-r01/comparison.md)仅支持旧版本首交。不得为复用旧客户端取用登录凭据或重发已结请求。
+[两组独立复算](../../output/ai-native-ultra/v1-recheck/README.md)中，按三轮必要文件实际交齐时点分别加总，纸编网页果铃晚约 171 秒。按客户端加部分接手等待另算慢约 76 秒，两种口径不能相加。周转箱组同档 High，双方均交齐，果铃累计交齐早约 209 秒，严格断网接手仍[缺证](../../output/ai-native-ultra/r3-reprint/README.md)。两组未证整体质量、成本与效率优势。[历史独立裸答](../../output/ai-native-r01/comparison.md)仅支持旧版本首交。不得为复用旧客户端取用登录凭据或重发已结请求。
 
 ## 未完承诺
 
-产品目标仍未完成。沿[检查点](EXECUTION_CHECKPOINT.json)原定义继续。
+产品目标仍未完成。沿[检查点](EXECUTION_CHECKPOINT.json)当前判据继续。历史委托和旧候选只作为当时受验能力的证据。
 
-- G02 [校园稿后续交付](../../output/ai-native-ultra/prior-cost-check/雨水与海绵校园/验收.md)及[离线独收](../../output/ai-native-ultra/prior-cost-check/离线独收/README.md)有脚本辅助，历史候选及同质总成本未结。G09、G14 [原生中文候选](../../output/ai-native-ultra/ime-current/README.md)和同稿共编，G16 复杂多成果质量与效率。缺原件、环境或授权时保留原条件，能做的继续。
+- G02 [校园稿后续交付](../../output/ai-native-ultra/prior-cost-check/雨水与海绵校园/验收.md)及[离线独收](../../output/ai-native-ultra/prior-cost-check/离线独收/README.md)有脚本辅助，历史候选及同质总成本未结。G09、G14 [原生中文候选](../../output/ai-native-ultra/ime-current/README.md)和同稿共编，G16 改验适合任务的模型所交复杂多件、协作效果与首次合格成本。解除 Luna 独立挑战高难任务的要求，原失败记录保留。缺原件、环境或授权时保留原条件，能做的继续。
 - G22–G27 依次覆盖首创接手、未存续改、专业原件联动、工程回接、跨题持续生产及独立外部收益。28 包、J01–J06 逐项保留，不把局部实物当成已签收。
 
 [G15 代表性创作质量与效率](../../output/ai-native-ultra/efficiency-accept/README.md)已按原条件核验。三件实交工程另立现版证据，旧三件缺件及原评审保留。两组对照一次较慢、一次较快，尚无稳定提速或同等费用结论。
