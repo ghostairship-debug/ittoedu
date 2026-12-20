@@ -1,3 +1,4 @@
+import { mapMarkdownRange } from '../../../core/tools/ToolTargets'
 import { matchTextPatch } from './textPatchMatch'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -121,25 +122,7 @@ export class AgentFileText {
       await this.host.assertFileAvailable(filename)
       const current = await this.source(filename)
       if (expectedVersion && !await this.matchesVersion(filename, current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后覆盖')
-      const snapshot = current.snapshot
-      const observed = snapshot && context.sourceBasis?.(snapshot.documentId, snapshot.epoch, filename)
-      let base = typeof observed === 'string' ? observed : undefined
-      if (snapshot && typeof observed === 'object') {
-        // The file was read on disk before it became a live draft. Its saved
-        // source is the merge base only while it matches that exact receipt.
-        base = this.host.registry.get(snapshot.documentId).readSavedSource()
-        if (base === undefined || hash(Buffer.from(base, 'utf8')) !== observed.diskVersion)
-          throw new Error('原文件在读取后已改变，请重新读取当前稿。')
-      }
-      if (snapshot && typeof observed === 'number' && observed !== snapshot.revision) {
-        const session = this.host.registry.get(snapshot.documentId)
-        const first = session.committedChangesSince(observed).find(change => change.runId !== context.runId)
-        if (first) {
-          const basis = session.readRevision(first.result.beforeRevision)
-          if (!basis || !isSourceDocumentModel(basis.model)) throw new Error('无法取得写入依据，请重新读取当前稿。')
-          base = basis.model.source
-        }
-      }
+      const base = this.authorSource(context, filename, current)
       if (base !== undefined && base !== current.source) {
         // The last authored version may differ from its successful commit:
         // that commit also retained the user's changes. Keep them on the next rewrite.
@@ -153,6 +136,41 @@ export class AgentFileText {
       }
       return this.commit(context, filename, current, content, operationId)
     })
+  }
+
+  /** Reconstruct what this author could edit without adopting unseen human
+   * changes. Later commits from the same run contribute just their own edits. */
+  private authorSource(context: AgentFileContext, filename: string, current: Source) {
+    const snapshot = current.snapshot
+    if (!snapshot) return
+    const basis = context.sourceBasis?.(snapshot.documentId, snapshot.epoch, filename)
+    if (basis === undefined) return
+    const session = this.host.registry.get(snapshot.documentId)
+    let base: string | undefined
+    if (typeof basis !== 'number') {
+      if ('diskVersion' in basis) {
+        base = session.readSavedSource()
+        if (base === undefined || hash(Buffer.from(base, 'utf8')) !== basis.diskVersion)
+          throw new Error('原文件在读取后已改变，请重新读取当前稿。')
+      } else base = basis.source
+    }
+    const revision = typeof basis === 'number' ? basis : basis.revision
+    if (revision === undefined || revision === snapshot.revision) return base
+    for (const change of session.committedChangesSince(revision)) {
+      if (change.result.revision > snapshot.revision) break
+      if (change.runId === context.runId && base === undefined) continue
+      const edit = change.sourceChange
+      if (edit?.kind === 'unchanged') continue
+      if (edit?.kind !== 'changed') throw new Error('无法取得写入依据，请重新读取当前稿。')
+      if (change.runId !== context.runId) {
+        base ??= edit.before
+      } else {
+        const plan = planDocumentSourceMerge(edit.before, base!, edit.after)
+        if (plan.conflicts.length) throw new Error('当前稿同处已修改，请先读当前内容。')
+        base = mergedDocumentSource(plan)
+      }
+    }
+    return base
   }
 
   private async matchesVersion(filename: string, current: Source, expected: string): Promise<boolean> {
@@ -171,8 +189,15 @@ export class AgentFileText {
       await this.host.assertFileAvailable(filename)
       const current = await this.source(filename)
       if (expectedVersion !== undefined && !await this.matchesVersion(filename, current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后修改')
-      const match = matchTextPatch(current.source, oldText, newText, range)
-      const { from, to, text } = match
+      // A resolved edit already has the exact live version and range. An
+      // unbound literal must be located before a human can move it elsewhere.
+      const base = expectedVersion && range ? undefined : this.authorSource(context, filename, current)
+      let target = range
+      if (base !== undefined && base !== current.source) {
+        const { from, to } = matchTextPatch(base, oldText, newText, range)
+        target = mapMarkdownRange(base, current.source, { kind: 'markdown-range', from, to })
+      }
+      const { from, to, text } = matchTextPatch(current.source, oldText, newText, target)
       const next = current.source.slice(0, from) + text + current.source.slice(to)
       this.assertText(filename, next)
       return this.commit(context, filename, current, next, operationId, { from, to, newText: text })

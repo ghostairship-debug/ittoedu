@@ -397,26 +397,33 @@ function searchOperations(candidates: Map<string, string>, query: string) {
     .map(({ match }) => match)
 }
 /** A selection travels with the task up to this size; larger ones stay readable through paged `read`. */
-// Resolve the source behind a whole-file edit, not just the latest version token.
+// Resolve the source behind an edit, including patches made after opening a disk file.
 // A tool result in the same model response has not reached the author yet.
 function rewriteBasis(active: ActiveRun, requestId: string, documentId: string, epoch: string, filename: string) {
   const { record, submittedPage } = active
   const prefix = 'document:' + documentId + ':' + epoch + ':'
   const sent = record.input.documents.find(doc => doc.documentId === documentId)
-  let firstPreview: number | undefined
+  let firstPreview: number | undefined, firstPatch: number | undefined
   const initial = sent?.revision ?? (submittedPage?.documentId === documentId ? submittedPage.revision : undefined)
   for (let i = record.tools.length - 1; i >= 0; i--) {
     const prior = record.tools[i]!
     if (prior.result?.kind !== 'read') continue
     const name = prior.call.name
+    if (name === 'file.patch') {
+      const patch = prior.result.data as { beforeVersion?: string; status?: string }
+      if (patch?.status === 'applied' && patch.beforeVersion?.startsWith(prefix))
+        firstPatch = Number(patch.beforeVersion.slice(prefix.length))
+      continue
+    }
     if (name !== 'file.read' && name !== 'file.write' && name !== 'file.open' && name !== 'file.create') continue
     const data = prior.result.data as { version?: string; afterVersion?: string; path?: string; offset?: number; truncated?: boolean } | null
     const version = name === 'file.write' ? data?.afterVersion : data?.version
     if (typeof version !== 'string' || !data) continue
-    if (name === 'file.write' && version.startsWith(prefix)) return (prior.call.input as { content: string }).content
+    if (name === 'file.write' && version.startsWith(prefix))
+      return { revision: Number(version.slice(prefix.length)), source: (prior.call.input as { content: string }).content }
     if (prior.requestId === requestId) continue
     if ((name === 'file.read' || name === 'file.write') && version.startsWith('sha256:')
-      && data.path && !path.relative(filename, data.path)) return { diskVersion: version }
+      && data.path && !path.relative(filename, data.path)) return { diskVersion: version, revision: firstPatch }
     if (!version.startsWith(prefix)) continue
     const revision = Number(version.slice(prefix.length))
     if (name === 'file.read' && data.offset === 0 && data.truncated === false) return revision

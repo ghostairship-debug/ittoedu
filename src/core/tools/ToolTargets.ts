@@ -14,7 +14,7 @@ import type { ComponentEdit } from '../../shared/contracts/component-platform/op
 import { componentFieldIdentityPaths, componentValueAt } from '../drivers/courseV10Operations'
 import { equalComponentValue } from '../../shared/componentValue'
 import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
-import { decodeHtmlEntities, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { escapeHtmlAttribute, escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 import { createHtmlSourceLocator, hasHtmlItemAddress, locateHtmlAuthorRecordSource } from '../../shared/html/htmlSourceLocator'
 import { componentAuthorRecordSchema } from '../../shared/contracts/component-platform/schema'
@@ -1040,7 +1040,37 @@ export function targetFootprint(model: DocumentModel, target: ToolTarget): strin
 
 /** Verified mapping of disjoint source edits; ambiguous/overlapping edits conflict. */
 export function mapMarkdownRange(before: string, after: string, range: Extract<ToolTarget, { kind: 'markdown-range' }>, followInside = false): typeof range {
-  return mapSequenceRange(before, after, range, followInside)
+  if (before === after || range.from === range.to) return mapSequenceRange(before, after, range, followInside)
+  // Reordering two elements can leave the same literal at the same offset
+  // in a different owner. Compare within the original named element.
+  if (before.includes('<')) {
+    const old = indexHtmlElements(before).elements
+    const owner = old.findLast(el => el.id && el.full.start <= range.from && el.full.end >= range.to)
+    if (owner && old.filter(el => el.id === owner.id).length === 1) {
+      const matches = indexHtmlElements(after).elements.filter(el => el.id === owner.id)
+      if (matches.length !== 1 || matches[0].name !== owner.name) throw new Error('原元素已变化，请重新读取目标')
+      const a = owner.full, b = matches[0].full
+      const span = mapSourceTextSpan(before.slice(a.start, a.end), after.slice(b.start, b.end),
+        { from: range.from - a.start, to: range.to - a.start }, followInside)
+      return { ...range, from: b.start + span.from, to: b.start + span.to }
+    }
+  }
+  return mapSourceTextSpan(before, after, range, followInside)
+}
+
+function mapSourceTextSpan<T extends { from: number; to: number }>(before: string, after: string, range: T, followInside: boolean): T {
+  // Within an unanchored multi-line replacement, matching characters
+  // alone cannot tell whether a value still belongs to its original row.
+  const mapped = mapSequenceRange(before, after, range, followInside)
+  if (before !== after && before.includes('\n') && !before.slice(range.from, range.to).includes('\n')) {
+    const lines = before.split('\n'), next = after.split('\n')
+    const row = before.slice(0, range.from).split('\n').length - 1
+    const current = after.slice(0, mapped.from).split('\n').length - 1
+    if (lines[row] !== next[current] && sequenceSourceEditRanges(lines, next).some(edit =>
+      edit.from <= row && edit.to > row && (edit.to - edit.from !== 1 || edit.nextTo - edit.nextFrom !== 1)))
+      throw new Error('原文所在的多行同时变化，无法确定目标，请重新读取。')
+  }
+  return mapped
 }
 /** Canonical commits map the same professional field; no search for matching text elsewhere. */
 export function mapExternalCourseTextTarget(before: DocumentModel, after: DocumentModel, target: ToolTarget, followInside = false): ToolTarget {

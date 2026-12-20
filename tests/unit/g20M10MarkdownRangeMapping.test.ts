@@ -25,6 +25,21 @@ describe('M10 frozen Markdown targets after independent edits', () => {
     expect(() => mapMarkdownRange('ababab', 'abab', range)).toThrow('不唯一')
   })
 
+  it('follows a reordered HTML owner and never transfers the old value to the other row', () => {
+    const a = '<li id="a">Morning 24</li>', b = '<li id="b">Evening 12</li>'
+    const before = a + b, after = b + a
+    const from = before.indexOf('24')
+    const range = { kind: 'markdown-range' as const, from, to: from + 2 }
+    expect(mapMarkdownRange(before, after, range).from).toBe(after.indexOf('24'))
+    expect(() => mapMarkdownRange(before, b.replace('12', '24') + a.replace('24', '28'), range)).toThrow()
+  })
+
+  it('does not infer a row identity from a value left behind by a block replacement', () => {
+    const before = 'Morning 24\nEvening 12', after = 'Evening 24\nMorning 28'
+    const from = before.indexOf('24')
+    expect(() => mapMarkdownRange(before, after, { kind: 'markdown-range', from, to: from + 2 })).toThrow()
+  })
+
   it('keeps a conservative conflict for a complex replacement touching the range', () => {
     const range = { kind: 'markdown-range' as const, from: 3, to: 6 }
     expect(() => mapMarkdownRange('abcDEFghi', 'abcDE!Fghi', range)).toThrow('重叠')

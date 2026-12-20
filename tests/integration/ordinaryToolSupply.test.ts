@@ -1543,3 +1543,36 @@ it.each(['partial', 'partial with version', 'same response', 'full'])(
       model: { source: mode === 'full' ? next : human.replace('16', '18') } }])
     expect(await readFile(filename, 'utf8')).toBe(original)
   })
+
+it.each(['different field', 'competing new occurrence', 'same field', 'read again', 'read disk', 'successive'])(
+  'keeps an opened patch on its original field across a human edit (%s)', async scenario => {
+    const path = '分场.txt'
+    const original = '东门集合 16 时。\n西门集合 14 时。'
+    const conflict = scenario === 'same field' || scenario === 'read disk'
+    const live = scenario === 'different field' || scenario === 'successive' ? '明日\n' + original
+      : scenario === 'read again' ? original.replace('16', '17')
+      : (conflict ? original.replace('16', '17') : original).replace('14', '16')
+    const h = await desktop(async (_, i) => {
+      if (!i) return scenario === 'read disk' ? readFileCall(path) : { name: 'file.open', input: { path } }
+      if (i === 1) {
+        if (scenario === 'read disk') await h.documents.internalAPI.open(disk)
+        const [{ documentId, epoch, revision }] = h.documents.registry.list()
+        await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+          mutation: { type: 'command', command: { type: 'markdown.replace', source: live } } })
+        if (scenario === 'read again') return readFileCall(path)
+      }
+      if (i === (scenario === 'read again' ? 2 : 1)) return { name: 'file.patch',
+        input: { path, oldText: scenario === 'read again' ? '17 时' : '16 时', newText: '18 时' } }
+      if (i === 2 && scenario === 'successive') return { name: 'file.patch', input: { path, oldText: '18 时', newText: '18 时整' } }
+      return conflict ? '没有改动。' : '东门改到了 18 时。'
+    })
+    const disk = join(h.workspace.rootPath, path)
+    await writeFile(disk, original)
+    const run = await h.send('把分场.txt 的东门集合时间调到 18 时。', {}, conflict ? 'partial' : 'completed')
+    const [doc] = h.documents.registry.list()
+    const next = scenario === 'successive' ? '东门集合 18 时整' : '东门集合 18 时'
+    expect(doc.model).toMatchObject({ source: conflict ? live : live.replace(/东门集合 .. 时/, next) })
+    expect(doc.undoDepth).toBe(conflict ? 1 : 2)
+    expect(run.tools.at(-1)?.result?.kind).toBe(conflict ? 'error' : 'read')
+    expect(await readFile(disk, 'utf8')).toBe(original)
+  })
