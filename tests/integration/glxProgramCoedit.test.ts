@@ -91,6 +91,52 @@ it('keeps whole generation read-only and maps local source edits over unsaved wo
   } finally { await run.stop() }
 })
 
+it('quotes the committed source after sequential edits and keeps old pagination distinct from the new location', async () => {
+  const h = await openProgram()
+  await h.human('旧标题', '🪁未存的标题' + '说明'.repeat(220))
+  const run = await h.begin()
+  try {
+    const before = h.html(), end = before.indexOf('</script>')
+    const old = await run.tool('project.read', { path, limit: end })
+    expect(old).toMatchObject({ kind: 'read', data: { nextOffset: end } })
+    const changes = [{ old: 'disabled=true', new: 'disabled=false' }, { old: 'navy', new: 'darkblue' },
+      { old: 'color:darkblue', new: 'color:lime' }]
+    const result = await run.apply(changes)
+    const current = h.html(), revision = h.current().revision
+    expect(result).toMatchObject({ kind: 'read', data: { commit: 'committed', updatedSource: {
+      revision, path, total: current.length, offsetUnit: 'utf-16-code-unit',
+      excerpts: [{ offset: current.indexOf('color:lime') }, { offset: current.indexOf('disabled=false') }],
+      read: { tool: 'project.read', input: { offset: current.indexOf('</script>'), path, refresh: true } },
+    } } })
+    if (result.kind !== 'read') throw Error('Expected committed patch')
+    const { excerpts, read } = (result.data as { updatedSource: {
+      excerpts: { excerpt: string; excerptOffset: number }[]; read: { input: object }
+    } }).updatedSource
+    for (const item of excerpts) {
+      expect(item.excerpt).toBe(current.slice(item.excerptOffset, item.excerptOffset + item.excerpt.length))
+      expect(item.excerpt.length).toBeLessThanOrEqual(241)
+    }
+    expect(excerpts[0]!.excerpt).toContain('color:lime')
+    expect(excerpts[1]!.excerpt).toContain('disabled=false')
+    expect(await run.tool('project.read', { path, offset: end })).toMatchObject({
+      kind: 'read', data: { content: before.slice(end), staleSnapshot: true } })
+    expect(await run.tool('project.read', read.input)).toMatchObject({
+      kind: 'read', data: { revision, content: current.slice(current.indexOf('</script>')), basis: 'current' } })
+  } finally { await run.stop() }
+})
+
+it('shows the changed end of a long replacement even when its first screen is unchanged', async () => {
+  const h = await openProgram(), prefix = '🌿'.repeat(180), old = prefix + '下午集合'
+  await h.human('旧标题', old)
+  const run = await h.begin()
+  try {
+    const result = await run.apply([{ old, new: prefix + '上午集合' }])
+    expect(result).toMatchObject({ kind: 'read', data: { updatedSource: {
+      excerpts: [{ excerpt: expect.stringContaining('上午集合') }],
+    } } })
+  } finally { await run.stop() }
+})
+
 it('shows both source readings for an overlap and never applies the other half of a late patch', async () => {
   const h = await openProgram()
   const run = await h.begin()

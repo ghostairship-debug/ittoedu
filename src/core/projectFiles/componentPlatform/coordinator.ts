@@ -4,7 +4,8 @@ import { componentFlowStylePolicy } from '../../../shared/flowNativeLayout'
 import { componentContainers, componentSurfaces, embeddedSourceVersion } from '../../../shared/contracts/component-platform/project'
 import { SourceLinkConflict, WorkspaceViewConflict } from '../../course/embeddedSourceLink'
 import { z } from 'zod'
-import { literalTextMatches } from '../../tools/literalTextSearch'
+import { documentSourceReplacement, sourceEditsFromChanges, type SourceRangeChange } from '../../../shared/document/sourceMerge'
+import { literalTextMatches, sourceExcerpt } from '../../tools/literalTextSearch'
 import { mapSequenceRange } from '../../tools/ToolTargets'
 import { taskTargetRegion, type TaskTargetMetadata } from '../../../shared/workbench/taskTargetContext'
 import { compactToolInputError } from '../../tools/ToolInputDiagnostic'
@@ -262,7 +263,7 @@ const failure = (code: string, message: string, data?: unknown): ToolResult => (
  * substitute occurrence elsewhere in a version that changed in the meantime. */
 function rebaseProgramEdit(before: string, current: string, from: number, edit: { old: string; new: string }) {
   const span = { from, to: from + edit.old.length }
-  if (before === current) return { text: before.slice(0, from) + edit.new + before.slice(span.to) }
+  if (before === current) return { from, text: before.slice(0, from) + edit.new + before.slice(span.to) }
   const first = current.indexOf(edit.old)
   if (first >= 0 && current.indexOf(edit.old, first + 1) < 0) try {
     const next = mapSequenceRange(before, current, span)
@@ -270,12 +271,48 @@ function rebaseProgramEdit(before: string, current: string, from: number, edit: 
     // disjoint just because the old substring can still be found.
     if (next.from === first && next.to === first + edit.old.length
       && before[from - 1] === current[next.from - 1] && before[span.to] === current[next.to])
-      return { text: current.slice(0, next.from) + edit.new + current.slice(next.to) }
+      return { from: next.from, text: current.slice(0, next.from) + edit.new + current.slice(next.to) }
   } catch { /* Show the conflict without picking a different occurrence. */ }
   let start = from
   try { start = mapSequenceRange(before, current, span, true).from } catch { /* Context only, never a new address. */ }
   const excerpt = current.slice(Math.max(0, start - 32), start + 128)
   return { conflict: '当前稿附近「' + excerpt + '」，未采用的建议「' + edit.new.slice(0, 160) + '」。' }
+}
+
+/** Same projected text as project.read. The submitted replacements only
+ * locate edits; prove the unchanged spans and quote the committed file. */
+function updatedHtml(original: ComponentProjectFile, current: ComponentProjectFile, revision: number,
+  changes: SourceRangeChange[], pageEnd?: number, project?: string) {
+  const before = original.content, after = current.content
+  if (before === undefined || after === undefined || before === after) return
+  const edits = sourceEditsFromChanges(before, after, changes)
+  // Import can normalize other parts of the file. Then only the first
+  // observed difference is certain, and the old cursor cannot be shifted.
+  const ranges = edits ?? [documentSourceReplacement(before, after)!]
+  let shift = 0
+  const excerpts = ranges.slice(0, 6).map(edit => {
+    const offset = edit.from + shift
+    shift += edit.text.length - (edit.to - edit.from)
+    // A whole function may be submitted just to change its last line.
+    const excerpt = sourceExcerpt(after, offset)
+    const first = documentSourceReplacement(before.slice(edit.from, edit.to), edit.text)?.from ?? 0
+    return { offset, ...(offset + first < excerpt.excerptOffset + excerpt.excerpt.length
+      ? excerpt : sourceExcerpt(after, offset + first)) }
+  })
+  const path = current.path
+  let offset = 0
+  if (edits && pageEnd !== undefined) {
+    offset = pageEnd
+    for (const edit of edits) {
+      if (edit.from >= pageEnd) break
+      if (edit.to > pageEnd) { offset -= pageEnd - edit.from; break }
+      offset += edit.text.length - (edit.to - edit.from)
+    }
+  }
+  return { path, revision, total: after.length, offsetUnit: 'utf-16-code-unit', excerpts,
+    ...(ranges.length > excerpts.length && { totalChanges: ranges.length }),
+    ...(offset > 0 && offset < after.length && { read: { tool: 'project.read', input: {
+      ...(project && { project }), path, offset, refresh: true } } }) }
 }
 
 const projectDirectoryRepair = (project?: string) => ({
@@ -399,7 +436,7 @@ type ObservedFile = { snapshot: ComponentProjectSnapshot; file: ComponentProject
   /** ACK projections are explained values, not actual Session captures of that revision. */
   captured?: boolean
   /** Offset continuation reads this immutable capture, even after an ACK advances other observations. */
-  pagination?: { snapshot: ComponentProjectSnapshot; file: ComponentProjectFile; query?: string } }
+  pagination?: { snapshot: ComponentProjectSnapshot; file: ComponentProjectFile; query?: string; end?: number } }
 
 /** The file adapter accepts authored settings; canonical identity and structure stay with their owners. */
 export function componentProjectSettings(snapshot: ComponentProjectSnapshot, content: string) {
@@ -1095,7 +1132,7 @@ export class ComponentProjectFileCoordinator {
   private async contentReceipt(runId: string, selector: string | undefined, inputPath: string,
     baseline: ComponentProjectSnapshot, original: ComponentProjectFile, result: ContentApplyResult,
     scope: ComponentProjectFileScope = { kind: 'document' }, enhancementId?: string,
-    committedSnapshot?: ComponentProjectSnapshot): Promise<ToolResult> {
+    committedSnapshot?: ComponentProjectSnapshot, patch?: { changes: SourceRangeChange[]; pageEnd?: number }): Promise<ToolResult> {
     const data = { path: inputPath, ...publicContentApplyReceipt(result) }
     if (result.commit !== 'committed' && result.commit !== 'unchanged') {
       const needsObservation = result.receipt?.status === 'conflict'
@@ -1111,7 +1148,7 @@ export class ComponentProjectFileCoordinator {
     }
     if (original.programMember) this.remember(runId, baseline, [original], false, scope)
     const resolvesPaths = result.insertedIds.length > 0 || ['definition', 'definition-source', 'instance-source'].includes(original.binding?.kind ?? '')
-    if (!resolvesPaths && !original.programViewport)
+    if (!resolvesPaths && !original.programViewport && !patch)
       return { kind: 'read', data }
     try {
       const after = committedSnapshot ?? await this.host.document(runId, selector, 'read')
@@ -1129,7 +1166,15 @@ export class ComponentProjectFileCoordinator {
         const viewport = instanceId ? layouts.instances.get(instanceId)
           : target?.kind === 'container' ? target.container.kind === 'surface' ? layouts.surfaces.get(target.container.surfaceId)
             : target.container.kind === 'global' ? layouts.fallback : undefined : undefined
-        return { kind: 'read', data: { ...data, ...(instance?.frame ? { frame: structuredClone(instance.frame) } : {}),
+        let updatedSource
+        const ack = result.receipt
+        if (patch && instance && ack?.status === 'applied' && ack.beforeRevision === baseline.revision
+          && after.revision === ack.revision && after.documentId === baseline.documentId && after.epoch === baseline.epoch) {
+          const files = componentProjectScopeFiles(after.model.project, authoringFiles(after, state, original), scope)
+          const file = files.find(item => item.path === inputPath && sameFile(item, original)) ?? files.find(item => sameFile(item, original))
+          if (file) updatedSource = updatedHtml(original, file, after.revision, patch.changes, patch.pageEnd, selector)
+        }
+        return { kind: 'read', data: { ...data, ...(updatedSource && { updatedSource }), ...(instance?.frame ? { frame: structuredClone(instance.frame) } : {}),
           ...(viewport ? { viewport } : {}) } }
       }
       const currentFiles = authoringFiles(after, scope.state)
@@ -1587,6 +1632,7 @@ export class ComponentProjectFileCoordinator {
               && !reads.has(fileKey(snapshot.documentId, child.path, scope))), true, scope)
           }
         }
+        saved.pagination.end = end < file.content.length ? end : undefined
         return readResult({ ...metadata, content: file.content.slice(offset, end),
           complete: offset === 0 && end === file.content.length, hasMore: end < file.content.length,
           ...(input.full && end < file.content.length ? { requestedFull: true,
@@ -1762,6 +1808,7 @@ export class ComponentProjectFileCoordinator {
         recordPageIssues(issues)
       }
       let proposedMember: string | undefined
+      let patch: { changes: SourceRangeChange[]; pageEnd?: number } | undefined
       if ('edits' in input) {
         if (file?.original)
           return failure('office-edit-required', '原件请用 project.apply 的 content 传 JSON 编辑指令。' + (file.note ?? ''))
@@ -1774,6 +1821,10 @@ export class ComponentProjectFileCoordinator {
         const latest = programSource && (baseline.revision !== current.revision || seen.file.programMember && !seen.captured)
           ? authoringFiles(current, scope?.state, seen.file).find(candidate => sameFile(seen.file, candidate)) : undefined
         let rebased = latest?.content
+        if (seen.file.kind === 'html' && !seen.file.programMember && !seen.file.projection) {
+          const page = seen.pagination
+          patch = { changes: [], pageEnd: page && page.snapshot.revision === (latest ? current : baseline).revision ? page.end : undefined }
+        }
         for (const [index, edit] of input.edits.entries()) {
           const start = content.indexOf(edit.old)
           if (start < 0) return failure('edit-mismatch', `第 ${index + 1} 处原文未出现在已观察的文件中；请重新读取并提供准确原文。`)
@@ -1784,8 +1835,9 @@ export class ComponentProjectFileCoordinator {
             if (next.text === undefined)
               return failure('target-conflict', `「${input.path}」第 ${index + 1} 处原文已改变或无法唯一定位，已保留当前稿。${next.conflict}`,
                 { commit: 'not_committed', path: input.path, currentRevision: current.revision })
+            patch?.changes.push({ from: next.from, to: next.from + edit.old.length, inserted: edit.new.length })
             rebased = next.text
-          }
+          } else patch?.changes.push({ from: start, to: start + edit.old.length, inserted: edit.new.length })
           content = content.slice(0, start) + edit.new + content.slice(start + edit.old.length)
         }
         if (seen.file.programMember) proposedMember = content
@@ -2248,7 +2300,7 @@ export class ComponentProjectFileCoordinator {
         ...(file.editingContext ? { editingContext: file.editingContext } : {}) }
       const result = await apply(runId, operationId, requestDigest, baseline, request)
       return captureApply ? { kind: 'read', data: publicContentApplyReceipt(result) }
-        : this.contentReceipt(runId, input.project, input.path, baseline, file, result, scope)
+        : this.contentReceipt(runId, input.project, input.path, baseline, file, result, scope, undefined, undefined, patch)
     } catch (error) {
       if (error instanceof ToolError) throw error
       if (error instanceof ComponentEnhancementContractError) return failure(error.code, error.message, {
