@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as ReactPointerEvent, type ClipboardEvent as ReactClipboardEvent } from 'react'
 import { editorShortcut } from '../../../shared/editorShortcuts'
+import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
+import { applyStyles } from './HtmlDevelopmentService'
 import { previewSandbox } from '../../../shared/html/localForms'
 import { isEditorTextInputEvent, isEditorTextInputTarget } from '../../course/editorActionRouting'
 import { decodeHtmlEntities } from '../../../shared/html/htmlSourceScanner'
@@ -618,10 +620,19 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           instance.patch(unselected)
           patchedText = true
         } else if (!lease.development?.currentDraft) {
-          // Capture the live selection before updateCommitted retires the old
-          // revision. The author may have moved on since an AI request began.
-          fieldAfterLoad.current = locatingPartialText ? undefined : instance.fieldForReload()
-          setStale(true)
+          // Keep the program running across a stylesheet edit, undo or redo.
+          // The frame checks the original live rules before applying the change.
+          const inline = frameReady && !lease.development?.running && prior.scan.tokens.some(t => t.name === 'style')
+            ? entryStyleChanges(previous, source, prior.scan, analysis.scan) : null
+          const field = locatingPartialText ? undefined : instance.fieldForReload()
+          const reload = () => {
+            if (controller.current !== instance) return
+            fieldAfterLoad.current = field
+            setStale(true)
+          }
+          if (inline && frame.current) {
+            if (inline.length) void applyStyles(frame.current, lease.loadId, [], inline).catch(reload)
+          } else reload()
         }
       }
     }

@@ -525,7 +525,8 @@ it('does not downgrade revision or hot patch after a newer canonical change prec
   const send = (seq: number) => window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow,
     data: { event: 'targets', protocol: 1, leaseId: 'lease', loadId: 'load', seq, targets: [report] } }))
   send(1)
-  await waitFor(() => expect(onTarget).toHaveBeenCalledWith(expect.objectContaining({ report }), undefined))
+  await waitFor(() => expect(onTarget).toHaveBeenCalledWith(expect.objectContaining({ report,
+    resolved: expect.objectContaining({ status: 'editable' }) }), undefined, undefined))
   const edit = controller.editText('new')
   const newer = { documentId: 'doc', epoch: 'epoch', revision: 3,
     model: { kind: 'text', source: 'later', resources: { assets: {}, components: {} } },

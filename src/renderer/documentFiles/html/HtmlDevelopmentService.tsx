@@ -4,7 +4,7 @@ import type { HtmlDevelopmentStatus, HtmlEntryStylePatch, HtmlPreviewLease } fro
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import { workbenchSelection } from '../../workbench/SelectionContextController'
 
-async function applyStyles(frame: HTMLIFrameElement, loadId: string, styles: NonNullable<HtmlDevelopmentStatus['styles']>,
+export async function applyStyles(frame: HTMLIFrameElement, loadId: string, styles: NonNullable<HtmlDevelopmentStatus['styles']>,
   inline: HtmlEntryStylePatch[]) {
   const channel = new MessageChannel()
   const applied = await new Promise<boolean>(resolve => {

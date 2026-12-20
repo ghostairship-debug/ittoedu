@@ -52,6 +52,29 @@ async function openEditor(initial?: HtmlDevelopmentStatus, source = '<main>é¡¹ç›
   return { frame, change, opens: () => opens, ready, receive, changed, edit }
 }
 
+it('patches only inline style changes on an ordinary page and reloads on live rule mismatch', async () => {
+  const before = '<style>.actor{animation:walk 3s}</style><script>let cast=1</script>'
+  const { frame, ready, edit, opens, change } = await openEditor(undefined, before)
+  ready()
+  const messages: unknown[] = []
+  let accepted = true
+  vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation((...args: unknown[]) => {
+    if ((args[0] as { type: string }).type !== 'html-preview.styles') return
+    messages.push(args[0])
+    ;(args[2] as MessagePort[])[0]!.postMessage(accepted)
+  })
+  const patch = { expected: '.actor{animation:walk 3s}', css: '.actor{animation:walk 4s}' }
+  edit(before.replace('3s', '4s'))
+  expect(messages).toEqual([{ type: 'html-preview.styles', loadId: 'load-1', styles: [], inline: [patch] }])
+  edit(before)
+  expect(messages[1]).toMatchObject({ inline: [{ expected: patch.css, css: patch.expected }] })
+  expect(opens()).toBe(1)
+  accepted = false
+  edit(before.replace('3s', '5s'))
+  await waitFor(() => expect(opens()).toBe(2))
+  expect(change).not.toHaveBeenCalled()
+})
+
 it('withholds a late imported stylesheet after undo and can deliver the pending transform on redo', async () => {
   const draft = { ...running, currentDraft: true }
   let event!: (event: DocumentHostEvent) => void

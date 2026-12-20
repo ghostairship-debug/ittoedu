@@ -1,11 +1,11 @@
-import { indexHtmlElements } from './htmlSourceScanner'
+import { indexHtmlElements, type HtmlSourceScan } from './htmlSourceScanner'
 import type { HtmlEntryStylePatch } from '../workbench/htmlPreview'
 
 /** null means this entry needs an explicit project refresh. Only style text may differ. */
-export function entryStyleChanges(before: string, after: string): HtmlEntryStylePatch[] | null {
+export function entryStyleChanges(before: string, after: string, prior?: HtmlSourceScan, currentScan?: HtmlSourceScan): HtmlEntryStylePatch[] | null {
   if (before === after) return []
-  const styles = (source: string) => indexHtmlElements(source).elements.filter(node => node.name === 'style' && node.endTag)
-  const previous = styles(before), current = styles(after)
+  const styles = (source: string, scan?: HtmlSourceScan) => indexHtmlElements(source, scan?.tokens).elements.filter(node => node.name === 'style' && node.endTag)
+  const previous = styles(before, prior), current = styles(after, currentScan)
   if (previous.length !== current.length) return null
   const changes: HtmlEntryStylePatch[] = []
   const originals = new Map<string, number>()
