@@ -7,7 +7,13 @@
 **现行目标见[执行入口](NEXT_EXECUTION.md)。** 主窗口亲自贯通普通聊天中由 AI 自选答复与操作、软件按真实交付自动映射、同稿再编辑。普通聊天正文已退出写入路径。旧的片段自动写回结论撤销，既往回放仅保留为历史与映射证据。子智能体并行处理局部问题，独验分开，外部 LangGraph 研发停派。
 
 - [现版接稿与同稿验证](../../output/ai-native-ultra/ordinary-boundary/真实接入与同稿.md)覆盖空稿、已选内容、未存手改和工程。工具完成后的说明和中断恢复均不能凭正文补写。小队原答只留在聊天，真实操作改到 pg07。缝补社由本地替身提交首作源码，断模手改、续改、撤销、冷开与重出有记录。海报自主续改仍暂停。
-- [照相亭独验](../../output/ai-native-ultra/independent-compare-r2/fresh-same-work/README.md)在普通聊天实际创作、讨论、修改并解释，换会话接续未存手改，交出网页与说明。19 发 19 回，合计 287,711 tokens。首次撤销曾让标价与计算不一致，修后仅在同稿离线复演通过。独收者要滚动一次才能换客。[材料与观察图](../../output/ai-native-ultra/ordinary-boundary/材料与概览.md)已修同批读取 TXT 与网页的失败，并保留原图回读，未据此折算实发节省。
+- [照相亭独验](../../output/ai-native-ultra/independent-compare-r2/fresh-same-work/README.md)在普通聊天实际创作、讨论、修改并解释，换会话接续未存手改，交出网页与说明。19 发 19 回，合计 287,711 tokens。首次撤销曾让标价与计算不一致，修后仅在同稿离线复演通过。独收者要滚动一次才能换客。[材料与观察图](../../output/ai-native-ultra/ordinary-boundary/材料与概览.md)已修同批读取 TXT 与网页的失败，并保留原图回读，未据此折算实发节省。[第七版断模接手](../../output/ai-native-ultra/ordinary-boundary/照相亭接手.md)实测图层和图文绕排。冷开改一字后曾丢 11 像素位移，中间版卡住，[同稿复验](../../output/ai-native-ultra/joint-photo-receive/pfix复验.md)已通过撤销、重做与再交独收。仅登记 G22 联合项。
+
+- [书店恢复](../../output/ai-native-ultra/workflow-reuse/恢复复验.md)在模拟中断后取回已完成的计算，手改标题保留。意外展开的工具由 86 项回落到 11 项，结算请求由四轮减到三轮。[原表回到画面](../../output/ai-native-ultra/cell-accept/复核.md)已在普通网页和 React 稿核对改格及撤销，同值只供查找。外表刷新[按实际引用核对换行](../../output/ai-native-ultra/sheet-reload/README.md)。
+- [东门调序与未存移动](../../output/ai-native-ultra/ordinary-boundary/东门移动和调序.md)实测连续改源及撤销，[普通文件合回](../../output/ai-native-ultra/m2-review/ordinary.md)另验。独立的[React 同版四方交接](../../output/ai-native-ultra/engineering-accept/复核.md)从 21 版改源到 22 版，运营改 B2 至 23 版并重出，Calc 同格对照相符。仅登记 G25 联合项。接表仍有开发者改代码，多份基稿仍需补选。
+- [动态段落](../../output/ai-native-ultra/f2-independent/独验.md)实测双侧绕排、靠边、编辑与撤销，[拖出再拖回](../../output/ai-native-ultra/f2-free/README.md)修后通过[独收](../../output/ai-native-ultra/f2-independent/自由落点复验.md)。保留原段落归属。按钮重用时[不再沿用别的动作的位移](../../output/ai-native-ultra/hotspot-check/离线复核.md)。
+
+- [第 59 版开放日](../../output/ai-native-ultra/j03-chain/README.md)交出内嵌原件、编排稿、家长网页。地图名额联动、海报手改和 Word 落款保留。第四页横线上拖动会移动整块画布，隐藏的 Word 须临时显示。另一个[第 57 版讲演副本](../../output/ai-native-ultra/j02-receive/cold-7GvB1O/04-home-dom.json)在工作台重复进页出现白屏，已交跟查。
 
 ### 早期实测与原件
 
@@ -18,9 +24,9 @@
 - [同答多处](../../output/ai-native-ultra/ordinary-main/同答多处.md)已覆盖程序标题与另一文件中的计价函数，保存、撤销及[独立冷开](../../output/ai-native-ultra/trip-receiver/second/接收记录.md)有记录。[文件回件](../../output/ai-native-ultra/new-merge-review/file-pair/desktop/README.md)已核对外部脚本和网页一起改时保住未存人改。读者与画布的字体和纵向位置仍有小幅差异。
 - [程序局部样式](../../output/ai-native-ultra/new-event-review/program-style/README.md)、[批量替换](../../output/ai-native-ultra/card-visible/repaint/README.md)、[Vite 原稿](../../output/ai-native-ultra/reopened-receiver/vite/回接记录.md)、[图库原图](../../output/ai-native-ultra/new-event-review/gallery-original/README.md)、[正文回读](../../output/ai-native-ultra/ordinary-permissions/offset/after.json)已分项复验。图库为离线本地响应，回读复用了 I15 存档。
 
-- [普通原答和实际文件](../../output/ai-native-ultra/ordinary-main/README.md)可直接接成能运行和编辑的网页。独立 HTML 首拖、断线深改、未保存的外置脚本、[GLX 同稿接续](../../output/ai-native-ultra/ordinary-main/GLX同稿.md)已有实测。HTML 与 GLX 共享程序数据编辑和直接赋值定位，选区能带上实际文件、字段与原文范围。
-- [选区续改](../../output/ai-native-ultra/ordinary-main/选区续改.md)保留真实首败。程序先写再覆盖、同文误绑与换行误判已按反例处理。改后沿用同一回答，未补发。[单 GLX 独收](../../output/ai-native-ultra/sea-receiver/glx/收件记录.md)及产品导出单 HTML 均能离线往返。另有轻微显示位置差异待核。可写状态下整页裸答仍可能忽略口头延期，多个可能来源也不能任猜。
-- [双侧绕排](../../output/ai-native-ultra/new-event-review/r08-center/复测.md)已验开放日旧稿静态段落中线落图、两侧输入、拖出撤销、重开及离线窄宽切换。动态重建的段落仍限原单侧能力。[字段浮条](../../output/ai-native-ultra/card-visible/README.md)已恢复选中内嵌文字后的输入与换选。
+- [旧版普通原答和实际文件](../../output/ai-native-ultra/ordinary-main/README.md)只保留历史入口、映射与编辑证据。独立 HTML 首拖、断线深改、未保存的外置脚本、[GLX 同稿接续](../../output/ai-native-ultra/ordinary-main/GLX同稿.md)已有实测。HTML 与 GLX 共享程序数据编辑和直接赋值定位，选区能带上实际文件、字段与原文范围。
+- [选区续改](../../output/ai-native-ultra/ordinary-main/选区续改.md)保留真实首败。程序先写再覆盖、同文误绑与换行误判已按反例处理。改后沿用同一回答，未补发。[单 GLX 独收](../../output/ai-native-ultra/sea-receiver/glx/收件记录.md)及产品导出单 HTML 均能离线往返。另有轻微显示位置差异待核。旧版可写状态下裸答忽略口头延期的路径已撤，现版普通正文不写。
+- [双侧绕排](../../output/ai-native-ultra/new-event-review/r08-center/复测.md)已验开放日旧稿静态段落中线落图、两侧输入、拖出撤销、重开及离线窄宽切换。动态段落见上方同稿实测。[字段浮条](../../output/ai-native-ultra/card-visible/README.md)已恢复选中内嵌文字后的输入与换选。
 - 书店[单 GLX 独收](../../output/ai-native-ultra/new-book-receiver/独收.md)曾发现修改加场后表与开放读数更新，页面仍读原常量。已通过界面把对应字段接入原表，[新稿冷开](../../output/ai-native-ultra/book-field-link/check-LjUZkK/receipt.json)改 D3 可从 12/12 变为 10/12。保留[原截图超时](../../output/execution-checkpoints/1797702824510-180c0edf/command.log)。新稿的手工连接不证明未连接原稿能自动推断来源。
 - 灯社[固定原答接手](../../output/ai-native-ultra/new-lamp/README.md)已验证未存网页携图进入 GLX、断网冷开、再次手改与独立网页运行。旧版第二包仍带两个工具定义。程序调序 [2f7d7df93 桌面记录](../../output/ai-native-ultra/route-review/run-TjRzEy/trace.json)与[独立复核](../../output/ai-native-ultra/new-route-review/README.md)验证题答、固定跳转及共享状态。
 - [原答到未存稿](../../output/ai-native-ultra/untitled-parent/README.md)可手改再带入 GLX。[计分规则续改](../../output/ai-native-ultra/score/README.md#L15)曾由脚本指定工具。不能据此判普通回答已覆盖局改，更不能把接住一个程序等同于内部对象均可深编。
@@ -39,9 +45,11 @@
 
 [J06 首组独立对照](../../output/ai-native-ultra/independent-compare-r2/README.md)已完成同一委托的首创与两次改编。双方均可独立接手，果铃两次改编需人工从回复取件。客户端累计仅快约 18 秒，计入取件间隔后先后翻转。外部自主浏览器受限，缓存占比不同，费用未知。未证明整件净收益。后续回放不改首次结果。按[现行授权](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)继续未证事项。[布巷](../../output/glx-recursive-1218/audit/现版累计独算.md)仅为内部比较，另保留[单件网页体积代价](../../output/playwright/independent-1219/README.md)。
 
+[两组独立复算](../../output/ai-native-ultra/v1-recheck/README.md)中，纸编网页计取件后果铃慢约 76 秒。周转箱组同档 High，双方均交齐，果铃累计交齐早约 209 秒，严格断网接手仍[缺证](../../output/ai-native-ultra/r3-reprint/README.md)。两组未证整体质量、成本与效率优势。[历史独立裸答](../../output/ai-native-r01/comparison.md)仅支持旧版本首交。不得为复用旧客户端取用登录凭据或重发已结请求。
+
 ## 未完承诺
 
-交接时 `goal-audit` 通过，`productComplete=false`。未完 11 项，沿[检查点](EXECUTION_CHECKPOINT.json)原定义继续。
+产品目标仍未完成。沿[检查点](EXECUTION_CHECKPOINT.json)原定义继续。
 
 - G02 [校园稿后续交付](../../output/ai-native-ultra/prior-cost-check/雨水与海绵校园/验收.md)及[离线独收](../../output/ai-native-ultra/prior-cost-check/离线独收/README.md)有脚本辅助，历史候选及同质总成本未结。G09、G14 [原生中文候选](../../output/ai-native-ultra/ime-current/README.md)和同稿共编，G15 旧稿与创作质量投入，G16 复杂多成果质量与效率。缺原件、环境或授权时保留原条件，能做的继续。
 - G22–G27 依次覆盖首创接手、未存续改、专业原件联动、工程回接、跨题持续生产及独立外部收益。28 包、J01–J06 逐项保留，不把局部实物当成已签收。
