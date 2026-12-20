@@ -5,6 +5,7 @@ import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDo
 import { createAuthoringFrameGeometry } from '../../components/web/authoringFrame'
 import { decorateHtmlFrameAuthoring, htmlFrameAuthoringBootstrapSource, type HtmlFrameSources } from './htmlFrameAuthoring'
 import { indexHtmlElements, scanHtmlSource, type HtmlSourceToken } from './htmlSourceScanner'
+import { createHtmlSourceLocator } from './htmlSourceLocator'
 import { htmlImageLayoutSource } from './htmlInlineImageStyle'
 
 export const HTML_AUTHORING_DATA_ID = 'cw-html-authoring-records'
@@ -14,8 +15,8 @@ export type HtmlAuthoringRecords = Record<string, ComponentAuthorRecord>
 function softwareRegions(source: string, tokens?: () => readonly HtmlSourceToken[]) {
   if (!source.includes(HTML_AUTHORING_DATA_ID) && !source.includes(HTML_AUTHORING_CONSUMER_ID) && !source.includes('cw-html-frame-bootstrap')) return []
   return indexHtmlElements(source, tokens?.() ?? scanHtmlSource(source).tokens).elements.filter(element =>
-    element.name === 'script' && [HTML_AUTHORING_DATA_ID, HTML_AUTHORING_CONSUMER_ID, 'cw-html-frame-bootstrap'].includes(element.id ?? '')
-    && element.endTag)
+    element.endTag && (element.name === 'script' && [HTML_AUTHORING_DATA_ID, HTML_AUTHORING_CONSUMER_ID, 'cw-html-frame-bootstrap'].includes(element.id ?? '')
+      || element.name === 'style' && element.id === HTML_AUTHORING_CONSUMER_ID))
 }
 
 function authoringData(source: string, allRegions = softwareRegions(source)) {
@@ -50,12 +51,13 @@ export interface HtmlAuthoringAnalysis {
 
 /** A caller-owned pure analysis; no global cache or document/runtime state. */
 export function analyzeHtmlAuthoringRecords(source: string, tokens?: () => readonly HtmlSourceToken[]):
-  HtmlAuthoringAnalysis & { readonly omitted: readonly { start: number; end: number }[] } {
+  HtmlAuthoringAnalysis & { readonly offsetStyle: boolean; readonly omitted: readonly { start: number; end: number }[] } {
   const regions = softwareRegions(source, tokens)
   let parsed = false, value: ReturnType<typeof JSON.parse>, clean: string | undefined
   let records: HtmlAuthoringRecords | undefined, sources: HtmlFrameSources | undefined
   const data = () => { if (!parsed) { value = authoringData(source, regions); parsed = true }; return value }
   return {
+    offsetStyle: regions.some(region => region.name === 'style' && region.id === HTML_AUTHORING_CONSUMER_ID),
     get omitted() { return regions.map(region => region.full) },
     get source() {
       if (clean === undefined) {
@@ -121,6 +123,59 @@ export function updateHtmlParagraphLayout(source: string) {
   return source.slice(0, at) + wrapper + source.slice(existing?.full.end ?? at)
 }
 
+/** A page can clone its source anchor. Follow just the unique live text
+ * and add the delta to the browser's current translate, including redraws. */
+function mountTextOffsets(records: HtmlAuthoringRecords) {
+  const active = new Map<string, Animation>()
+  const update = () => {
+    for (const [key, { binding, overrides }] of Object.entries(records)) {
+      const nodes = Array.from(document.querySelectorAll('[data-cw-author-key="' + CSS.escape(key) + '"]'))
+        .filter(el => el.localName === binding.path.at(-1)!.tag &&
+          Array.from(el.childNodes).filter(n => n.nodeType === 3)[binding.textIndex ?? 0]?.nodeValue === binding.baseline)
+      const element = nodes.length === 1 ? nodes[0] : undefined
+      const prior = active.get(key)
+      if (element === (prior?.effect as KeyframeEffect | undefined)?.target) continue
+      prior?.cancel()
+      active.delete(key)
+      if (element) {
+        const { translateX = 0, translateY = 0 } = overrides.geometry!
+        const delta = { translate: translateX + 'px ' + translateY + 'px' }
+        active.set(key, element.animate([delta, delta], { composite: 'add', fill: 'both', duration: 0 }))
+      }
+    }
+  }
+  update()
+  new MutationObserver(update).observe(document, {
+    subtree: true, childList: true, characterData: true, attributeFilter: ['data-cw-author-key'],
+  })
+}
+
+function translationLayer(source: string, records: HtmlAuthoringRecords, tokens: () => readonly HtmlSourceToken[]) {
+  const locator = createHtmlSourceLocator(source)
+  const rules: string[] = []
+  for (const [key, record] of Object.entries(records)) {
+    const { geometry } = record.overrides
+    const anchor = record.binding.path.at(-1)?.attributes?.['data-cw-author-key']
+    if (!geometry || record.kind !== 'text' || !anchor || anchor !== key || !/^[\w-]+$/.test(anchor)
+      || Object.keys(record.overrides).some(k => k !== 'geometry')
+      || Object.keys(geometry).some(k => k !== 'translateX' && k !== 'translateY')
+      || record.binding.jsxLiteral || record.binding.textSlot || record.binding.context || Object.keys(record.scope ?? {}).length
+      || !locator.locateAuthorRecord(record, key)) return
+    rules.push(`[data-cw-author-key="${anchor}"]{translate:${geometry.translateX ?? 0}px ${geometry.translateY ?? 0}px}`)
+  }
+  if (!rules.length || source.includes('--flow-bilateral')) return
+  // Pure markup needs only CSS. A program may redraw the target or
+  // change its base style. Leave that composition to the browser.
+  const dynamic = tokens().some(token =>
+    token.kind === 'start-tag' && (token.name === 'script'
+      || token.name === 'link' && token.attributes?.some(a => a.name === 'rel' && /stylesheet/i.test(a.decodedValue ?? ''))
+      || token.attributes?.some(a => a.name.startsWith('on') || a.name === 'style' && /\btranslate\s*:/i.test(a.decodedValue ?? '')))
+    || token.rawKind === 'style' && /\btranslate\s*:|@import\b/i.test(source.slice(token.span.start, token.span.end)))
+  return dynamic
+    ? `<script id="${HTML_AUTHORING_CONSUMER_ID}">(${mountTextOffsets.toString()})(JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent).records)</script>`
+    : `<style id="${HTML_AUTHORING_CONSUMER_ID}">${rules.join('\n')}</style>`
+}
+
 /** A saved consumer can expose today's API but still replay older binding rules.
  * Refresh its body in the served copy, keeping the source session and records intact. */
 export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => readonly HtmlSourceToken[], options?: { editing: boolean }): string {
@@ -128,14 +183,23 @@ export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => read
   const regions = softwareRegions(source, tokens)
   const consumer = regions.find(region => region.id === HTML_AUTHORING_CONSUMER_ID)
   if (!consumer || !regions.some(region => region.id === HTML_AUTHORING_DATA_ID)) return source
+  const data = authoringData(source, regions)
+  const records = recordsFromData(data)
+  // Reconsider legacy offsets and newly added stylesheet dependencies at
+  // export. Reuse the save path so stale runtimes are replaced as a unit.
+  if (!options?.editing && (consumer.name === 'style' || Object.values(records).some(record =>
+    record.overrides.geometry && record.binding.path.at(-1)?.attributes?.['data-cw-author-key'])))
+    return patchHtmlAuthoringRecords(source, records, { tokens })
   const { start, end } = consumer.content
   const bootstrap = regions.find(region => region.id === 'cw-html-frame-bootstrap' && region.full.end <= consumer.full.start)
   const shared = !!bootstrap && source.slice(bootstrap.content.start, bootstrap.content.end) === htmlFrameAuthoringBootstrapSource()
   // The preview can gain its first centred image without reloading the page.
   // Saved files carry the solver only while an image actually uses it.
-  const dynamic = options?.editing || needsImageLayout(recordsFromData(authoringData(source, regions)))
+  const dynamic = options?.editing || needsImageLayout(records)
   const current = paragraphLayoutSource(source.includes('--flow-bilateral') ? tokens?.() ?? scanHtmlSource(source).tokens : [],
     authoringConsumerSource(shared), dynamic)
+  if (consumer.name === 'style')
+    return source.slice(0, consumer.full.start) + '<script id="' + HTML_AUTHORING_CONSUMER_ID + '">' + current + '</script>' + source.slice(consumer.full.end)
   return source.slice(start, end) === current ? source : source.slice(0, start) + current + source.slice(end)
 }
 
@@ -154,10 +218,19 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
     clean = clean.slice(0, region.full.start) + clean.slice(region.full.end)
     changes?.push({ from: region.full.start, to: region.full.end, inserted: 0 })
   }
-  let decorated = decorateHtmlFrameAuthoring(clean, undefined, { sources }, changes, regions.length ? undefined : tokens())
+  let cleanScan: readonly HtmlSourceToken[] | undefined
+  const cleanTokens = regions.length ? () => cleanScan ??= scanHtmlSource(clean).tokens : tokens
+  const data = `<script id="${HTML_AUTHORING_DATA_ID}" type="application/json">${json}</script>`
+  const translation = !Object.keys(sources).length && translationLayer(clean, records, cleanTokens)
+  if (translation) {
+    const at = cleanTokens().findLast(t => t.kind === 'end-tag' && t.name === 'body')?.span.start ?? clean.length
+    const layer = data + translation
+    changes?.push({ from: at, to: at, inserted: layer.length })
+    return clean.slice(0, at) + layer + clean.slice(at)
+  }
+  let decorated = decorateHtmlFrameAuthoring(clean, undefined, { sources }, changes, cleanTokens())
   const decoratedTokens = scanHtmlSource(decorated).tokens
   const bootstrap = softwareRegions(decorated, () => decoratedTokens).find(region => region.id === 'cw-html-frame-bootstrap')!
-  const data = `<script id="${HTML_AUTHORING_DATA_ID}" type="application/json">${json}</script>`
   const bodyClose = decoratedTokens.filter(token => token.kind === 'end-tag' && token.name === 'body').at(-1)
   decorated = decorated.slice(0, bootstrap.full.start) + data + decorated.slice(bootstrap.full.start)
   changes?.push({ from: bootstrap.full.start, to: bootstrap.full.start, inserted: data.length })

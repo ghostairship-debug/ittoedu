@@ -69,3 +69,29 @@ it('does not let prepared tokens bypass duplicate or invalid existing metadata d
   const invalid = saved.slice(0, data.content.start) + '{"version":1,"records":null}' + saved.slice(data.content.end)
   expect(() => patchHtmlAuthoringRecords(invalid, { field: record }, { tokens: () => scanner.scanHtmlSource(invalid).tokens })).toThrow('作者数据区格式不完整')
 })
+
+it('projects a source-bound offset once and keeps the same record editable in the preview', () => {
+  const raw = '<html><head></head><body><p data-cw-author-key="field">Original</p></body></html>'
+  const paragraph = { tag: 'p', index: 0, attributes: { 'data-cw-author-key': 'field' } }
+  const moved = (x: number): ComponentAuthorRecord => ({ ...record,
+    binding: { ...record.binding, path: [record.binding.path[0], paragraph] },
+    overrides: { geometry: { translateX: x, translateY: -4 } } })
+  const first = patchHtmlAuthoringRecords(raw, { field: moved(14) })
+  expect(first).toContain('[data-cw-author-key="field"]{translate:14px -4px}')
+  expect(first).not.toContain('cw-html-frame-bootstrap')
+  const preview = refreshHtmlAuthoringConsumer(first, undefined, { editing: true })
+  expect(preview).not.toContain('translate:14px')
+  expect(readHtmlAuthoringRecords(preview)).toEqual({ field: moved(14) })
+  const again = patchHtmlAuthoringRecords(first, { field: moved(7) })
+  expect(again).not.toContain('translate:14px')
+  expect(again).toContain('translate:7px -4px')
+  expect(extractHtmlAuthoringRecords(again).source).toBe(raw)
+  expect(refreshHtmlAuthoringConsumer(again)).toBe(again)
+
+  const styled = refreshHtmlAuthoringConsumer(again.replace('<head>', '<head><style>p{translate:20px}</style>'))
+  expect(styled).toContain('MutationObserver')
+  expect(styled).not.toContain('cw-html-frame-bootstrap')
+  expect(styled).not.toContain('translate:7px -4px')
+  const ambiguous = raw.replace('</body>', '<p data-cw-author-key="field">Original</p></body>')
+  expect(patchHtmlAuthoringRecords(ambiguous, { field: moved(7) })).not.toContain('translate:7px -4px')
+})

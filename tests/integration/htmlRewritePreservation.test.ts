@@ -213,3 +213,18 @@ it('retains the missing title record without applying it to either lookalike', a
   const plain = { text: '旧标题', color: '', translate: '' }
   expect(headings(saved)).toEqual([plain, plain])
 })
+
+it('keeps a prior drag additive when an author adds a base translation with file.patch', async () => {
+  const source = patchHtmlAuthoringRecords(authored, {
+    heading: { ...readHtmlAuthoringRecords(authored).heading, overrides: { geometry } },
+  })
+  const { host, path, context } = await fixture(source)
+  expect(source).toContain('translate:42px 8px')
+  const edit = await host.agentFiles.execute(context, 'file.patch', { path, oldText: '<head>',
+    newText: '<head><style>h1{translate:11px 6px}</style>' }, randomUUID())
+  expect(edit.data).toMatchObject({ saved: true })
+  const saved = await readFile(path, 'utf8')
+  expect(saved).toContain('h1{translate:11px 6px}')
+  expect(saved.includes('translate:42px 8px')).toBe(false)
+  expect(readHtmlAuthoringRecords(saved).heading.overrides).toEqual({ geometry })
+})

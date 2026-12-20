@@ -84,7 +84,10 @@ export function reconcileHtmlRewrite(before: string, next: string, edit?: Source
     unplaced && `有 ${unplaced} 处手改暂时无法定位。记录已保留，请核对改稿中的原对象。`,
     conflicts.length && `${conflicts.join('、')} 的内容同时有改动，已保留手改，新提案保留在源码中。`,
   ].filter(Boolean).join(' ') || undefined
-  if (equalComponentValue(records, incoming.authoringRecords) && next.includes(HTML_AUTHORING_CONSUMER_ID)
+  // A source edit can add a base translation or duplicate an anchor
+  // without changing the recorded delta. Rebuild a derived style as needed.
+  if (!incoming.offsetStyle && equalComponentValue(records, incoming.authoringRecords) && next.includes(HTML_AUTHORING_CONSUMER_ID)
     && equalComponentValue(previous.frameSources, incoming.frameSources)) return { ...untouched, notice }
-  return { source: patchHtmlAuthoringRecords(next, records, { sources: previous.frameSources }, changes), changes, notice }
+  const source = patchHtmlAuthoringRecords(next, records, { sources: previous.frameSources }, changes)
+  return { source, changes: source === next ? [] : changes, notice }
 }
