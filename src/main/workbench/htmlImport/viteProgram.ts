@@ -27,7 +27,28 @@ function packageRestore(files: ReadonlyMap<string, Uint8Array>, priorManifest?: 
     online: [...args, '--offline=false', '--prefer-offline', ...flags] }
 }
 
-async function restorePackages(root: string, install: string[]) {
+// An installed Vite CLI alone does not mean the project has all of its imports.
+// Only offer a clean, locked npm build for a missing, declared runtime import.
+async function missingLockedImport(root: string, files: ReadonlyMap<string, Uint8Array>, imports?: readonly string[]) {
+  const lock = files.get('npm-shrinkwrap.json') ?? files.get('package-lock.json')
+  if (!lock || !imports?.length) return
+  const manifest = JSON.parse(new TextDecoder().decode(files.get('package.json')))
+  if (manifest.packageManager && !/^npm(@|$)/.test(manifest.packageManager)) return
+  const declared = { ...manifest.dependencies, ...manifest.devDependencies }
+  for (const name of imports) {
+    if (!Object.hasOwn(declared, name) || manifest.optionalDependencies?.[name]) continue
+    const absent = await fs.stat(path.join(root, 'node_modules', name)).then(() => false, error => error.code === 'ENOENT')
+    if (!absent) continue
+    // A stale or incomplete lock must not prevent a build with the installed packages.
+    try {
+      const data = JSON.parse(new TextDecoder().decode(lock))
+      const locked = (pkg: string) => data.packages ? data.packages['node_modules/' + pkg] : data.dependencies?.[pkg]
+      if (locked('vite') && locked(name)) return name
+    } catch { return }
+  }
+}
+
+async function restorePackages(root: string, install: string[], offlineOnly: boolean) {
   const { child } = startProjectProcess(root, 'npm', install)
   let details = ''
   child.stdout.resume()
@@ -39,9 +60,10 @@ async function restorePackages(root: string, install: string[]) {
       const miss = details.split(/\r?\n/).find(line => /no cached response|cache mode is 'only-if-cached'/i.test(line))
       const archive = miss?.match(/\/([\w.-]+\.tgz)\b/i)?.[1]
       const dependency = archive ?? miss?.match(/request to https?:\/\/[^/ ]+\/([@\w.%/-]+) failed/i)?.[1]
+      const advice = offlineOnly ? '请补齐本机缓存后重试，或按项目原有方式准备依赖。' : '请补齐缓存后重试，或选择允许联网安装。'
       reject(new UserFacingError('未恢复项目依赖',
         (miss ? '无法从本机 npm 缓存恢复' : 'npm 未能安装') + (dependency ? ' ' + dependency : '项目依赖') + '。未应用本次修改。',
-        miss ? '请补齐缓存后重试，或选择允许联网安装。' : '请核对项目清单、锁文件与 npm 安装环境。',
+        miss ? advice : '请核对项目清单、锁文件与 npm 安装环境。',
         { cause: new Error(details) }))
     })
   })
@@ -60,8 +82,10 @@ export async function buildProgramProjection(source: Awaited<ReturnType<typeof r
       await fs.writeFile(file, bytes)
     }
     await fs.writeFile(path.join(root, 'index.html'), source.entryBytes)
-    const local = localRoot && await fs.stat(path.join(localRoot, 'node_modules/vite/bin/vite.js')).then(s => s.isFile(), () => false)
-    const restore = local ? undefined : packageRestore(source.siblingFiles, priorManifest)
+    const local = localRoot && await fs.stat(path.join(localRoot, 'node_modules/vite/bin/vite.js'))
+      .then(s => s.isFile() ? localRoot : undefined, () => undefined)
+    const missingImport = local && await missingLockedImport(local, source.siblingFiles, source.imports)
+    const restore = !local || missingImport ? packageRestore(source.siblingFiles, local ? undefined : priorManifest) : undefined
     const spec = await readViteBuild(root, true)
     if (!spec) throw new Error('未找到可单独运行的 Vite 构建命令。请核对 package.json。')
     const plan = viteBuildPlan(spec, out)
@@ -72,18 +96,21 @@ export async function buildProgramProjection(source: Awaited<ReturnType<typeof r
         ...(restore ? [restore.refresh ? '依赖清单已改，将同时更新工程内的 package-lock.json。' :
           restore.locked ? '按锁文件恢复依赖。' : '未提供锁文件。按 package.json 解析版本，生成的 package-lock.json 随工程副本保存，不写回原目录。',
           '仅本机缓存　npm ' + restore.offline.join(' '),
-          '允许联网安装时，npm 可向依赖来源请求包名、版本及下载文件，优先使用缓存。',
-          '联网安装　npm ' + restore.online.join(' ')] : ['使用项目已安装的依赖。']),
+          ...(missingImport ? ['项目已安装的依赖中缺少 ' + missingImport + '。离线恢复仅在临时副本中进行，不改动原目录。']
+            : ['允许联网安装时，npm 可向依赖来源请求包名、版本及下载文件，优先使用缓存。',
+              '联网安装　npm ' + restore.online.join(' ')])] : ['使用项目已安装的依赖。']),
         ...plan.detail].join('\n'),
-      buttons: restore ? ['离线构建并采用', '取消', '允许联网安装并构建'] : ['构建并采用', '取消'],
+      buttons: restore ? ['离线构建并采用', '取消', missingImport ? '使用已安装的依赖构建' : '允许联网安装并构建'] : ['构建并采用', '取消'],
       defaultId: 1, cancelId: 1, noLink: true,
     })
     if (response !== 0 && !(restore && response === 2)) throw new Error('已取消构建，未采用网页工程。')
     let generatedLock: Uint8Array | undefined
-    if (restore) {
-      await restorePackages(root, response === 2 ? restore.online : restore.offline)
+    if (local && (!restore || response === 2)) {
+      await linkVitePackages(local, root, signal)
+    } else if (restore) {
+      await restorePackages(root, local || response === 0 ? restore.offline : restore.online, !!local)
       if (!restore.locked || restore.refresh) generatedLock = await fs.readFile(path.join(root, 'package-lock.json'))
-    } else if (localRoot) await linkVitePackages(localRoot, root, signal)
+    }
     await runViteBuild(root, out, signal, plan.select(checkboxChecked).direct).catch(error => {
       throw new Error(label + ' · ' + error.message)
     })

@@ -1,5 +1,9 @@
 // @vitest-environment node
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import * as processes from '../../src/main/workbench/localProjectProcess'
 import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
 import { buildProgramProjection } from '../../src/main/workbench/htmlImport/viteProgram'
 import { extractHtmlResources } from '../../src/main/workbench/htmlImport/extractHtmlResources'
@@ -158,4 +162,59 @@ it('keeps ci for a script-only change and offers to relock when the embedded dep
     detail: expect.stringContaining('npm install --package-lock=true --offline '),
     buttons: ['离线构建并采用', '取消', '允许联网安装并构建'], cancelId: 1, defaultId: 1,
   }))
+})
+
+it('offers one offline locked build for an imported missing package and keeps the existing Vite command available', async () => {
+  const local = await mkdtemp(join(tmpdir(), 'vite-partial-'))
+  const manifest = { scripts: { build: 'vite build' }, devDependencies: { vite: '8.1.5' }, dependencies: { '@kit/ui': '1.0.0' } }
+  const files: Record<string, string> = {
+    'index.html': '<script type="module" src="/src/main.ts"></script>',
+    'package.json': JSON.stringify(manifest),
+    'package-lock.json': JSON.stringify({ packages: {
+      'node_modules/vite': { version: '8.1.5' }, 'node_modules/@kit/ui': { version: '1.0.0' },
+    } }),
+    'src/main.ts': 'import "./panel"',
+    'src/panel.tsx': 'import "@kit/ui/button"',
+  }
+  const run = async (response: number) => {
+    confirmBuild.mockClear().mockResolvedValueOnce({ response })
+    const input = await readVersionProgramFiles({ paths: Object.keys(files), read: async name => Buffer.from(files[name]) }, 'index.html')
+    return buildProgramProjection(input, 'app', local)
+  }
+  const launch = vi.spyOn(processes, 'startProjectProcess').mockImplementation(() => { throw new Error('stop before launch') })
+  try {
+    const bin = join(local, 'node_modules/vite/bin')
+    await mkdir(bin, { recursive: true })
+    await writeFile(join(bin, 'vite.js'), '')
+    await expect(run(1)).rejects.toThrow('已取消构建')
+    expect(launch).not.toHaveBeenCalled()
+    expect(confirmBuild).toHaveBeenCalledWith(expect.objectContaining({
+      detail: expect.stringContaining('缺少 @kit/ui'), defaultId: 1, cancelId: 1,
+      buttons: ['离线构建并采用', '取消', '使用已安装的依赖构建'],
+    }))
+    await expect(run(0)).rejects.toThrow('stop before launch')
+    expect(confirmBuild).toHaveBeenCalledTimes(1)
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(launch).toHaveBeenCalledWith(expect.not.stringContaining(local), 'npm',
+      ['ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund'])
+    await expect(run(2)).rejects.toThrow('stop before launch')
+    expect(launch).toHaveBeenCalledTimes(2)
+    expect(launch.mock.calls[1][2].slice(0, 3)).toEqual(['run', 'build', '--'])
+
+    const unchanged = async () => {
+      await expect(run(1)).rejects.toThrow('已取消构建')
+      expect(confirmBuild).toHaveBeenCalledWith(expect.objectContaining({ buttons: ['构建并采用', '取消'] }))
+    }
+    files['src/main.ts'] = 'import type { Button } from "@kit/ui"'
+    await unchanged() // The unused panel is still captured but is not part of this build.
+    files['src/main.ts'] = 'import "./panel"'
+    files['package.json'] = JSON.stringify({ ...manifest, packageManager: 'pnpm@10' })
+    await unchanged()
+    files['package.json'] = JSON.stringify(manifest)
+    await mkdir(join(local, 'node_modules/@kit/ui'), { recursive: true })
+    await unchanged()
+  } finally {
+    launch.mockRestore()
+    await rm(local, { recursive: true, force: true })
+  }
 })

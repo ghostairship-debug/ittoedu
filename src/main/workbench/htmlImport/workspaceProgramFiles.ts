@@ -54,6 +54,7 @@ async function viteInputs(base: string, source: ProgramSource, html: string, not
   }
   async function include(ref: string) {
     if (ref !== 'index.html' && !inputs.has(ref)) inputs.set(ref, await source.read(workspacePath(posix.join(base, ref))))
+    return ref
   }
   async function collect(match: ProjectMatch, folder = '') {
     for (const { name, directory } of (await entries(folder)).values()) {
@@ -76,10 +77,11 @@ async function viteInputs(base: string, source: ProgramSource, html: string, not
     const { pathname } = componentModuleSpecifier(url.trim(), 'resource')
     if (!pathname || pathname.startsWith('//') || module && !/^(?:\.{1,2})?\//.test(pathname)) return
     const ref = pathname.startsWith('/') ? posix.normalize(pathname.slice(1)) : posix.join(from, pathname)
-    await includeFile(ref, module)
+    return includeFile(ref, module)
   }
   async function includeFile(ref: string, module = false) {
-    if (!documentRelativePathSchema.safeParse(ref).success || inputs.has(ref)) return
+    if (!documentRelativePathSchema.safeParse(ref).success) return
+    if (inputs.has(ref)) return ref
     const parts = ref.split('/'), name = parts.pop()!
     let folder = ''
     for (const part of parts) {
@@ -94,16 +96,28 @@ async function viteInputs(base: string, source: ProgramSource, html: string, not
     if (module && directory?.directory) {
       const path = posix.join(folder, directory.name), index = await entries(path)
       const entry = extensions.map(ext => index.get(key('index' + ext))).find(item => item && !item.directory)
-      if (entry) await include(posix.join(path, entry.name))
+      if (entry) return include(posix.join(path, entry.name))
     }
   }
+  // Keep unused sources in the original, but do not ask to restore their packages.
+  const entryModules = new Set(['index.html'])
+  const references = new Map<string, { modules: string[]; packages: string[] }>()
   async function scripts(file: string, text: string) {
     const globs: ProjectMatch[] = []
     const imports = sourceImports(text, parseSourceSyntax, node => {
       const match = viteGlob(node, file, notices)
       if (match) globs.push(match)
     })
-    for (const specifier of imports ?? []) await follow(posix.dirname(file), specifier, true)
+    const refs = references.get(file) ?? { modules: [], packages: [] }
+    references.set(file, refs)
+    for (const specifier of imports ?? []) {
+      const name = /^(?:@[\w.-]+\/)?[\w-][\w.-]*(?=[/?#]|$)/.exec(specifier)?.[0]
+      if (name) refs.packages.push(name)
+      else {
+        const target = await follow(posix.dirname(file), specifier, true)
+        if (target) refs.modules.push(target)
+      }
+    }
     for (const match of globs) await collect(match)
   }
   async function styles(folder: string, text: string) {
@@ -112,8 +126,10 @@ async function viteInputs(base: string, source: ProgramSource, html: string, not
   for (const token of scanHtmlSource(html).tokens) {
     if (token.kind === 'start-tag') {
       for (const attr of token.attributes ?? []) {
-        if (attr.decodedValue && (attr.name === 'src' || attr.name === 'poster' || token.name === 'link' && attr.name === 'href'))
-          await follow('', attr.decodedValue)
+        if (attr.decodedValue && (attr.name === 'src' || attr.name === 'poster' || token.name === 'link' && attr.name === 'href')) {
+          const target = await follow('', attr.decodedValue)
+          if (target && token.name === 'script' && attr.name === 'src') entryModules.add(target)
+        }
       }
     } else if (token.kind === 'raw-text') {
       if (token.rawKind === 'script') await scripts('index.html', html.slice(token.span.start, token.span.end))
@@ -127,10 +143,19 @@ async function viteInputs(base: string, source: ProgramSource, html: string, not
       const { files, match } = configuredSources(decodeHtmlSource(bytes, false).text, file, notices)
       for (const name of files) await includeFile(name)
       await collect(match)
-    } else if (/\.[cm]?[jt]sx?$/i.test(file)) await scripts(file, decodeHtmlSource(bytes).text)
-    else if (/\.(?:css|scss|sass|less|styl)$/i.test(file)) await styles(posix.dirname(file), decodeHtmlSource(bytes).text)
+    } else if (/\.[cm]?[jt]sx?$/i.test(file)) {
+      if (/^vite\.config\.[cm]?[jt]s$/.test(file)) entryModules.add(file)
+      await scripts(file, decodeHtmlSource(bytes).text)
+    } else if (/\.(?:css|scss|sass|less|styl)$/i.test(file)) await styles(posix.dirname(file), decodeHtmlSource(bytes).text)
   }
-  return inputs
+  const packages = new Set<string>()
+  for (const file of entryModules) {
+    const refs = references.get(file)
+    if (!refs) continue
+    for (const next of refs.modules) entryModules.add(next)
+    for (const name of refs.packages) packages.add(name)
+  }
+  return { siblingFiles: inputs, imports: [...packages] }
 }
 
 async function captureProgram(entry: string, source: ProgramSource) {
@@ -147,8 +172,11 @@ async function captureProgram(entry: string, source: ProgramSource) {
   }
   const project = posix.basename(entry) === 'index.html' && /<script\b[^>]*\btype\s*=\s*["']?module\b/i.test(html)
     ? await viteInputs(base, source, html, notices) : undefined
-  if (project) return { vite: true, html, entryBytes, siblingFiles: project, version: programVersion(entryBytes, project),
-    paths: [...project.keys()].map(relative).sort(), notices, diagnostics: [] }
+  if (project) {
+    const { siblingFiles, imports } = project
+    return { vite: true, html, entryBytes, siblingFiles, imports, version: programVersion(entryBytes, siblingFiles),
+      paths: [...siblingFiles.keys()].map(relative).sort(), notices, diagnostics: [] }
+  }
   const closure = await captureHtmlClosure({
     html, portableData: true, extractResources: analyzeHtmlResources,
     readRelative: ref => source.read(relative(ref)),
