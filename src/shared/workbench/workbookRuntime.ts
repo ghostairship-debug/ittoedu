@@ -146,15 +146,16 @@ export function workbookMergeCopies(base: string, local: string, incoming: strin
   return { original: base, revised: incoming, changedSnapshot: false }
 }
 
-export function workbookDataPath(entry: string) {
-  return entry.slice(0, entry.lastIndexOf('/') + 1) + 'workbook.json'
-}
-
 /** Only an unclaimed sibling may stand for the projection. Imported data
  * files already belong to the source directory and its resource bindings. */
+export function workbookProjectionPath(entry: string, files: readonly string[]) {
+  const path = entry.slice(0, entry.lastIndexOf('/') + 1) + 'workbook.json'
+  return files.some(file => file.toLowerCase() === path.toLowerCase()) ? undefined : path
+}
+
 export function workbookDataFile(html: string, modules: unknown, entry: string, files: string[]) {
-  const path = workbookDataPath(entry)
-  if (files.some(file => file.toLowerCase() === path.toLowerCase())) return
+  const path = workbookProjectionPath(entry, files)
+  if (!path) return
   const sources = modules && typeof modules === 'object' ? Object.values(modules).filter((v): v is string => typeof v === 'string') : []
   if (![html, ...sources].some(code => code.includes('workbook.json'))) return
   const source = withoutSnapshot(html)

@@ -6,9 +6,9 @@ import { capturedCourseViewIsCurrent } from './CourseV10DocumentBridge'
 import { planProgramView } from '../../core/course/programView'
 import { isLinkableProgram } from '../../core/course/embeddedProgram'
 import { editProgramRecords, planProgramMemberEdit, planSharedProgramImport, programCanvasEntry, programMemberPath, programMemberText } from '../../core/course/embeddedProgramFiles'
-import { componentIsLocked, programWorkbooks } from '../../shared/contracts/component-platform/project'
+import { componentIsLocked } from '../../shared/contracts/component-platform/project'
 import type { ComponentAuthorField } from '../../shared/contracts/component-platform/runtime'
-import { workbookDataPath } from '../../shared/workbench/workbookRuntime'
+import { workbookProjectionPath } from '../../shared/workbench/workbookRuntime'
 import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import { selectSelectedNodeIds, useEditorStore } from '../store/editorStore'
@@ -455,9 +455,9 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
           onClick={() => void act(source, 'page')}>另存此网页（HTML）</button>}
         {!shared && !source.origin && (!folder || window.desktopAPI?.embeddedProgram) &&
           <ProgramCopyMerge key={source.id} entry={entry} disabled={disabled}
-            members={folder ? folder.files.map(file => file.path).filter(path => path !== folder.entry && programMemberPath(path)
-              && !(path.toLowerCase() === workbookDataPath(folder.entry).toLowerCase() && programWorkbooks(program.authoring).length)) : undefined}
-            protectedPath={programWorkbooks(program.authoring).length ? workbookDataPath(entry) : undefined}
+            members={folder ? folder.files.map(file => file.path).filter(path => path !== entry && programMemberPath(path)) : undefined}
+            protectedPath={program.authoring?.workbookProgram || program.authoring?.workbookSnapshot
+              ? workbookProjectionPath(entry, folder ? folder.files.map(file => file.path) : []) : undefined}
             current={() => copyTarget(source.id)} apply={edits => mergeCopy(source.id, edits)} />}
         {folder && panel?.workspaceId && !panel.link && <button type="button" disabled={disabled}
           title="在工作空间展开当前可对应的源码。画布局部覆盖与工作簿联动保留在工程中。保存源码会重载网页，互动进度可能重置。撤销关联不会删除目录。"

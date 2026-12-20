@@ -3,7 +3,7 @@ import { nanoid } from 'nanoid'
 import { planProgramWorkbook, planWorkbookUnbinding } from '../../core/course/embeddedWorkbook'
 import { componentIsLocked, programWorkbooks, type ComponentInstance, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
-import { splitWorkbookAddress, workbookDataPath, workbookReadings } from '../../shared/workbench/workbookRuntime'
+import { splitWorkbookAddress, workbookProjectionPath, workbookReadings } from '../../shared/workbench/workbookRuntime'
 import { WorkbookDataCopy } from './WorkbookDataCopy'
 import { editEmbeddedWorkbook } from '../composition/embeddedWorkbook'
 import { embeddedEditorBlockReason } from '../ui/workspaces/EmbeddedOfficeEditor'
@@ -30,7 +30,7 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
   const first = bindings[0]
   const current = first && project.assets[first.assetId]
   const folder = instance.authoring?.programOriginal
-  const hasDataFile = folder?.files.some(file => file.path.toLowerCase() === workbookDataPath(folder.entry).toLowerCase())
+  const hasDataFile = folder && !workbookProjectionPath(folder.entry, folder.files.map(file => file.path))
   const readSheets = first && new Set([...first.read, ...(first.input ? [first.input] : [])]
     .map(ref => splitWorkbookAddress(ref, first.sheet).sheet))
   const books = Object.values(project.assets).filter(asset => asset.workbookVersion)

@@ -3,6 +3,7 @@ import { strToU8, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
 import { compareProgramCopies, programCopyFiles, resolvedCopyEdits } from '../../src/renderer/documents/programCopyFiles'
 import { commonCopyFiles, recordCopy, type ProgramCopyOrigin } from '../../src/renderer/documents/programCopyHistory'
+import { workbookProjectionPath } from '../../src/shared/workbench/workbookRuntime'
 import { applyProgramDataEdit, inspectProgramDataRows } from '../../src/shared/html/programDataRows'
 import type { ComponentAuthoring } from '../../src/shared/contracts/component-platform'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
@@ -48,6 +49,18 @@ it('keeps distinct exported sources selectable without promoting the last export
   const legacy = recordCopy(origin, { ...next, editions: undefined }, packFiles('third'))
   expect(legacy.editions?.map(e => e.revision)).toEqual([20])
   expect(legacy.files.get(entry)).toBeNull()
+})
+
+it('only protects an unclaimed workbook projection, keeping the authored sibling editable', () => {
+  const entry = 'day/index.html', path = 'day/Workbook.json'
+  const original = '{"ref":"before"}', changed = '{"ref":"after"}'
+  const base = strToU8(original), incoming = strToU8(changed)
+  const run = (files: string[]) => compareProgramCopies(entry, files, path, base, incoming, () => original,
+    workbookProjectionPath(entry, files))
+  expect(resolvedCopyEdits(run([path]).comparisons)).toEqual([{ path, before: original, next: changed }])
+  const generated = run(['other/workbook.json'])
+  expect(generated.comparisons).toEqual([])
+  expect(generated.notices[0]).toContain('工作簿维护')
 })
 
 it('merges new display labels with an unsaved amount on the same record', () => {
