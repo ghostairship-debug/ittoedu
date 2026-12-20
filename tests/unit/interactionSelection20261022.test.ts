@@ -3,7 +3,7 @@ import { createV10StoreHost } from '../helpers/courseV10StoreHost'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { TEXT_DEFINITION, createTextData } from '../../src/components/text'
 import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
-import { authorFieldFromSpot, authorFieldIdentity } from '../../src/renderer/documents/interactionSelection'
+import { authorFieldFromSpot, authorFieldIdentity, selectedTextNeighbors } from '../../src/renderer/documents/interactionSelection'
 import { capturedCourseViewIsCurrent } from '../../src/renderer/documents/CourseV10DocumentBridge'
 import { createCrossSurfaceCommands } from '../../src/renderer/composition/crossSurfaceCommands'
 import { createCourseStructureSlice } from '../../src/renderer/store/slices/courseStructureSlice'
@@ -106,4 +106,20 @@ it('routes menu clipboard commands to the focused text input while a field is se
     expect(h.model().project.instances.text).toBeDefined()
     expect(h.first.read().undoDepth).toBe(0)
   } finally { input.remove(); h.bridge.dispose() }
+})
+
+it('describes adjacent visible runs without using sibling text as the selected identity', () => {
+  const run = (textIndex: number, displayText: string, parent = 0): ComponentAuthorSpot => ({
+    ...spot(String(textIndex)), displayText, binding: { kind: 'dom', baseline: displayText, textIndex, path: [{ tag: 'p', index: parent }] },
+  })
+  const left = run(0, '限购 '), first = run(1, '3'), middle = run(2, ' 件，余 '), last = run(3, '3')
+  const spots = [last, middle, first, run(0, '另一段', 1), left]
+  expect(selectedTextNeighbors(first, spots)).toMatchObject({ before: '限购 ', after: ' 件，余 ' })
+  expect(selectedTextNeighbors(last, spots)).toMatchObject({ before: ' 件，余 ', after: '' })
+  expect(selectedTextNeighbors(first, [...spots, run(1, '3')])).toBeUndefined()
+  const moved = { ...middle, layerPath: [{ tag: 'p', index: 1 }] }
+  expect(selectedTextNeighbors(last, [last, moved])).toBeUndefined()
+  middle.readingState = 'hidden'
+  expect(selectedTextNeighbors(last, spots)).toBeUndefined()
+  expect(authorFieldFromSpot(first)).not.toHaveProperty('textNeighbors')
 })

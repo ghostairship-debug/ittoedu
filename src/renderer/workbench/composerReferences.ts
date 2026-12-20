@@ -42,6 +42,7 @@ export function splitComposerReferences(captured: readonly ExecutionDocumentRefe
         : target.kind === 'course-object' ? [{ kind: 'course-surface' as const, surfaceId: target.locationId }] : [])[0]
     const page = { ...structuredClone(reference), selection: surface ? [surface] : undefined, pinned: false,
       referenceId: surface ? `${reference.documentId}:page:${surface.surfaceId}` : `${reference.documentId}:file`, displayLabel: surface ? '当前页面' : '文档' }
+    delete page.textNeighbors
     return [page, ...targets.filter(target => target.kind !== 'course-surface').map(target => ({
       ...structuredClone(reference), selection: [structuredClone(target)], pinned: false,
       referenceId: `${reference.documentId}:target:${JSON.stringify(target)}`, displayLabel: targetLabel(target),

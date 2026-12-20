@@ -24,7 +24,7 @@ import type { FlowPropertiesContext } from '../ui/properties/FlowPropertiesPanel
 import type { PropertiesItemView, PropertiesPatch } from '../ui/properties/SlideNativePropertiesPanel'
 import { captureCourseInstanceSelection, captureCourseAuthorField, captureCourseAuthorFields, usePinnedSelection, workbenchSelection } from './SelectionContextController'
 import type { ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
-import { authorFieldIdentity, interactionSelectionIdentity, selectionMatchesSpot } from '../documents/interactionSelection'
+import { authorFieldIdentity, interactionSelectionIdentity, selectedTextNeighbors, selectionMatchesSpot } from '../documents/interactionSelection'
 import { courseAuthorFieldTarget } from '../../core/tools/ToolTargets'
 import { readRuntimeAuthorSpots, useRuntimeLightEditView } from '../composition/runtime/runtimeLightEditCommands'
 import { RuntimePageTextList } from './RuntimePageText'
@@ -252,9 +252,17 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
   }, [documentId, ownsDocumentSelection, enabled])
   useEffect(() => {
     if (!documentId || !ownsDocumentSelection) return
-    workbenchSelection.observeSnapshot(documentId, revision, courseView.snapshot, snapshot => enabled && locationId && itemIds.length
-      ? selectedFields ? captureCourseAuthorFields(snapshot, locationId, selectedFields, stateId)
-        : selectedFieldValue ? captureCourseAuthorField(snapshot, locationId, selectedFieldValue, stateId) : captureCourseInstanceSelection(snapshot, locationId, itemIds, undefined, stateId) : null)
+    workbenchSelection.observeSnapshot(documentId, revision, courseView.snapshot, snapshot => {
+      if (!enabled || !locationId || !itemIds.length) return null
+      if (selectedFields) return captureCourseAuthorFields(snapshot, locationId, selectedFields, stateId)
+      if (!selectedFieldValue) return captureCourseInstanceSelection(snapshot, locationId, itemIds, undefined, stateId)
+      const capture = captureCourseAuthorField(snapshot, locationId, selectedFieldValue, stateId)
+      if (selectedAuthor?.kind === 'text' && !selectedAuthor.sourceRegion) {
+        const neighbors = selectedTextNeighbors(selectedAuthor, readRuntimeAuthorSpots(documentId, selectedAuthor.instanceId))
+        if (neighbors) capture.textNeighbors = { ...neighbors, revision, epoch: snapshot.epoch }
+      }
+      return capture
+    })
   }, [documentId, revision, locationId, ids, stateId, enabled, ownsDocumentSelection, authorIdentity, interaction, courseView.snapshot])
   useLayoutEffect(() => {
     if (!root) return

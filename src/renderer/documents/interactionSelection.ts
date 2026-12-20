@@ -48,3 +48,23 @@ export function authorFieldFromSpot(spot: ComponentAuthorSpot): ComponentAuthorF
 export function selectionMatchesSpot(selection: CourseInteractionSelection | null | undefined, spot: ComponentAuthorSpot): boolean {
   return selection?.kind === 'author-field' && authorFieldIdentity(selection.instanceId, selection.field) === authorFieldIdentity(spot.instanceId, spot)
 }
+
+/** Only the mounted text runs of this same element can describe a hit.
+ * These excerpts accompany the selection, never its writable address. */
+export function selectedTextNeighbors(spot: ComponentAuthorSpot, spots: readonly ComponentAuthorSpot[]) {
+  const { binding, authorKey, instanceId } = spot
+  if (spot.kind !== 'text' || !authorKey || binding?.textIndex === undefined || spot.readingState === 'hidden') return
+  const parent = JSON.stringify([spot.layerPath ?? binding.path, spot.scope])
+  const runs = spots.filter(s => s.instanceId === instanceId && s.kind === 'text' && s.readingState !== 'hidden' &&
+    s.binding && JSON.stringify([s.layerPath ?? s.binding.path, s.scope]) === parent)
+  const index = binding.textIndex
+  const at = (i: number) => {
+    const candidates = runs.filter(s => s.binding!.textIndex === i)
+    return candidates.length === 1 ? candidates[0] : undefined
+  }
+  if (at(index)?.authorKey !== authorKey) return
+  const text = (s?: ComponentAuthorSpot) => String(s?.displayText ?? s?.initialValue ?? '')
+  const before = text(at(index - 1)).slice(-80)
+  const after = text(at(index + 1)).slice(0, 80)
+  if (before.trim() || after.trim()) return { instanceId, authorKey, before, after }
+}

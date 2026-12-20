@@ -3090,6 +3090,11 @@ export class ExecutionEngine {
           const focus = source?.focus[index] ?? (plainDocument && scope.kind === 'html-author-field'
             ? { path: scope.record.binding.path, textIndex: scope.record.binding.textIndex, scope: scope.record.scope }
             : undefined)
+          const adjacent = document.textNeighbors
+          const neighbors = adjacent && adjacent.epoch === snapshot.epoch && adjacent.revision === snapshot.revision
+            && scope.kind === 'course-instance' && scope.instanceId === adjacent.instanceId
+            && scope.authorField?.kind === 'text' && scope.authorField.authorKey === adjacent.authorKey
+            ? { before: adjacent.before, after: adjacent.after } : undefined
           const anchor = source?.anchors[index]
           if (anchor?.selector && writableTarget) selectors.push(anchor.selector)
           const base = anchor && writableTarget ? prepareProgramEdit(snapshot.model, scope, anchor) : undefined
@@ -3097,7 +3102,7 @@ export class ExecutionEngine {
           const workbook = scope.kind === 'course-instance' && !scope.stateId && !continuation && writable.some(entry => entry.kind === 'document')
             ? selectedWorkbookSource(snapshot.model, scope.instanceId) : undefined
           selection.push({ kind: scope.kind, target: handle, ...(writableTarget ? { writableTarget } : {}), ...(content ? { content } : {}),
-            ...(focus && { focus }), ...(base?.style !== undefined && { localStyle: base.style }),
+            ...(focus && { focus }), ...(neighbors && { neighbors }), ...(base?.style !== undefined && { localStyle: base.style }),
             ...(workbook && { workbook }) })
         }
         const objects = selection.filter(item => item.kind !== 'course-surface')
