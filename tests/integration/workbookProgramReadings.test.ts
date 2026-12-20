@@ -8,7 +8,7 @@ import { planEmbeddedWorkbookEdit, planProgramWorkbook, planWorkbookBinding, pla
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
-import { matchingWorkbookCells } from '../../src/renderer/course/programCellReadings'
+import { matchingWorkbookCells, workbookCellContext } from '../../src/renderer/course/programCellReadings'
 import { selectedWorkbookSource } from '../../src/core/projectFiles/componentPlatform/projection'
 import { projectEmbeddedWorkbook as run } from '../../src/main/workbench/office/embeddedWorkbookProjection'
 import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
@@ -89,6 +89,18 @@ it('keeps standalone readings usable, then supersedes the exported snapshot when
   expect(JSON.stringify(projectWorkbookRuntime(current).data)).not.toContain('北门')
   expect(portableWorkbookHtml(html, values).html).not.toContain('北门')
   expect(portableWorkbookHtml(html, '{"error":"已删除"}').html).toBe(markup)
+})
+
+it('shows visible edge text at current coordinates only in the local matching-cell inspector', () => {
+  const cells = [{ cell: 'A2', value: '晨场' }, { cell: 'B1', value: '余座' }, { cell: 'C1', value: '票价' }]
+  const describe = workbookCellContext([{ name: sheet, cells }, { name: '后台', state: 'hidden', cells },
+    { name: '另表', hiddenRows: [2], hiddenColumns: [{ min: 2, max: 2 }], mergedRanges: ['C1:D1'], cells }])
+  expect(describe({ sheet, cell: 'B2' })).toBe('A2 晨场 · B1 余座')
+  expect(describe({ sheet, cell: 'C2' })).toBe('A2 晨场 · C1 票价')
+  expect(describe({ sheet, cell: 'C1' })).toBe('')
+  expect(describe({ sheet: '后台', cell: 'B2' })).toBe('')
+  expect(describe({ sheet: '另表', cell: 'B2' })).toBe('')
+  expect(describe({ sheet: '另表', cell: 'C2' })).toBe('')
 })
 
 it('keeps two visible sheets of one workbook separate across a rename, row insertion and offline export', async () => {

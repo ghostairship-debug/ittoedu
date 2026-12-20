@@ -1,4 +1,7 @@
 import { programWorkbooks, type ComponentInstance, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
+import { displayCell } from '../../shared/workbench/officeCellValue'
+import { columnName, parsedMergedRanges, position, rangeContains } from '../../shared/workbench/xlsxCoordinates'
+import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import type { ProgramCell } from '../../shared/html/programDataRows'
 import { splitWorkbookAddress, workbookAddress, workbookReadings } from '../../shared/workbench/workbookRuntime'
 
@@ -52,5 +55,28 @@ export function matchingWorkbookCells(project: CourseProjectV10, instance: Compo
   const numbers = new Set(caption.match(/[+-]?\d+(?:\.\d+)?/g)?.map(Number))
   return programCellReadings(project, instance).flatMap(({ address, assetId, current, value }) =>
     assetId && current && (typeof value === 'number' ? numbers.has(value) : String(value) === caption.trim())
-      ? [{ assetId, current, address, value }] : [])
+      ? [{ assetId, current, address, value, version: project.assets[assetId]?.workbookVersion }] : [])
+}
+
+/** Only the local inspector sees this context. A column or row can be identified
+ * by its first visible text at the edge without assuming that text is a header. */
+export function workbookCellContext(sheets: readonly Worksheet[]) {
+  const labels = new Map<string, string>()
+  for (const sheet of sheets) {
+    if (sheet.state) continue
+    const merged = parsedMergedRanges(sheet.mergedRanges)
+    for (const entry of sheet.cells) {
+      if (typeof entry.value !== 'string') continue
+      const point = position(entry.cell)
+      if (!point || point.column !== 1 && point.row !== 1 || merged.some(area => rangeContains(area, point))) continue
+      const text = displayCell(sheet, entry)?.trim()
+      if (text && !/[\r\n\t]/.test(text)) labels.set(workbookAddress(sheet.name, entry.cell), entry.cell + ' ' + text)
+    }
+  }
+  return ({ sheet, cell }: ProgramCell) => {
+    const point = position(cell)
+    if (!point) return ''
+    return ['A' + point.row, columnName(point.column) + '1'].filter(ref => ref !== cell)
+      .map(ref => labels.get(workbookAddress(sheet, ref))).filter(Boolean).join(' · ')
+  }
 }

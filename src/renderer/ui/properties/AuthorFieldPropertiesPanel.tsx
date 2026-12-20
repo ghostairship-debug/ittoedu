@@ -1,9 +1,9 @@
 import { ImageIcon, Layers3, Type } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useEffectEvent, useId, useState } from 'react'
 import type { ComponentAuthorField } from '../../../shared/contracts/component-platform/runtime'
 import { equalComponentValue } from '../../../shared/componentValue'
 import { programValueLocations } from '../../../shared/html/programDataContext'
-import type { matchingWorkbookCells } from '../../course/programCellReadings'
+import type { matchingWorkbookCells, workbookCellContext } from '../../course/programCellReadings'
 import { OfficeSession, originalWorkbookTarget } from '../workspaces/EmbeddedOfficeEditor'
 import { writeProgramValue } from '../../../shared/html/programDataRows'
 import { TrialFigureProperties, type TrialFigureContext } from './TrialFigureProperties'
@@ -24,7 +24,8 @@ export interface AuthorFieldPropertiesContext {
   readonly lessonPath?: LessonPathContext
   readonly program?: { html: string; field: ComponentAuthorField; modules?: { path: string; text: string }[]
     workbook?: { documentId: string; selection: Extract<CourseInteractionSelection, { kind: 'author-field' }>
-      find(text: string): ReturnType<typeof matchingWorkbookCells> }
+      find(text: string): ReturnType<typeof matchingWorkbookCells>
+      context(assetId: string, version: string): Promise<ReturnType<typeof workbookCellContext> | undefined> }
     change(html: string, path?: string): Promise<void>; onStale(): void }
   readonly readout?: { allStates: boolean; change(allStates: boolean): void }
   readonly fill?: { documentId: string; selection: Extract<CourseInteractionSelection, { kind: 'author-field' }>
@@ -37,7 +38,9 @@ export interface AuthorFieldPropertiesContext {
 
 type Program = NonNullable<AuthorFieldPropertiesContext['program']>
 
-function WorkbookMatches({ documentId, selection, find }: NonNullable<Program['workbook']>) {
+type Workbook = NonNullable<Program['workbook']>
+
+function WorkbookMatches({ documentId, selection, find, context }: Workbook) {
   // A remount can regenerate transient author keys. The same visible address
   // may suggest values to look up, never a binding or a target for a write.
   const spots = useRuntimeAuthorSpots(documentId, selection.instanceId)
@@ -51,17 +54,45 @@ function WorkbookMatches({ documentId, selection, find }: NonNullable<Program['w
   const live = original ?? (atAddress.length === 1 ? atAddress[0] : undefined)
   const caption = live?.displayText ?? live?.initialValue
   const cells = typeof caption === 'string' && caption.trim() ? find(caption) : []
+  const prefix = useId()
+  const books = new Map<string, string>()
+  if (cells.length > 1 && window.desktopAPI?.embeddedWorkbook) {
+    for (const { assetId, version } of cells) if (version) books.set(assetId, version)
+  }
+  const sources = JSON.stringify([documentId, ...books])
+  const [hints, setHints] = useState<{ sources: string; values: Map<string, ReturnType<typeof workbookCellContext>> }>()
+  const load = useEffectEvent(async (active: () => boolean) => {
+    const values = new Map<string, ReturnType<typeof workbookCellContext>>()
+    for (const [id, version] of books) {
+      const lookup = await context(id, version).catch(() => undefined)
+      if (!active()) return
+      if (lookup) values.set(id, lookup)
+    }
+    if (values.size) setHints({ sources, values })
+  })
+  useEffect(() => {
+    let active = true
+    void load(() => active)
+    return () => { active = false }
+  }, [sources])
   const [book, openBook] = useState<ReturnType<typeof originalWorkbookTarget>>()
   const [issue, report] = useState('')
   return <>
     {!!cells.length && window.desktopAPI?.embeddedWorkbook && <>
       <p className="property-hint">原表同值仅供查找，请核对行列后修改。</p>
       <div style={{ maxHeight: '12rem', overflow: 'auto' }}>
-        {cells.map(({ assetId, current, address, value }) => <button type="button" key={assetId + ':' + address}
-          className="secondary-button" onClick={() => {
-            try { report(''); openBook(originalWorkbookTarget({ assetId, ...current })) }
-            catch (error) { report(error instanceof Error ? error.message : String(error)) }
-          }}>编辑原表 · {address}（{String(value)}）</button>)}
+        {cells.map(({ assetId, current, address, value }, i) => {
+          const hint = hints?.sources === sources ? hints.values.get(assetId)?.(current) : undefined
+          return <div key={assetId + ':' + address}>
+            <button type="button" className="secondary-button" aria-describedby={hint ? prefix + i : undefined}
+              onClick={() => {
+                try { report(''); openBook(originalWorkbookTarget({ assetId, ...current })) }
+                catch (error) { report(error instanceof Error ? error.message : String(error)) }
+              }}>编辑原表 · {address}（{String(value)}）</button>
+            {books.has(assetId) && <div id={prefix + i} className="property-hint" title={hint}
+              style={{ margin: '1px 0 9px', height: '1.6em', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>{hint}</div>}
+          </div>
+        })}
       </div>
       {issue && <p role="alert">{issue}</p>}
     </>}

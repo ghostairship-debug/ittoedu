@@ -41,7 +41,7 @@ import { isLinkableProgram } from '../embeddedProgram'
 import { imageSourceAssetId, openEmbeddedSvg } from '../embeddedImage'
 import { readGlxTrialFigure, editGlxTrialFigure, refreshGlxTrialFigure } from '../../documentFiles/html/glxTrialFigure'
 import { workbookScale } from '../../../core/course/workbookScale'
-import { matchingWorkbookCells } from '../../course/programCellReadings'
+import { matchingWorkbookCells, workbookCellContext } from '../../course/programCellReadings'
 import { webTextChoice } from './webTextChoice'
 import { editTrialText } from '../../../core/course/trialFigureText'
 import { readTrialDataSource, refreshTrialDataSource } from '../../../core/course/trialDataSource'
@@ -359,6 +359,10 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
         html: lessonHtml, modules, field: { ...selected.field, binding }, onStale: () => report(STALE),
         workbook: documentId && instance?.authoring?.workbookProgram && project ? {
           documentId, selection: selected, find: text => matchingWorkbookCells(project, instance, text),
+          context: async (assetId, version) => {
+            const snapshot = await inspectFieldWorkbook(liveTarget(), assetId)
+            if (snapshot.binding.fileVersion === version) return workbookCellContext(snapshot.inspection.sheets)
+          },
         } : undefined,
         change: (html, path) => commit(() => {
           const target = liveTarget(), instanceId = selected.instanceId
