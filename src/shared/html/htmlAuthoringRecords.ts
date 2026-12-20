@@ -202,15 +202,20 @@ export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => read
     return patchHtmlAuthoringRecords(source, records, { tokens })
   const { start, end } = consumer.content
   const bootstrap = regions.find(region => region.id === 'cw-html-frame-bootstrap' && region.full.end <= consumer.full.start)
-  const shared = !!bootstrap && source.slice(bootstrap.content.start, bootstrap.content.end) === htmlFrameAuthoringBootstrapSource()
   // The preview can gain its first centred image without reloading the page.
   // Saved files carry the solver only while an image actually uses it.
   const dynamic = options?.editing || needsImageLayout(records)
   const current = paragraphLayoutSource(source.includes('--flow-bilateral') ? tokens?.() ?? scanHtmlSource(source).tokens : [],
-    authoringConsumerSource(shared ? 'shared' : 'standalone'), dynamic)
-  if (consumer.name === 'style')
-    return source.slice(0, consumer.full.start) + '<script id="' + HTML_AUTHORING_CONSUMER_ID + '">' + current + '</script>' + source.slice(consumer.full.end)
-  return source.slice(start, end) === current ? source : source.slice(0, start) + current + source.slice(end)
+    authoringConsumerSource(bootstrap ? 'shared' : 'standalone'), dynamic)
+  const updated = consumer.name === 'style'
+    ? source.slice(0, consumer.full.start) + '<script id="' + HTML_AUTHORING_CONSUMER_ID + '">' + current + '</script>' + source.slice(consumer.full.end)
+    : source.slice(start, end) === current ? source : source.slice(0, start) + current + source.slice(end)
+  // Upgrade the installed bridge in place. Its tag and position precede the
+  // consumer, so it can supply the same adapter even on a previous release.
+  if (!bootstrap) return updated
+  const bridge = htmlFrameAuthoringBootstrapSource()
+  const { start: from, end: to } = bootstrap.content
+  return source.slice(from, to) === bridge ? updated : updated.slice(0, from) + bridge + updated.slice(to)
 }
 
 export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoringRecords, options: { sources?: HtmlFrameSources; tokens?: () => readonly HtmlSourceToken[] } = {},

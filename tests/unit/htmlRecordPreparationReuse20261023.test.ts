@@ -9,8 +9,14 @@ const record: ComponentAuthorRecord = { kind: 'text', binding: { kind: 'dom',
   path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: 'Original' }, overrides: { text: 'Changed' } }
 
 it('shares the installed factory while keeping legacy documents without a bootstrap readable', () => {
-  const saved = patchHtmlAuthoringRecords('<html><head></head><body><p>Original</p></body></html>', { field: record })
+  // A top-level caption now replays directly. Keep an actual child source for the bridge case.
+  const saved = patchHtmlAuthoringRecords('<html><head></head><body><p>Original</p></body></html>', { field: record },
+    { sources: { 'child.html': { html: '<p>Child</p>', base: 'child.html' } } })
   const bootstrap = scanner.indexHtmlElements(saved).elements.find(node => node.id === 'cw-html-frame-bootstrap')!
+  const previous = saved.slice(0, bootstrap.content.start) + 'window.oldBridge=true;' + saved.slice(bootstrap.content.end)
+  const delivered = refreshHtmlAuthoringConsumer(previous)
+  expect(delivered).toBe(saved)
+  expect(refreshHtmlAuthoringConsumer(delivered)).toBe(delivered)
   const legacy = saved.slice(0, bootstrap.full.start) + saved.slice(bootstrap.full.end)
   expect(refreshHtmlAuthoringConsumer(saved)).toBe(saved)
   expect(saved.slice(bootstrap.full.end)).toContain('bridge.domFactory')
