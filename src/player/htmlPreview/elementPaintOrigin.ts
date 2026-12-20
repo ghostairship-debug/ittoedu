@@ -8,13 +8,14 @@ type Paint = {
 
 /** Read the selected element only. Keep the CSS declaration alongside its
  * actual paint or position, as a percentage and a used pixel value can differ. */
-export function elementPaintOrigin(element: Element): Paint[] {
+export function elementPaintOrigin(element: Element, colorsOnly = false): Paint[] {
   const doc = element.ownerDocument, view = doc.defaultView
   if (!view || !(element instanceof view.HTMLElement || element instanceof view.SVGElement)) return []
   const rules: CSSStyleRule[] = []
   const visit = (list: CSSRuleList) => {
     for (const rule of list) {
       if (rule instanceof view.CSSStyleRule) rules.push(rule)
+      else if (colorsOnly && rule instanceof view.CSSLayerBlockRule) visit(rule.cssRules)
       else if (rule instanceof view.CSSMediaRule && view.matchMedia(rule.conditionText).matches) visit(rule.cssRules)
       else if (rule instanceof view.CSSSupportsRule && view.CSS.supports(rule.conditionText)) visit(rule.cssRules)
     }
@@ -25,10 +26,14 @@ export function elementPaintOrigin(element: Element): Paint[] {
   }
 
   const sources = (node: Element, property: string) => {
-    const candidates = rules.filter(rule => rule.style.getPropertyValue(property) && node.matches(rule.selectorText))
+    // A variable in a shorthand can leave a declared longhand empty in
+    // CSSOM. That competing rule must not give another mark the edit.
+    const includes = (style: CSSStyleDeclaration) => style.getPropertyValue(property)
+      || colorsOnly && Array.from(style).includes(property)
+    const candidates = rules.filter(rule => includes(rule.style) && node.matches(rule.selectorText))
       .map(rule => ({ selector: rule.selectorText, style: rule.style }))
     const inline = (node as HTMLElement).style
-    if (inline.getPropertyValue(property)) candidates.push({ selector: 'style', style: inline })
+    if (includes(inline)) candidates.push({ selector: 'style', style: inline })
     const important = candidates.filter(item => item.style.getPropertyPriority(property))
     const active = important.length ? important : candidates
     return (active.at(-1)?.style === inline ? active.slice(-1) : active)
@@ -52,12 +57,12 @@ export function elementPaintOrigin(element: Element): Paint[] {
   } else {
     for (const edge of ['border-left', 'border-top', 'border-right', 'border-bottom']) {
       if (parseFloat(computed.getPropertyValue(edge + '-width')) && visible(computed.getPropertyValue(edge + '-color')))
-        properties.push(edge)
+        properties.push(colorsOnly ? edge + '-color' : edge)
     }
-    if (visible(computed.backgroundColor)) properties.push('background')
-    if (computed.position !== 'static') properties.push(...positions)
+    if (visible(computed.backgroundColor)) properties.push(colorsOnly ? 'background-color' : 'background')
+    if (!colorsOnly && computed.position !== 'static') properties.push(...positions)
     for (const size of ['width', 'height'] as const) {
-      if (element.style[size].endsWith('%')) properties.push(size)
+      if (!colorsOnly && element.style[size].endsWith('%')) properties.push(size)
     }
   }
 
@@ -89,6 +94,10 @@ export function elementPaintOrigin(element: Element): Paint[] {
       owner = owner.parentElement
       declarations = sources(owner, property)
     }
+    // A substituted value (including a fallback) may render the same
+    // color as another rule. Its raw spelling cannot disqualify that rule.
+    if (colorsOnly && declarations.some(({ declaration }) =>
+      !declaration || view.CSSStyleValue.parse(property, declaration) instanceof view.CSSUnparsedValue)) continue
     const matches: Paint[] = []
     for (const source of declarations) {
       const paint: Paint = { property, value, ...source }

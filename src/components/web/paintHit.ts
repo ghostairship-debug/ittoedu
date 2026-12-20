@@ -261,3 +261,6 @@ export function inlinePlot(element: Element) {
   }
   return { path: JSON.stringify(path), style: JSON.stringify(values) }
 }
+
+export type PlotPaint = { selector: string; property: string; declaration: string; count: number }
+export type PlotHit = { mark: string; paints: PlotPaint[] }

@@ -1,7 +1,7 @@
 import { createPresenterKeys, PlayerPresenterInput, type PresenterKeyPolicy } from '../../PlayerPresenterInput'
 import { createNavigationControlBinder } from '../../behaviors/navigation/bindNavigationControl'
 import { navigationControlVisible } from '../../behaviors/navigation/navigationControls'
-import { componentPaintStack, inlinePlot } from '../../../components/web/paintHit'
+import { componentPaintStack, type PlotHit } from '../../../components/web/paintHit'
 import { hasWebContentData } from '../../../components/web/sourcePreparation'
 import { localFormMeta } from '../../../shared/html/localForms'
 import { projectWorkbookRuntime, workbookReadings } from '../../../shared/workbench/workbookRuntime'
@@ -64,8 +64,9 @@ export interface SandboxRuntimeHostAdapter {
   locateTarget?: typeof locateHtmlSourceTarget
   locateReadout?(html: string, binding: NonNullable<ComponentAuthorSpotInput['binding']>): ComponentAuthorSpotInput['binding']
   authorHitEvent?: string
+  plotSource?: string
 }
-interface ComponentAuthorHitResult { plot?: string; canvasRow?: ComponentCanvasRow; authorKey: string | null; painted: boolean; paintedKeys?: string[]; mountGeneration?: number }
+interface ComponentAuthorHitResult { plot?: PlotHit; canvasRow?: ComponentCanvasRow; authorKey: string | null; painted: boolean; paintedKeys?: string[]; mountGeneration?: number }
 interface ComponentAuthorHitRequest { point: { x: number; y: number }; candidates?: readonly string[]; resolve(result: ComponentAuthorHitResult): void }
 
 /** The browser identifies the leaf; transparent document/carrier boxes do not paint by themselves. */
@@ -74,7 +75,7 @@ export function componentAuthorPaintAtPoint(root: Element, x: number, y: number)
 }
 
 /** Serialized trusted bridge only. Author code arrives through its dedicated port. */
-function contentRealmBridge(nonce: string, fragmentBox: { sourceOrder?: typeof observeHtmlSourceOrder; presenterKeys: typeof createPresenterKeys; restoreResources: typeof restoreSerializedResourcePool; navigationBinder: typeof createNavigationControlBinder; resourceFactory: typeof createWebResourceUrlLease; navigationReady: typeof installCourseNavigationReady; connectLesson: typeof connectLessonPages; progressReady: typeof installCourseProgressReady; isMeasured: typeof isMeasuredWebFragmentBox; extent: typeof measuredFragmentExtent; refreshResources: typeof refreshWebResourceReferences; fragments: typeof createComponentFragmentProjection; authoring: typeof createDomAuthoring; reveal: typeof revealWebAuthorLocation; paintAt: typeof componentPaintStack; plot?: typeof inlinePlot; clientMatrix: typeof componentClientMatrix; programCamera: typeof mountProgramCamera; ownedAuthoring: typeof installOwnedDocumentAuthoring; input: typeof installAuthoringInputArbitration; caret: typeof authoringCaretOffset; frameGeometry: typeof createAuthoringFrameGeometry; textOverrides(roots: readonly Node[], rules: readonly LightEditTextOverride[]): DomTextOverrideController }, authoredDocument?: { release(): void; resourceLease?: ReturnType<typeof createWebResourceUrlLease>; blobCarriers?: OwnedDocumentBlobCarriers; transportFragment?: boolean; setActivity?(value: { active: boolean; visible: boolean; playing: boolean }): void; onDiagnostic?(listener: (message: string) => void): () => void }) {
+function contentRealmBridge(nonce: string, fragmentBox: { sourceOrder?: typeof observeHtmlSourceOrder; presenterKeys: typeof createPresenterKeys; restoreResources: typeof restoreSerializedResourcePool; navigationBinder: typeof createNavigationControlBinder; resourceFactory: typeof createWebResourceUrlLease; navigationReady: typeof installCourseNavigationReady; connectLesson: typeof connectLessonPages; progressReady: typeof installCourseProgressReady; isMeasured: typeof isMeasuredWebFragmentBox; extent: typeof measuredFragmentExtent; refreshResources: typeof refreshWebResourceReferences; fragments: typeof createComponentFragmentProjection; authoring: typeof createDomAuthoring; reveal: typeof revealWebAuthorLocation; paintAt: typeof componentPaintStack; plot?: (node: Element) => PlotHit | undefined; clientMatrix: typeof componentClientMatrix; programCamera: typeof mountProgramCamera; ownedAuthoring: typeof installOwnedDocumentAuthoring; input: typeof installAuthoringInputArbitration; caret: typeof authoringCaretOffset; frameGeometry: typeof createAuthoringFrameGeometry; textOverrides(roots: readonly Node[], rules: readonly LightEditTextOverride[]): DomTextOverrideController }, authoredDocument?: { release(): void; resourceLease?: ReturnType<typeof createWebResourceUrlLease>; blobCarriers?: OwnedDocumentBlobCarriers; transportFragment?: boolean; setActivity?(value: { active: boolean; visible: boolean; playing: boolean }): void; onDiagnostic?(listener: (message: string) => void): () => void }) {
   let resourceLease = authoredDocument?.resourceLease ?? fragmentBox.resourceFactory(window)
   const retiredResourceLeases = new Set<ReturnType<typeof createWebResourceUrlLease>>()
   const navigationReady = fragmentBox.navigationReady(window)
@@ -1273,7 +1274,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { sourceOrder?: typeof o
         }
         const paint = !authorKey && fragmentBox.paintAt(document.documentElement, x, y)[0]
         const plot = paint && !activity?.playing && fragmentBox.plot?.(paint)
-        send({ type: 'authoring.hit-result', requestId: message.requestId, authorKey: authorKey ?? null, canvasRow, plot: plot && JSON.stringify(plot),
+        send({ type: 'authoring.hit-result', requestId: message.requestId, authorKey: authorKey ?? null, canvasRow, plot,
           painted: Boolean(authorKey || paint) })
       } else if (message.type === 'update') {
         if (!active) return
@@ -1545,7 +1546,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   // The author module still arrives over a dedicated port and is loaded by the child.
   const realmClientMatrix = componentClientMatrixRealmSource()
   const bridge = (programs?: import('../../../components/web/authoredDocumentBootstrap').AuthoredDocumentPrograms) =>
-    `(function(){${programs ? `const authored=${authoredDocumentProgramsSource(programs)};` : ''}(${contentRealmBridge.toString()})(${JSON.stringify(nonce)}, {sourceOrder:${snapshots.htmlAuthoring ? `(${observeHtmlSourceOrder.toString()})` : 'undefined'},presenterKeys:(${createPresenterKeys.toString()}),restoreResources:(${restoreSerializedResourcePool.toString()}),navigationBinder:(${createNavigationControlBinder.toString()}),resourceFactory:(${createWebResourceUrlLease.toString()}),navigationReady:(${installCourseNavigationReady.toString()}),connectLesson:(${connectLessonPages.toString()}),progressReady:(${installCourseProgressReady.toString()}),isMeasured:(${isMeasuredWebFragmentBox.toString()}),extent:(${measuredFragmentExtent.toString()}),fragments:${componentFragmentProjectionSource()},refreshResources:(${refreshWebResourceReferences.toString()}),authoring:${domAuthoringFactorySource()},reveal:(${revealWebAuthorLocation.toString()}),paintAt:(${componentPaintStack.toString()}),plot:${snapshots.htmlAuthoring ? '(' + inlinePlot.toString() + ')' : 'undefined'},clientMatrix:${realmClientMatrix},programCamera:(${mountProgramCamera.toString()}),ownedAuthoring:(${installOwnedDocumentAuthoring.toString()}),input:(${installAuthoringInputArbitration.toString()}),caret:(${authoringCaretOffset.toString()}),frameGeometry:(${createAuthoringFrameGeometry.toString()}),textOverrides:(roots,rules)=>{${domTextOverrideRealmSource()}return createPageTextOverrides(roots,rules)}}${programs ? ',authored' : ''})})()`
+    `(function(){${programs ? `const authored=${authoredDocumentProgramsSource(programs)};` : ''}(${contentRealmBridge.toString()})(${JSON.stringify(nonce)}, {sourceOrder:${snapshots.htmlAuthoring ? `(${observeHtmlSourceOrder.toString()})` : 'undefined'},presenterKeys:(${createPresenterKeys.toString()}),restoreResources:(${restoreSerializedResourcePool.toString()}),navigationBinder:(${createNavigationControlBinder.toString()}),resourceFactory:(${createWebResourceUrlLease.toString()}),navigationReady:(${installCourseNavigationReady.toString()}),connectLesson:(${connectLessonPages.toString()}),progressReady:(${installCourseProgressReady.toString()}),isMeasured:(${isMeasuredWebFragmentBox.toString()}),extent:(${measuredFragmentExtent.toString()}),fragments:${componentFragmentProjectionSource()},refreshResources:(${refreshWebResourceReferences.toString()}),authoring:${domAuthoringFactorySource()},reveal:(${revealWebAuthorLocation.toString()}),paintAt:(${componentPaintStack.toString()}),plot:${snapshots.hostAdapter?.plotSource ?? 'undefined'},clientMatrix:${realmClientMatrix},programCamera:(${mountProgramCamera.toString()}),ownedAuthoring:(${installOwnedDocumentAuthoring.toString()}),input:(${installAuthoringInputArbitration.toString()}),caret:(${authoringCaretOffset.toString()}),frameGeometry:(${createAuthoringFrameGeometry.toString()}),textOverrides:(roots,rules)=>{${domTextOverrideRealmSource()}return createPageTextOverrides(roots,rules)}}${programs ? ',authored' : ''})})()`
   let runtimeBuiltinKey = snapshots.builtinKey, sourceWebDocument = false
   let useResourceTransport = false
   let deliveredResources: SandboxResourceTable | undefined
@@ -2022,7 +2023,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
       const moduleText = typeof row?.path === 'string' && authorInstance && hasWebContentData(authorInstance.data)
         ? authorInstance.data.modules?.[row.path] : undefined
       resolve?.({ authorKey: typeof message.authorKey === 'string' ? message.authorKey : null, painted: message.painted !== false,
-        ...(typeof message.plot === 'string' ? { plot: message.plot } : {}),
+        ...(typeof message.plot?.mark === 'string' && Array.isArray(message.plot.paints) ? { plot: message.plot } : {}),
         ...(typeof moduleText === 'string' ? { canvasRow: { path: row.path, group: row.group, id: row.id, moduleText, ...(validBox && { box }) } } : {}),
         ...(Array.isArray(message.paintedKeys) ? { paintedKeys: message.paintedKeys } : {}),
         mountGeneration: scope.generation })

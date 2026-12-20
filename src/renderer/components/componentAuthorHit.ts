@@ -2,12 +2,12 @@ import type { GeometryPoint } from '../../core/components/geometry'
 import type { ComponentCanvasRow } from '../../shared/contracts/component-platform/runtime'
 import { invertMatrix, transformPoint } from '../../core/components/geometry'
 import { componentClientMatrix } from '../../player/components/runtime/componentClientMatrix'
-import { componentPaintStack } from '../../components/web/paintHit'
+import { componentPaintStack, type PlotHit } from '../../components/web/paintHit'
 import { componentInlineChildAt, type ComponentInlineChildHit } from '../authoring/nativeInlineAuthoring'
 
 export const COMPONENT_AUTHOR_HIT = 'component-author-hit-test'
 export interface ComponentAuthorHitResult {
-  plot?: string
+  plot?: PlotHit
   canvasRow?: ComponentCanvasRow
   authorKey: string | null
   paintedKeys?: string[]
@@ -41,7 +41,7 @@ export function requestComponentAuthorHit(root: HTMLElement | null, point: Geome
 }
 
 const authorChrome = '[data-slide-authoring-hit-plane],.canvas-authoring-targets,.canvas-editable-outlines,.author-field-affordances,.canvas-line-overlay,[data-handle],[data-line-handle],.teacher-controller-overlay,.selection-quick-bar,.text-edit-toolbar,[data-component-professional-editor],.text-edit-overlay,.image-safe-area-guides'
-export interface VisibleComponentAuthorHit { instanceId: string; plot?: string; authorKey?: string | null; mountGeneration?: number; inlineChild?: ComponentInlineChildHit; canvasRow?: ComponentCanvasRow; canvasRoot?: HTMLElement }
+export interface VisibleComponentAuthorHit { instanceId: string; plot?: PlotHit; authorKey?: string | null; mountGeneration?: number; inlineChild?: ComponentInlineChildHit; canvasRow?: ComponentCanvasRow; canvasRoot?: HTMLElement }
 
 export function componentAuthorPaintStack(root: HTMLElement | null, point: GeometryPoint): Element[] {
   return root ? componentPaintStack(root, point.x, point.y, authorChrome) : []

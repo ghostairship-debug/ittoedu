@@ -237,19 +237,21 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   }
   // The selected child and its whole program share a single editable source and history.
   const trialContext = (): SlideNativePropertiesContext['trialFigure'] => {
-    if (scale && scaleOwner && read.project && !read.error && !componentIsLocked(read.project, scaleOwner.id)) {
+    if (scale && scaleHtml && scaleOwner && read.project && !read.error && !componentIsLocked(read.project, scaleOwner.id)) {
+      const apply = (value: () => string) => commit(() => {
+        const target = liveTarget(), instanceId = scaleOwner.id
+        if (programHtml(editingInstance(target, instanceId)) !== scaleHtml || componentIsLocked(target.editingProject, instanceId))
+          throw new Error(STALE)
+        return submit([{ type: 'data.set', instanceId, path: ['html'], value: value() }], target)
+      })
       return { onStale: () => report(STALE),
         workbook: !read.selectedField && read.documentId ? {
           documentId: read.documentId, instance: scaleOwner, cells: linkedWorkbookCells(read.project, scaleOwner), context: bookContext,
+          source: { html: scaleHtml, apply: html => apply(() => html) },
         } : undefined,
         scale: {
           maximum: scale.maximum, divisions: scale.divisions,
-          change: maximum => commit(() => {
-            const target = liveTarget(), instanceId = scaleOwner.id
-            if (programHtml(editingInstance(target, instanceId)) !== scaleHtml || componentIsLocked(target.editingProject, instanceId))
-              throw new Error(STALE)
-            return submit([{ type: 'data.set', instanceId, path: ['html'], value: scale.change(maximum) }], target)
-          }),
+          change: maximum => apply(() => scale.change(maximum)),
         },
       }
     }

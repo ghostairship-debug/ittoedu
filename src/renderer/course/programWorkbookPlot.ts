@@ -1,4 +1,4 @@
-import { inlinePlot } from '../../components/web/paintHit'
+import { inlinePlot, type PlotHit } from '../../components/web/paintHit'
 import type { ComponentInstance } from '../../shared/contracts/component-platform/project'
 import { projectWorkbookRuntime, workbookReadings } from '../../shared/workbench/workbookRuntime'
 import type { VisibleComponentAuthorHit } from '../components/componentAuthorHit'
@@ -7,7 +7,7 @@ import { runProgramProbe } from './programDiscovery'
 
 // The inspector can mount after selection. Keep the pick only for the source
 // instance that was actually hit, never for another copy with the same id.
-let hit: { instance: WeakRef<ComponentInstance>; plot: string } | undefined
+let hit: { instance: WeakRef<ComponentInstance>; plot: PlotHit } | undefined
 export function publishProgramPick(root: HTMLElement | null, instance: ComponentInstance | undefined, pick: VisibleComponentAuthorHit | null) {
   hit = pick?.plot && instance?.authoring?.workbookProgram ? { instance: new WeakRef(instance), plot: pick.plot } : undefined
   root?.dispatchEvent(new CustomEvent('program-canvas-pick', { bubbles: true, detail: pick }))

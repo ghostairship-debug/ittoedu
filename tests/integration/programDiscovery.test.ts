@@ -95,7 +95,9 @@ async function withEditor(run: (page: import('playwright').Page) => Promise<void
       import { authorRouteForSource, revealWebAuthorLocation } from "/src/components/web/authoringLocation.ts"
       import { plotReadings } from "/src/renderer/course/programWorkbookPlot.ts"
       import { linkedWorkbookCells } from "/src/renderer/course/programCellReadings.ts"
-      Object.assign(window, { plotReadings, linkedWorkbookCells, discover: discoverProgramLocations, createDomAuthoring, authorRouteForSource, revealWebAuthorLocation })
+      import { plotColors } from "/src/renderer/course/programPlotPaint.ts"
+      import { elementPaintOrigin } from "/src/player/htmlPreview/elementPaintOrigin.ts"
+      Object.assign(window, { plotColors, elementPaintOrigin, plotReadings, linkedWorkbookCells, discover: discoverProgramLocations, createDomAuthoring, authorRouteForSource, revealWebAuthorLocation })
     </script>`)
   })
   const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
@@ -248,5 +250,48 @@ it('compares loaded plot styles against the published cells and opens by current
     })
     const line = JSON.stringify({ path: JSON.stringify([['div', 'line', '']]), style: JSON.stringify(['left', '20%']) })
     expect(actual).toEqual({ effects: [[line, ['Now!B3']]], reused: true, frames: 0, intact: true })
+  })
+}, 20_000)
+
+it('edits a shared border at the active rule, leaving equal colors and dimensions alone', async () => {
+  await withEditor(async page => {
+    const result = await page.evaluate(() => {
+      const rules = '.tick{border-left:2px dashed #fff5d9!important}.key{border-left:2px dashed #fff5d9}'
+        + '@media(max-width:500px){.tick{height:34px}}'
+      const source = (css: string) => '<style>' + css + '</style><i class="key"></i><b class="tick"></b><b class="tick"></b>'
+      const html = source(rules)
+      const node = document.createElement('section')
+      node.innerHTML = html
+      document.body.appendChild(node)
+      const paint = () => Reflect.get(window, 'elementPaintOrigin')(node.querySelector('.tick'), true).map((ink: { selector: string }) =>
+        ({ ...ink, count: node.querySelectorAll(ink.selector).length }))
+      const read = Reflect.get(window, 'plotColors')
+      const hits = paint()
+      const choice = read(html, hits)[0]
+      const next = choice.change('#ff0000')
+      const replaced = read(source(rules.replace('fff5d9', '666666')), hits)
+      const repeated = read(source(rules + '@media(max-width:500px){.tick{border-left:2px dashed #fff5d9!important}}'), hits)
+      const local = source(rules + 'section .tick:first-of-type{border-left-color:#fff5d9!important}')
+      node.innerHTML = local
+      const same = read(local, paint()).length
+      const overrides = [
+        'section .tick:first-of-type{--tint:#fff5d9;border-left:2px dashed var(--tint)!important}',
+        'section .tick:first-of-type{border-left-color:var(--tint,#fff5d9)!important}',
+        '@layer mark {section .tick:first-of-type{border-left-color:#fff5d9!important}}',
+      ].map(extra => {
+        const css = source(rules + extra)
+        node.innerHTML = css
+        const color = read(css, paint())[0]
+        if (!color) return true
+        node.innerHTML = color.change('#00ff00')
+        return getComputedStyle(node.querySelector('.tick')!).borderLeftColor === 'rgb(0, 255, 0)'
+      })
+      node.innerHTML = next
+      const values = [...node.querySelectorAll('i,b')].map(el => getComputedStyle(el).borderLeft)
+      return { count: choice.count, same, overrides, values, repeated: repeated.length, replaced: replaced.length, editedAgain: read(next, paint()).length }
+    })
+    expect(result).toEqual({ count: 2, same: 0, overrides: [true, true, true], replaced: 0, repeated: 0, editedAgain: 1, values: [
+      '2px dashed rgb(255, 245, 217)', '2px dashed rgb(255, 0, 0)', '2px dashed rgb(255, 0, 0)',
+    ] })
   })
 }, 20_000)

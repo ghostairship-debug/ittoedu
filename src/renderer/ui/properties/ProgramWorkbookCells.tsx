@@ -1,4 +1,6 @@
-import { useEffect, useEffectEvent, useId, useState, useSyncExternalStore } from 'react'
+import { useEffect, useEffectEvent, useId, useMemo, useState, useSyncExternalStore } from 'react'
+import { ColorInput, normalizeOpaqueColor } from '../ColorInput'
+import { plotColors } from '../../course/programPlotPaint'
 import type { ComponentInstance } from '../../../shared/contracts/component-platform/project'
 import { plotReadings, programPlot, subscribeProgramPlot } from '../../course/programWorkbookPlot'
 import type { linkedWorkbookCells, workbookCellContext } from '../../course/programCellReadings'
@@ -6,12 +8,13 @@ import { OfficeSession, originalWorkbookTarget } from '../workspaces/EmbeddedOff
 
 export interface ProgramWorkbookLookup {
   instance?: ComponentInstance
+  source?: { html: string; apply(html: string): Promise<void> }
   documentId: string
   cells: ReturnType<typeof linkedWorkbookCells>
   context(assetId: string, version: string): Promise<ReturnType<typeof workbookCellContext> | undefined>
 }
 
-export function ProgramWorkbookCells({ documentId, cells, context, matched, instance }: ProgramWorkbookLookup & { matched?: boolean }) {
+export function ProgramWorkbookCells({ documentId, cells, context, matched, instance, source }: ProgramWorkbookLookup & { matched?: boolean }) {
   const plot = useSyncExternalStore(subscribeProgramPlot, () => programPlot(instance))
   const [result, setResult] = useState<{ instance: ComponentInstance; effects: Map<string, string[]> }>()
   const compare = useEffectEvent((owner: ComponentInstance, signal: AbortSignal) => plotReadings(owner, cells, signal))
@@ -25,7 +28,8 @@ export function ProgramWorkbookCells({ documentId, cells, context, matched, inst
     return () => controller.abort()
   }, [inspecting])
   const effects = result && result.instance === instance ? result.effects : undefined
-  const responds = plot ? effects?.get(plot) : undefined
+  const responds = plot ? effects?.get(plot.mark) : undefined
+  const colors = useMemo(() => plot && source ? plotColors(source.html, plot.paints) : [], [plot, source?.html])
   const prefix = useId()
   const books = new Map<string, string>()
   if ((!matched || cells.length > 1) && window.desktopAPI?.embeddedWorkbook) {
@@ -55,6 +59,15 @@ export function ProgramWorkbookCells({ documentId, cells, context, matched, inst
   }
   return <>
     {!!cells.length && window.desktopAPI?.embeddedWorkbook && <>
+      {source && colors.map(item => {
+        const value = normalizeOpaqueColor(item.value)
+        if (!value) return null
+        const key = prefix + item.name
+        return <div key={key + item.selector}>
+          <p className="property-hint">修改样式规则 {item.selector} · 当前匹配 {item.count} 处</p>
+          <ColorInput id={key} label={item.label} value={value} onChange={color => source.apply(item.change(color))} />
+        </div>
+      })}
       {plot && <div style={{ height: '4.6rem', overflow: 'auto' }} aria-live="polite">
         <p className="property-hint">{!effects ? '正在副本中对照原表读数…'
           : responds?.length ? '单格加 1 时，副本里的定位或尺寸样式改变。' : '未找到会改变这里样式的读数。'}</p>
