@@ -15,7 +15,7 @@ import type { OfficeTableTarget } from '../../shared/workbench/officeFields'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import { rangeReadings } from '../../shared/workbench/officeCellValue'
 import { capturedCourseViewIsCurrent, settleCourseComponentInput, type CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
-import { rememberWordCopy, wordCopyOrigin } from '../documents/programCopyHistory'
+import { rememberOfficeCopy, officeCopyOrigin } from '../documents/programCopyHistory'
 import type { EditorStoreKernel } from '../store/editorStoreKernel'
 import { flushPropertiesDrafts } from '../ui/properties/PropertyControls'
 
@@ -191,7 +191,7 @@ export async function extractOfficeAsset(target: CapturedCourseTarget, assetId: 
     ? (await run({ ...source, expectedVersion: version, fieldEdit: { type: 'extract' } })).bytes : source.bytes
   const saved = await window.desktopAPI.extractOffice({ name: source.name, format: source.format, bytes })
   if (saved && source.format === 'docx' && snapshot?.epoch === target.epoch) {
-    const remembered = await rememberWordCopy(wordCopyOrigin(target, assetId, snapshot), bytes)
+    const remembered = await rememberOfficeCopy(officeCopyOrigin(target, assetId, snapshot), bytes)
     if (!remembered && capturedCourseViewIsCurrent(kernel.readView(), target))
       kernel.setFeedback({ statusMessage: '请保留这份 Word 文件，合回正文时需补选本次取出稿。' })
   }

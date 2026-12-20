@@ -1,6 +1,7 @@
 import { embeddedSource, planEmbeddedWorkbookEdit, planWorkbookBinding, planWorkbookUnbinding, planWorkbookInsertion, planWorkbookLink, planWorkbookView,
   type WorkbookInsertOptions, type WorkbookLinkInput, type WorkbookRunner } from '../../core/course/embeddedWorkbook'
 import type { EmbeddedSourceAddress } from '../../core/course/embeddedSourceLink'
+import { workbookCopyEdits } from '../../core/course/workbookRowIdentity'
 import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
 import type { FileArtifactBinding } from '../../shared/workbench/mediaFiles'
 import type { WorkbookProgramSelection } from '../../shared/contracts/component-platform/project'
@@ -8,7 +9,8 @@ import type { EditorStoreKernel } from '../store/editorStoreKernel'
 import { capturedCourseViewIsCurrent, settleCourseComponentInput, type CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { captureCourseInsertionTarget } from '../media/commitCourseMediaAuthoring'
 import { flushPropertiesDrafts } from '../ui/properties/PropertyControls'
-import { projectLinkedOffice } from './embeddedOffice'
+import { officeCopyOrigin, rememberOfficeCopy } from '../documents/programCopyHistory'
+import { commitEmbeddedEdits, projectLinkedOffice } from './embeddedOffice'
 import { renderEmbeddedDesign } from './embeddedDesign'
 
 const linkedSources = { ...projectLinkedOffice, renderDesign: renderEmbeddedDesign }
@@ -44,6 +46,20 @@ export async function editEmbeddedWorkbook(kernel: EditorStoreKernel, instanceId
   return snapshot
 }
 
+export async function mergeWorkbookCopy(kernel: EditorStoreKernel, target: CapturedCourseTarget, assetId: string,
+  sent: Uint8Array, incoming: Uint8Array) {
+  const address = { assetId }, source = embeddedSource(target, address)
+  const [base, returned, local] = await Promise.all([sent, incoming, source.bytes].map(async bytes =>
+    (await run({ ...source, bytes })).snapshot.inspection.sheets))
+  const plan = workbookCopyEdits(base, returned, local)
+  if (plan.edits.length) {
+    const result = await planEmbeddedWorkbookEdit(target, address, { format: 'xlsx', edits: plan.edits },
+      run, target.project.assets[assetId].workbookVersion, linkedSources)
+    await commitEmbeddedEdits(kernel, { ...target, activeStateId: null }, result.edits, [['assets', assetId]])
+  }
+  return { count: plan.edits.length, notices: plan.notices }
+}
+
 export async function changeWorkbookLink(kernel: EditorStoreKernel, target: CapturedCourseTarget, address: EmbeddedSourceAddress,
   input: WorkbookLinkInput, applicable: () => boolean, historyGroup?: string) {
   const id = typeof address === 'string' ? embeddedSource(target, address).id : address.assetId
@@ -66,14 +82,22 @@ export async function extractEmbeddedWorkbook(kernel: EditorStoreKernel, instanc
   const target = captureCourseInsertionTarget(kernel), source = embeddedSource(target, instanceId)
   if (!await flushPropertiesDrafts(target.documentId)) throw new Error('请先完成工作簿中的输入。')
   const current = kernel.captureTarget(target.documentId)
-  const { id, name, bytes } = embeddedSource(current, instanceId)
+  const { id } = embeddedSource(current, instanceId)
   if (target.epoch !== current.epoch || id !== source.id) throw new Error('待取出的原件已经改变，请重新选择。')
-  return extractWorkbookAsset(name, bytes)
+  return extractWorkbookAsset(current, id, kernel)
 }
 
-export async function extractWorkbookAsset(name: string, bytes: Uint8Array) {
+export async function extractWorkbookAsset(target: CapturedCourseTarget, assetId: string, kernel: EditorStoreKernel) {
   if (!window.desktopAPI?.extractWorkbook) throw new Error('当前环境无法取出工作簿。')
-  return window.desktopAPI.extractWorkbook({ name, bytes })
+  const name = target.project.assets[assetId].filename ?? '工作簿.xlsx', bytes = target.resources.assets[assetId]
+  const snapshot = kernel.readView().documents.find(item => item.documentId === target.documentId)
+  const saved = await window.desktopAPI.extractWorkbook({ name, bytes })
+  if (saved && snapshot?.epoch === target.epoch) {
+    const remembered = await rememberOfficeCopy(officeCopyOrigin(target, assetId, snapshot), bytes)
+    if (!remembered && capturedCourseViewIsCurrent(kernel.readView(), target))
+      kernel.setFeedback({ statusMessage: '请保留这份 Excel 文件，合回单元格改动时需补选本次取出稿。' })
+  }
+  return saved
 }
 
 export async function setWorkbookView(kernel: EditorStoreKernel, instanceId: string, view: { sheet: string; range: string }) {

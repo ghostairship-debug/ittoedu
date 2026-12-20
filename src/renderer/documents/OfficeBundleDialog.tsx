@@ -4,7 +4,7 @@ import { FileArchive, FileSpreadsheet, FileText, Presentation, X } from 'lucide-
 import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { CapturedCourseTarget } from './CourseV10DocumentBridge'
-import { rememberWordCopy, wordCopyOrigin } from './programCopyHistory'
+import { rememberOfficeCopy, officeCopyOrigin } from './programCopyHistory'
 import type { prepareOfficeBundle } from '../composition/officeBundle'
 import './PortableOfficeDialog.css'
 
@@ -48,7 +48,7 @@ export function OfficeBundleDialog({ start, changed, close }: {
         if (saved) {
           const snapshot = start.snapshot
           if (snapshot?.documentId === target.documentId && snapshot.epoch === target.epoch)
-            await Promise.all(bundle.wordCopies.map(copy => rememberWordCopy(wordCopyOrigin(target, copy.id, snapshot), copy.bytes)))
+            await Promise.all(bundle.officeCopies.map(copy => rememberOfficeCopy(officeCopyOrigin(target, copy.id, snapshot), copy.bytes)))
           close(saved.path)
         }
       }

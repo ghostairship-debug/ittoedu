@@ -924,6 +924,15 @@ export function basicNumberDisplay(value: number, code: string, date1904: boolea
   return xlsxNumberDisplay(value, code, formula)
 }
 
+// Time-only formats and elapsed durations do not use the workbook's date epoch.
+function calendarFormat(id: number, code?: string | null) {
+  if (id < 164) return [14, 15, 16, 17, 22, 27, 28, 29, 30, 31, 36, 50, 51, 54, 57, 58, 71, 72, 73, 74, 77, 81].includes(id)
+  if (!code) return false
+  const { numfmt } = require('@univerjs/core') as typeof import('@univerjs/core')
+  const type = numfmt.getFormatInfo(code).type
+  return type === 'date' || type === 'datetime'
+}
+
 export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection, { format: 'xlsx' }> {
   const items = stringItems(pkg), strings = items.map(value => textOf(value, NS.sheet))
   const workbookSheets = sheets(pkg)
@@ -938,6 +947,8 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
   const fonts = fontList ? children(fontList, NS.sheet, 'font') : [], fills = fillList ? children(fillList, NS.sheet, 'fill') : []
   const borderList = styleRoot && children(styleRoot, NS.sheet, 'borders')[0], borders = borderList ? children(borderList, NS.sheet, 'border') : []
   const date1904 = ['1', 'true', 'on'].includes(children(pkg.xml(pkg.main()).documentElement, NS.sheet, 'workbookPr')[0]?.getAttribute('date1904') ?? '')
+  const dateSystem = date1904 ? 1904 as const : 1900 as const
+  const calendars = xfs.map((xf, index) => calendarFormat(Number(xf.getAttribute('numFmtId') || 0), styleCodes[index]))
   let errorCount = 0
   const errorExamples: string[] = []
   const inspectedSheets = workbookSheets.map(sheet => { const rules = inspectXlsxRules(pkg, sheet)
@@ -994,6 +1005,7 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
     return { cell: cell.getAttribute('r') ?? '', value, ...(skipTextReplace ? { skipTextReplace: true as const } : {}), ...(formula ? { formula: editableFormula(readFormula(formula, point) ?? formula.textContent ?? '') } : {}),
       ...(validation ? { validation } : {}), ...(conditionalStyle ? { conditionalStyle } : {}),
       ...(numberFormat ? { numberFormat } : {}), ...(numberFormatId !== undefined && Number.isInteger(numberFormatId) && numberFormatId >= 0 ? { numberFormatId } : {}),
+      ...(calendars[styleId] && { dateSystem }),
       ...(display !== undefined ? { display } : {}), ...(Object.keys(style).length ? { style } : {}) }
   }) } })
   return { format: 'xlsx', ...(errorCount ? { diagnostics: [{ code: 'formula-cache-errors',

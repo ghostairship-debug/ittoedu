@@ -133,6 +133,6 @@ export async function prepareOfficeBundle(target: Target, selected: string[]) {
     zip(entries, { level: 0 }, (error, data) => error ? reject(error) : resolve(data))
   })
   return { files: parts.map(doc => doc.file), warnings: parts.flatMap(doc => doc.warnings),
-    wordCopies: parts.filter(doc => doc.file.format === 'docx').map(doc => ({ id: doc.file.id, bytes: doc.bytes })),
+    officeCopies: parts.filter(doc => doc.file.format !== 'pptx').map(doc => ({ id: doc.file.id, bytes: doc.bytes })),
     bytes, suggestedName: stem(target.project.title, '工程') + '（联动 Office）.zip' }
 }

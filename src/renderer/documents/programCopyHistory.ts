@@ -75,21 +75,21 @@ export function recordCopy(origin: ProgramCopyOrigin, prior: Copy | undefined, f
   return copy
 }
 
-// The independent Word file lacks the GLX's field markers. Save the actual
-// delivered file, not a later projection of the embedded asset.
-const wordFile = 'document.docx'
-export function wordCopyOrigin(target: CapturedCourseTarget, id: string, snapshot: DocumentSnapshot | null | undefined) {
-  const source = target.project.assets[id]?.officeVersion
-  if (!source) throw new Error('请选择原来的 Word 原件。')
-  return copyOrigin(target, snapshot, id, '', source)
+// A delivered workbook can differ from its workspace link, and an independent
+// Word file lacks GLX field markers. Remember the actual file that was saved.
+export function officeCopyOrigin(target: CapturedCourseTarget, id: string, snapshot: DocumentSnapshot | null | undefined) {
+  const asset = target.project.assets[id]
+  const source = asset?.workbookVersion ?? asset?.officeVersion
+  if (!source) throw new Error('请选择原来的 Office 原件。')
+  return { ...copyOrigin(target, snapshot, id, '', source), file: asset.workbookVersion ? 'workbook.xlsx' : 'document.docx' }
 }
 
-export async function rememberWordCopy(origin: ProgramCopyOrigin, bytes: Uint8Array) {
+export async function rememberOfficeCopy(origin: ReturnType<typeof officeCopyOrigin>, bytes: Uint8Array) {
   const key = JSON.stringify(origin.key)
   try {
-    const copy = await localCopy(origin, new Map([[wordFile, bytes]]))
+    const copy = await localCopy(origin, new Map([[origin.file, bytes]]))
     failedCopies.delete(key)
-    return !!copy?.files.get(wordFile)
+    return !!copy?.files.get(origin.file)
   } catch {
     failedCopies.add(key)
     await localCopy(origin, null).catch(() => {})
@@ -97,10 +97,10 @@ export async function rememberWordCopy(origin: ProgramCopyOrigin, bytes: Uint8Ar
   }
 }
 
-export async function wordCopyBase(origin: ProgramCopyOrigin) {
+export async function officeCopyBase(origin: ReturnType<typeof officeCopyOrigin>) {
   if (failedCopies.has(JSON.stringify(origin.key))) return
   const copy = await localCopy(origin).catch(() => undefined)
-  return copy?.files.get(wordFile) ?? undefined
+  return copy?.files.get(origin.file) ?? undefined
 }
 
 const failedCopies = new Set<string>()

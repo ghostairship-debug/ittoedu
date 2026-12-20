@@ -20,6 +20,80 @@ function index(sheet: Worksheet) {
   return { labels, columns }
 }
 
+type Cell = Worksheet['cells'][number]
+
+function copyIndex(sheet: Worksheet) {
+  // Calculated names can make a cell ambiguous on a returned copy. They
+  // are not authored rows for the separate, explicit refresh-order choice.
+  const labels = new Map<string, number>()
+  const headers = new Map<string, string>(), cells = new Map<string, Cell>()
+  for (const cell of sheet.cells) {
+    cells.set(cell.cell, cell)
+    const row = /^A(\d+)$/.exec(cell.cell)?.[1]
+    if (row && typeof cell.value === 'string' && cell.value.trim())
+      labels.set(cell.value, cell.formula !== undefined || labels.has(cell.value) ? 0 : Number(row))
+    const column = /^([A-Z]+)1$/.exec(cell.cell)?.[1]
+    if (column && typeof cell.value === 'string' && cell.value.trim())
+      headers.set(cell.value, cell.formula !== undefined || headers.has(cell.value) ? '' : column)
+  }
+  return { labels, headers, cells }
+}
+
+// 1904-01-01 is day 1462 in Excel's 1900 system, including its leap-day
+// compatibility offset. Retain fractional days for dates with times.
+const epochDays = 1462
+const comparable = (cell?: Cell) => typeof cell?.value === 'number' && cell.dateSystem === 1904
+  ? cell.value + epochDays : cell?.value ?? null
+
+// Re-saving a copy can rebuild the XML, shared strings and formula caches.
+// Import only direct inputs identified by the same row label and column
+// heading in all three copies. Never transplant a formula result as a value.
+export function workbookCopyEdits(sent: Worksheet[], returned: Worksheet[], current: Worksheet[]) {
+  const edits: { sheet: string; cell: string; value: Cell['value'] }[] = []
+  const notices = new Set<string>()
+  const same = (a?: Cell, b?: Cell) => a?.formula === b?.formula &&
+    (a?.formula !== undefined || comparable(a) === comparable(b))
+  for (const name of new Set([...sent, ...returned].map(sheet => sheet.name))) {
+    const [base, incoming, local] = [sent, returned, current].map(sheets => sheets.find(sheet => sheet.name === name))
+    if (!base || !incoming || !local || [incoming, local].some(s => s.sheetId !== base.sheetId || s.part !== base.part)) {
+      notices.add('无法对应工作表「' + name + '」，已保留工程内容。')
+      continue
+    }
+    const tables = [base, incoming, local].map(copyIndex)
+    const [before, after, now] = tables
+    for (const cell of new Set([...before.cells.keys(), ...after.cells.keys()])) {
+      const old = before.cells.get(cell), next = after.cells.get(cell), here = now.cells.get(cell)
+      if (same(old, next) || same(here, next)) continue
+      const at = name + '!' + cell
+      if (!same(old, here)) {
+        notices.add(at + ' 双方均已修改，保留工程值。')
+        continue
+      }
+      const [, col, row] = /^([A-Z]+)(\d+)$/.exec(cell)!
+      const label = before.cells.get('A' + row)?.value, heading = before.cells.get(col + '1')?.value
+      if (typeof label !== 'string' || typeof heading !== 'string' ||
+        !tables.every(table => table.labels.get(label) === Number(row) && table.headers.get(heading) === col)) {
+        notices.add(at + ' 行名或列标题不能唯一对应，保留工程值。')
+        continue
+      }
+      if ([old, next, here].some(c => c?.formula !== undefined || c?.skipTextReplace)) {
+        notices.add(at + ' 包含公式或特殊格式，保留工程值。')
+        continue
+      }
+      let value = next?.value ?? null
+      if (typeof value === 'number' && next?.dateSystem !== here?.dateSystem) {
+        if (!next?.dateSystem || !here?.dateSystem || value < (next.dateSystem === 1904 ? 0 : epochDays)) {
+          notices.add(at + ' 日期格式或起算日不能对应，保留工程值。')
+          continue
+        }
+        value += next.dateSystem === 1904 ? epochDays : -epochDays
+      }
+      edits.push({ sheet: name, cell, value })
+    }
+  }
+  return { edits, notices: [...notices] }
+}
+
 // A permutation needs at least two unique labels on the same sheet.
 // Index the incoming sheets first, before opening and recalculating the old file.
 export function workbookRowCandidates(after: Worksheet[], sheets: Set<string>) {

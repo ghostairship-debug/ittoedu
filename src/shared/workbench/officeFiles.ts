@@ -235,7 +235,7 @@ export type OfficeContentInspection =
       autoFilter?: { range: string; columns: Array<{ column: number; values: string[] }> };
       dataValidations?: XlsxValidationInspection[]; conditionalFormats?: XlsxConditionalInspection[];
       charts?: XlsxChartInspection[];
-      cells: Array<{ cell: string; value: string | number | boolean | null; formula?: string; numberFormat?: string; numberFormatId?: number; display?: string; skipTextReplace?: true;
+      cells: Array<{ cell: string; value: string | number | boolean | null; formula?: string; numberFormat?: string; numberFormatId?: number; dateSystem?: 1900 | 1904; display?: string; skipTextReplace?: true;
         validation?: XlsxCellValidationFeedback; conditionalStyle?: { color?: string; background?: string };
         style?: { bold?: boolean; italic?: boolean; color?: string; background?: string; horizontal?: 'left' | 'center' | 'right'; wrapText?: boolean;
           fontFamily?: string; fontSize?: number; underline?: boolean; border?: Partial<Record<'left' | 'right' | 'top' | 'bottom', { style: string; color?: string }>> } }> }> }

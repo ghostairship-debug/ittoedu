@@ -20,10 +20,11 @@ import { checkLinkTarget } from '../composition/workspaceLinkTarget'
 import { extractExistingOriginal, placeExistingOriginal } from '../composition/placeExistingOriginal'
 import { expandProgramOriginal, packProgramOriginal, packProgramWithCanvas, standaloneProgramHtml } from '../composition/programOriginal'
 import { commitEmbeddedEdits, editEmbeddedOffice, inspectEmbeddedOffice, readEmbeddedOffice } from '../composition/embeddedOffice'
+import { mergeWorkbookCopy } from '../composition/embeddedWorkbook'
 import { ProgramFilesDialog } from './ProgramFilesDialog'
 import { ProgramCopyMerge } from './ProgramCopyMerge'
 import type { CopyEdit } from './programCopyFiles'
-import { programCopyOrigin, rememberProgramCopy, wordCopyBase, wordCopyOrigin } from './programCopyHistory'
+import { programCopyOrigin, rememberProgramCopy, officeCopyBase, officeCopyOrigin } from './programCopyHistory'
 import { wordCopyEdits } from './wordCopyMerge'
 import { ProgramWorkbookSettings } from './ProgramWorkbookSettings'
 import { programOffsets, removeProgramOffset } from './programOffsets'
@@ -55,7 +56,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
   const [filter, setFilter] = useState('all')
   const [bundle, setBundle] = useState<OfficeBundleStart>()
   const [office, setOffice] = useState<OriginalOfficeTarget>()
-  const [wordReturn, setWordReturn] = useState<{ id: string; file: File }>()
+  const [officeReturn, setOfficeReturn] = useState<{ id: string; file: File }>()
   const [programFiles, setProgramFiles] = useState<{ target: OfficeBundleStart['target']; instanceId: string; field?: ComponentAuthorField }>()
   const [incoming, setIncoming] = useState<{ id: string; workspaceId: string; paths: string[]; path: string }>()
   const { directory, files } = useWorkspaceMediaSource()
@@ -219,21 +220,31 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       origin: () => programCopyOrigin(target, id, useEditorStore.getState().courseView.snapshot) }
   }
 
-  async function mergeWord(id: string, file: File) {
+  async function mergeOfficeCopy(id: string, file: File, workbook: boolean) {
     if (pending || stale) return
-    setIssue(''); setNotice(''); setPending('正在合回 Word 正文…')
+    setIssue(''); setNotice(''); setPending(workbook ? '正在合回 Excel 单元格改动…' : '正在合回 Word 正文…')
     try {
       const { kernel, target } = capture()
-      const waiting = wordReturn?.id === id ? wordReturn.file : undefined
+      const waiting = officeReturn?.id === id ? officeReturn.file : undefined
       const base = waiting ? new Uint8Array(await file.arrayBuffer())
-        : await wordCopyBase(wordCopyOrigin(target, id, useEditorStore.getState().courseView.snapshot))
+        : await officeCopyBase(officeCopyOrigin(target, id, useEditorStore.getState().courseView.snapshot))
       if (!base) {
-        setWordReturn({ id, file })
-        setIssue('未找到唯一的本机取出稿。请补选交给对方时的 Word 文件。')
+        setOfficeReturn({ id, file })
+        setIssue('未找到唯一的本机取出稿。请补选交给对方时的 ' + (workbook ? 'Excel' : 'Word') + ' 文件。')
         return
       }
       const owner = { documentId, epoch, assetId: id }, address = { assetId: id }
       const incoming = new Uint8Array(await (waiting ?? file).arrayBuffer())
+      if (workbook) {
+        const { count, notices } = await mergeWorkbookCopy(kernel, target, id, base, incoming)
+        setOfficeReturn(undefined)
+        if (count) {
+          setNotice('已合回 ' + count + ' 个单元格，保留工程格式和关联。可在画布一次撤销。')
+          setInventory(await inspect(documentId, epoch))
+        } else if (!notices.length) setNotice('当前单元格值无需更新。')
+        if (notices.length) setIssue(notices.join(' '))
+        return
+      }
       const [before, returned, current] = await Promise.all([
         inspectEmbeddedOffice('docx', undefined, base), inspectEmbeddedOffice('docx', undefined, incoming),
         readEmbeddedOffice(kernel, address, owner),
@@ -246,7 +257,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         setNotice('已合回 Word 正文改动，保留工程格式。可在画布一次撤销。')
         setInventory(await inspect(documentId, epoch))
       } else if (!notices.length) setNotice('当前正文无需更新。')
-      setWordReturn(undefined)
+      setOfficeReturn(undefined)
       if (notices.length) setIssue(notices.join(' '))
     } catch (reason) { setIssue(reason instanceof Error ? reason.message : String(reason)) }
     finally { setPending('') }
@@ -413,19 +424,22 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         {place && <button type="button" disabled={disabled} title={source.format === 'pptx' ? '从第一页开始，可在属性中切换' : '新视图共用这一份原件'}
           onClick={() => void act(source, 'place')}>放到当前页</button>}
         <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出原件</button>
-        {source.format === 'docx' && !source.origin && used?.has(source.id) && window.desktopAPI?.embeddedOffice &&
+        {used?.has(source.id) && (source.format === 'xlsx' ? window.desktopAPI?.embeddedWorkbook :
+          source.format === 'docx' && !source.origin && window.desktopAPI?.embeddedOffice) &&
           <span>
-            <button type="button" disabled={disabled} title="选择改后的 DOCX，只合回可定位的正文，保留工程内的格式与原件关联。"
+            <button type="button" disabled={disabled} title={source.format === 'xlsx'
+              ? '选择改后的 XLSX，按首列行名和首行标题合回直接填写的值，保留工程公式、格式与关联。'
+              : '选择改后的 DOCX，只合回可定位的正文，保留工程内的格式与原件关联。'}
               onClick={event => (event.currentTarget.nextElementSibling as HTMLInputElement).click()}>
-              {wordReturn?.id === source.id ? '补选取出稿' : '合回独立 Word 正文改动'}
+              {officeReturn?.id === source.id ? '补选取出稿' : source.format === 'xlsx' ? '合回独立 Excel 单元格改动' : '合回独立 Word 正文改动'}
             </button>
-            <input type="file" accept=".docx" hidden onChange={event => {
+            <input type="file" accept={source.format === 'xlsx' ? '.xlsx' : '.docx'} hidden onChange={event => {
               const file = event.currentTarget.files?.[0]
               event.currentTarget.value = ''
-              if (file) void mergeWord(source.id, file)
+              if (file) void mergeOfficeCopy(source.id, file, source.format === 'xlsx')
             }} />
-            {wordReturn?.id === source.id && <button type="button" disabled={disabled}
-              onClick={() => { setWordReturn(undefined); setIssue('') }}>取消合回</button>}
+            {officeReturn?.id === source.id && <button type="button" disabled={disabled}
+              onClick={() => { setOfficeReturn(undefined); setIssue('') }}>取消合回</button>}
           </span>}
       </div>}
       {program && project && (folder || isLinkableProgram(project, program)) && <div>
