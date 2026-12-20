@@ -5,9 +5,12 @@ import type { ObservationResult } from './toolPorts'
 
 const identity = z.string().trim().min(1).max(200)
 export const MAX_VIEW_CHECK_STEPS = 12
+const MAX_VIEWPORT_AREA = 4_194_304
+const viewportAreaLimit = `观察视口总面积不能超过 ${MAX_VIEWPORT_AREA} CSS 像素`
 export const observationViewportSchema = z.object({ width: z.number().int().min(240).max(4096),
   height: z.number().int().min(200).max(4096) }).strict()
-  .refine(value => value.width * value.height <= 4_194_304, '观察视口总面积不能超过 4194304 CSS 像素')
+  .refine(value => value.width * value.height <= MAX_VIEWPORT_AREA, viewportAreaLimit)
+  .describe(viewportAreaLimit)
 const observeOptions = { detail: z.enum(['auto', 'low', 'high', 'state']).optional(),
   viewport: observationViewportSchema.optional(),
   query: z.string().optional(), offset: z.number().int().nonnegative().optional(),
