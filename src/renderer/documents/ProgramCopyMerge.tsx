@@ -75,7 +75,7 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
     }}>{[entry, ...members ?? []].map(file => <option key={file} value={file}>{file}</option>)}<option value="">{members ? '多个文件（ZIP）' : '源码包（ZIP）'}</option></select></label>
     <p>选择外部改后的文件。本机会查找这份工程的取出稿。若改自其他版本，请同时选择当时取出的文件。
       {!batch && '可直接选择取出时的 ZIP，无需解压。'}
-      {batch && (members ? '新增文件请手动勾选。不删除缺失文件，不更换二进制资源。' : '单页工程只合回入口 ' + entry + '。')}</p>
+      {batch && (members ? '已勾选能从代码导入路径确定的新增依赖，其他新增文件可手动勾选。不删除缺失文件，不更换二进制资源。' : '单页工程只合回入口 ' + entry + '。')}</p>
     <form ref={form} key={path} onSubmit={event => {
       event.preventDefault()
       const inputs = event.currentTarget.elements

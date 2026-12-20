@@ -1,4 +1,7 @@
 import { unzipSync } from 'fflate'
+import { localModulePath } from '../../components/web/moduleGraph'
+import { parseSourceSyntax, sourceImports } from '../../core/components/compilation/liveSourceReferences'
+import { componentModuleFileExtensions } from '../../core/components/source/moduleSpecifier'
 import { newProgramMemberIssue, programMemberPath } from '../../core/course/embeddedProgramFiles'
 import { decodeHtmlSource } from '../../shared/html/sourceEncoding'
 import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID } from '../../shared/html/htmlAuthoringRecords'
@@ -66,6 +69,32 @@ export function programCopyFiles(entry: string, single: string, bytes: Uint8Arra
     .map(([name, data]) => [name.slice(prefix.length), data]))
 }
 
+// Set the initial checkboxes once, from the code that would actually be
+// adopted. Later explicit choices (including an unchecked dependency) win.
+function selectImportedAdditions(rows: CopyComparison[], existing: Set<string>) {
+  const added = new Map(rows.filter(row => row.before === undefined).map(row => [row.path, row]))
+  if (!added.size) return
+  const pending = rows.filter(row => row.selected)
+  for (const { path, before, plan } of pending) {
+    if (!/\.[cm]?[jt]sx?$/i.test(path) || plan.conflicts.some(c => c.resolution === null)) continue
+    const merged = mergedDocumentSource(plan)
+    if (merged === before) continue
+    for (const specifier of sourceImports(merged, parseSourceSyntax) ?? []) {
+      const target = localModulePath(specifier, path)?.split(/[?#]/, 1)[0]
+      if (!target || existing.has(target)) continue
+      let dependency = added.get(target)
+      if (!dependency) {
+        const candidates = componentModuleFileExtensions.map(ext => target + ext)
+          .filter(file => existing.has(file) || added.has(file))
+        if (candidates.length === 1) dependency = added.get(candidates[0]!)
+      }
+      if (!dependency || dependency.selected) continue
+      dependency.selected = true
+      pending.push(dependency)
+    }
+  }
+}
+
 /** Compare the two handed-off copies first. An unchanged exported member
  * must never replace a later canvas edit or a newer project reading. */
 type CopyInput = Uint8Array | Map<string, Uint8Array>
@@ -122,6 +151,7 @@ export function compareProgramCopies(entry: string, members: string[] | undefine
     const labels = programJsxLabels(members.filter(path => /\.[jt]sx$/i.test(path)).map(path => ({ path, source: current(path) })))
     for (const row of components) row.jsx = { captions, labels }
   }
+  if (members) selectImportedAdditions(comparisons, paths)
   return { comparisons, notices }
 }
 

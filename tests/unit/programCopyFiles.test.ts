@@ -135,6 +135,21 @@ it('accepts the exported ZIP for a standalone page, without treating another mem
   expect(notices.join('')).toContain('工作簿')
 })
 
+it('selects new dependencies used by the merged modules without selecting other additions or overriding a choice', () => {
+  const original = { [entry]: 'original', 'src/start.ts': 'export const n = 1' }
+  const returned = { ...original, 'src/start.ts': [
+    'import type { Extra } from "./types"',
+    'export { n } from "./panel"',
+    '// import "../extra.json"',
+  ].join('\n'), 'src/panel.tsx': 'import limits from "../limits.json"; export const n = limits.max',
+    'src/types.ts': 'export type Extra = string', 'limits.json': '{"max":3}', 'extra.json': '{"max":8}' }
+  const { comparisons } = compareProgramCopies(entry, ['src/start.ts'], '', pack(original), pack(returned), () => original['src/start.ts'])
+  const picked = () => resolvedCopyEdits(comparisons).map(edit => edit.path).sort()
+  expect(picked()).toEqual(['limits.json', 'src/panel.tsx', 'src/start.ts'])
+  comparisons.find(item => item.path === 'limits.json')!.selected = false
+  expect(picked()).toEqual(['src/panel.tsx', 'src/start.ts'])
+})
+
 it('matches a rewrapped project, preserving local changes and leaving new text for explicit selection', () => {
   const original = { [entry]: '<h1>讲座</h1>', 'src/a.ts': 'export const max = 3',
     'src/b.ts': 'export const max = 3', 'workbook.json': '{"value":4}' }
