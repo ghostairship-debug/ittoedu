@@ -5,6 +5,16 @@ import { programCopyBase, type ProgramCopyOrigin } from './programCopyHistory'
 import { SourceCodeDiff } from '../lessonWorkspace/view/WorkspaceSourceDiff'
 import type { ComponentAuthoring } from '../../shared/contracts/component-platform'
 
+async function exportedBase(entry: string, path: string, file: File) {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  if (!path || !/\.zip$/i.test(file.name)) return bytes
+  // A colleague can return just one member of the folder that was exported.
+  // Only that path participates, even when other entries have the same name.
+  const member = programCopyFiles(entry, '', bytes).get(path)
+  if (!member) throw new Error('取出时的 ZIP 中找不到「' + path + '」。请核对取出版本。')
+  return member
+}
+
 /** Compare against the handed-off copy. Embedded asset URLs and later canvas
  * edits in the current source belong to the local side of the merge. */
 export function ProgramCopyMerge({ entry, members, protectedPath, current, apply, disabled }: {
@@ -18,6 +28,7 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
   const [open, setOpen] = useState(false)
   const [path, setPath] = useState(entry)
   const html = path === entry, batch = !path
+  const accept = batch ? '.zip' : html ? '.html,.htm' : /\.[a-z0-9]+$/i.exec(path)?.[0]
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
   const [preview, setPreview] = useState<ReturnType<typeof compareProgramCopies> & { revision?: number }>()
@@ -47,6 +58,7 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
       setPath(event.target.value); setPreview(undefined); setIssue('')
     }}>{[entry, ...members ?? []].map(file => <option key={file} value={file}>{file}</option>)}<option value="">{members ? '多个文件（ZIP）' : '源码包（ZIP）'}</option></select></label>
     <p>选择外部改后的文件。本机会查找这份工程的取出稿。若改自其他版本，请同时选择当时取出的文件。
+      {!batch && '可直接选择取出时的 ZIP，无需解压。'}
       {batch && (members ? '新增文件请手动勾选。不删除缺失文件，不更换二进制资源。' : '单页工程只合回入口 ' + entry + '。')}</p>
     <form ref={form} key={path} onSubmit={event => {
       event.preventDefault()
@@ -58,7 +70,7 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
         if (!incoming) throw new Error('请选择外部改后的文件。')
         const returned = programCopyFiles(entry, path, new Uint8Array(await incoming.arrayBuffer()))
         const { read, records, origin } = current()
-        const original = base ? { files: new Uint8Array(await base.arrayBuffer()), revision: undefined }
+        const original = base ? { files: await exportedBase(entry, path, base), revision: undefined }
           : await programCopyBase(origin(), returned, protectedPath)
         const result = compareProgramCopies(entry, members, path, original.files, returned, read, protectedPath, records)
         setPreview({ ...result, revision: original.revision })
@@ -66,7 +78,7 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
     }}>
       {(['incoming', 'base'] as const).map(name => <label key={name}>
         {name === 'base' ? '取出时的 ' : '外部改后的 '}{batch ? 'ZIP' : html ? 'HTML' : path}
-        <input type="file" name={name} accept={batch ? '.zip' : html ? '.html,.htm' : /\.[a-z0-9]+$/i.exec(path)?.[0]} required={name === 'incoming'} onChange={() => { setPreview(undefined); setIssue('') }} />
+        <input type="file" name={name} accept={name === 'base' && accept && !batch ? accept + ',.zip' : accept} required={name === 'incoming'} onChange={() => { setPreview(undefined); setIssue('') }} />
       </label>)}
       <button type="submit">对比改动</button>
     </form>

@@ -1,6 +1,6 @@
 import { EditorView } from '@codemirror/view'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { strFromU8, unzipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { afterEach, expect, it, vi } from 'vitest'
 import { HTML_PROGRAM_DEFINITION } from '../../src/components/web/data'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
@@ -62,15 +62,18 @@ async function setup() {
   return { host, open, exported }
 }
 
-it('merges a returned entry into its embedded folder and undoes the adoption as one edit', async () => {
+it.each(['HTML', 'ZIP'])('merges a returned entry against its original %s and undoes the adoption as one edit', async format => {
   const { host, open, exported } = await setup()
   open()
   const row = (await screen.findByText('网页程序（1）')).closest('details')!
   fireEvent.click(row.querySelector('summary')!)
   fireEvent.click(within(row).getByText('合回独立网页改动'))
   for (const [label, html] of [['取出时的 HTML', '<p>a</p>'], ['外部改后的 HTML', '<p>新版</p>']]) {
-    const file = new File([html], 'index.html')
-    Object.assign(file, { arrayBuffer: async () => new TextEncoder().encode(html).buffer })
+    const zip = format === 'ZIP' && label.startsWith('取出')
+    const data = zip ? zipSync({ 'dist/index.html': strToU8('<p>别的页面</p>'), 'index.html': strToU8(html) }) : strToU8(html)
+    const file = new File([], zip ? '网页原稿.ZIP' : 'index.html')
+    Object.assign(file, { arrayBuffer: async () => data.buffer })
+    if (zip) expect(within(row).getByLabelText(label).getAttribute('accept')).toContain('.zip')
     fireEvent.change(within(row).getByLabelText(label), { target: { files: [file] } })
   }
   fireEvent.submit(within(row).getByText('对比改动').closest('form')!)
