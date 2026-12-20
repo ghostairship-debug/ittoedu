@@ -13,7 +13,8 @@
 - [东门调序与未存移动](../../output/ai-native-ultra/ordinary-boundary/东门移动和调序.md)实测连续改源及撤销，[普通文件合回](../../output/ai-native-ultra/m2-review/ordinary.md)另验。独立的[React 同版四方交接](../../output/ai-native-ultra/engineering-accept/复核.md)从 21 版改源到 22 版，运营改 B2 至 23 版并重出，Calc 同格对照相符。仅登记 G25 联合项。接表仍有开发者改代码，多份基稿仍需补选。
 - [动态段落](../../output/ai-native-ultra/f2-independent/独验.md)实测双侧绕排、靠边、编辑与撤销，[拖出再拖回](../../output/ai-native-ultra/f2-free/README.md)修后通过[独收](../../output/ai-native-ultra/f2-independent/自由落点复验.md)。保留原段落归属。按钮重用时[不再沿用别的动作的位移](../../output/ai-native-ultra/hotspot-check/离线复核.md)。
 
-- [第 59 版开放日](../../output/ai-native-ultra/j03-chain/README.md)交出内嵌原件、编排稿、家长网页。地图名额联动、海报手改和 Word 落款保留。第四页横线上拖动会移动整块画布，隐藏的 Word 须临时显示。另一个[第 57 版讲演副本](../../output/ai-native-ultra/j02-receive/cold-7GvB1O/04-home-dom.json)在工作台重复进页出现白屏，已交跟查。
+- [开放日第 59 版](../../output/ai-native-ultra/j03-chain/README.md)交出内嵌原件、编排稿、家长网页。[第 63 版](../../output/ai-native-ultra/ordinary-boundary/动线直接绘制.md)能点中横线，单改位置和线宽。直接拖画布仍移动整图。[隐藏 Word](../../output/ai-native-ultra/j03-original-receive/复核.md)可从原件直改。[讲演回访白屏](../../output/ai-native-ultra/j02-receive/review.md)已修复。[外链副本](../../output/ai-native-ultra/j03-redistribute/复核.md)手动刷新至第 65 版，海报、通知、地图和原表均为 19 位，过期提示[随刷新消退](../../output/ai-native-ultra/linked-status/README.md)。
+- [短写交接](../../output/ai-native-ultra/workflow-reuse/handoff/README.md)可沿用授权首稿，上游手改后保留草稿并暂停本次交付。[电台首稿](../../output/ai-native-ultra/ordinary-boundary/电台工程接手.md)实发暴露查找与交班缺陷。工程另存、[改版后的观察](../../output/ai-native-ultra/ordinary-boundary/已改版的观察.md)和[打开后的局改](../../output/ai-native-ultra/ordinary-boundary/打开后的文件版本.md)按原回执离线验证，作者自主交付和交班质量另计。
 
 ### 早期实测与原件
 
@@ -51,8 +52,10 @@
 
 产品目标仍未完成。沿[检查点](EXECUTION_CHECKPOINT.json)原定义继续。
 
-- G02 [校园稿后续交付](../../output/ai-native-ultra/prior-cost-check/雨水与海绵校园/验收.md)及[离线独收](../../output/ai-native-ultra/prior-cost-check/离线独收/README.md)有脚本辅助，历史候选及同质总成本未结。G09、G14 [原生中文候选](../../output/ai-native-ultra/ime-current/README.md)和同稿共编，G15 旧稿与创作质量投入，G16 复杂多成果质量与效率。缺原件、环境或授权时保留原条件，能做的继续。
+- G02 [校园稿后续交付](../../output/ai-native-ultra/prior-cost-check/雨水与海绵校园/验收.md)及[离线独收](../../output/ai-native-ultra/prior-cost-check/离线独收/README.md)有脚本辅助，历史候选及同质总成本未结。G09、G14 [原生中文候选](../../output/ai-native-ultra/ime-current/README.md)和同稿共编，G16 复杂多成果质量与效率。缺原件、环境或授权时保留原条件，能做的继续。
 - G22–G27 依次覆盖首创接手、未存续改、专业原件联动、工程回接、跨题持续生产及独立外部收益。28 包、J01–J06 逐项保留，不把局部实物当成已签收。
+
+[G15 代表性创作质量与效率](../../output/ai-native-ultra/efficiency-accept/README.md)已按原条件核验。三件实交工程另立现版证据，旧三件缺件及原评审保留。两组对照一次较慢、一次较快，尚无稳定提速或同等费用结论。
 
 [G11 独审](../../output/ai-native-ultra/runtime-review/README.md)已按原条件完成。修正目录包生产依赖后，从空用户目录真实自动下载、校验、展开，首次分页、同缓存离线冷开、取消与失败清理均有[记录](../../output/ai-native-ultra/runtime-check/README.md)。目录包内模拟 Word 不可用并隔离系统 LibreOffice，离线限 Electron 默认会话。整窗截图超时，保留实际分页画布。修改后的重试提示另有源码和单测证据。
 
