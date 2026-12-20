@@ -46,6 +46,26 @@ export function componentAuthorPaintStack(root: HTMLElement | null, point: Geome
   return root ? componentPaintStack(root, point.x, point.y, authorChrome) : []
 }
 
+/** A native image is already cropped and flipped in the DOM. Read only the
+ * pressed pixel in this placement. An unreadable image keeps its normal hit. */
+function clearImagePixel(image: HTMLImageElement, point: GeometryPoint) {
+  if (!image.complete || !image.naturalWidth || !image.naturalHeight) return false
+  const matrix = componentClientMatrix(image)
+  if (!matrix) return false
+  const local = transformPoint(invertMatrix(matrix), point)
+  const x = Math.floor(local.x * image.naturalWidth / image.offsetWidth)
+  const y = Math.floor(local.y * image.naturalHeight / image.offsetHeight)
+  if (!(x >= 0 && x < image.naturalWidth && y >= 0 && y < image.naturalHeight)) return false
+  const pixel = image.ownerDocument.createElement('canvas')
+  pixel.width = pixel.height = 1
+  try {
+    const context = pixel.getContext('2d', { willReadFrequently: true })
+    if (!context) return false
+    context.drawImage(image, x, y, 1, 1, 0, 0, 1, 1)
+    return context.getImageData(0, 0, 1, 1).data[3] === 0
+  } catch { return false }
+}
+
 /** Resolve outer paint first, then ask that same Source realm about its content.
  * A Surface background can stop the search without becoming a selectable object.
  */
@@ -66,6 +86,11 @@ export async function visibleComponentAuthorHit(root: HTMLElement | null, point:
     const content = contentElement(id), matrix = content && componentClientMatrix(content)
     if (!content?.contains(element)) return { instanceId: id, authorKey: null }
     if (!realmHits.has(id)) realmHits.set(id, matrix ? await requestComponentAuthorHit(content, transformPoint(invertMatrix(matrix), point)) : undefined)
+    if (!realmHits.get(id) && element instanceof HTMLImageElement && clearImagePixel(element, point)) {
+      // The native filter wrapper below the img belongs to that same paint.
+      // Keep the outer frame and any independently painted layers in the stack.
+      realmHits.set(id, { painted: false, authorKey: null })
+    }
     const hit = realmHits.get(id)
     if (hit && !hit.painted && !hit.authorKey) continue
     return { instanceId: id, ...(hit ? { authorKey: hit.authorKey, mountGeneration: hit.mountGeneration, canvasRow: hit.canvasRow,

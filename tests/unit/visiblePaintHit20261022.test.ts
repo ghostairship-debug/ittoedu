@@ -328,6 +328,30 @@ it('keeps Surface paint blocking Underlay and preserves an object outer backgrou
   expect(result).toEqual({ covered: null, transparent: { instanceId: 'under', authorKey: null }, outer: { instanceId: 'front', authorKey: null } })
 })
 
+it('hits through clear native image pixels in each placement, keeping ink and unreadable images selectable', async () => {
+  const url = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="20" height="40" opacity=".25"/></svg>')
+  const instance = (id: string, left: number, scale: number) => `
+    <div data-component-instance="${id}" class="box" style="left:${left}px;width:80px;height:80px">
+      <div data-component-render="${id}" style="width:100%;height:100%">
+        <div style="filter:brightness(1)"><img src="${url}" width="80" height="80" style="display:block;transform:scaleX(${scale})"></div>
+      </div>
+    </div>`
+  await html(`<div data-component-instance="map" class="box" style="background:green"></div>
+    ${instance('left', 20, 1)}${instance('right', 140, -1)}`)
+  const hits = await page.evaluate(async () => {
+    await Promise.all([...document.images].map(image => image.decode()))
+    const content = (id: string) => document.querySelector(`[data-component-render="${id}"]`)
+    const at = async (x: number) => (await (window as any).HitLab.visibleComponentAuthorHit(document.body, { x, y: 50 }, content))?.instanceId
+    const normal = await Promise.all([40, 80, 160, 200].map(at))
+    const read = CanvasRenderingContext2D.prototype.getImageData
+    try {
+      CanvasRenderingContext2D.prototype.getImageData = () => { throw new DOMException('Unreadable', 'SecurityError') }
+      return { normal, unreadable: await at(80) }
+    } finally { CanvasRenderingContext2D.prototype.getImageData = read }
+  })
+  expect(hits).toEqual({ normal: ['left', 'map', 'map', 'right'], unreadable: 'left' })
+})
+
 it('never gives a selected covered sibling priority over the current front leaf', () => {
   const frame = { width: 100, height: 100, transform: [1, 0, 0, 1, 0, 0] }
   const project = createTestProjectFromLegacy({ schemaVersion: 10, id: 'siblings', revision: 0, title: 'Siblings',
