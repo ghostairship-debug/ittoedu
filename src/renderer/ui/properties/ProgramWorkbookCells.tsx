@@ -1,14 +1,31 @@
-import { useEffect, useEffectEvent, useId, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useState, useSyncExternalStore } from 'react'
+import type { ComponentInstance } from '../../../shared/contracts/component-platform/project'
+import { plotReadings, programPlot, subscribeProgramPlot } from '../../course/programWorkbookPlot'
 import type { linkedWorkbookCells, workbookCellContext } from '../../course/programCellReadings'
 import { OfficeSession, originalWorkbookTarget } from '../workspaces/EmbeddedOfficeEditor'
 
 export interface ProgramWorkbookLookup {
+  instance?: ComponentInstance
   documentId: string
   cells: ReturnType<typeof linkedWorkbookCells>
   context(assetId: string, version: string): Promise<ReturnType<typeof workbookCellContext> | undefined>
 }
 
-export function ProgramWorkbookCells({ documentId, cells, context, matched }: ProgramWorkbookLookup & { matched?: boolean }) {
+export function ProgramWorkbookCells({ documentId, cells, context, matched, instance }: ProgramWorkbookLookup & { matched?: boolean }) {
+  const plot = useSyncExternalStore(subscribeProgramPlot, () => programPlot(instance))
+  const [result, setResult] = useState<{ instance: ComponentInstance; effects: Map<string, string[]> }>()
+  const compare = useEffectEvent((owner: ComponentInstance, signal: AbortSignal) => plotReadings(owner, cells, signal))
+  const inspecting = plot && instance
+  useEffect(() => {
+    if (!inspecting) return
+    const controller = new AbortController()
+    void compare(inspecting, controller.signal).catch(() => new Map()).then(effects => {
+      if (!controller.signal.aborted) setResult({ instance: inspecting, effects })
+    })
+    return () => controller.abort()
+  }, [inspecting])
+  const effects = result && result.instance === instance ? result.effects : undefined
+  const responds = plot ? effects?.get(plot) : undefined
   const prefix = useId()
   const books = new Map<string, string>()
   if ((!matched || cells.length > 1) && window.desktopAPI?.embeddedWorkbook) {
@@ -32,18 +49,31 @@ export function ProgramWorkbookCells({ documentId, cells, context, matched }: Pr
   }, [sources])
   const [book, openBook] = useState<ReturnType<typeof originalWorkbookTarget>>()
   const [issue, report] = useState('')
+  function edit({ assetId, current }: ProgramWorkbookLookup['cells'][number]) {
+    try { report(''); openBook(originalWorkbookTarget({ assetId, ...current })) }
+    catch (error) { report(error instanceof Error ? error.message : String(error)) }
+  }
   return <>
     {!!cells.length && window.desktopAPI?.embeddedWorkbook && <>
+      {plot && <div style={{ height: '4.6rem', overflow: 'auto' }} aria-live="polite">
+        <p className="property-hint">{!effects ? '正在副本中对照原表读数…'
+          : responds?.length ? '单格加 1 时，副本里的定位或尺寸样式改变。' : '未找到会改变这里样式的读数。'}</p>
+        {responds?.map(address => {
+          const cell = cells.find(item => item.address === address)
+          if (!cell) return null
+          const hint = hints?.sources === sources ? hints.values.get(cell.assetId)?.(cell.current) : undefined
+          return <button type="button" className="secondary-button" key={address} title={hint}
+            onClick={() => edit(cell)}>定位原格 · {address}（{String(cell.value)}）</button>
+        })}
+      </div>}
       <p className="property-hint">{matched ? '原表同值仅供查找，请核对行列后修改。' : '本程序引用的原表数据。按行列标题选择要修改的单元格。'}</p>
       <div style={{ maxHeight: '12rem', overflow: 'auto' }}>
-        {cells.map(({ assetId, current, address, value }, i) => {
+        {cells.map((cell, i) => {
+          const { assetId, current, address, value } = cell
           const hint = hints?.sources === sources ? hints.values.get(assetId)?.(current) : undefined
           return <div key={assetId + ':' + address}>
             <button type="button" className="secondary-button" aria-describedby={hint ? prefix + i : undefined}
-              onClick={() => {
-                try { report(''); openBook(originalWorkbookTarget({ assetId, ...current })) }
-                catch (error) { report(error instanceof Error ? error.message : String(error)) }
-              }}>编辑原表 · {address}（{String(value)}）</button>
+              onClick={() => edit(cell)}>编辑原表 · {address}（{String(value)}）</button>
             {books.has(assetId) && <div id={prefix + i} className="property-hint" title={hint}
               style={{ margin: '1px 0 9px', height: '1.6em', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>{hint}</div>}
           </div>

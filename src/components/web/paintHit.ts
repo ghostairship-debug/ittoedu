@@ -243,3 +243,21 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
     return test(x, y)
   })
 }
+
+// A coordinate observation belongs to the rendered path, not the ordinal of
+// a sibling. Used in the editing realm and its isolated workbook projections.
+export function inlinePlot(element: Element) {
+  if (!(element instanceof HTMLElement) || element.childElementCount) return
+  const values: string[] = []
+  for (const name of ['left', 'top', 'width', 'height', 'right', 'bottom']) {
+    const value = element.style.getPropertyValue(name)
+    if (value) values.push(name, value)
+  }
+  if (!values.length) return
+  const path = []
+  for (let node: HTMLElement | null = element; node && node !== document.body; node = node.parentElement) {
+    path.push([node.localName, node.id, node.className])
+    if (node.id) break
+  }
+  return { path: JSON.stringify(path), style: JSON.stringify(values) }
+}

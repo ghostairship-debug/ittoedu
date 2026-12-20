@@ -23,6 +23,7 @@ import { componentFrameStyle, freeTargetBounds, selectedFreeTargets, hitFreeGrou
 import { createSlideWorkspaceAuthoringController, listSlideWorkspaceHitTargets, proposeSlideLineHandle, slideWorkspaceTargets, type SlideWorkspaceAuthoringResult } from '../workspaceSlideAuthoring'
 import { createStageViewportTransform, clampStageViewportZoom, stageViewportPanRange } from '../../authoring/stageViewportTransform'
 import { getDefaultLineGeometry, resolveNativeLinePoints, normalizeStraightLineAuthoring, normalizeElbowLineAuthoring } from '../../../shared/nativeLineGeometry'
+import { publishProgramPick } from '../../course/programWorkbookPlot'
 import { visibleComponentAuthorHit, type VisibleComponentAuthorHit } from '../../components/componentAuthorHit'
 import { nativeInlineAuthorTarget } from '../../authoring/nativeInlineAuthoring'
 import { snapLinePoint, collectLineSnapAxes } from '../../authoring/slideLineAuthoring'
@@ -1084,8 +1085,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
             const now = latest.current.ports.read()
             const intent = visible && resolveGroupSelectionIntent(project, surface.id, visible.instanceId)
             const levelId = intent?.instanceId
-            workspaceRef.current?.dispatchEvent(new CustomEvent('program-canvas-pick', { bubbles: true,
-              detail: !start.additive && levelId === visible?.instanceId ? visible : null }))
+            publishProgramPick(workspaceRef.current, levelId ? project.instances[levelId] : undefined,
+              !start.additive && levelId === visible?.instanceId ? visible : null)
             const target = levelId ? targets.find(value => value.instanceId === levelId) : undefined
             if (levelId && !target) { ports.select([levelId]); return }
             const builtin = leaf && componentDefinitionBuiltinKey(project.definitions[project.instances[leaf.instanceId]?.definitionId])
@@ -1167,8 +1168,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           // cannot consume a later gesture's move/up; never clear a new record.
           if (!sameInputContext(pending) || latest.current.ports.read().contentEdit) { deferredPointer.current = null; return }
           deferredPointer.current = null
-          workspaceRef.current?.dispatchEvent(new CustomEvent('program-canvas-pick', { bubbles: true,
-            detail: !start.additive && id === visible?.instanceId ? visible : null }))
+          publishProgramPick(workspaceRef.current, id ? original.project?.instances[id] : undefined,
+            !start.additive && id === visible?.instanceId ? visible : null)
           const builtin = id && componentDefinitionBuiltinKey(original.project!.definitions[original.project!.instances[id]?.definitionId])
           if (candidate && !wholeNativeKey(builtin || null) && !start.additive) {
             if (!currentSpot(candidate)) { pointer.current = null; return }

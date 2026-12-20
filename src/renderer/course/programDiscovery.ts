@@ -31,12 +31,17 @@ export interface ProgramLocation extends ComponentAuthorRoute {
 const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">'
 
 async function probe(source: string, scriptStart: number, signal?: AbortSignal): Promise<ObservedProgram | undefined> {
+  return runProgramProbe<ObservedProgram>(nonce => {
+    const observer = '(' + observeProgram.toString().replace(/<\/script/gi, '<\\/script') + ')(' + JSON.stringify(nonce) + ');\n'
+    // Keep original body childNodes, including the parser's script element.
+    return source.slice(0, scriptStart) + observer + source.slice(scriptStart)
+  }, signal)
+}
+
+export async function runProgramProbe<T>(render: (nonce: string) => string, signal?: AbortSignal) {
   if (signal?.aborted) return
   const nonce = createBrowserUuid(), leaseId = 'component-' + nonce
-  const observer = '(' + observeProgram.toString().replace(/<\/script/gi, '<\\/script') + ')(' + JSON.stringify(nonce) + ');\n'
-  // Keep original body childNodes, including the parser's script element.
-  const html = (source.slice(0, scriptStart) + observer + source.slice(scriptStart))
-    .replace(/^(\s*<!doctype[^>]*>)?/i, '$&' + policy)
+  const html = render(nonce).replace(/^(\s*<!doctype[^>]*>)?/i, '$&' + policy)
   const desktop = window.desktopAPI
   const lease = desktop?.createComponentBootstrap && desktop.releaseComponentBootstrap
     ? await desktop.createComponentBootstrap({ leaseId, html }) : undefined
@@ -49,8 +54,8 @@ async function probe(source: string, scriptStart: number, signal?: AbortSignal):
   const url = lease?.url ?? URL.createObjectURL(new Blob([html], { type: 'text/html' }))
   try {
     if (signal?.aborted) return
-    return await new Promise<ObservedProgram | undefined>(resolve => {
-      const finish = (result?: ObservedProgram) => {
+    return await new Promise<T | undefined>(resolve => {
+      const finish = (result?: T) => {
         clearTimeout(timer)
         window.removeEventListener('message', receive)
         signal?.removeEventListener('abort', cancel)

@@ -52,8 +52,8 @@ export function selectedProgramCell(cells: ProgramReading[], ref?: ProgramCell) 
 /** Only expose readings with a current, editable address. The same program
  * can also carry detached snapshots, which must not open an unrelated book. */
 export function linkedWorkbookCells(project: CourseProjectV10, instance: ComponentInstance) {
-  return programCellReadings(project, instance).flatMap(({ address, assetId, current, value }) =>
-    assetId && current ? [{ assetId, current, address, value, version: project.assets[assetId]?.workbookVersion }] : [])
+  return programCellReadings(project, instance).flatMap(({ address, assetId, current, value, reading }) =>
+    assetId && current ? [{ assetId, current, address, value, reading, version: project.assets[assetId]?.workbookVersion }] : [])
 }
 
 /** A matching number suggests where to look, never where to write. */

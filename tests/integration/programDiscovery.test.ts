@@ -80,11 +80,11 @@ get('clear').onclick = () => { visited.clear(); display('Pick') }
 display('Pick')
 </script>`
 
-it('follows reversible choices in an isolated frame, traces real shared literals and collapses collection progress', async () => {
+async function withEditor(run: (page: import('playwright').Page) => Promise<void>) {
   const server = await createServer({
     appType: 'custom', configFile: false, logLevel: 'error',
     cacheDir: path.resolve(process.env.AI_SCRATCH ?? 'node_modules/.vite', 'program-discovery'),
-    optimizeDeps: { noDiscovery: true, include: ['acorn', 'parse5'] },
+    optimizeDeps: { noDiscovery: true, include: ['acorn', 'parse5', 'css-select'] },
     server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
   })
   server.middlewares.use('/fixture', (_request, response) => {
@@ -93,7 +93,9 @@ it('follows reversible choices in an isolated frame, traces real shared literals
       import { discoverProgramLocations } from "/src/renderer/course/programDiscovery.ts"
       import { createDomAuthoring } from "/src/components/web/authoringDom.ts"
       import { authorRouteForSource, revealWebAuthorLocation } from "/src/components/web/authoringLocation.ts"
-      Object.assign(window, { discover: discoverProgramLocations, createDomAuthoring, authorRouteForSource, revealWebAuthorLocation })
+      import { plotReadings } from "/src/renderer/course/programWorkbookPlot.ts"
+      import { linkedWorkbookCells } from "/src/renderer/course/programCellReadings.ts"
+      Object.assign(window, { plotReadings, linkedWorkbookCells, discover: discoverProgramLocations, createDomAuthoring, authorRouteForSource, revealWebAuthorLocation })
     </script>`)
   })
   const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
@@ -104,6 +106,15 @@ it('follows reversible choices in an isolated frame, traces real shared literals
     if (!address || typeof address === 'string') throw new Error('Missing fixture port')
     const page = await browser.newPage()
     await page.goto('http://127.0.0.1:' + address.port + '/fixture')
+    await run(page)
+  } finally {
+    await browser.close()
+    await server.close()
+  }
+}
+
+it('follows reversible choices in an isolated frame, traces real shared literals and collapses collection progress', async () => {
+  await withEditor(async page => {
     const discover = (html: string): Promise<ProgramLocation[]> => page.evaluate(source => Reflect.get(window, 'discover')(source), html)
     const routes = await discover(branch)
     expect(routes.map(r => r.id)).toEqual(['start', 'start/n', 'start/s', 'start/n/left', 'start/n/right', 'start/s/left', 'start/s/right'])
@@ -209,8 +220,33 @@ it('follows reversible choices in an isolated frame, traces real shared literals
     const visible = [cards[3]!, cards[4]!].flatMap(card => card.texts.map(t => ({ kind: 'text' as const,
       binding: { kind: 'dom' as const, path: t.elementPath!.map(index => ({ tag: 'p', index })), baseline: t.text, textIndex: t.textIndex } })))
     expect(observedScene(places, visible)?.title).toBe('收束')
-  } finally {
-    await browser.close()
-    await server.close()
-  }
+  })
+}, 20_000)
+
+it('compares loaded plot styles against the published cells and opens by current address', async () => {
+  await withEditor(async page => {
+    const actual = await page.evaluate(async () => {
+      const values = JSON.stringify({ name: 'Now', originalName: 'First', cells: { B2: 20, G2: 20 } })
+      const instance = {
+        data: { html: `<body><div id="line"></div><b></b><b></b><i></i>
+          <script>
+            const data = window.workbook.sheet('First')
+            const line = document.getElementById('line')
+            line.style.left = data.cell('G2') + '%'
+            for (const copy of document.querySelectorAll('b')) copy.style.width = data.cell('B2') + 'px'
+            document.querySelector('i').style.top = '20%'
+            addEventListener('load', () => line.style.left = data.cell('B2') + '%')
+          </script>` },
+        authoring: { workbookProgram: { assetId: 'source', sheet: 'Now', sheetAlias: 'First',
+          read: ['B3', 'G2'], aliases: { B3: 'B2' }, values } },
+      }
+      const cells = Reflect.get(window, 'linkedWorkbookCells')({ assets: {} }, instance)
+      const compare = () => Reflect.get(window, 'plotReadings')(instance, cells, new AbortController().signal)
+      const result = await compare()
+      return { effects: [...result], reused: result === await compare(), frames: window.frames.length,
+        intact: values === instance.authoring.workbookProgram.values }
+    })
+    const line = JSON.stringify({ path: JSON.stringify([['div', 'line', '']]), style: JSON.stringify(['left', '20%']) })
+    expect(actual).toEqual({ effects: [[line, ['Now!B3']]], reused: true, frames: 0, intact: true })
+  })
 }, 20_000)

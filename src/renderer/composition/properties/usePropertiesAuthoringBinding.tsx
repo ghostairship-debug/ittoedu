@@ -240,7 +240,7 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     if (scale && scaleOwner && read.project && !read.error && !componentIsLocked(read.project, scaleOwner.id)) {
       return { onStale: () => report(STALE),
         workbook: !read.selectedField && read.documentId ? {
-          documentId: read.documentId, cells: linkedWorkbookCells(read.project, scaleOwner), context: bookContext,
+          documentId: read.documentId, instance: scaleOwner, cells: linkedWorkbookCells(read.project, scaleOwner), context: bookContext,
         } : undefined,
         scale: {
           maximum: scale.maximum, divisions: scale.divisions,
