@@ -1,6 +1,8 @@
 import { equalComponentValue } from '../../../shared/componentValue'
 import { singleProgramInstance } from '../../../core/course/embeddedProgram'
 import { programCanvasEntry, programMemberText } from '../../../core/course/embeddedProgramFiles'
+import { sourceExcerpt } from '../../../core/tools/literalTextSearch'
+import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { createHtmlSourceLocator, hasHtmlItemAddress } from '../../../shared/html/htmlSourceLocator'
 import { indexHtmlElements, scanHtmlSource, type HtmlSpan } from '../../../shared/html/htmlSourceScanner'
 import { inspectProgramRoutes } from '../../../shared/html/programRoutes'
@@ -17,7 +19,8 @@ export interface ProgramEditProof {
   selectedText?: string[]
   routeChanges?: string[]
   unverified?: string[]
-  members?: { changed: string[]; totalChanged: number; unchanged: number }
+  members?: { changed: string[]; totalChanged: number; unchanged: number
+    excerpts?: { path: string; excerptOffset: number; excerpt: string }[] }
 }
 
 function page(snapshot: DocumentSnapshot, selection?: readonly ToolTarget[]) {
@@ -136,6 +139,17 @@ export function programEditProof(before: DocumentSnapshot, after: DocumentSnapsh
     else changedFiles.push(name)
   }
 
+  // The authored file may have changed while the compiled entry stayed the
+  // same. Quote the first actual difference, never the proposed replacement.
+  const reported = changedFiles.slice(0, 6)
+  const excerpts = reported.flatMap(path => {
+    const left = a.members.get(path), right = b.members.get(path)
+    const next = right?.pending ?? right?.text()
+    if (next === undefined) return []
+    const previous = left?.pending ?? left?.text()
+    const change = previous === undefined ? undefined : documentSourceReplacement(previous, next)
+    return [{ path, ...sourceExcerpt(next, change?.from ?? 0) }]
+  })
   const prior = Object.entries(a.records)
   const positions = prior.filter(([, record]) => record.overrides.geometry)
   if (positions.length) {
@@ -202,6 +216,7 @@ export function programEditProof(before: DocumentSnapshot, after: DocumentSnapsh
   }
   return { beforeRevision: before.revision, revision: after.revision, stylesChanged, changed, unchanged,
     ...(routeChanges.length && { routeChanges }),
-    ...(names.size > 1 && { members: { changed: changedFiles.slice(0, 6), totalChanged: changedFiles.length, unchanged: unchangedFiles } }),
+    ...(names.size > 1 && { members: { changed: reported, totalChanged: changedFiles.length, unchanged: unchangedFiles,
+      ...(excerpts.length && { excerpts }) } }),
     ...(selectedText.length && { selectedText }), ...(unverified.size && { unverified: [...unverified] }) }
 }

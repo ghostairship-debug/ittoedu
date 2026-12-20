@@ -84,12 +84,15 @@ it('reports the actual changed author member, independent of the generated scrip
     const files = ['index.html', 'products.js', 'mark.svg'].map(path => {
       const id = path + n
       model.project.assets[id] = { id, path, programFileVersion: path === 'products.js' ? 'v' + n : 'v1' }
+      if (path === 'products.js') model.resources.assets[id] = new TextEncoder().encode(
+        '// unchanged\r\nexport const time = "' + (n ? '17:00' : '16:30') + '"')
       return { path, assetId: id }
     })
     item.instance.authoring!.programOriginal = { entry: 'index.html', version: 'snapshot-' + n, files }
   }
   expect(programEditProof(before.snapshot, after.snapshot, [])?.members)
-    .toEqual({ changed: ['products.js'], totalChanged: 1, unchanged: 2 })
+    .toEqual({ changed: ['products.js'], totalChanged: 1, unchanged: 2,
+      excerpts: [{ path: 'products.js', excerptOffset: 14, excerpt: 'export const time = "17:00"' }] })
 })
 
 it('coalesces plain dynamic notices only for committed host writes while preserving raw and located diagnostics', () => {

@@ -1,3 +1,13 @@
+/** Keep the same source coordinates for reads and post-edit excerpts. */
+export function sourceExcerpt(source: string, index: number, length = 0,
+  lineStart = index ? source.lastIndexOf('\n', index - 1) + 1 : 0) {
+  let excerptOffset = Math.max(lineStart, index - 100)
+  let excerptEnd = Math.min(source.length, Math.max(index + length, excerptOffset + 240))
+  if (/[\uDC00-\uDFFF]/u.test(source[excerptOffset] ?? '') && /[\uD800-\uDBFF]/u.test(source[excerptOffset - 1] ?? '')) excerptOffset--
+  if (/[\uD800-\uDBFF]/u.test(source[excerptEnd - 1] ?? '') && /[\uDC00-\uDFFF]/u.test(source[excerptEnd] ?? '')) excerptEnd++
+  return { excerptOffset, excerpt: source.slice(excerptOffset, excerptEnd) }
+}
+
 /** Literal UTF-16 text locations shared by disk and current project-file reads. */
 export function literalTextMatches(source: string, query: string, options: {
   offset?: number; limit?: number; line?: number; lineStart?: number
@@ -10,12 +20,8 @@ export function literalTextMatches(source: string, query: string, options: {
     const index = source.indexOf(query, offset)
     if (index < 0) break
     for (let i = offset; i < index; i++) if (source.charCodeAt(i) === 10) { line++; lineStart = i + 1 }
-    let excerptOffset = Math.max(lineStart, index - 100)
-    let excerptEnd = Math.min(source.length, Math.max(index + query.length, excerptOffset + 240))
-    if (/[\uDC00-\uDFFF]/u.test(source[excerptOffset] ?? '') && /[\uD800-\uDBFF]/u.test(source[excerptOffset - 1] ?? '')) excerptOffset--
-    if (/[\uD800-\uDBFF]/u.test(source[excerptEnd - 1] ?? '') && /[\uDC00-\uDFFF]/u.test(source[excerptEnd] ?? '')) excerptEnd++
     matches.push({ line, column: index - lineStart + 1, offset: index, matchLength: query.length,
-      offsetUnit: 'utf-16-code-unit', excerptOffset, excerpt: source.slice(excerptOffset, excerptEnd) })
+      offsetUnit: 'utf-16-code-unit', ...sourceExcerpt(source, index, query.length, lineStart) })
     offset = index + query.length
     for (let i = index; i < offset; i++) if (source.charCodeAt(i) === 10) { line++; lineStart = i + 1 }
   }
