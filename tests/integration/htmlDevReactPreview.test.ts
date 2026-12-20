@@ -3,12 +3,48 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { chromium, type Browser } from 'playwright'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
 import { HtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { HtmlDevelopmentStatus, HtmlPreviewLease } from '../../src/shared/workbench/htmlPreview'
 import { makeGlb } from './fixtures/makeGlb'
+
+it('recognises a late Vite manifest on the existing HTML lease without requesting or running a script', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vite-recognition-'))
+  const filename = path.join(root, 'index.html'), manifest = path.join(root, 'package.json')
+  const owner = { processId: 1, frameToken: 'main', documentToken: 'late-manifest' }
+  const policy = new PreviewNetworkPolicy()
+  policy.activateDocument(owner)
+  const source = '<main>当前网页</main><script type="module" src="/app/entry.ts"></script>'
+  const snapshot: DocumentSnapshot = { documentId: 'doc', epoch: 'e', revision: 1, dirty: false, saving: false,
+    recoverable: true, undoDepth: 0, redoDepth: 0, binding: { kind: 'file', path: filename, version: null, bindingVersion: 1 },
+    model: { kind: 'text', source, resources: { assets: {}, components: {} } } }
+  const confirmDevelopment = vi.fn(async () => false)
+  const preview = new HtmlPreviewService({ readDocument: async () => snapshot, confirmDevelopment,
+    networkPolicy: policy, networkOwner: () => owner, currentMainFrame: () => ({ ...owner, webContentsId: 1 }) })
+  try {
+    await fs.writeFile(filename, source)
+    const lease = await preview.open({ type: 'html-preview.open', documentId: 'doc', epoch: 'e', expectedBindingVersion: 1, tabId: 'tab' })
+    expect(lease.development).toBeUndefined()
+    const status = (tabId = 'tab') => preview.development({ type: 'html-preview.development', leaseId: lease.leaseId, tabId, action: 'status' })
+    await fs.writeFile(manifest, JSON.stringify({ scripts: { dev: 'other-tool' } }))
+    expect(await status()).toEqual({ running: false, recognized: false })
+    await fs.writeFile(manifest, JSON.stringify({ scripts: { dev: 'vite --mode local' } }))
+    expect((await status('another-tab')).issue).toBeTruthy()
+    expect(await status()).toEqual({ running: false, recognized: true })
+    const context = await preview.automationContext(lease.leaseId, lease.loadId, lease.revision)
+    expect(context.lease.development?.running).toBe(false)
+    expect(context.lease.url).toBe(lease.url)
+    expect(confirmDevelopment).not.toHaveBeenCalled()
+    expect((await fs.readdir(root)).sort()).toEqual(['index.html', 'package.json'])
+  } finally {
+    preview.dispose()
+    await fs.rm(manifest, { force: true })
+    await fs.rm(filename, { force: true })
+    await fs.rmdir(root)
+  }
+})
 
 it('keeps the current preview entry and modules together until an explicit draft refresh', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vite-draft-'))

@@ -20,6 +20,7 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
   const [issue, setIssue] = useState<string>()
   const [models, setModels] = useState<HtmlPreviewLease['localModels']>()
   const request = useRef(0)
+  const pendingCheck = useRef(false)
   useLayoutEffect(() => {
     setBusy(false)
     setModels(undefined)
@@ -28,7 +29,7 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
   useEffect(() => { setIssue(development?.issue) }, [tabId, documentId, lease?.epoch, lease?.bindingVersion, development?.issue])
 
   const operate = useCallback(async (action: 'start' | 'current' | 'stop' | 'status' | 'styles') => {
-    if (!leaseId || !documentId || !development || busy) return
+    if (!leaseId || !documentId || busy || !development && action !== 'status') return
     const ticket = ++request.current
     const manual = action !== 'status'
     try {
@@ -43,6 +44,10 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
       if (action === 'styles' && !(frame instanceof HTMLIFrameElement)) throw new Error('请先切换到网页预览。')
       const next = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.development', leaseId, tabId, action })
       if (ticket !== request.current) return
+      if (!development) {
+        if (next.recognized) onChange(next)
+        return
+      }
       if (frame instanceof HTMLIFrameElement && next.styles?.length) await applyStyles(frame, lease!.loadId, next.styles)
       if (ticket !== request.current) return
       setIssue(next.issue || (!manual && !next.running ? '开发服务已退出，可点击“启动开发服务”重试。' : undefined))
@@ -59,6 +64,20 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
       if (manual && ticket === request.current) setBusy(false)
     }
   }, [lease, leaseId, documentId, development, tabId, busy, composing, onChange])
+
+  // Listen during the first open too. A manifest can be written while the entry's assets are being collected.
+  useEffect(() => {
+    const subscribe = window.desktopAPI?.onWorkspaceFilesChanged ?? window.desktopAPI?.workspaceFiles?.subscribe
+    if (!subscribe || development || lease?.bindingVersion === 0) { pendingCheck.current = false; return }
+    const check = () => {
+      pendingCheck.current = !active || !leaseId
+      if (!pendingCheck.current) void operate('status')
+    }
+    if (pendingCheck.current) check()
+    return subscribe(({ changedPaths }) => {
+      if (!changedPaths || changedPaths.some(name => /(^|[\\/])(package\.json|node_modules)$/i.test(name))) check()
+    })
+  }, [active, development, leaseId, lease?.bindingVersion, operate])
 
   useEffect(() => {
     if (!active || !development?.running || busy) return

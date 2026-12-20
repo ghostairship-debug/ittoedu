@@ -166,6 +166,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const serviceChanged = useCallback((development: HtmlDevelopmentStatus) => {
     if (!lease) return
     setLease(current => current?.leaseId === lease.leaseId ? { ...current, development } : current)
+    if (!lease.development && !development.running) return
     // An unexpected exit can arrive during IME composition. Keep the live editor until its final input.
     if (composing.current) deferredReload.current = lease.leaseId
     else reloadPreview.current?.()
@@ -176,9 +177,10 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const liveDraft = useRef<{ loadId: string; revision: number } | null>(null)
   useEffect(() => () => {
     const opened = openedLease.current
+    const files = window.desktopAPI?.workspaceFiles
     openedLease.current = null
-    if (opened) leaseQueue.current = leaseQueue.current.then(async () => {
-      await window.desktopAPI.workspaceFiles?.({ type: 'html-preview.release', leaseId: opened.leaseId, tabId }).catch(() => {})
+    if (opened && files) leaseQueue.current = leaseQueue.current.then(async () => {
+      await files({ type: 'html-preview.release', leaseId: opened.leaseId, tabId }).catch(() => {})
     })
   }, [documentId, epoch, tabId])
   const viewPosition = useMemo(() => ({ current: { index: 0, scroll: 0 } }), [documentId, epoch])

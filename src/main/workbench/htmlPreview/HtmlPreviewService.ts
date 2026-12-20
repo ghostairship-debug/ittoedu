@@ -313,6 +313,11 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (lease && sameOwner(lease.owner, owner)) this.removeBootstrap(lease)
   }
 
+  private async discoverDevelopment(root: string, entryName: string) {
+    if (root && entryName.toLowerCase() === 'index.html' && this.options.confirmDevelopment && await readViteDevScript(root))
+      return new LocalDevelopment(root, this.options.confirmDevelopment)
+  }
+
   async open(request: OpenRequest): Promise<HtmlPreviewLease> {
     if (this.disposed) throw new Error('HTML preview service is disposed')
     const current = this.currentOwner()
@@ -351,8 +356,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       && old.webContentsId === current.frame.webContentsId && sameOwner(old.owner, current.owner)
       && old.public.documentId === snapshot.documentId && old.public.epoch === snapshot.epoch
       && sameBinding(old.binding, binding) && old.rootRealPath === rootRealPath && old.entryRealPath === entryRealPath)
-    const development = previous?.development ?? (rootRealPath && entryName.toLowerCase() === 'index.html' && this.options.confirmDevelopment
-      && await readViteDevScript(rootRealPath) ? new LocalDevelopment(rootRealPath, this.options.confirmDevelopment) : undefined)
+    const development = previous?.development ?? await this.discoverDevelopment(rootRealPath, entryName)
     if (development?.starting) await development.starting
     if (development?.draftEntry !== undefined) {
       // Reload can renew a frame, but cannot attach a newer HTML entry to an
@@ -451,16 +455,27 @@ export class HtmlPreviewService implements HtmlPreviewHost {
 
   async development(request: Extract<HtmlPreviewRequest, { type: 'html-preview.development' }>) {
     const lease = this.leases.get(request.leaseId)
-    const session = lease?.development
-    if (!lease || !session || lease.tabId !== request.tabId || !sameOwner(lease.owner, this.options.networkOwner())) {
+    if (!lease || lease.tabId !== request.tabId || !sameOwner(lease.owner, this.options.networkOwner())
+      || !lease.development && request.action !== 'status') {
       return { running: false, issue: '当前项目预览已关闭或已切换，请重新加载。' }
     }
+    const session = lease.development
     // An external rename must not prevent the tab from stopping its process.
-    if (request.action === 'stop') return session.stop()
+    if (request.action === 'stop' && session) return session.stop()
     if (!await this.snapshotFor(lease)) {
-      if (lease.development === session) await session.stop()
+      if (lease.development === session) await session?.stop()
       this.removeLease(lease)
       return { running: false, issue: '网页入口已变化，开发服务已停止。请重新打开项目。' }
+    }
+    // package.json may arrive after a live index page. Attach only the controls, keeping the frame intact.
+    if (!session) {
+      const found = await this.discoverDevelopment(lease.rootRealPath, lease.entryName)
+      if (!found) return { running: false, recognized: false }
+      if (!lease.development) {
+        lease.development = found
+        lease.public.development = found.status
+      }
+      return { ...lease.development.status, recognized: true }
     }
     if (request.action === 'start') return session.start(async () => Boolean(await this.snapshotFor(lease)))
     if (request.action === 'current' || request.action === 'styles') {
@@ -481,7 +496,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     const status = session.status
     if (status.running && lease.developmentModels?.size)
       status.localModels = Array.from(lease.developmentModels, ([path, name]) => ({ name, path }))
-    return status
+    return { ...status, recognized: true }
   }
 
   async release(request: ReleaseRequest): Promise<{ released: boolean }> {

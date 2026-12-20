@@ -122,6 +122,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const [issue, setIssue] = useState<string | null>(null)
   const [responsiveNotice, setResponsiveNotice] = useState<string | null>(null)
   const [diagnostics, setDiagnostics] = useState<string[]>([])
+  const [dismissedProject, setDismissedProject] = useState<string>()
+  const projectHint = lease.development && !lease.development.running && dismissedProject !== lease.loadId
   const [hand, setHand] = useState(false)
   const [page, setPage] = useState(0)
   const [pageCount, setPageCount] = useState(0)
@@ -888,12 +890,13 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       重新加载会重置页面内的计数、输入等运行状态，也可稍后从“更多”重载。
       <button type="button" onClick={refreshPreservingView}>重载并采用当前稿</button>
     </div>}
-    {frameReady && !stale && diagnostics.length > 0 && <div className="html-preview-pane__notice html-preview-pane__diagnostics">
-      <span role="status" title={diagnostics.join(' · ')}>预览提示　{diagnostics.map(message =>
-        lease.development && !lease.development.running && message.includes('Failed to resolve module specifier')
-          ? '此网页依赖项目模块。确认工程可信后，点“预览当前稿”用 Vite 加载。'
-          : message).join(' · ')}</span>
-      <button type="button" aria-label="关闭预览提示" onClick={() => setDiagnostics([])}>关闭</button>
+    {frameReady && !stale && (projectHint || diagnostics.length > 0) && <div className="html-preview-pane__notice html-preview-pane__diagnostics">
+      <span role="status" title={diagnostics.join(' · ')}>预览提示　{projectHint && <>已识别 Vite 工程。当前直接预览 HTML，尚未接入开发服务。确认工程可信后，点“预览当前稿”加载工程。 </>}
+        {diagnostics.join(' · ')}</span>
+      <button type="button" aria-label="关闭预览提示" onClick={() => {
+        if (projectHint) setDismissedProject(lease.loadId)
+        setDiagnostics([])
+      }}>关闭</button>
     </div>}
     <div className="html-preview-pane__workspace">
       <div className="html-preview-pane__body document-canvas" {...canvas.viewport}>

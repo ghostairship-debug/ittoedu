@@ -215,6 +215,8 @@ export type HtmlPreviewResolvedTarget =
   | { handle: string; status: 'not-editable'; reason: 'script-created' | 'not-unique' | 'source-changed' | 'unsupported-target' }
 
 export interface HtmlDevelopmentStatus {
+  /** A status check can discover a project after its entry was opened. It never starts the script. */
+  recognized?: boolean
   running: boolean
   styles?: { id: string; css: string }[]
   currentDraft?: boolean
