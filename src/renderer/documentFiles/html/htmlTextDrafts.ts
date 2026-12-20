@@ -1,7 +1,7 @@
 import { mapMarkdownRange } from '../../../core/tools/ToolTargets'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
 import type { ComponentAuthorRecord } from '../../../shared/contracts/component-platform/runtime'
-import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
+import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { equalComponentValue } from '../../../shared/componentValue'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
@@ -55,6 +55,26 @@ function textRange(target: HtmlSelectedTarget, source: string) {
     ? { from: valueSpan.start, to: valueSpan.end } : null
 }
 
+// The stored baseline repeats the rendered text. Neither it nor a regenerated
+// player is another candidate for the selected text node.
+function mapSourceText(before: string, after: string, from: number, to: number) {
+  if (before === after) return { from, to }
+  const prior = analyzeHtmlAuthoringRecords(before), current = analyzeHtmlAuthoringRecords(after)
+  let offset = 0
+  for (const region of prior.omitted) {
+    if (region.end <= from) offset += region.end - region.start
+    else if (region.start < to) throw new Error(sourceChanged)
+  }
+  const mapped = mapMarkdownRange(prior.source, current.source,
+    { kind: 'markdown-range', from: from - offset, to: to - offset })
+  for (const region of current.omitted) {
+    if (region.start > mapped.from) break
+    mapped.from += region.end - region.start
+    mapped.to += region.end - region.start
+  }
+  return mapped
+}
+
 function mapped(draft: HtmlTextDraft, source: string, records: () => ReturnType<typeof readHtmlAuthoringRecords>) {
   const address = draft.authoring ?? draft.sourceAuthoring
   const current = address && records()[address.authorKey]
@@ -76,7 +96,7 @@ function mapped(draft: HtmlTextDraft, source: string, records: () => ReturnType<
     if (value !== draft.original) throw new Error(sourceChanged)
     return { from: 0, to: 0 }
   }
-  return mapMarkdownRange(draft.source, source, { kind: 'markdown-range', from: draft.from, to: draft.to })
+  return mapSourceText(draft.source, source, draft.from, draft.to)
 }
 
 function encoded(value: string, source: string, previous: string): string {
@@ -211,7 +231,7 @@ export class HtmlTextDrafts {
           const value = encoded(draft.value, draft.source, draft.source.slice(draft.from, draft.to))
           const intended = draft.source.slice(0, draft.from) + value + draft.source.slice(draft.to)
           if (intended === source) return []
-          const range = mapMarkdownRange(intended, source, { kind: 'markdown-range', from: draft.from, to: draft.from + value.length })
+          const range = mapSourceText(intended, source, draft.from, draft.from + value.length)
           if (source.slice(range.from, range.to) === value && this.completeText(source, range)) return []
         }
       } catch { /* The intended value is not in the current source; retain the original input. */ }

@@ -406,9 +406,11 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       if (!rect.width || !rect.height) return null
       const { x, y, width, height } = rect
       const first = run.fragments[0]!
+      // Display gaps split one source run. Its owner may carry only a move
+      // or style when the image itself lives in the HTML.
       const observation = authoring.describe(first)
       return { handle: handleOf(first), kind: 'text', rawText: run.text, attributeName: null,
-        ...(observation?.record.overrides.inlineImage && { bindingStatus: observation.bindingStatus,
+        ...(observation && { bindingStatus: observation.bindingStatus,
           authoring: { authorKey: observation.authorKey, record: observation.record } }),
         domPath: pathFor(element, sourceChildren), sectionOrder: sectionOrder(element, sourceChildren),
         scriptCreated: run.fragments.some(fragment => tracking.isRuntimeNode(fragment)),

@@ -14,6 +14,8 @@ import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDr
 import type { HtmlSelectedTarget } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import type { HtmlPreviewEditContext } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html/htmlSourceStructure'
+import { createFlowBilateralDom } from '../../src/shared/flowBilateralLayout'
+import { htmlImageLayout } from '../../src/shared/html/htmlInlineImageStyle'
 import { mountHtmlPreviewAgent } from '../../src/player/htmlPreview/htmlPreviewAgent'
 import { createElement } from 'react'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
@@ -184,6 +186,16 @@ it('keeps manual geometry when an exactly mapped HTML text value changes', async
   if (saved.kind !== 'text') throw new Error('text')
   expect(extractHtmlAuthoringRecords(saved.source).source).toContain('<p data-item-id="b">new value</p>')
   expect(readHtmlAuthoringRecords(saved.source)[value.authorKey]).toMatchObject({ binding: { baseline: 'new value' }, overrides: { geometry: { translateX: 20, translateY: 10 } } })
+  // A committed session update can reach the renderer before the edit ACK.
+  // Only the exact source occurrence can settle the active input.
+  const active = new HtmlTextDrafts()
+  active.change({ report: targets[0]!, resolved }, source, 'new value')
+  active.reconcile(saved.source)
+  expect(active.read()).toHaveLength(0)
+  const notApplied = new HtmlTextDrafts()
+  notApplied.change({ report: targets[0]!, resolved }, source, 'new value')
+  notApplied.reconcile(saved.source.replace('>new value</p>', '>same</p>'))
+  expect(notApplied.read()).toHaveLength(1)
   const nextRecord = readHtmlAuthoringRecords(saved.source)[value.authorKey]
   await service.resolveTarget({ type: 'html-preview.resolve-target', leaseId: 'lease', loadId: 'load', revision: 1,
     targets: [{ ...targets[0]!, rawText: 'new value', authoring: { authorKey: value.authorKey, record: nextRecord } }] }, { ...context, snapshot: session.read() })
@@ -299,6 +311,22 @@ it('applies the first static anchor ACK to the same live handle without rerunnin
     expect(target.style.translate).toContain('25px')
     expect(document.querySelector('p')!.style.translate).toBe('')
     expect(session.read().undoDepth).toBe(1)
+    // A source image, unlike a projected one, is not stored on the text record.
+    // Its display gaps still have to report the same anchored text owner.
+    const first = target.firstChild as Text
+    const image = document.createElement('img')
+    image.style.setProperty('--flow-bilateral', '1')
+    target.prepend(image)
+    const layout = htmlImageLayout.mount(image)!
+    try {
+      createFlowBilateralDom().applyFlowBilateralDomGaps(target, [{ node: first, offset: 2, width: 60 }])
+      hit.mockImplementation(() => consumer.describe(target.lastChild!) ?? undefined)
+      posted.mockClear()
+      target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      const wrapped = posted.mock.calls.map(call => call[0]).find(item => item.event === 'targets')!.targets[0]
+      expect(wrapped.rawText).toBe('same')
+      expect(wrapped.authoring?.authorKey).toBe(report.authoring.authorKey)
+    } finally { layout.destroy(); image.remove() }
     message({ type: 'html-preview.authoring-records', loadId: 'load', records: {} })
     expect(target.style.translate).toBe('')
     message({ type: 'html-preview.edit-mode', loadId: 'load', requestId: 'finish', enabled: false })
