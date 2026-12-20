@@ -226,7 +226,7 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
   const valueOf = (node: Target) => node.nodeType === 3 ? imageLayout?.textRun(node as Text)?.text ?? node.nodeValue ?? '' : graphic(node) ? '' : (node as HTMLImageElement).getAttribute('src') ?? ''
   const setText = (node: Text, value: string | null) => {
     for (const fragment of imageLayout?.textRun(node)?.fragments.slice(1) ?? []) fragment.remove()
-    node.nodeValue = value
+    node.nodeValue = value ?? ''
   }
   const authorValueOf = (node: Target) => node.nodeType === 3 ? options.originalText?.(node as Text) ?? valueOf(node)
     : options.resourceReference?.(valueOf(node)) ?? valueOf(node)
