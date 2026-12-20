@@ -15,8 +15,7 @@ import { selectSelectedNodeIds, useEditorStore } from '../store/editorStore'
 import { captureOfficePlacement, useCourseTableSources } from '../composition/XlsxCourseTables'
 import type { WorkspaceSourcePanel } from '../composition/embeddedWorkbookLinks'
 import { EmbeddedOfficeSource } from '../ui/properties/EmbeddedWorkbookPropertiesSource'
-import { OfficeSession, originalWorkbookTarget } from '../ui/workspaces/EmbeddedOfficeEditor'
-import type { OriginalWorkbookTarget } from '../ui/workspaces/EmbeddedWorkbookEditor'
+import { OfficeSession, originalWordTarget, originalWorkbookTarget, type OriginalOfficeTarget } from '../ui/workspaces/EmbeddedOfficeEditor'
 import { checkLinkTarget } from '../composition/workspaceLinkTarget'
 import { extractExistingOriginal, placeExistingOriginal } from '../composition/placeExistingOriginal'
 import { expandProgramOriginal, packProgramOriginal, packProgramWithCanvas, standaloneProgramHtml } from '../composition/programOriginal'
@@ -54,7 +53,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
   const [bundle, setBundle] = useState<OfficeBundleStart>()
-  const [workbook, setWorkbook] = useState<OriginalWorkbookTarget>()
+  const [office, setOffice] = useState<OriginalOfficeTarget>()
   const [programFiles, setProgramFiles] = useState<{ target: OfficeBundleStart['target']; instanceId: string; field?: ComponentAuthorField }>()
   const [incoming, setIncoming] = useState<{ id: string; workspaceId: string; paths: string[]; path: string }>()
   const { directory, files } = useWorkspaceMediaSource()
@@ -88,7 +87,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     return current
   }
 
-  async function act(source: WorkspaceEmbeddedSource, action: 'share' | 'place' | 'extract' | 'reveal' | 'expand' | 'edit' | 'canvas' | 'page' | 'workbook' | 'choose' | 'import') {
+  async function act(source: WorkspaceEmbeddedSource, action: 'share' | 'place' | 'extract' | 'reveal' | 'expand' | 'edit' | 'canvas' | 'page' | 'workbook' | 'word' | 'choose' | 'import') {
     if (pending || !inventory) return
     setIssue(''); setNotice('')
     setPending(action === 'place' || action === 'share' ? '正在放置原件…' : action === 'extract' || action === 'canvas' || action === 'page' ? '正在取出原件…'
@@ -104,7 +103,9 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         close()
       } else if (action === 'workbook') {
         const area = source.readers.find(reader => reader.areas)?.areas ?? source.views[0]?.areas
-        setWorkbook(originalWorkbookTarget({ assetId: source.id, sheet: area?.sheet ?? '', cell: area?.ranges[0]?.split(':')[0] || 'A1' }))
+        setOffice(originalWorkbookTarget({ assetId: source.id, sheet: area?.sheet ?? '', cell: area?.ranges[0]?.split(':')[0] || 'A1' }))
+      } else if (action === 'word') {
+        setOffice(originalWordTarget(source.id))
       } else if (action === 'edit') {
         const selection = kernel.readView().interactionSelection
         const field = selection?.kind === 'author-field' && source.views.some(view => view.instanceId === selection.instanceId)
@@ -372,6 +373,8 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         {source.format === 'xlsx' && used?.has(source.id) && window.desktopAPI?.embeddedWorkbook &&
           <button type="button" disabled={disabled} title="编辑工程里的原表，已关联的读数一起更新。"
             onClick={() => void act(source, 'workbook')}>编辑工作簿</button>}
+        {source.format === 'docx' && used?.has(source.id) && window.desktopAPI?.embeddedOffice &&
+          <button type="button" disabled={disabled} onClick={() => void act(source, 'word')}>编辑 Word 文档</button>}
         {place && <button type="button" disabled={disabled} title={source.format === 'pptx' ? '从第一页开始，可在属性中切换' : '新视图共用这一份原件'}
           onClick={() => void act(source, 'place')}>放到当前页</button>}
         <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出原件</button>
@@ -431,7 +434,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     onKeyDown={event => event.stopPropagation()} onCancel={event => {
       if (event.target !== event.currentTarget) return
       event.preventDefault()
-      if (!pending && !workbook) close()
+      if (!pending && !office) close()
     }}>
     <header>
       <Files size={18} aria-hidden="true" /><h2>{offsetTarget ? '位置调整' : '工程原件与关联'}</h2>
@@ -465,8 +468,8 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         : !issue && <span>{offsetTarget ? '关闭窗口可保留现有位移。' : '重新放置使用同一份原件。取出的文件可单独编辑。'}</span>}
     </footer>
     {programFiles && <ProgramFilesDialog {...programFiles} apply={editProgramFiles} close={() => setProgramFiles(undefined)} />}
-    {workbook && <OfficeSession target={workbook} close={() => {
-      setWorkbook(undefined)
+    {office && <OfficeSession target={office} close={() => {
+      setOffice(undefined)
       if (inventory?.revision !== useEditorStore.getState().courseView.snapshot?.revision) setReload(value => value + 1)
     }} />}
     {bundle && <OfficeBundleDialog start={bundle} changed={stale} close={path => {

@@ -6,7 +6,8 @@ import { applyOfficeContent } from '../../src/main/workbench/office/OfficeConten
 import { projectEmbeddedOffice } from '../../src/main/workbench/office/embeddedOfficeProjection'
 import { projectEmbeddedWorkbook } from '../../src/main/workbench/office/embeddedWorkbookProjection'
 import { currentEmbeddedSources } from '../../src/main/workbench/workspaceEmbeddedReferences'
-import { insertEmbeddedOffice } from '../../src/renderer/composition/embeddedOffice'
+import { insertEmbeddedOffice, readEmbeddedOffice } from '../../src/renderer/composition/embeddedOffice'
+import * as wordKernel from '../../src/renderer/documentFiles/office/wordEditorKernel'
 import * as preview from '../../src/renderer/composition/officePreview'
 import { XlsxCourseTables } from '../../src/renderer/composition/XlsxCourseTables'
 import { CourseOriginalsDialog } from '../../src/renderer/documents/CourseOriginalsDialog'
@@ -86,6 +87,62 @@ it('edits a workbook behind a program root, including undo, redo and saving the 
   expect(await screen.findByRole('button', { name: '编辑工作簿' })).toBeEnabled()
 }, 15000)
 
+async function openWordOriginal() {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const create = wordKernel.createWordEditor
+  let word!: ReturnType<typeof create>
+  vi.spyOn(wordKernel, 'createWordEditor').mockImplementation((...args) => {
+    word = create(...args)
+    word.view.setProps({ handleScrollToSelection: () => true })
+    return word
+  })
+  fireEvent.click(await screen.findByRole('button', { name: '编辑 Word 文档' }))
+  await waitFor(() => expect(word?.view).toBeDefined(), { timeout: 5000 })
+  return async (text: string) => {
+    act(() => { word.view.dispatch(word.view.state.tr.insertText(text)) })
+    fireEvent.click(screen.getByRole('button', { name: '完成编辑' }))
+    await waitFor(() => expect(screen.queryByTestId('embedded-docx')).toBeNull())
+  }
+}
+
+it('edits a hidden Word original in one history entry without revealing it or bypassing a lock', async () => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true }, close(this: HTMLDialogElement) { this.open = false },
+  })
+  vi.stubGlobal('desktopAPI', { embeddedOffice: projectEmbeddedOffice })
+  const host = await createV10StoreHost(createBlankCourseProjectV10(), undefined, false)
+  await useEditorStore.getState().connectCourseDocuments(host.api)
+  const { courseKernel: kernel, courseBridge } = useEditorStore.getState()
+  const { bytes } = await applyOfficeContent(undefined, { format: 'docx', operation: 'create',
+    blocks: [{ type: 'paragraph', text: '家长通知' }] })
+  const id = await insertEmbeddedOffice(kernel, kernel.captureTarget(), { format: 'docx', name: '通知.docx', bytes })
+  await courseBridge.edit([{ type: 'instance.patch', instanceId: id, patch: { visible: false, locked: true } }])
+  const inspect = async () => ({ projectId: host.model().project.id, revision: host.first.read().revision, internal: currentEmbeddedSources(host.model()) })
+  render(<XlsxCourseTables><CourseOriginalsDialog documentId={host.first.documentId} epoch={host.first.read().epoch}
+    inspect={inspect} place close={vi.fn()} /></XlsxCourseTables>)
+  const open = () => screen.findByRole('button', { name: '编辑 Word 文档' })
+  fireEvent.click(await open())
+  expect(await screen.findByText(/使用这份原件且已锁定/)).toBeVisible()
+  expect(screen.queryByTestId('embedded-docx')).toBeNull()
+  await act(async () => { await courseBridge.edit([{ type: 'instance.patch', instanceId: id, patch: { locked: false } }]) })
+  fireEvent.click(screen.getByRole('button', { name: '刷新原件列表' }))
+  await waitFor(async () => expect(await open()).toBeEnabled())
+  const before = host.first.read().undoDepth
+  const insert = await openWordOriginal()
+  expect(host.model().project.instances[id].visible).toBe(false)
+  await insert('周六')
+  const text = async () => {
+    const { inspection } = await readEmbeddedOffice(kernel, id)
+    return inspection.format === 'docx' && inspection.paragraphs[0].text
+  }
+  expect(await text()).toBe('周六家长通知')
+  expect(host.first.read().undoDepth).toBe(before + 1)
+  expect(host.model().project.instances[id].visible).toBe(false)
+  await act(async () => { await courseBridge.undo(host.first.documentId) })
+  expect(await text()).toBe('家长通知')
+  expect(host.model().project.instances[id].visible).toBe(false)
+}, 15000)
+
 it('manages unplaced workbook and Word sources in the originals dialog without exposing an orphan to edits', async () => {
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) { this.open = true }, close(this: HTMLDialogElement) { this.open = false },
@@ -161,7 +218,14 @@ it('manages unplaced workbook and Word sources in the originals dialog without e
   await click(excel, '采用并关联')
   expect(display()).toBe('本期 21 人')
   expect(document.getByText(/工程内已单独修改/)).toBeVisible()
-  expect(document.getByRole('button', { name: '刷新文档' })).toBeDisabled()
+  // Same-source Word refresh can merge changes, but an unchanged external
+  // document must not roll back the newer reading supplied by the workbook.
+  const linkedVersion = h.model().project.assets.word.officeVersion
+  const depth = h.first.read().undoDepth
+  await click(document, '刷新文档')
+  expect(display()).toBe('本期 21 人')
+  expect(h.model().project.assets.word.officeVersion).toBe(linkedVersion)
+  expect(h.first.read().undoDepth).toBe(depth)
   fireEvent.change(excel.getByLabelText('关联方式'), { target: { value: 'manual' } })
   await click(excel, '暂停实时跟随')
   expect(h.model().project.assets.book.workspaceLink?.mode).toBe('manual')
@@ -186,4 +250,10 @@ it('manages unplaced workbook and Word sources in the originals dialog without e
   expect(display()).toBe('本期 18 人')
   expect(Object.keys(h.model().project.instances)).toHaveLength(2)
   expect(screen.queryByText(/当前稿已变化/)).toBeNull()
+  const before = h.first.read().undoDepth
+  const insert = await openWordOriginal()
+  await insert('周六')
+  expect(display()).toBe('周六本期 18 人')
+  expect(Object.keys(h.model().project.instances)).toHaveLength(2)
+  expect(h.first.read().undoDepth).toBe(before + 1)
 }, 20000)

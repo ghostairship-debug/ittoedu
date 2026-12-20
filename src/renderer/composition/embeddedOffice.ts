@@ -76,9 +76,9 @@ export function inspectEmbeddedOffice(format: EmbeddedOfficeFormat, name?: strin
 
 // A pending input can finish after the foreground tab or slide has changed.
 // Its source still belongs to the document and asset that opened the editor.
-function capture(kernel: EditorStoreKernel, instanceId: string, owner?: EmbeddedOfficeOwner) {
+function capture(kernel: EditorStoreKernel, address: EmbeddedSourceAddress, owner?: EmbeddedOfficeOwner) {
   const target = kernel.captureOwnedTarget?.(owner?.documentId) ?? kernel.captureTarget(owner?.documentId)
-  const { id, name, bytes, format } = embeddedOfficeSource(target, instanceId)
+  const { id, name, bytes, format } = embeddedOfficeSource(target, address)
   if (owner && (owner.epoch !== target.epoch || owner.assetId !== id))
     throw new Error('内嵌文档已切换，请回到原件重新编辑。')
   return { target, source: { id, name, bytes, format } }
@@ -129,29 +129,29 @@ export async function insertEmbeddedOffice(kernel: EditorStoreKernel, target: Ca
   return instanceId
 }
 
-export async function readEmbeddedOffice(kernel: EditorStoreKernel, instanceId: string, owner?: EmbeddedOfficeOwner) {
-  return run(capture(kernel, instanceId, owner).source)
+export async function readEmbeddedOffice(kernel: EditorStoreKernel, address: EmbeddedSourceAddress, owner?: EmbeddedOfficeOwner) {
+  return run(capture(kernel, address, owner).source)
 }
 
-async function update(kernel: EditorStoreKernel, instanceId: string, binding: FileArtifactBinding,
+async function update(kernel: EditorStoreKernel, address: EmbeddedSourceAddress, binding: FileArtifactBinding,
   input: Pick<EmbeddedOfficeRequest, 'content' | 'replacement'>, owner?: EmbeddedOfficeOwner) {
-  const { target, source } = capture(kernel, instanceId, owner)
+  const { target, source } = capture(kernel, address, owner)
   if (target.activeStateId && !owner) throw new Error('请回到母版编辑内嵌原件。')
   const snapshot = await run({ ...source, ...input, expectedVersion: binding.fileVersion })
   const { render, commit, notice } = change(kernel, { ...target, activeStateId: null })
-  const edits = await planEmbeddedOfficeEdit(target, instanceId, snapshot, render, binding.fileVersion, input.content, undefined, run, notice)
+  const edits = await planEmbeddedOfficeEdit(target, address, snapshot, render, binding.fileVersion, input.content, undefined, run, notice)
   await commit(edits)
   return snapshot
 }
 
-export function editEmbeddedOffice(kernel: EditorStoreKernel, instanceId: string, binding: FileArtifactBinding,
+export function editEmbeddedOffice(kernel: EditorStoreKernel, address: EmbeddedSourceAddress, binding: FileArtifactBinding,
   content: OfficeEditContent, owner?: EmbeddedOfficeOwner) {
-  return update(kernel, instanceId, binding, { content }, owner)
+  return update(kernel, address, binding, { content }, owner)
 }
 
-export function commitEmbeddedOffice(kernel: EditorStoreKernel, instanceId: string, binding: FileArtifactBinding,
+export function commitEmbeddedOffice(kernel: EditorStoreKernel, address: EmbeddedSourceAddress, binding: FileArtifactBinding,
   bytes: Uint8Array, owner?: EmbeddedOfficeOwner) {
-  return update(kernel, instanceId, binding, { replacement: bytes }, owner)
+  return update(kernel, address, binding, { replacement: bytes }, owner)
 }
 
 export async function changeOfficeLink(kernel: EditorStoreKernel, target: CapturedCourseTarget, address: EmbeddedSourceAddress,
@@ -175,10 +175,10 @@ export async function setOfficeView(kernel: EditorStoreKernel, instanceId: strin
   await commit(edits, [['assets', source.id]])
 }
 
-export async function extractEmbeddedOffice(kernel: EditorStoreKernel, instanceId: string, owner?: EmbeddedOfficeOwner) {
-  const { target, source } = capture(kernel, instanceId, owner)
+export async function extractEmbeddedOffice(kernel: EditorStoreKernel, address: EmbeddedSourceAddress, owner?: EmbeddedOfficeOwner) {
+  const { target, source } = capture(kernel, address, owner)
   if (!await flushPropertiesDrafts(target.documentId)) throw new Error('请先完成文档中的输入。')
-  const current = capture(kernel, instanceId, { ...target, assetId: source.id })
+  const current = capture(kernel, address, { ...target, assetId: source.id })
   return extractOfficeAsset(current.target, source.id)
 }
 

@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { flushSync } from 'react-dom'
 import type { GeometryPoint } from '../../../core/components/geometry'
 import { createComponentReferenceCapture, lockedAssetReader } from '../../../core/components/library/references'
+import { usedOriginalIds } from '../../../core/course/embeddedSourceLink'
 import { componentContainerForInstance, embeddedSourceId, type ComponentInstance, type OfficeCellReference, type OfficeView } from '../../../shared/contracts/component-platform/project'
 import type { EmbeddedOfficeSnapshot } from '../../../shared/workbench/embeddedOffice'
 import type { PptxPreviewSnapshot } from '../../../shared/workbench/officePreview'
@@ -19,6 +20,8 @@ const Word = lazy(async () => ({ default: (await import('../../documentFiles/off
 const Slides = lazy(async () => ({ default: (await import('../../documentFiles/office/PptxFileEditor')).PptxFileEditor }))
 
 type OfficeTarget = { instanceId: string; host: HTMLElement; view: OfficeView }
+type OriginalWordTarget = { owner: EmbeddedOfficeOwner; host: null; instanceId?: never; view: Extract<OfficeView, { format: 'docx' }> }
+export type OriginalOfficeTarget = OriginalWorkbookTarget | OriginalWordTarget
 type Target = { context: string; owner: EmbeddedOfficeOwner } & (OfficeTarget | DesignTarget | ReturnType<typeof workbookTarget>)
 
 /** A shared original has the same edit restrictions whether opened from a placement or from the file list. */
@@ -35,12 +38,20 @@ export function embeddedEditorBlockReason(assetId: string) {
   return '“' + label + '”使用这份原件且已锁定。请先解锁该对象或所在分组，再编辑原件。'
 }
 
-/** An original need not have a table placed on the canvas. */
-export function originalWorkbookTarget({ assetId, sheet, cell }: OfficeCellReference): OriginalWorkbookTarget {
+function originalOwner(assetId: string): EmbeddedOfficeOwner {
   const blocked = embeddedEditorBlockReason(assetId)
   if (blocked) throw new Error(blocked)
   const { documentId, epoch } = useEditorStore.getState().courseView.snapshot!
-  return { host: null, owner: { documentId, epoch, assetId }, sheet, cell: cell.replaceAll('$', '').toUpperCase() }
+  return { documentId, epoch, assetId }
+}
+
+/** A shared original can be hidden or used only by another document. */
+export function originalWordTarget(assetId: string): OriginalWordTarget {
+  return { host: null, owner: originalOwner(assetId), view: { assetId, format: 'docx' } }
+}
+
+export function originalWorkbookTarget({ assetId, sheet, cell }: OfficeCellReference): OriginalWorkbookTarget {
+  return { host: null, owner: originalOwner(assetId), sheet, cell: cell.replaceAll('$', '').toUpperCase() }
 }
 
 /** The visible markup is a projection. One click selects the whole placement,
@@ -83,7 +94,7 @@ export function useEmbeddedOfficeEditor(hostFor: (id: string) => HTMLElement | n
   return { open, editor: target?.context === context && <OfficeSession key={target.instanceId} target={target} close={close} /> }
 }
 
-export function OfficeSession({ target, close }: { target: Target | OriginalWorkbookTarget; close(): void }) {
+export function OfficeSession({ target, close }: { target: Target | OriginalOfficeTarget; close(): void }) {
   const enterEditor = useCourseTableSources()?.workbooks.enterEditor
   const [workbook, setWorkbook] = useState<OriginalWorkbookTarget>()
   useLayoutEffect(() => {
@@ -104,14 +115,17 @@ function slideSnapshot(snapshot: EmbeddedOfficeSnapshot): PptxPreviewSnapshot {
   return { ...snapshot, inspection: snapshot.inspection }
 }
 
-function EmbeddedOfficeEditor({ target, close }: { target: OfficeTarget & { owner: EmbeddedOfficeOwner }; close(): void }) {
+function EmbeddedOfficeEditor({ target, close }: { target: (OfficeTarget & { owner: EmbeddedOfficeOwner }) | OriginalWordTarget; close(): void }) {
   const { instanceId, host, owner, view } = target
+  const address = instanceId ?? { assetId: owner.assetId }
   const kernel = useEditorStore(state => state.courseKernel)
   const course = useEditorStore(state => state.courseView.snapshot)
-  const source = useEditorStore(state => state.courseView.project?.assets[owner.assetId])
-  const instance = useEditorStore(state => state.courseView.project?.instances[instanceId])
+  const project = useEditorStore(state => state.courseView.project)
+  const source = project?.assets[owner.assetId]
+  const instance = instanceId ? project?.instances[instanceId] : undefined
   const active = course?.documentId === owner.documentId && course.epoch === owner.epoch &&
-    instance?.authoring?.officeView?.assetId === owner.assetId
+    (instanceId ? instance?.authoring?.officeView?.assetId === owner.assetId
+      : !!project && !!source?.officeVersion && usedOriginalIds(project).has(owner.assetId))
   const editor = useRef<OfficeEditorHandle>(null)
   const [snapshot, setSnapshot] = useState<EmbeddedOfficeSnapshot>()
   const [dirty, setDirty] = useState(false)
@@ -119,7 +133,7 @@ function EmbeddedOfficeEditor({ target, close }: { target: OfficeTarget & { owne
   const [slideSession, resetSlides] = useState(0)
   const [error, setError] = useState('')
   const report = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason))
-  const read = () => readEmbeddedOffice(kernel, instanceId, owner)
+  const read = () => readEmbeddedOffice(kernel, address, owner)
   useEffect(() => {
     if (!active) { close(); return }
     if (applying || snapshot && source?.officeVersion === snapshot.binding.fileVersion) return
@@ -153,10 +167,10 @@ function EmbeddedOfficeEditor({ target, close }: { target: OfficeTarget & { owne
   }
   const finish = async () => { if (await flush()) close() }
   const extract = async () => {
-    try { await extractEmbeddedOffice(kernel, instanceId, owner) }
+    try { await extractEmbeddedOffice(kernel, address, owner) }
     catch (reason) { report(reason) }
   }
-  const name = source?.filename ?? instance.name ?? (view.format === 'pptx' ? '演示文稿' : '文档')
+  const name = source?.filename ?? instance?.name ?? (view.format === 'pptx' ? '演示文稿' : '文档')
   const props = {
     name, ref: editor, onDirtyChange: setDirty,
     onUndo: () => kernel.bridge.undo(owner.documentId),
@@ -174,7 +188,7 @@ function EmbeddedOfficeEditor({ target, close }: { target: OfficeTarget & { owne
     <Suspense fallback={loading}>
       {!current ? !error && loading : view.format === 'docx'
         ? <Word {...props} snapshot={current} initialParagraph={(view.start ?? 1) - 1}
-          onEdit={(binding, content) => apply(editEmbeddedOffice(kernel, instanceId, binding, content, owner))} />
+          onEdit={(binding, content) => apply(editEmbeddedOffice(kernel, address, binding, content, owner))} />
         : <Slides key={slideSession} {...props} snapshot={slideSnapshot(current)} initialSlidePart={view.slidePart}
           isDisplayedSlide={part => Object.values(kernel.readView().project?.instances ?? {}).some(item => {
             const displayed = item.authoring?.officeView
@@ -185,8 +199,8 @@ function EmbeddedOfficeEditor({ target, close }: { target: OfficeTarget & { owne
             setSnapshot(original); setDirty(false); setError('')
             resetSlides(n => n + 1)
           }}
-          onCommit={async (binding, bytes) => slideSnapshot(await apply(commitEmbeddedOffice(kernel, instanceId, binding, bytes, owner)))}
-          onEdit={async (edits, chartText) => { await apply(editEmbeddedOffice(kernel, instanceId, current.binding, { format: 'pptx', edits, chartText }, owner)) }}
+          onCommit={async (binding, bytes) => slideSnapshot(await apply(commitEmbeddedOffice(kernel, address, binding, bytes, owner)))}
+          onEdit={async (edits, chartText) => { await apply(editEmbeddedOffice(kernel, address, current.binding, { format: 'pptx', edits, chartText }, owner)) }}
           onReload={() => read().then(setSnapshot, report)} />}
     </Suspense>
   </EmbeddedOfficeEditorFrame>
