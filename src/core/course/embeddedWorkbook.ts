@@ -1,4 +1,4 @@
-import { confirmWorkbookRows } from './workbookRowIdentity'
+import { confirmWorkbookRows, workbookRowCandidates } from './workbookRowIdentity'
 import { nanoid } from 'nanoid'
 import { WEB_DEFINITION } from '../../components/web/data'
 import { hasWebContentData } from '../../components/web/sourcePreparation'
@@ -340,13 +340,18 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
     content, expectedVersion: change.version, selection: first })
   const { snapshot } = result, bytes = snapshot.bytes
   if ('link' in change && !structure?.length && asset.workbookVersion !== snapshot.binding.fileVersion) {
-    const sheets = new Set(programs.map(p => p.link.sheet))
+    const sheets = new Set<string>()
+    for (const { link } of programs) {
+      if (link.input !== undefined) sheets.add(link.sheet)
+      for (const ref of link.read) sheets.add(splitWorkbookAddress(ref, link.sheet).sheet)
+    }
     for (const item of Object.values(model.project.assets))
       for (const ref of Object.values(item.officeCells ?? {}))
         if (ref.assetId === source.id && 'sheet' in ref) sheets.add(ref.sheet)
-    if (sheets.size) {
+    const candidates = workbookRowCandidates(snapshot.inspection.sheets, sheets)
+    if (candidates.size) {
       const previous = await run(source)
-      structure = confirmWorkbookRows(previous.snapshot.inspection.sheets, snapshot.inspection.sheets, sheets,
+      structure = confirmWorkbookRows(previous.snapshot.inspection.sheets, candidates,
         [source.id, previous.snapshot.binding.fileVersion, change.link.path, snapshot.binding.fileVersion], change.confirmView)
     }
   } else if (content && result.rowMoves?.length) structure = result.rowMoves

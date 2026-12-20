@@ -16,17 +16,29 @@ function index(sheet: Worksheet) {
     if (!values) columns.set(col, values = new Map())
     values.set(row, cell.value)
   }
+  for (const [label, row] of labels) if (!row) labels.delete(label)
   return { labels, columns }
 }
 
-export function confirmWorkbookRows(before: Worksheet[], after: Worksheet[], sheets: Set<string>,
+// A permutation needs at least two unique labels on the same sheet.
+// Index the incoming sheets first, before opening and recalculating the old file.
+export function workbookRowCandidates(after: Worksheet[], sheets: Set<string>) {
+  const candidates = new Map<string, ReturnType<typeof index>>()
+  for (const sheet of after) {
+    if (!sheets.has(sheet.name)) continue
+    const next = index(sheet)
+    if (next.labels.size > 1) candidates.set(sheet.name, next)
+  }
+  return candidates
+}
+
+export function confirmWorkbookRows(before: Worksheet[], candidates: ReturnType<typeof workbookRowCandidates>,
   versions: string[], confirmation?: string): RowPermutation[] {
   const edits: RowPermutation[] = [], summary: string[] = []
   for (const sheet of before) {
-    if (!sheets.has(sheet.name)) continue
-    const next = after.find(tab => tab.name === sheet.name)
-    if (!next) continue
-    const a = index(sheet), b = index(next)
+    const b = candidates.get(sheet.name)
+    if (!b) continue
+    const a = index(sheet)
     const moves: [number, number][] = [], labels: string[] = []
     for (const [label, from] of a.labels) {
       const to = b.labels.get(label)

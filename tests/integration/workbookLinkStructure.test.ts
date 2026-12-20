@@ -116,3 +116,25 @@ it('keeps capacity with its named row even when the old addresses happen to keep
   expect(JSON.parse(moved.values).cells).toEqual({ B2: 16, B3: 19, D2: 2 })
   expect(JSON.parse((await program('address:' + review.version)).values).cells).toEqual({ B2: 19, B3: 16, D2: 2 })
 })
+
+it('checks row identity on the other sheet read by a program, keeping the primary sheet independent', async () => {
+  const book = (rows: (string | number)[][]) => applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
+    sheets: [{ name: '概况', rows: [['票价', 20]] }, { name: '分场', rows }] })
+  const old = await book([['早场', 18], ['晚场', 12]])
+  const incoming = await book([['晚场', 13], ['早场', 19]])
+  const driver = new CourseV10Driver(), project = createBlankCourseProjectV10(), page = project.rootIds[0]
+  let model: Course = { kind: 'course-v10', project, resources: { assets: {}, components: {} } }
+  const apply = (edits: ComponentEdit[]) => driver.apply(model, captureComponentOperation(model.project, edits)) as Course
+  const view = await planWorkbookInsertion(model, page, { bytes: old.bytes, range: 'A1:B1' }, run)
+  model = apply(view.edits)
+  model.project.instances.reader = { id: 'reader', definitionId: WEB_DEFINITION.id, data: { html: '<p>早场</p>' } }
+  model.project.instances[page].childIds!.push('reader')
+  model = apply(await planWorkbookBinding(model, view.instanceId, 'reader', { sheet: '概况' }, ['B1', '分场!B1'], run))
+  const link = (confirmView?: string) => planWorkbookLink(model, view.instanceId,
+    { action: 'link', path: '场次.xlsx', mode: 'live', bytes: incoming.bytes, confirmView }, run)
+  const review = await link().then(() => undefined, (error: unknown) => error)
+  if (!(review instanceof WorkspaceViewConflict)) throw new Error('跨表读取未识别分场换行')
+  const moved = apply(await link(review.version)).project.instances.reader.authoring!.workbookProgram!
+  expect(moved.read).toEqual(['B1', '分场!B2'])
+  expect(JSON.parse(moved.values)).toMatchObject({ cells: { B1: 20 }, additional: [{ name: '分场', cells: { B1: 19 } }] })
+})
