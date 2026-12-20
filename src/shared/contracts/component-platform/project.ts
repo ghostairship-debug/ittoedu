@@ -61,9 +61,10 @@ export interface BehaviorAttachment {
   target: ComponentTarget
 }
 
-/** Local to the route's program unless it points to another program on this page.
- * Preserve the original reference when a rename split indistinguishable headings. */
-export type ProgramBookmark = { id: string; title: string; instanceId?: string; unresolved?: true; customTitle?: true }
+/** A camera stop references an existing camera on the route's own program.
+ * Other stops may target a sibling program. Preserve the original reference
+ * when a rename split indistinguishable headings. */
+export type ProgramBookmark = { id: string; title: string; kind?: 'camera'; instanceId?: string; unresolved?: true; customTitle?: true }
 
 /** Program positions are fractions of the viewport. A tracked stop resolves
  * the same object record as a manual drag. It never replays a program action. */

@@ -70,6 +70,7 @@ function ProgramLocationButtons({ documentId, rootId, name, owner, showRoute, oc
   setOccurrence(index: number): void; programName(id: string): string | undefined
 }) {
   const { places, currentId, busy, activate, marks, setMarks } = useProgramLocations(documentId, rootId, undefined, owner)
+  const cameras = useEditorStore(s => s.courseView.editingProject?.instances[owner]?.authoring?.programCameras) ?? []
   const [picker, setPicker] = useState<{ label: '程序位置' | '讲解路线'; at: MenuPoint } | null>(null)
   // One destination can occur several times in a talk, each with its own name and order.
   const [renaming, setRenaming] = useState<number | null>(null)
@@ -81,15 +82,27 @@ function ProgramLocationButtons({ documentId, rootId, name, owner, showRoute, oc
   if (!rows.length && (!marks.length || !showRoute)) return null
   const title = path.map(place => place.title).join(' → ')
   const target = selected && selected.place.stable !== false ? selected.place : null
-  const matches = (mark?: ProgramBookmark) => !!mark && !mark.unresolved && (mark.instanceId ?? owner) === rootId && mark.id === target?.id
-  const index = !target ? -1 : matches(marks[occurrence]) ? occurrence : marks.findIndex(matches)
+  const matches = (mark?: ProgramBookmark) => !!mark && mark.kind !== 'camera' && !mark.unresolved
+    && (mark.instanceId ?? owner) === rootId && mark.id === target?.id
+  const index = marks[occurrence]?.kind === 'camera' || matches(marks[occurrence]) ? occurrence : marks.findIndex(matches)
   const mixed = marks.some(mark => mark.instanceId)
-  const labelOf = (mark: ProgramBookmark) => mixed ? (programName(mark.instanceId ?? owner) ?? '缺失程序') + ' / ' + mark.title : mark.title
+  const cameraOf = (mark: ProgramBookmark) => {
+    if (mark.kind !== 'camera' || mark.instanceId) return
+    const found = cameras.filter(frame => frame.id === mark.id)
+    if (found.length === 1) return found[0]
+  }
+  const titleOf = (mark: ProgramBookmark) => mark.customTitle ? mark.title : cameraOf(mark)?.title ?? mark.title
+  const labelOf = (mark: ProgramBookmark) => (mixed ? (programName(mark.instanceId ?? owner) ?? '缺失程序') + ' / ' : '')
+    + (mark.kind === 'camera' ? '镜头 · ' : '') + titleOf(mark)
+  const missing = (mark: ProgramBookmark) => mark.kind === 'camera' ? '原镜头已无法定位' : '原位置已无法定位'
   const placeCommands = (): MenuCommand[] => [
     ...rows.map(({ place, path }) => ({
       id: place.id,
       label: [...path, place].map(step => step.title).join(' → ') + (place.kind === 'scene' && place.detail ? ' · ' + place.detail : '') + (place.id === currentId ? '（当前）' : ''),
-      run: () => void activate(place.id),
+      run: () => {
+        if (marks[occurrence]?.kind === 'camera') setOccurrence(-1)
+        void activate(place.id)
+      },
     })),
     { id: 'route.add', label: '加入讲解路线', group: 'route',
       disabledReason: target ? null : selected ? '此位置暂时无法稳定返回' : '请先选择一个位置',
@@ -99,13 +112,14 @@ function ProgramLocationButtons({ documentId, rootId, name, owner, showRoute, oc
         void setMarks([...marks, { id: target.id, title: target.title, ...(owner !== rootId ? { instanceId: rootId } : {}) }])
       } },
   ]
-  const reachable = (mark: ProgramBookmark) => !mark.unresolved && ((mark.instanceId ?? owner) === rootId
+  const reachable = (mark: ProgramBookmark) => !mark.unresolved && (mark.kind === 'camera' ? !!cameraOf(mark) : (mark.instanceId ?? owner) === rootId
     ? rows.some(row => row.place.id === mark.id && row.place.stable !== false)
     : !!siblingProgramLocation(documentId, mark.instanceId ?? owner, mark.id))
   function jump(i: number) {
     const mark = marks[i]
     if (!mark || !reachable(mark)) return
     setOccurrence(i)
+    if (mark.kind === 'camera') return
     const dest = mark.instanceId ?? owner
     if (dest === rootId) void activate(mark.id)
     else void activate(mark.id, undefined, dest)
@@ -117,7 +131,7 @@ function ProgramLocationButtons({ documentId, rootId, name, owner, showRoute, oc
     const available = mark && reachable(mark)
     const Icon = delta < 0 ? ChevronLeft : ChevronRight
     return <button className="bottom-scene-card__tool" type="button" aria-label={label} disabled={busy || !available}
-      title={mark ? available ? label + ' · ' + labelOf(mark) : '原位置已无法定位' : label}
+      title={mark ? available ? label + ' · ' + labelOf(mark) : missing(mark) : label}
       onClick={() => jump(i)}><Icon size={14} aria-hidden="true" /></button>
   }
   const routeCommands = (): MenuCommand[] => {
@@ -131,9 +145,19 @@ function ProgramLocationButtons({ documentId, rootId, name, owner, showRoute, oc
     }
     const items: MenuCommand[] = marks.map((mark, i) => ({
       id: 'route.jump.' + i, label: (i + 1) + ' · ' + labelOf(mark) + (i === index ? '（当前）' : ''),
-      disabledReason: reachable(mark) ? null : '原位置已无法定位',
+      disabledReason: reachable(mark) ? null : missing(mark),
       run: () => jump(i),
     }))
+    cameras.forEach((frame, i) => {
+      const stop: ProgramBookmark = { kind: 'camera', id: frame.id, title: frame.title }
+      items.push({ id: 'route.camera.' + i, label: '插入镜头 · ' + (i + 1) + ' ' + frame.title, group: 'camera',
+        disabledReason: cameraOf(stop) ? null : missing(stop),
+        run: () => {
+          const at = index < 0 ? marks.length : index + 1
+          setOccurrence(at)
+          void setMarks([...marks.slice(0, at), stop, ...marks.slice(at)])
+        } })
+    })
     if (index >= 0) items.push(
       { id: 'route.rename', label: '重命名讲解位置', group: 'edit', run: () => setRenaming(index) },
       { id: 'route.before', label: '前移讲解位置', group: 'edit', disabledReason: index === 0 ? '已是第一项' : null, run: () => move(index - 1) },
@@ -155,7 +179,7 @@ function ProgramLocationButtons({ documentId, rootId, name, owner, showRoute, oc
   return <div className="bottom-scene-card__locations" role="group" aria-label={name || "程序内部位置"} data-instance-id={rootId} aria-busy={busy}
     onClick={event => event.stopPropagation()} onContextMenu={event => { event.preventDefault(); event.stopPropagation() }}>
     {rows.length > 0 && trigger('程序位置', '位置 ' + rows.length, title || '查看程序位置')}
-    {renaming === index && index >= 0 ? <RenameField label="讲解位置名称" value={marks[index].title}
+    {renaming === index && index >= 0 ? <RenameField label="讲解位置名称" value={titleOf(marks[index])}
       onCancel={() => setRenaming(null)} onCommit={name => {
         setRenaming(null)
         void setMarks(marks.map((mark, i) => i === index ? { ...mark, title: name, customTitle: true } : mark))
@@ -168,7 +192,7 @@ function ProgramLocationButtons({ documentId, rootId, name, owner, showRoute, oc
       </Fragment>)}
     </div>}
     {showRoute && marks.length > 1 && routeStep(-1)}
-    {showRoute && marks.length > 0 && trigger('讲解路线', '路线 ' + (index < 0 ? '' : (index + 1) + '/') + marks.length, marks[index]?.title || '查看讲解路线')}
+    {showRoute && marks.length > 0 && trigger('讲解路线', '路线 ' + (index < 0 ? '' : (index + 1) + '/') + marks.length, marks[index] ? titleOf(marks[index]) : '查看讲解路线')}
     {showRoute && marks.length > 1 && routeStep(1)}
     {picker && !busy && <ContextMenu at={picker.at} label={picker.label} onClose={() => setPicker(null)}
       items={picker.label === '程序位置' ? placeCommands() : routeCommands()} />}

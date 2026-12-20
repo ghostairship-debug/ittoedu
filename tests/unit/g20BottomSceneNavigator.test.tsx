@@ -341,6 +341,62 @@ it('keeps A–B–A as three visits even when both programs have the same headin
   } finally { release() }
 })
 
+it('inserts and reorders repeated shots in the current talk without editing the cameras', async () => {
+  const project = createBlankProgramProject('导览'), id = project.rootIds[0], root = project.instances[id]
+  const heading = { id: 'heading:开场', title: '开场' }, recap = { ...heading, title: '返回' }
+  const camera = { kind: 'follow' as const, id: 'close-up', title: '跟随近景', zoom: 2, authorKey: 'title' }
+  root.data = { html: '<h1>开场</h1>' }
+  root.authoring = { programCameras: [camera], programBookmarks: [heading, recap] }
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  const doc = host.first.documentId, reveal = vi.fn(async () => true)
+  const release = registerRuntimeLightEditDocument(doc, {
+    revealAuthorLocation: reveal, authorSpots: () => [], subscribeAuthorSpots: () => () => {},
+  } as unknown as Parameters<typeof registerRuntimeLightEditDocument>[1], store().courseBridge)
+  const author = () => host.model().project.instances[id].authoring!
+  const open = () => fireEvent.click(screen.getByLabelText('展开讲解路线'))
+  const choose = async (name: string) => {
+    open()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name }))
+      await store().courseBridge.drain()
+    })
+  }
+  try {
+    render(<BottomSceneNavigator documentId={doc} />)
+    await choose('1 · 开场')
+    await choose('插入镜头 · 1 跟随近景')
+    const shot = { id: camera.id, kind: 'camera', title: camera.title }
+    expect(author().programBookmarks).toEqual([heading, shot, recap])
+    expect(screen.getByLabelText('展开讲解路线')).toHaveTextContent('2/3')
+    expect(host.first.read().undoDepth).toBe(1)
+    await choose('插入镜头 · 1 跟随近景')
+    await choose('重命名讲解位置')
+    const input = screen.getByLabelText('讲解位置名称')
+    fireEvent.change(input, { target: { value: '再看' } })
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); await store().courseBridge.drain() })
+    const second = { ...shot, title: '再看', customTitle: true }
+    await choose('前移讲解位置')
+    expect(author().programBookmarks).toEqual([heading, second, shot, recap])
+    expect(author().programCameras).toEqual([camera])
+    expect(reveal).toHaveBeenCalledTimes(1)
+    await act(async () => { await store().courseBridge.undo(doc) })
+    expect(author().programBookmarks).toEqual([heading, shot, second, recap])
+    const replace = async (frames: typeof camera[]) => act(async () => {
+      await store().courseBridge.edit([{ type: 'authoring.set', instanceId: id, path: ['programCameras'], value: frames }])
+    })
+    await replace([{ ...camera, title: '新镜头名' }])
+    expect(screen.getByLabelText('展开讲解路线')).toHaveAttribute('title', '新镜头名')
+    await choose('3 · 镜头 · 再看')
+    expect(screen.getByLabelText('展开讲解路线')).toHaveAttribute('title', '再看')
+    await replace([{ ...camera, id: 'different' }])
+    open()
+    expect(screen.getByRole('menuitem', { name: /^2 · 镜头 · 跟随近景/ })).toHaveAttribute('aria-disabled', 'true')
+    expect(author().programBookmarks).toEqual([heading, shot, second, recap])
+    expect(store().canvasMode).toBe('edit')
+  } finally { release() }
+})
+
 it.each(['program', 'slide', 'split heading'])('edits one occurrence of a repeated talk destination on a %s and never rebinds a missing one by title', async kind => {
   const open = { id: 'id:start', title: '开场' }
   const missing = kind === 'split heading' ? { id: 'heading:同名', title: '开场', unresolved: true as const } : { id: 'id:lost', title: '开场' }

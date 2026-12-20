@@ -229,7 +229,7 @@ function headingBookmarkEdits(project: CourseProjectV10, edit: ComponentEdit, re
   const html = authorSpotValue(project.instances[edit.instanceId].data, edit.path)
   if (typeof html !== 'string' || html === edit.value) return []
   const owners = Object.values(project.instances).filter(owner => owner.authoring?.programBookmarks?.some(mark =>
-    (mark.instanceId ?? owner.id) === edit.instanceId && mark.id.startsWith('heading:')))
+    mark.kind !== 'camera' && (mark.instanceId ?? owner.id) === edit.instanceId && mark.id.startsWith('heading:')))
   if (!owners.length) return []
   const rename = renamedProgramHeading(html, edit.value, region)
   if (!rename) return []
@@ -245,7 +245,7 @@ function headingBookmarkEdits(project: CourseProjectV10, edit: ComponentEdit, re
     }
     const marks = owner.authoring!.programBookmarks!
     const updated = marks.map(mark => {
-      if (mark.unresolved || (mark.instanceId ?? owner.id) !== edit.instanceId || mark.id !== 'heading:' + rename.from) return mark
+      if (mark.kind === 'camera' || mark.unresolved || (mark.instanceId ?? owner.id) !== edit.instanceId || mark.id !== 'heading:' + rename.from) return mark
       if (rename.to === null) return { ...mark, unresolved: true as const }
       const id = 'heading:' + rename.to
       if (!mark.customTitle && mark.title === rename.from) return { ...mark, id, title: rename.to }

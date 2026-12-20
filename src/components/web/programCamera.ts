@@ -28,9 +28,15 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     animation = undefined
     crop = undefined
   }
-  const restoreScroll = () => {
+  const rememberScroll = (start: Element | null) => {
+    for (let el = start; el; el = el.parentElement) {
+      if (!scroll.has(el) && (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight))
+        scroll.set(el, { left: el.scrollLeft, top: el.scrollTop, behavior: 'instant' })
+    }
+  }
+  const restoreScroll = (keep = false) => {
     for (const [el, position] of scroll) el.scrollTo(position)
-    scroll.clear()
+    if (!keep) scroll.clear()
   }
   const point = (id: string, reveal: boolean) => {
     // A bookmark title is editable. Only its saved destination can identify
@@ -46,10 +52,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
       return
     }
     if (reveal) {
-      for (let el = node.parentElement; el; el = el.parentElement) {
-        if (!scroll.has(el) && (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight))
-          scroll.set(el, { left: el.scrollLeft, top: el.scrollTop, behavior: 'instant' })
-      }
+      rememberScroll(node.parentElement)
       node.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
     }
     marked = node
@@ -63,6 +66,12 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
   const result = (index: number, reached: boolean) => {
     if (host && remoteIndex === index) message.textContent = reached ? '' : '当前画面无法定位该程序的讲解位置'
   }
+  const cameraOf = (mark?: ProgramBookmark) => {
+    if (mark?.kind !== 'camera' || mark.instanceId || mark.unresolved) return
+    const found = frames.filter(frame => frame.id === mark.id)
+    if (found.length === 1) return found[0]
+  }
+  const activeCamera = () => typeof active === 'number' ? cameraOf(marks[active - 1]) : frames.find(frame => frame.id === active)
   const display = (reveal: boolean) => {
     reset()
     marked = undefined
@@ -76,30 +85,40 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     }
     if (!host) return
     const mark = typeof active === 'number' ? marks[active - 1] : undefined
-    if (!mark?.instanceId || mark.unresolved) releaseRemote()
+    if (!mark?.instanceId || mark.unresolved || mark.kind === 'camera') releaseRemote()
     if (remoteIndex === null || reveal) message.textContent = ''
     if (typeof active === 'number') {
       select.selectedIndex = frames.length + active
       previous.disabled = active <= 1
       next.disabled = active === marks.length
-      if (mark?.unresolved) message.textContent = '当前画面找不到唯一的讲解位置'
-      else if (mark?.instanceId) {
-        if (reveal) {
-          restoreScroll()
-          remoteIndex = active - 1
-          if (present) present(remoteIndex)
-          else result(remoteIndex, false)
-        }
-      } else if (mark) point(mark.id, reveal)
+      if (mark?.kind !== 'camera') {
+        if (mark?.unresolved) message.textContent = '当前画面找不到唯一的讲解位置'
+        else if (mark?.instanceId) {
+          if (reveal) {
+            restoreScroll()
+            remoteIndex = active - 1
+            if (present) present(remoteIndex)
+            else result(remoteIndex, false)
+          }
+        } else if (mark) point(mark.id, reveal)
+        return
+      }
+    } else {
+      const index = frames.findIndex(frame => frame.id === active)
+      select.value = frames[index]?.id ?? ''
+      previous.disabled = index <= 0
+      next.disabled = index === frames.length - 1 && !!frames.length
+    }
+    // A shot inside the talk uses the original viewport, but focusing an
+    // input in it can scroll again. Keep the starting position until exit.
+    if (mark) {
+      if (reveal) { rememberScroll(root); restoreScroll(true) }
+    } else restoreScroll()
+    const frame = activeCamera()
+    if (!frame) {
+      if (mark?.kind === 'camera') message.textContent = '原镜头已无法定位，已显示全景'
       return
     }
-    restoreScroll()
-    const index = frames.findIndex(frame => frame.id === active)
-    const frame = frames[index]
-    select.value = frame?.id ?? ''
-    previous.disabled = index <= 0
-    next.disabled = index === frames.length - 1 && !!frames.length
-    if (!frame) return
     if (frame.kind === 'overview') return frame.id
     const width = viewport.clientWidth, height = viewport.clientHeight
     if (!width || !height) return
@@ -271,7 +290,9 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     })
     toggle.setAttribute('aria-expanded', 'false')
     const step = (delta: number) => {
-      if (!frames.length || typeof active === 'number') {
+      // Only an explicitly mixed talk changes the first step from the original
+      // view. Selecting a standalone shot still navigates the camera list.
+      if (!frames.length || typeof active === 'number' || !active && marks.some(mark => mark.kind === 'camera')) {
         const ordinal = (typeof active === 'number' ? active : 0) + delta
         if (marks[ordinal - 1]) choose(ordinal)
         return
@@ -304,7 +325,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
       const target = marked
       if (!animation || target && (!target.isConnected || records.some(r =>
         target.contains(r.target) || r.type === 'attributes' && r.target.contains(target)))
-        || frames.some(frame => frame.id === active && frame.kind === 'follow')) schedule()
+        || activeCamera()?.kind === 'follow') schedule()
     })
     doc.addEventListener('scroll', onScroll, true)
     changes.observe(root, { childList: true, attributes: true, characterData: true, subtree: true })
@@ -326,7 +347,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     // Edit on the original canvas. Resume this instance's chosen shot only
     // while its definition still exists, even if it changed during the pause.
     if (typeof active === 'number') {
-      if (marks[active - 1]?.id !== route[active - 1]?.id ||
+      if (marks[active - 1]?.kind !== route[active - 1]?.kind || marks[active - 1]?.id !== route[active - 1]?.id ||
         marks[active - 1]?.instanceId !== route[active - 1]?.instanceId) active = ''
     } else if (active && current !== frames && !current.some(frame => frame.id === active)) active = ''
     if (!playing()) { if (host || incoming) hide(); return }
@@ -341,7 +362,10 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     if (marks.length) {
       const group = doc.createElement('optgroup')
       group.label = '讲解路线'
-      group.append(...marks.map((mark, index) => new win.Option((index + 1) + ' · ' + mark.title, mark.id)))
+      group.append(...marks.map((mark, index) => {
+        const title = mark.customTitle ? mark.title : cameraOf(mark)?.title ?? mark.title
+        return new win.Option((index + 1) + (mark.kind === 'camera' ? ' · 镜头 · ' : ' · ') + title, mark.id)
+      }))
       select.append(group)
     }
     show(true)

@@ -119,6 +119,75 @@ it('hands off a talk to a peer without falling back to a same-id local heading o
   } finally { await browser.close() }
 }, 15000)
 
+it('plays heading, live shot and return in one talk without changing standalone camera order', async () => {
+  const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || (existsSync(chrome) ? chrome : undefined) })
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 980, height: 640 } })
+    await page.setContent('<!doctype html><h1>开场</h1><div style="height:800px"></div><input value="6"><div style="height:1100px"></div>')
+    const controls = await page.evaluateHandle(source => {
+      const mount: typeof mountProgramCamera = (0, eval)('(' + source + ')')
+      const heading = { id: 'heading:开场', title: '开场' }, recap = { ...heading, title: '返回' }
+      const shot = { id: 'close', title: '近景', kind: 'camera' as const }
+      const overview = { id: 'wide', title: '近景', kind: 'overview' as const, zoom: 1 as const }
+      const close = { id: 'close', title: '输入框', kind: 'follow' as const, zoom: 2, authorKey: 'quantity' }
+      let frames = [overview, close], marks = [heading, recap]
+      let actual: string | null = null
+      const session = mount(document.body, () => frames, key => key === 'quantity' ? document.querySelector('input')! : undefined,
+        undefined, () => marks, undefined, undefined, id => { actual = id })
+      return {
+        mix() { marks = [heading, shot, recap]; session.refresh() },
+        remove() { frames = [overview]; session.refresh() },
+        read() { return { actual, scale: getComputedStyle(document.body).scale, y: scrollY,
+          heading: getComputedStyle(document.querySelector('h1')!).outlineStyle === 'solid' } },
+      }
+    }, mountProgramCamera.toString())
+    const state = () => controls.evaluate(c => c.read())
+    const next = page.getByRole('button', { name: '下一个讲解位置' })
+    const back = page.getByRole('button', { name: '上一个讲解位置' })
+    const toggle = page.getByRole('button', { name: '展开或收起镜头' })
+    const exit = page.getByRole('button', { name: '退出镜头' })
+    const choice = page.getByLabel('选择讲解位置')
+    const message = page.locator('[data-program-camera] [role="status"]')
+    const selected = () => choice.evaluate(el => (el as HTMLSelectElement).selectedOptions[0].text)
+    await page.evaluate(() => window.scrollTo(0, 490))
+    await toggle.click()
+    await next.click()
+    expect((await state()).actual).toBe('wide')
+    await exit.click()
+    await controls.evaluate(c => c.mix())
+    await toggle.click()
+    await next.click()
+    await expect.poll(state).toMatchObject({ actual: null, heading: true })
+    expect(await page.locator('h1').evaluate(el => {
+      const bounds = el.getBoundingClientRect()
+      return bounds.top >= 0 && bounds.bottom <= innerHeight
+    })).toBe(true)
+    await next.click()
+    await expect.poll(state).toMatchObject({ actual: 'close', heading: false, scale: '2', y: 490 })
+    expect(await selected()).toBe('2 · 镜头 · 输入框')
+    await page.locator('input').fill('8')
+    await next.click()
+    expect(await selected()).toBe('3 · 返回')
+    await expect.poll(state).toMatchObject({ actual: null, heading: true })
+    await back.click()
+    await expect.poll(state).toMatchObject({ actual: 'close', heading: false })
+    await page.locator('input').evaluate(el => el.setAttribute('hidden', ''))
+    await expect.poll(() => message.textContent()).toContain('找不到唯一的跟随对象')
+    expect((await state()).actual).toBeNull()
+    await page.locator('input').evaluate(el => el.removeAttribute('hidden'))
+    await expect.poll(state).toMatchObject({ actual: 'close', scale: '2' })
+    await controls.evaluate(c => c.remove())
+    expect(await message.textContent()).toContain('原镜头已无法定位')
+    expect(await state()).toMatchObject({ actual: null, heading: false, scale: 'none' })
+    await next.click()
+    expect(await selected()).toBe('3 · 返回')
+    await exit.click()
+    expect(await state()).toEqual({ actual: null, heading: false, scale: 'none', y: 490 })
+    expect(await page.locator('input').inputValue()).toBe('8')
+  } finally { await browser.close() }
+}, 15000)
+
 it('keeps phone controls reachable after scrolling and resumes a paused shot only in the same program', async () => {
   const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || (existsSync(chrome) ? chrome : undefined) })

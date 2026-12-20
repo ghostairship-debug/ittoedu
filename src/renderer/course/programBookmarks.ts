@@ -9,7 +9,7 @@ export function readProgramBookmarks(instance: ComponentInstance): readonly Prog
  * stops so existing single-program talks keep their original representation. */
 export function programBookmarkEdit(instance: ComponentInstance, marks: readonly ProgramBookmark[]): ComponentEdit {
   return { type: 'authoring.set', instanceId: instance.id, path: ['programBookmarks'],
-    value: marks.map(({ id, title, instanceId, unresolved, customTitle }) => ({ id, title,
+    value: marks.map(({ id, title, kind, instanceId, unresolved, customTitle }) => ({ id, title, ...(kind === 'camera' && { kind }),
       ...(instanceId && instanceId !== instance.id ? { instanceId } : {}),
       ...(unresolved && { unresolved }), ...(customTitle && { customTitle }) })) }
 }
