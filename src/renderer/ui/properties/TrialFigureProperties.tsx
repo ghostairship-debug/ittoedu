@@ -27,7 +27,7 @@ interface EditableTrial extends GlxTrialFigure, TrialSourceContext {
 }
 
 export type TrialFigureContext = {
-  scale: { maximum?: number; change(value?: number): Promise<void> }
+  scale: { maximum?: number; divisions?: number; change(value?: number): Promise<void> }
   onStale(): void
 } | EditableTrial | (TrialSourceContext & { dataOnly: true })
 
@@ -184,8 +184,10 @@ function ranges(values: number[]) {
 export function TrialFigureProperties({ trial }: { trial: TrialFigureContext }) {
   if ('scale' in trial) return <section className="property-section">
     <h3 className="property-title">容量图</h3>
-    <ValueAxisMaximum whole value={trial.scale.maximum} onChange={trial.scale.change} />
-    <p className="property-hint">仅调整图形和刻度。上限低于原表容量时按容量显示，原表和判定保持不变。</p>
+    <ValueAxisMaximum whole divisions={trial.scale.divisions} value={trial.scale.maximum} onChange={trial.scale.change} />
+    <p className="property-hint">{trial.scale.divisions
+      ? '原图保留 ' + trial.scale.divisions + ' 个等距区间。实际范围向上取整，容纳全部数据。原表和报名判定保持不变。'
+      : '仅调整图形和刻度。上限低于原表容量时按容量显示，原表和判定保持不变。'}</p>
   </section>
   if ('dataOnly' in trial) return <section className="property-section" data-testid="glx-trial-properties">
     <h3 className="property-title">Excel 试算数据</h3>

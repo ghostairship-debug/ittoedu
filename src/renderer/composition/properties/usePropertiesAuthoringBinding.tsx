@@ -233,7 +233,7 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   const trialContext = (): SlideNativePropertiesContext['trialFigure'] => {
     if (scale && scaleOwner && read.project && !read.error && !componentIsLocked(read.project, scaleOwner.id)) {
       return { onStale: () => report(STALE), scale: {
-        maximum: scale.maximum,
+        maximum: scale.maximum, divisions: scale.divisions,
         change: maximum => commit(() => {
           const target = liveTarget(), instanceId = scaleOwner.id
           if (programHtml(editingInstance(target, instanceId)) !== scaleHtml || componentIsLocked(target.editingProject, instanceId))

@@ -1,4 +1,6 @@
 import { parse, type AnyNode } from 'acorn'
+import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { isFunction, number, scripts, string, syntax, type Syntax } from '../../shared/html/programRouteSyntax'
 import { flattenHtmlSourceNodes, inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
 
 function name(node: AnyNode) {
@@ -15,10 +17,129 @@ function selector(node?: AnyNode) {
   return member(node.callee, 'querySelector') ? arg : '#' + arg
 }
 
+// A ruler drawn in equal intervals can share its upper bound with several
+// percentage marks. Only change a declaration whose reads are all visual.
+// The counter must supply labels alone, not select rows or run a decision.
+function fixedScale(html: string) {
+  const { inputs, opaque } = scripts(html)
+  if (opaque.length || scanHtmlSource(html).tokens.some(token => token.kind === 'start-tag' && token.name === 'script'
+      && token.attributes?.some(a => a.name === 'src'))) return
+  const ast = syntax(inputs)
+  const uses = new Map<AnyNode, AnyNode[]>()
+  for (const node of ast.nodes) {
+    if (node.type !== 'Identifier') continue
+    const id = ast.bindingAt(node, node.name)
+    if (!id || node === id) continue
+    const group = uses.get(id) ?? []
+    group.push(node)
+    uses.set(id, group)
+  }
+  const axes = []
+  for (const loop of ast.nodes) {
+    if (loop.type !== 'ForStatement' || ast.script(loop).attribute || loop.test?.type !== 'BinaryExpression' || loop.test.operator !== '<='
+      || loop.init?.type !== 'VariableDeclaration' || loop.init.declarations.length !== 1
+      || loop.update?.type !== 'AssignmentExpression' || loop.update.operator !== '+=') continue
+    const counter = loop.init.declarations[0], { left, right } = loop.test, update = loop.update, step = update.right
+    if (number(counter.init) !== 0 || left.type !== 'Identifier' || right.type !== 'Identifier'
+      || ast.bindingAt(left, left.name) !== counter.id || ast.ref(loop.update.left) !== ast.key(counter.id)) continue
+    const id = ast.bindingAt(right, right.name), declaration = id && ast.parent(id)
+    if (!id || id.type !== 'Identifier' || ast.script(id) !== ast.script(loop) || declaration?.type !== 'VariableDeclarator' || declaration.id !== id || !declaration.init) continue
+    const owner = ast.parent(declaration)
+    if (owner?.type !== 'VariableDeclaration' || owner.kind !== 'const' || ast.parent(owner)?.type === 'ExportNamedDeclaration') continue
+    if (ast.bindingAt(id, 'Math') !== undefined) continue
+    const labels = uses.get(counter.id)?.filter(n => n !== left && n !== update.left)
+    if (!labels?.length || !labels.every(n => {
+      const write = ast.parent(n)
+      return write?.type === 'AssignmentExpression' && write.operator === '=' && write.right === n
+        && (member(write.left, 'textContent') || member(write.left, 'innerText'))
+    })) continue
+    const stride = step.type === 'BinaryExpression' && step.operator === '/' && ast.ref(step.left) === ast.key(id) ? step : undefined
+    const marks = uses.get(id)?.filter(n => n !== right && n !== stride?.left)
+    const extent = marks && marks.length >= 2 ? seriesExtent(ast, marks, id) : undefined
+    if (!extent) continue
+    const upper = declaration.init
+    const interval = number(step)
+    const divisions = stride ? number(stride.right) : (number(upper) ?? 0) / (interval || 1)
+    if (!divisions || !Number.isSafeInteger(divisions) || divisions < 1 || !stride && !interval) continue
+    const range = (value: number) => `Math.ceil(Math.max(${value}, ${extent}) / ${divisions}) * ${divisions}`
+    // A subsequent edit changes only the requested bound. Do not replace a
+    // calculation that the author has since modified independently.
+    const ceiling = upper.type === 'BinaryExpression' ? upper.left : undefined
+    const fraction = ceiling?.type === 'CallExpression' && ceiling.arguments[0]
+    const limits = fraction && fraction.type === 'BinaryExpression' && fraction.left
+    const maximum = stride && limits && limits.type === 'CallExpression' ? number(limits.arguments[0]) : number(upper)
+    if (!maximum || maximum < 0 || stride && ast.source(upper) !== range(maximum)) continue
+    const edit = (node: AnyNode, text: string) => ({ start: ast.script(node).offset + node.start,
+      end: ast.script(node).offset + node.end, text })
+    axes.push({ maximum, divisions, change(value?: number) {
+      if (value === maximum) return html
+      if (!value || value < 0 || !Number.isSafeInteger(value)) throw Error('刻度上限应为正整数。')
+      const edits = [edit(upper, range(value)), edit(step, id.name + ' / ' + divisions)]
+      return edits.sort((a, b) => b.start - a.start).reduce((s, e) => s.slice(0, e.start) + e.text + s.slice(e.end), html)
+    } })
+  }
+  if (axes.length === 1) return axes[0]
+}
+
+// Derive the extent from the values that actually feed the marks. In particular
+// neither a neighbouring label nor a different column with the same value can
+// set the range. Keep the calculation in the author's script for later refreshes.
+function seriesExtent(ast: Syntax, references: AnyNode[], bound: AnyNode) {
+  const marks = references.map(n => percentageMark(ast, n))
+  const values = marks.map(mark => mark?.value)
+  if (values.some(n => !n)) return
+  if (values.every(n => number(n) !== undefined)) return values.map(n => number(n)!).join(', ')
+  let loop = ast.parent(references[0])
+  while (loop && loop.type !== 'ForOfStatement' && !isFunction(loop)) loop = ast.parent(loop)
+  if (loop?.type !== 'ForOfStatement' || loop.left.type !== 'VariableDeclaration') return
+  // Scanning every row is equivalent only when all rows reach both writes.
+  // A filtered iteration may contain hidden rows with no numeric values.
+  if (loop.body.type !== 'BlockStatement') return
+  const statements = loop.body.body
+  const last = Math.max(...marks.map(mark => mark!.write.end))
+  if (!marks.every(mark => statements.some(s => s.type === 'ExpressionStatement' && s.expression === mark!.write))
+    || statements.some(s => s.start < last && s.type !== 'VariableDeclaration' && s.type !== 'ExpressionStatement')) return
+  const entry = loop.left.declarations[0].id, iterator = loop.right
+  const keyed = entry.type === 'ArrayPattern'
+  const row = keyed ? entry.elements[1] : entry
+  const collection = iterator.type === 'CallExpression' && iterator.arguments.length === 1 &&
+    ast.source(iterator.callee) === (keyed ? 'Object.entries' : 'Object.values') ? iterator.arguments[0] : !keyed && iterator
+  if (!collection || collection.type !== 'Identifier' || row?.type !== 'Identifier') return
+  const source = ast.bindingAt(collection, collection.name)
+  if (!source || source.start >= bound.start || source !== ast.bindingAt(bound, collection.name)
+    || ast.bindingAt(bound, 'Object') !== undefined) return
+  const fields = new Set<string>()
+  for (const value of values) {
+    if (value?.type !== 'MemberExpression' || value.computed || value.property.type !== 'Identifier'
+      || ast.ref(value.object) !== ast.key(row)) return
+    fields.add('row.' + value.property.name)
+  }
+  return '...Object.values(' + collection.name + ').flatMap(row => [' + [...fields].join(', ') + '])'
+}
+
+function percentageMark(ast: Syntax, divisor: AnyNode) {
+  const ratio = ast.parent(divisor)
+  if (ratio?.type !== 'BinaryExpression' || ratio.operator !== '/' || ratio.right !== divisor) return
+  const product = ast.parent(ratio)
+  if (product?.type !== 'BinaryExpression' || product.operator !== '*' || number(product.right) !== 100) return
+  let node = ast.parent(product), percent = false
+  while (node?.type === 'BinaryExpression' && node.operator === '+') {
+    if (string(node.right)?.startsWith('%')) percent = true
+    node = ast.parent(node)
+  }
+  if (!percent || node?.type !== 'AssignmentExpression' || node.operator !== '=') return
+  const target = node.left
+  if (member(target, 'innerHTML') || target.type === 'MemberExpression' && member(target.object, 'style')) return { value: ratio.left, write: node }
+}
+
 // A CSS grid, its stacked widths and the marker must all describe the same
 // track. Keep the original capacity expression (including any business uses)
 // intact. Only rescale the arguments passed to the percentage formatter.
-export function workbookScale(html: string) {
+export function workbookScale(html: string): { maximum?: number; divisions?: number; change(value?: number): string } | undefined {
+  return gridScale(html) ?? fixedScale(html)
+}
+
+function gridScale(html: string) {
   if (!html.includes('setProperty') || !html.includes('.width')) return
   const { roots, rules } = inspectHtmlSource(html)
   const nodes = flattenHtmlSourceNodes(roots)
