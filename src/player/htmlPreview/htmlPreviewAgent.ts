@@ -8,7 +8,7 @@ import { HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema } from '../../sh
 import { patchPlacedImage } from './patchPlacedImage'
 import { paragraphTextRun } from '../../shared/html/htmlInlineImageStyle'
 import type { z } from 'zod'
-import type { HtmlPointProbeRequest, PlacedImagePatch } from '../../shared/workbench/htmlPreview'
+import type { HtmlEntryStylePatch, HtmlPointProbeRequest, PlacedImagePatch } from '../../shared/workbench/htmlPreview'
 import { createElementDragPreview, inlineMarkupWrites, probeHtmlElements } from './probeHtmlElements'
 import { authoringMutationRoots, createDomAuthoring } from '../../components/web/authoringDom'
 import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDom'
@@ -63,7 +63,7 @@ type CardTargets = { type: 'html-preview.card-targets'; loadId: string; authorKe
 type SelectAuthor = { type: 'html-preview.select-author'; loadId: string; authorKey: string }
 type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPath: HtmlPreviewTargetReport['domPath']; kind: 'text' | 'image' | null; expectedText?: string }
 type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: PlacedImagePatch }
-type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[] }
+type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlEntryStylePatch[] }
 type Command = Init | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles
 
 interface RuntimeNodeTracking {
@@ -1065,11 +1065,29 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (!loadId || message.loadId !== loadId) return
     if (message.type === 'html-preview.styles') {
-      const sheets = new Map(Array.from(win.document.querySelectorAll('style[data-vite-dev-id]'),
-        node => [node.getAttribute('data-vite-dev-id'), node]))
-      const found = message.styles.every(style => sheets.has(style.id))
-      if (found) for (const style of message.styles) sheets.get(style.id)!.textContent = style.css
-      event.ports[0]?.postMessage(found)
+      const updates = new Map<HTMLStyleElement, string>()
+      const sheets = Array.from(doc.querySelectorAll<HTMLStyleElement>('style'))
+      const reject = () => event.ports[0]?.postMessage(false)
+      for (const style of message.styles) {
+        const matches = sheets.filter(node => node.getAttribute('data-vite-dev-id') === style.id)
+        if (matches.length !== 1) return reject()
+        updates.set(matches[0]!, style.css)
+      }
+      for (const { expected, css } of message.inline ?? []) {
+        const matches = sheets.filter(node => !node.hasAttribute('data-vite-dev-id') && node.textContent === expected)
+        const node = matches[0]
+        if (matches.length !== 1 || !node?.sheet || node.sheet.disabled || tracking.isRuntimeNode(node)
+          || Array.from(node.childNodes).some(child => tracking.isRuntimeNode(child))) return reject()
+        // CSSOM edits can change live rules without changing a single source character.
+        const original = new CSSStyleSheet()
+        original.replaceSync(expected)
+        const rules = node.sheet.cssRules
+        if (rules.length !== original.cssRules.length
+          || Array.from(rules).some((rule, i) => rule.cssText !== original.cssRules[i]?.cssText)) return reject()
+        updates.set(node, css)
+      }
+      tracking.withoutTracking(() => { for (const [node, css] of updates) node.textContent = css })
+      event.ports[0]?.postMessage(true)
       return
     }
     if (message.type === 'html-preview.inspect-points' && visible) {

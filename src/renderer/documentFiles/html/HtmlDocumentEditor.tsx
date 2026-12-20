@@ -171,7 +171,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     if (composing.current) deferredReload.current = lease.leaseId
     else reloadPreview.current?.()
   }, [lease])
-  const service = useHtmlDevelopmentService(lease, tabId, active, composing, serviceChanged)
+  const service = useHtmlDevelopmentService(lease, tabId, active, composing, serviceChanged, committedSource, revision)
   // The tab owns the live frame across first save. Main replaces obsolete loads on open.
   const openedLease = useRef<HtmlPreviewLease | null>(null)
   const liveDraft = useRef<{ loadId: string; revision: number } | null>(null)
@@ -313,7 +313,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
         onUndo={onUndo} onRedo={onRedo} onSave={onSave} toolbarLeading={viewControls}
         pendingSourceDraft={source !== committedSource} onReloadRequest={() => reloadPreview.current?.()}
         preserveTextDrafts={async () => { try { await recovery.persist(); return true } catch { return false } }}
-        reloadIssue={previewError} />
+        reloadIssue={previewError} entryUpdate={service?.entryUpdate} />
         : <p role={previewError ? 'alert' : 'status'}>{previewError ?? '正在准备 HTML 预览…'}{previewError && <button type="button" onClick={() => setRetry(value => value + 1)}>重试预览</button>}</p>}
     </div>
     {mode === 'source' && <div className="html-document-editor__source">

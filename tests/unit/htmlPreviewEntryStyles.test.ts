@@ -1,0 +1,53 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { mountHtmlPreviewAgent } from '../../src/player/htmlPreview/htmlPreviewAgent'
+import { entryStyleChanges } from '../../src/shared/html/developmentEntryStyles'
+
+const before = '<style>\r\n:root{--accent:red}</style><input><script>const sample="<style>text</style>"</script>'
+const after = before.replace('red', 'blue')
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  document.body.replaceChildren()
+})
+
+it('only accepts changes inside unambiguous style text, never script strings, attributes or page edits', () => {
+  expect(entryStyleChanges(before, after)).toEqual([{ expected: '\n:root{--accent:red}', css: '\n:root{--accent:blue}' }])
+  for (const mixed of [after.replace('text', 'new'), after.replace('<style>', '<style media="print">'),
+    after.replace('<input>', '<select></select>'), after + '<style>input{margin:0}</style>'])
+    expect(entryStyleChanges(before, mixed)).toBeNull()
+  expect(entryStyleChanges(before + before, after + before)).toBeNull()
+})
+
+it('updates the running page and undo in place, refusing changed runtime rules before any partial write', () => {
+  document.body.innerHTML = before + '<style data-vite-dev-id="app.css">input{height:30px}</style>'
+  const [sheet, external] = document.querySelectorAll('style')
+  const input = document.querySelector('input')!
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {})
+  onTestFinished(mountHtmlPreviewAgent(document))
+  const receipt = vi.fn()
+  const send = (data: object) => window.dispatchEvent(new MessageEvent('message', {
+    source: window.parent, data, ports: [{ postMessage: receipt } as unknown as MessagePort],
+  }))
+  send({ type: 'html-preview.init', leaseId: 'lease', loadId: 'load' })
+  input.value = '2'
+  input.focus()
+  const patch = { type: 'html-preview.styles', loadId: 'load', styles: [], inline: entryStyleChanges(before, after) }
+  send({ ...patch, loadId: 'old' })
+  expect(receipt).not.toHaveBeenCalled()
+  send(patch)
+  expect(receipt).toHaveBeenLastCalledWith(true)
+  expect(sheet!.sheet!.cssRules[0]!.cssText).toContain('blue')
+  expect(document.activeElement).toBe(input)
+  expect(input.value).toBe('2')
+  send({ ...patch, inline: entryStyleChanges(after, before) })
+  expect(receipt).toHaveBeenLastCalledWith(true)
+  expect(sheet!.sheet!.cssRules[0]!.cssText).toContain('red')
+  sheet!.sheet!.insertRule('input{color:green}')
+  send({ ...patch, styles: [{ id: 'app.css', css: 'input{height:60px}' }] })
+  expect(receipt).toHaveBeenLastCalledWith(false)
+  expect(sheet!.sheet!.cssRules[0]!.cssText).toContain('green')
+  expect(external!.textContent).toBe('input{height:30px}')
+})

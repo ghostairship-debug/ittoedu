@@ -482,8 +482,10 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       if (!this.options.captureProjectSources) throw new Error('未连接项目当前稿。')
       const sources = await this.options.captureProjectSources(lease.rootRealPath)
       if (request.action === 'styles') {
-        if (!lease.styles?.size || lease.public.development?.origin !== session.status.origin)
-          return { ...session.status, issue: '当前预览没有可单独更新的 CSS 模块，请刷新当前稿。' }
+        if (!lease.styles || lease.public.development?.origin !== session.status.origin)
+          return { ...session.status, issue: '当前稿预览已切换，请刷新当前稿。' }
+        if (request.entryRevision !== undefined && sources.find(item => item.name === lease.entryName)?.revision !== request.entryRevision)
+          return { ...session.status, issue: '网页入口已变化，请按最新稿重新更新样式。' }
         try {
           const styles = await refreshDevelopmentStyles(session, lease.styles, sources)
           return { ...session.status, styles }

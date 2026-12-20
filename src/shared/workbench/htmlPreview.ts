@@ -143,6 +143,7 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('html-preview.development'), leaseId: id, tabId: id,
     action: z.enum(['start', 'current', 'styles', 'stop', 'status']),
+    entryRevision: revision.optional(),
   }).strict(),
   z.object({ type: z.literal('html-preview.edit-source'), operationId: id, documentId: id, epoch: id, baseRevision: revision, bindingVersion, leaseId: id, loadId: id, command: htmlSourceEditCommandSchema }).strict(),
   /** Open a preview lease for an already-open HTML document in a given tab. */
@@ -213,6 +214,8 @@ export interface HtmlPreviewSourceLocator {
 export type HtmlPreviewResolvedTarget =
   | { handle: string; status: 'editable'; locator: HtmlPreviewSourceLocator }
   | { handle: string; status: 'not-editable'; reason: 'script-created' | 'not-unique' | 'source-changed' | 'unsupported-target' }
+
+export type HtmlEntryStylePatch = { expected: string; css: string }
 
 export interface HtmlDevelopmentStatus {
   /** A status check can discover a project after its entry was opened. It never starts the script. */

@@ -1,31 +1,43 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import type { HtmlDevelopmentStatus, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
+import type { HtmlDevelopmentStatus, HtmlEntryStylePatch, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { workbenchSelection } from '../../workbench/SelectionContextController'
 
-async function applyStyles(frame: HTMLIFrameElement, loadId: string, styles: NonNullable<HtmlDevelopmentStatus['styles']>) {
+async function applyStyles(frame: HTMLIFrameElement, loadId: string, styles: NonNullable<HtmlDevelopmentStatus['styles']>,
+  inline: HtmlEntryStylePatch[]) {
   const channel = new MessageChannel()
   const applied = await new Promise<boolean>(resolve => {
     const timeout = setTimeout(() => resolve(false), 3000)
     channel.port1.onmessage = event => { clearTimeout(timeout); resolve(event.data === true) }
-    frame.contentWindow?.postMessage({ type: 'html-preview.styles', loadId, styles }, '*', [channel.port2])
+    frame.contentWindow?.postMessage({ type: 'html-preview.styles', loadId, styles, inline }, '*', [channel.port2])
   }).finally(() => channel.port1.close())
-  if (!applied) throw new Error('页面中未找到对应样式，请刷新当前稿。')
+  if (!applied) throw new Error('未能确认页面中的原样式，当前画面已保留。请刷新当前稿。')
 }
 
 /** Source and preview keep separate toolbar instances. The tab owns one operation and one status check. */
 export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId: string, active: boolean,
-  composing: RefObject<boolean>, onChange: (next: HtmlDevelopmentStatus) => void) {
+  composing: RefObject<boolean>, onChange: (next: HtmlDevelopmentStatus) => void, source: string, revision: number) {
   const { leaseId, documentId, development } = lease ?? {}
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState<string>()
   const [models, setModels] = useState<HtmlPreviewLease['localModels']>()
   const request = useRef(0)
+  const latestRevision = useRef(revision)
+  latestRevision.current = revision
   const pendingCheck = useRef(false)
+  // This baseline belongs to the displayed frame. A failed message must not consume an edit or undo.
+  const [displayed, setDisplayed] = useState<string>()
+  // Vite has already transformed these files in the temporary copy. Keep them until this frame acknowledges them.
+  const pendingStyles = useRef(new Map<string, string>())
+  const inline = useMemo(() => !development?.currentDraft ? [] : displayed === undefined ? null
+    : entryStyleChanges(displayed, source), [development?.currentDraft, displayed, source])
   useLayoutEffect(() => {
     setBusy(false)
     setModels(undefined)
+    pendingStyles.current.clear()
+    setDisplayed(development?.currentDraft && lease?.revision === revision ? source : undefined)
     return () => { ++request.current }
-  }, [leaseId, tabId])
+  }, [leaseId, lease?.loadId, tabId])
   useEffect(() => { setIssue(development?.issue) }, [tabId, documentId, lease?.epoch, lease?.bindingVersion, development?.issue])
 
   const operate = useCallback(async (action: 'start' | 'current' | 'stop' | 'status' | 'styles') => {
@@ -42,15 +54,26 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
       }
       const frame = action === 'styles' && workbenchSelection.targetView(documentId)?.root()
       if (action === 'styles' && !(frame instanceof HTMLIFrameElement)) throw new Error('请先切换到网页预览。')
-      const next = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.development', leaseId, tabId, action })
+      if (action === 'styles' && !inline) throw new Error('无法单独更新入口样式，请刷新当前稿。')
+      const next = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.development', leaseId, tabId, action,
+        ...(action === 'styles' && { entryRevision: revision }) })
       if (ticket !== request.current) return
       if (!development) {
         if (next.recognized) onChange(next)
         return
       }
-      if (frame instanceof HTMLIFrameElement && next.styles?.length) await applyStyles(frame, lease!.loadId, next.styles)
-      if (ticket !== request.current) return
-      setIssue(next.issue || (!manual && !next.running ? '开发服务已退出，可点击“启动开发服务”重试。' : undefined))
+      if (frame instanceof HTMLIFrameElement && inline && next.styles && !next.issue && next.origin === development.origin) {
+        for (const { id, css } of next.styles) pendingStyles.current.set(id, css)
+        if (latestRevision.current !== revision) throw new Error('网页入口已变化，请按最新稿重新更新样式。')
+        if (inline.length || pendingStyles.current.size) {
+          await applyStyles(frame, lease!.loadId, Array.from(pendingStyles.current, ([id, css]) => ({ id, css })), inline)
+          if (ticket !== request.current) return
+          pendingStyles.current.clear()
+          setDisplayed(source)
+        }
+      }
+      if (manual || next.issue || !next.running)
+        setIssue(next.issue || (!manual && !next.running ? '开发服务已退出，可点击“启动开发服务”重试。' : undefined))
       if (next.running !== development.running || next.running && next.origin !== development.origin) onChange(next)
       // Newly loaded assets belong to this preview. Updating the toolbar must not restart the running page.
       else if (next.running) setModels(previous => {
@@ -63,7 +86,7 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
     } finally {
       if (manual && ticket === request.current) setBusy(false)
     }
-  }, [lease, leaseId, documentId, development, tabId, busy, composing, onChange])
+  }, [lease, leaseId, documentId, development, tabId, busy, composing, onChange, inline, source, revision])
 
   // Listen during the first open too. A manifest can be written while the entry's assets are being collected.
   useEffect(() => {
@@ -100,6 +123,7 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
   ].join('\n')
   return {
     models,
+    entryUpdate: !inline ? 'reload' as const : inline.length ? 'styles' as const : undefined,
     button: <>
       <button type="button" title={title} disabled={busy} aria-busy={busy}
         onClick={() => void operate(running ? 'stop' : 'start')}>{running ? '停止开发服务' : '启动开发服务'}</button>
@@ -107,7 +131,7 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
         title="在临时副本预览项目，包含未保存修改。重新加载会重置页面运行状态。"
         onClick={() => void operate('current')}>{development.currentDraft ? '刷新当前稿' : '预览当前稿'}</button>
       {development.currentDraft && <button type="button" disabled={busy} onMouseDown={event => event.preventDefault()}
-        title="只更新已导入的独立 CSS 文件，保留当前交互。脚本或入口变化请刷新当前稿。"
+        title="更新入口内的样式表和已导入的 CSS 文件，保留当前交互。脚本或页面结构变化请刷新当前稿。"
         onClick={() => void operate('styles')}>更新样式</button>}
     </>,
     issue,

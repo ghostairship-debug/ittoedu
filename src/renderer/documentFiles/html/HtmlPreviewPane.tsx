@@ -80,6 +80,7 @@ export interface HtmlPreviewPaneProps {
   preserveTextDrafts?(): Promise<boolean>
   onReloadRequest?(): void
   reloadIssue?: string | null
+  entryUpdate?: 'styles' | 'reload'
   target?: HtmlEditingTarget | null
   onTargetChange?(target: HtmlEditingTarget | null): void
   onOpenDocument?(path: string): Promise<void>
@@ -88,7 +89,7 @@ export interface HtmlPreviewPaneProps {
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
 export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, textDrafts, onInlineDraftChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
-  pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, target, onTargetChange, onOpenDocument, onRevealSource }: HtmlPreviewPaneProps) {
+  pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, entryUpdate, target, onTargetChange, onOpenDocument, onRevealSource }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const frame = useRef<HTMLIFrameElement>(null)
   const container = useRef<HTMLDivElement>(null)
@@ -562,7 +563,12 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       setStale(true)
       return
     }
-    if (!active) { instance?.updateCommitted(committed, analysis); if (source !== latestSource.current) setStale(true); return }
+    // A current-draft service owns a frozen entry. Reopening it cannot apply newer source.
+    if (!active) {
+      instance?.updateCommitted(committed, analysis)
+      if (!lease.development?.currentDraft && source !== latestSource.current) setStale(true)
+      return
+    }
     if (!instance || source === latestSource.current) { instance?.updateCommitted(committed, analysis); return }
     const previous = latestSource.current
     const prior = latestAnalysis.current.source === previous ? latestAnalysis.current : new HtmlSourceAnalysis(previous)
@@ -611,7 +617,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         } else if (unselected) {
           instance.patch(unselected)
           patchedText = true
-        } else {
+        } else if (!lease.development?.currentDraft) {
           // Capture the live selection before updateCommitted retires the old
           // revision. The author may have moved on since an AI request began.
           fieldAfterLoad.current = locatingPartialText ? undefined : instance.fieldForReload()
@@ -882,6 +888,10 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     </p>}
     {reloadIssue && <p role="alert" className="html-preview-pane__notice">{reloadIssue}
       <button type="button" onClick={refreshPreservingView}>重试预览</button></p>}
+    {entryUpdate && frameReady && <p role="status" className="html-preview-pane__notice">
+      {entryUpdate === 'styles' ? '入口样式已修改。点“更新样式”可保留当前交互。'
+        : '入口已修改，预览仍在运行上一版。点“刷新当前稿”载入新版本，页面输入和选择会重置。'}
+    </p>}
     {stale && <div role="status" className="html-preview-pane__notice">
       源码已从其他编辑入口变化。<button type="button" onClick={refreshPreservingView}>刷新预览</button>
     </div>}
