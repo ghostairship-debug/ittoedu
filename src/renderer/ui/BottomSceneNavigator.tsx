@@ -6,7 +6,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent as React
 import type { ComponentSurface, CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { CapturedComponentOperation, CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { useProgramLocations } from '../course/programLocations'
-import { pageLocationPrograms, programDirectoryEntry } from '../course/currentPageProgram'
+import { pageLocationEntries } from '../course/currentPageProgram'
 import { ContextMenu, useContextMenu, type MenuCommand, type MenuPoint } from '../editing/commands/CommandMenu'
 import { pageCardCommands, type NewPageKind } from '../editing/commands/pageCommands'
 import { AddCourseContentMenu } from './AddCourseContentMenu'
@@ -291,9 +291,9 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
     {cards.map(card => {
       const active = (view.rootInstanceId ?? view.surfaceId) === card.key && editingScope !== 'global'
       const localActive = view.surfaceId === card.key && editingScope !== 'global'
-      const programs = active && canvasMode !== 'run' ? pageLocationPrograms(project, view.surfaceId ?? card.key) : []
-      const locations = programs.map(id => <ProgramLocationButtons key={JSON.stringify([documentId, id])} documentId={documentId} rootId={id}
-        name={programs.length > 1 ? programDirectoryEntry(project, view.surfaceId ?? card.key, id).name : undefined} />)
+      const programs = active && canvasMode !== 'run' ? pageLocationEntries(project, view.surfaceId ?? card.key) : []
+      const locations = programs.map(({ id, name }) => <ProgramLocationButtons key={JSON.stringify([documentId, id])} documentId={documentId} rootId={id}
+        name={programs.length > 1 ? name : undefined} />)
       const renamingCard = renaming === card.key
       const draggable = !authorBlocked && !renamingCard
       const children = card.kind === 'flow' || card.kind === 'program' ? card.page.children : card.page.children.flatMap(group => group.children)

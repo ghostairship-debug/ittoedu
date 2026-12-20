@@ -3,7 +3,7 @@ import { programScriptEntries } from '../../core/course/programTextSource'
 import { planProgramMemberEdit, programCanvasEntry } from '../../core/course/embeddedProgramFiles'
 import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import { programCellReadings, selectedProgramCell } from './programCellReadings'
-import { captureProgramTarget, pagePrograms, programDirectoryEntry } from './currentPageProgram'
+import { captureProgramTarget, programDirectoryEntries } from './currentPageProgram'
 import { componentIsLocked } from '../../shared/contracts/component-platform/project'
 import type { ProgramRoutes } from '../../shared/html/programRoutes'
 import type { ProgramDataRows } from '../../shared/html/programDataRows'
@@ -44,7 +44,7 @@ export function programRouteSources(view: CourseV10ViewState): ProgramRouteSourc
   const project = view.editingProject, owner = view.surfaceId ?? view.rootInstanceId
   if (!project || !owner) return []
   const result: ProgramRouteSource[] = []
-  for (const id of pagePrograms(project, owner)) {
+  for (const { id, name, surfaceId } of programDirectoryEntries(project, owner)) {
     const item = project.instances[id]
     const data = item.data
     if (data && typeof data === 'object' && !Array.isArray(data) && typeof data.html === 'string') {
@@ -54,7 +54,6 @@ export function programRouteSources(view: CourseV10ViewState): ProgramRouteSourc
         read = { html, ...inspectProgramStructure(html), modules: routeModules(data as WebData) }
         inspected.set(data, read)
       }
-      const { name, surfaceId } = programDirectoryEntry(project, owner, id)
       const activeStateId = surfaceId === view.surfaceId ? view.activeStateId : surfaceId ? view.presentationStates?.[surfaceId] ?? null : null
       const source = { instanceId: id, name, surfaceId, activeStateId, html,
         linked: !!item.authoring?.programLink, locked: componentIsLocked(project, id) }

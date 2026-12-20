@@ -275,7 +275,7 @@ it('selects an embedded program under a program root and only changes the chosen
   await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '在画布中选中程序' }).at(-1)!) })
   expect(store().courseView.selectedInstanceId).toBe('visit')
   expect(host.first.read().undoDepth).toBe(0)
-  expect(within(screen.getByRole('group', { name: '展厅程序' })).getByLabelText('展开程序位置')).toBeEnabled()
+  await waitFor(() => expect(within(screen.getByRole('group', { name: '展厅程序' })).getByLabelText('展开程序位置')).toBeEnabled())
   expect(screen.getByLabelText('展厅程序 · 程序目录')).toHaveTextContent('展厅路线')
   fireEvent.click(screen.getByLabelText('编辑页面「取票处」'))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '复制此页' })) })
@@ -477,6 +477,38 @@ it('lists matching headings on other pages without probing them and activates on
     expect(reveal).toHaveBeenLastCalledWith(first, expect.objectContaining({ elementId: 'intro' }))
     expect(host.first.read().undoDepth).toBe(0)
   } finally { release(); discover.mockRestore() }
+})
+
+it('distinguishes matching headings in same-name programs on one page and follows the active instance', async () => {
+  const project = createBlankProgramProject('导览'), first = project.rootIds[0]
+  const root = project.instances[first]
+  root.name = '导览'
+  root.data = { html: '<h1 id="intro">同行说明</h1>' }
+  project.instances.second = { ...root, id: 'second', frame: { width: 400, height: 280, transform: [1,0,0,1,100,80] } }
+  root.childIds = ['second']
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  const reveal = vi.fn(async () => true)
+  const release = registerRuntimeLightEditDocument(host.first.documentId, {
+    revealAuthorLocation: reveal, authorSpots: () => [], subscribeAuthorSpots: () => () => {},
+  } as unknown as Parameters<typeof registerRuntimeLightEditDocument>[1], store().courseBridge)
+  try {
+    render(<><ScenePanel /><BottomSceneNavigator documentId={host.first.documentId} /></>)
+    const buttons = screen.getAllByRole('button', { name: '同行说明' })
+    expect(buttons).toHaveLength(2)
+    for (const index of [1, 0, 1]) {
+      fireEvent.click(buttons[index])
+      await waitFor(() => expect(buttons[index]).toHaveAttribute('aria-current', 'location'))
+      expect(buttons[1 - index]).not.toHaveAttribute('aria-current')
+      expect(reveal).toHaveBeenLastCalledWith(index ? 'second' : first, expect.objectContaining({ elementId: 'intro' }))
+    }
+    for (const index of [0, 1]) {
+      const name = '程序 ' + (index + 1) + ' · 导览'
+      expect(screen.getByLabelText(name + ' · 程序目录')).toContainElement(buttons[index])
+      expect(screen.getByRole('group', { name })).toHaveTextContent(name)
+    }
+    expect(host.first.read().undoDepth).toBe(0)
+  } finally { release() }
 })
 
 it('opens a guarded route preview in the named sibling from a text selection without dispatching its actions', async () => {

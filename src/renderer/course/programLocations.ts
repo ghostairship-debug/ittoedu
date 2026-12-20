@@ -5,7 +5,7 @@ import { readRuntimeAuthorSpots, runtimeAuthorWorld, useRuntimeAuthorSpots } fro
 import { useEditorStore } from '../store/editorStore'
 import { programSections, type ProgramChapter } from './programSections'
 import { programBookmarkEdit, readProgramBookmarks } from './programBookmarks'
-import { captureProgramTarget, pageLocationPrograms } from './currentPageProgram'
+import { captureProgramTarget, currentPageProgram, pageLocationPrograms } from './currentPageProgram'
 import type { CourseV10ViewState } from '../documents/CourseV10DocumentBridge'
 import type { ProgramLocation, ProgramLocationText } from './programDiscovery'
 
@@ -177,8 +177,13 @@ export function useProgramLocations(documentId: string | null, rootInstanceId: s
   }, [editing, item, html, cache, indexed, live])
   const observed = useMemo(() => observedScene(places, live), [places, live])
   const current = places.find(p => p.id === cache.currentId)
-  // The reader's progress can differ from the last author preview.
-  const currentId = !editing || otherPageId ? null : current?.kind === 'scene' || !current ? observed?.id ?? current?.id ?? null : current.id
+  // Each program remembers its own location, but only the focused one is current on this page.
+  const focused = useEditorStore(s => {
+    if (!editing || otherPageId || (!current && !observed)) return false
+    const v = s.courseView, owner = v.surfaceId ?? v.rootInstanceId
+    return !!owner && !!v.editingProject && currentPageProgram(v.editingProject, owner, v.selectedInstanceId) === root
+  })
+  const currentId = !focused ? null : current?.kind === 'scene' || !current ? observed?.id ?? current?.id ?? null : current.id
   const marks = item ? readProgramBookmarks(item) : []
   const setMarks = async (next: readonly ProgramBookmark[]) => {
     const state = useEditorStore.getState()
