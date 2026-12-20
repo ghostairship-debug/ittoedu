@@ -148,13 +148,22 @@ export class AgentFileText {
     })
   }
 
+  private async matchesVersion(filename: string, current: Source, expected: string): Promise<boolean> {
+    if (current.version === expected) return true
+    // Opening a file gives it a session version. A prior disk receipt still identifies
+    // the source only if the disk and clean session both contain that exact text.
+    if (!current.snapshot || current.dirty || !expected.startsWith('sha256:')) return false
+    const disk = await readUtf8File(filename)
+    return disk.version === expected && disk.text === current.source
+  }
+
   async patch(context: AgentFileContext, filename: string, expectedVersion: string | undefined, oldText: string, newText: string,
     range: { from: number; to: number } | undefined, operationId: string): Promise<AgentFileOutcome> {
     if (context.permission === 'read-only') throw new Error('只读任务不能修改文件')
     return this.host.fileCoordinator.withFileOperation(async () => {
       await this.host.assertFileAvailable(filename)
       const current = await this.source(filename)
-      if (expectedVersion !== undefined && current.version !== expectedVersion) throw new Error('文件版本已改变，请重新读取后修改')
+      if (expectedVersion !== undefined && !await this.matchesVersion(filename, current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后修改')
       const match = matchTextPatch(current.source, oldText, newText, range)
       const { from, to, text } = match
       const next = current.source.slice(0, from) + text + current.source.slice(to)
@@ -168,7 +177,7 @@ export class AgentFileText {
     return this.host.fileCoordinator.withFileOperation(async () => {
       await this.host.assertFileAvailable(filename)
       const current = await this.source(filename)
-      if (current.version !== expectedVersion) throw new Error('文件版本已改变，请重新读取后覆盖')
+      if (!await this.matchesVersion(filename, current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后覆盖')
       return this.commit(context, filename, current, content, operationId)
     })
   }

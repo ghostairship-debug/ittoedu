@@ -530,6 +530,39 @@ it('keeps unknown external module edits protected after an acknowledged source p
   expect(await readFile(filename, 'utf8')).toBe(html)
 })
 
+it('keeps a disk version valid on open only while both sources match, using the live transaction', async () => {
+  const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'open.html')
+  const content = '<style>.tip{opacity:.5}</style><p>内容</p>'
+  const created = (await h.files.execute(h.context, 'file.write', { mode: 'create', path: filename, content }, 'create-html')).data as any
+  const snapshot = await h.host.open(filename)
+  await h.host.tools.beginRun({ runId: h.context.runId, actor: 'agent', documents: [{ documentId: snapshot.documentId,
+    writable: [{ kind: 'document' }] }] })
+  const patch = { path: filename, expectedVersion: created.afterVersion, oldText: '.5', newText: '.8' }
+  await writeFile(filename, content + '外改')
+  await expect(h.files.execute(h.context, 'file.patch', patch, 'disk-changed')).rejects.toThrow('版本已改变')
+  await writeFile(filename, content)
+  const applied = (await h.files.execute(h.context, 'file.patch', patch, 'open-patch')).data as any
+  expect(applied).toMatchObject({ status: 'applied', saved: false, dirty: true,
+    beforeVersion: expect.stringMatching(/^document:/), afterVersion: expect.stringMatching(/^document:/) })
+  await expect(h.files.execute(h.context, 'file.write', { path: filename, mode: 'replace',
+    expectedVersion: created.afterVersion, content: '过时覆盖' }, 'dirty-replace')).rejects.toThrow('版本已改变')
+  expect(await h.host.internalAPI.read(snapshot.documentId)).toMatchObject({ model: { source: content.replace('.5', '.8') }, undoDepth: 1 })
+  expect(await readFile(filename, 'utf8')).toBe(content)
+})
+
+it('validates the live write scope when a closed file read precedes opening', async () => {
+  const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'existing.md')
+  const { version } = (await h.files.execute(h.context, 'file.read', { path: filename }, 'read-before-open')).data as any
+  const snapshot = await h.host.open(filename)
+  await h.host.tools.beginRun({ runId: h.context.runId, actor: 'agent', documents: [{ documentId: snapshot.documentId,
+    writable: [{ kind: 'markdown-range', from: 0, to: 1 }] }] })
+  const input = { path: filename, expectedVersion: version, oldText: '文', newText: '字' }
+  await expect(h.files.execute(h.context, 'file.patch', input, 'outside-selection')).rejects.toThrow()
+  expect((await h.files.execute(h.context, 'file.patch', { ...input, oldText: '正', newText: '本' }, 'inside-selection')).data)
+    .toMatchObject({ status: 'applied', saved: false })
+  expect(await h.host.internalAPI.read(snapshot.documentId)).toMatchObject({ model: { source: '本文' }, undoDepth: 1 })
+})
+
 it('M27 an opened dirty file stays under DocumentSession and selected targets do not widen', async () => {
   const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'existing.md')
   const snapshot = await h.host.open(filename)
