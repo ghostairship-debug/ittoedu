@@ -29,7 +29,7 @@ import { workbenchServiceSchemas } from '../../../core/tools/WorkbenchServiceToo
 import { projectScriptDirectory } from '../../../core/tools/projectPythonScript'
 import { projectEntryDirectory, selectedWorkbookSource } from '../../../core/projectFiles/componentPlatform'
 import { openingImageHint } from '../images/openingImageHint'
-import { isSourceDocumentModel, type DocumentEvent, type DocumentOperationResult, type DocumentResources, type DocumentSnapshot } from '../../../shared/workbench/document'
+import { isSourceDocumentModel, sourceDocumentVersion, type DocumentEvent, type DocumentOperationResult, type DocumentResources, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { EditEvent } from '../../../shared/workbench/editSession'
 import { ToolError } from '../../../core/tools/ToolError'
 import { collectPageFiles, directHtmlFileGuide, directHtmlFiles, prepareDirectHtml, linkedWebPages, prepareWebManuscript, webManuscript, pageImageReader } from './directHtml'
@@ -396,6 +396,35 @@ function searchOperations(candidates: Map<string, string>, query: string) {
     .map(({ match }) => match)
 }
 /** A selection travels with the task up to this size; larger ones stay readable through paged `read`. */
+// Resolve the source behind a whole-file edit, not just the latest version token.
+// A tool result in the same model response has not reached the author yet.
+function rewriteBasis(active: ActiveRun, requestId: string, documentId: string, epoch: string, filename: string) {
+  const { record, submittedPage } = active
+  const prefix = 'document:' + documentId + ':' + epoch + ':'
+  const sent = record.input.documents.find(doc => doc.documentId === documentId)
+  let firstPreview: number | undefined
+  const initial = sent?.revision ?? (submittedPage?.documentId === documentId ? submittedPage.revision : undefined)
+  for (let i = record.tools.length - 1; i >= 0; i--) {
+    const prior = record.tools[i]!
+    if (prior.result?.kind !== 'read') continue
+    const name = prior.call.name
+    if (name !== 'file.read' && name !== 'file.write' && name !== 'file.open' && name !== 'file.create') continue
+    const data = prior.result.data as { version?: string; afterVersion?: string; path?: string; offset?: number; truncated?: boolean } | null
+    const version = name === 'file.write' ? data?.afterVersion : data?.version
+    if (typeof version !== 'string' || !data) continue
+    if (name === 'file.write' && version.startsWith(prefix)) return (prior.call.input as { content: string }).content
+    if (prior.requestId === requestId) continue
+    if ((name === 'file.read' || name === 'file.write') && version.startsWith('sha256:')
+      && data.path && !path.relative(filename, data.path)) return { diskVersion: version }
+    if (!version.startsWith(prefix)) continue
+    const revision = Number(version.slice(prefix.length))
+    if (name === 'file.read' && data.offset === 0 && data.truncated === false) return revision
+    // Reopening or reading part of the file must not advance an earlier basis.
+    firstPreview = revision
+  }
+  return initial ?? firstPreview
+}
+
 const SELECTION_PREVIEW_CHARS = 4000
 
 // New workspace conversations have no fixed document targets yet. Offer a
@@ -5211,22 +5240,7 @@ export class ExecutionEngine {
                   ? await this.collectReplyPage(record.input, draft.content, true, undefined, submitted) : undefined
                 const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!,
                   ...(page && { draftResources: page.resources }),
-                  sourceBasis: (documentId, epoch) => {
-                    // Only a source read refreshes the writer's basis. Current-document
-                    // metadata alone does not deliver the new contents to the model.
-                    const prefix = 'document:' + documentId + ':' + epoch + ':'
-                    for (let i = record.tools.length - 1; i >= 0; i--) {
-                      const prior = record.tools[i]!
-                      if (prior.result?.kind !== 'read') continue
-                      const data = prior.result.data as { version?: string; afterVersion?: string } | null
-                      if (prior.call.name === 'file.read' && data?.version?.startsWith(prefix))
-                        return Number(data.version.slice(prefix.length))
-                      if (prior.call.name === 'file.write' && data?.afterVersion?.startsWith(prefix))
-                        return (prior.call.input as { content: string }).content
-                    }
-                    const sent = record.input.documents.find(doc => doc.documentId === documentId)
-                    return sent?.revision ?? (active.submittedPage?.documentId === documentId ? active.submittedPage.revision : undefined)
-                  },
+                  sourceBasis: (documentId, epoch, filename) => rewriteBasis(active, tool.requestId, documentId, epoch, filename),
                   assemblyRoot: active.assemblyRoot, readOnlyRoots,
                   htmlCopyFrom, ...(create?.from && { htmlCopySource: active.copySource }),
                   preferHtmlAuthorSource: active.htmlCatalog === 'file' || !!record.input.fileContext?.references.length,
@@ -5262,6 +5276,7 @@ export class ExecutionEngine {
                         destinationDocumentId: image.destinationDocumentId!, documentId: image.destinationDocumentId!, resource: image.resource })
                   }
                   tool.result = { kind: 'read', data: { ...outcome.data as object, target: opened.target, writable: opened.writable,
+                    ...(opened.version && { version: opened.version }),
                     ...(page && { missing: page.missing, pageReceipt: page.pageReceipt }),
                     ...(opened.course ? { course: opened.course } : {}),
                     ...(opened.kind === 'markdown' ? { markdown: opened.source } : opened.kind === 'text' ? { text: opened.source } : {}),
@@ -5751,7 +5766,7 @@ export class ExecutionEngine {
         })) throw new Error('上次修改已在此位置生效，未重复插入。')
         const { from, to } = resolved.target
         return { target, text, range: { from, to }, current: resolved.model.source.slice(from, to),
-          version: `document:${resolved.documentId}:${resolved.epoch}:${resolved.revision}` }
+          version: sourceDocumentVersion(resolved) }
       } catch (error) {
         if (!(error instanceof ToolError) || error.code !== 'target-conflict') throw error
         const draft = await gateway.prepareQuestionDraft(runId, target).catch(() => undefined)

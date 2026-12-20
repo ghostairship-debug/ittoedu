@@ -754,7 +754,7 @@ it('M27 file organization reports per-item partials and external read grants sta
     .toMatchObject({ writable: false })
   const externalVersion = (await h.files.execute(readGrant, 'file.read', { path: path.join(h.outside, 'external.md') }, 'outside-version')).data as any
   await expect(h.files.execute(readGrant, 'file.write', { mode: 'replace', path: path.join(h.outside, 'external.md'),
-    expectedVersion: externalVersion.version, content: '越权' }, 'outside-write')).rejects.toThrow('明确批准')
+    expectedVersion: externalVersion.version, content: '越权' }, 'outside-write')).rejects.toThrow('只读原件')
   expect(await readFile(path.join(h.outside, 'external.md'), 'utf8')).toBe('外部')
   expect((await h.files.execute(h.context, 'file.mkdir', { path: 'lesson', name: 'sub' }, 'mkdir')).data)
     .toMatchObject({ operation: { status: 'success' } })

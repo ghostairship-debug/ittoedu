@@ -7,7 +7,7 @@ import type { DocumentHostService } from '../DocumentHostService'
 import type { AgentFileContext, AgentFileOutcome } from '../../../core/tools/AgentFileTools'
 import { htmlAuthorRead, htmlAuthorReadHint } from '../../../core/tools/htmlAuthorRead'
 import { TextDriver } from '../../../core/drivers/TextDriver'
-import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
+import { isSourceDocumentModel, sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
@@ -23,7 +23,7 @@ const textDriver = new TextDriver()
 
 function liveSource(snapshot: DocumentSnapshot): Source {
   if (!isSourceDocumentModel(snapshot.model)) throw new Error('当前文档不是普通源文件')
-  return { source: snapshot.model.source, version: `document:${snapshot.documentId}:${snapshot.epoch}:${snapshot.revision}`,
+  return { source: snapshot.model.source, version: sourceDocumentVersion(snapshot),
     dirty: snapshot.dirty, snapshot }
 }
 
@@ -117,13 +117,20 @@ export class AgentFileText {
         ...(copy?.notice ? { advisories: [{ code: 'authoring-preserved', message: copy.notice }] } : {}),
         ...(created ? { afterVersion: hash(Buffer.from(content, 'utf8')) } : {}) } }
     }
-    if (expectedVersion) return this.replaceExisting(context, filename, content, expectedVersion, operationId)
     return this.host.fileCoordinator.withFileOperation(async () => {
       await this.host.assertFileAvailable(filename)
       const current = await this.source(filename)
+      if (expectedVersion && !await this.matchesVersion(filename, current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后覆盖')
       const snapshot = current.snapshot
-      const observed = snapshot && context.sourceBasis?.(snapshot.documentId, snapshot.epoch)
+      const observed = snapshot && context.sourceBasis?.(snapshot.documentId, snapshot.epoch, filename)
       let base = typeof observed === 'string' ? observed : undefined
+      if (snapshot && typeof observed === 'object') {
+        // The file was read on disk before it became a live draft. Its saved
+        // source is the merge base only while it matches that exact receipt.
+        base = this.host.registry.get(snapshot.documentId).readSavedSource()
+        if (base === undefined || hash(Buffer.from(base, 'utf8')) !== observed.diskVersion)
+          throw new Error('原文件在读取后已改变，请重新读取当前稿。')
+      }
       if (snapshot && typeof observed === 'number' && observed !== snapshot.revision) {
         const session = this.host.registry.get(snapshot.documentId)
         const first = session.committedChangesSince(observed).find(change => change.runId !== context.runId)
@@ -172,16 +179,6 @@ export class AgentFileText {
     })
   }
 
-  private async replaceExisting(context: AgentFileContext, filename: string, content: string, expectedVersion: string,
-    operationId: string): Promise<AgentFileOutcome> {
-    return this.host.fileCoordinator.withFileOperation(async () => {
-      await this.host.assertFileAvailable(filename)
-      const current = await this.source(filename)
-      if (!await this.matchesVersion(filename, current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后覆盖')
-      return this.commit(context, filename, current, content, operationId)
-    })
-  }
-
   private async commit(context: AgentFileContext, filename: string, current: Source, next: string, operationId: string,
     edit?: { from: number; to: number; newText: string }, rebased = false): Promise<AgentFileOutcome> {
     if (current.snapshot) {
@@ -202,7 +199,7 @@ export class AgentFileText {
         throw new Error(result.status === 'conflict' ? '文档在批准后又被修改，请重新读取并核对后再提交' : '正式文档事务未提交，本次内容没有改变')
       return { data: { path: filename, operationId, status: result.status, documentResult: result,
         beforeVersion: current.version, ...(result.status === 'applied' || result.status === 'unchanged'
-          ? { afterVersion: `document:${snapshot.documentId}:${snapshot.epoch}:${result.revision}` } : {}),
+          ? { afterVersion: sourceDocumentVersion(snapshot, result.revision) } : {}),
         ...(receipt.advisories?.length ? { advisories: receipt.advisories } : {}), saved: false, dirty: true } }
     }
     if (current.source === next) return { data: { path: filename, operationId, status: 'unchanged', beforeVersion: current.version,

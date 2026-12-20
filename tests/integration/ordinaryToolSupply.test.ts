@@ -657,11 +657,12 @@ it.each([true, false])('resolves a new page locally before considering shared de
   else expect(await readdir(directory)).toEqual(['入口.html'])
 })
 
-it('undoes consecutive patches from one reply together, separate from the human edit and next reply', async () => {
+it('groups consecutive patches across model turns, separate from the human edit and next user message', async () => {
   const { documents, send } = await desktop((body, i) => {
-    if (i > 1) return '已更新。'
+    if (i === 2 || i > 3) return '已更新。'
     const target = frozenPage(body).target
     const patch = (oldText: string, newText: string) => ({ name: 'file.patch', input: { target, oldText, newText } })
+    if (i === 3) return patch('12 席', '18 席')
     return i === 0 ? [patch('<h1>', '<h1 class="title">'), patch('9 席', '12 席')] : patch('<button ', '<button class="action" ')
   })
   const { documentId, epoch } = await linkedRegistrationDraft(documents)
@@ -677,7 +678,12 @@ it('undoes consecutive patches from one reply together, separate from the human 
   expect(run.tools.map(tool => tool.result)).toMatchObject([1, 2, 3].map(n => ({
     kind: 'document-operation', result: { status: 'applied', revision: before.revision + n },
   })))
-  const changed = human.replace('<h1>', '<h1 class="title">').replace('9 席', '12 席')
+  const changed = human.replace('<h1>', '<h1 class="title">').replace('9 席', '12 席').replace('<button ', '<button class="action" ')
+  expect(session.read()).toMatchObject({ undoDepth: before.undoDepth + 1, model: { source: changed } })
+  await send('名额再改到 18 席。', {
+    documents: [{ documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] }],
+  })
+  expect(session.read().model).toMatchObject({ source: changed.replace('12 席', '18 席') })
   expect(session.read().undoDepth).toBe(before.undoDepth + 2)
   await act({ type: 'undo' })
   expect(session.read().model).toMatchObject({ source: changed })
@@ -1421,3 +1427,79 @@ it('continues from actual saved files and a later unsaved patch without replayin
   ]))
   expect(documents.registry.list()).toHaveLength(2)
 })
+
+const notice = '# 开放日\n\n入场时间 16 时。\n'
+it.each([
+  ['讲义.md', 'open', notice],
+  ['讲义.html', 'open', '<!doctype html>\n<h1>开放日</h1>\n<p>入场时间 16 时。</p>'],
+  ['讲义.md', 'open twice', notice],
+  ['讲义.md', 'read before opening', notice],
+  ['讲义.md', 'same place', notice],
+])('retains a concurrent edit in a document-free conversation (%s, %s)', async (path, scenario, original) => {
+  const conflict = scenario === 'same place'
+  const human = conflict ? original.replace('16', '17') : original.replace('开放日', '家长开放日')
+  const readDisk = scenario === 'read before opening'
+  const h = await desktop(async (_, i) => {
+    if (!i) return { name: readDisk ? 'file.read' : 'file.open', input: { path } }
+    if (i === 1) {
+      if (readDisk) await h.documents.internalAPI.open(filename)
+      const [{ documentId, epoch, revision }] = h.documents.registry.list()
+      expect(await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })).toMatchObject({ status: 'applied' })
+      if (scenario === 'open twice') return { name: 'file.open', input: { path } }
+    }
+    if (i === (scenario === 'open twice' ? 2 : 1))
+      return { name: 'file.write', input: { mode: 'replace', path, content: original.replace('16', '18') } }
+    return conflict ? '入场时间存在冲突。' : '入场时间已改到 18 时。'
+  })
+  const filename = join(h.workspace.rootPath, path)
+  await writeFile(filename, original)
+  const run = await h.send('把' + path + '的入场时间改为18时。', {}, conflict ? 'partial' : 'completed')
+  expect(run.tools.at(-1)).toMatchObject({ call: { name: 'file.write' }, result: { kind: conflict ? 'error' : 'read' } })
+  const [doc] = h.documents.registry.list()
+  expect(doc).toMatchObject({ model: { source: conflict ? human : human.replace('16', '18') },
+    dirty: true, undoDepth: conflict ? 1 : 2 })
+  expect(await readFile(filename, 'utf8')).toBe(original)
+  if (conflict) {
+    expect(JSON.stringify(run.tools.at(-1)?.result)).toContain('同处已修改')
+    return
+  }
+  const { documentId, epoch, revision } = doc
+  await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'undo' } })
+  expect(h.documents.registry.list()).toMatchObject([{ undoDepth: 1, model: { source: human } }])
+})
+
+it.each(['partial', 'partial with version', 'same response', 'full'])(
+  'only delivered whole-source reads advance a pending rewrite (%s)', async mode => {
+    const path = '入校.md'
+    const original = '# 入场时间 16 时\n\n南门集合。'
+    const human = original.replace('南门', '东门')
+    const next = mode === 'full' ? human.replace('东门', '东门口') : original.replace('16', '18')
+    const h = await desktop(async (body, i) => {
+      if (!i) return { name: 'file.open', input: { path } }
+      const rewrite = { name: 'file.write', input: { path, mode: 'replace', content: next } }
+      if (i === 1) {
+        const [{ documentId, epoch, revision }] = h.documents.registry.list()
+        await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+          mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+        if (mode === 'same response') return [readFileCall(path), rewrite]
+        return mode === 'full' ? readFileCall(path) : { name: 'file.read', input: { path, limit: 5 } }
+      }
+      if (i === 2 && mode !== 'same response') {
+        const last = body.messages.filter(m => m.role === 'tool').at(-1)!
+        const { data } = JSON.parse(String(last.content))
+        expect(data.text).toBe(mode === 'full' ? human : human.slice(0, 5))
+        if (mode === 'partial with version') return { ...rewrite, input: { ...rewrite.input, expectedVersion: data.version } }
+        return rewrite
+      }
+      return '已更新。'
+    })
+    const filename = join(h.workspace.rootPath, path)
+    await writeFile(filename, original)
+    const run = await h.send('调整入校安排。')
+    expect(run.tools.at(-1)).toMatchObject({ call: { name: 'file.write' }, result: { kind: 'read' } })
+    expect(h.documents.registry.list()).toMatchObject([{ undoDepth: 2, dirty: true,
+      model: { source: mode === 'full' ? next : human.replace('16', '18') } }])
+    expect(await readFile(filename, 'utf8')).toBe(original)
+  })

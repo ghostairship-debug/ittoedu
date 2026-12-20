@@ -23,7 +23,7 @@ import { publicWriteToolResult } from './publicWriteReceipt'
 import { compactToolInputError } from './ToolInputDiagnostic'
 import { ToolError } from './ToolError'
 import { componentContainerSchema, componentFrameSchema } from '../../shared/contracts/component-platform/schema'
-import { isSourceDocumentModel, type DocumentCommand, type DocumentDriver, type DocumentSnapshot, type DocumentModel } from '../../shared/workbench/document'
+import { isSourceDocumentModel, sourceDocumentVersion, type DocumentCommand, type DocumentDriver, type DocumentSnapshot, type DocumentModel } from '../../shared/workbench/document'
 import type { ModelToolCall, PreparedToolImage, ToolDefinition, ToolGateway, ToolResult, ToolRunGrant, ToolTarget, ToolAdvisory } from '../../shared/workbench/tools'
 import type { LocalToolRunIntent, LocalToolRunPreview } from '../../shared/workbench/toolPorts'
 import type { DocumentSaveExpectedDocument } from '../../shared/workbench/documentSave'
@@ -1243,7 +1243,7 @@ export class DocumentToolGateway implements ToolGateway {
     const surfaces = options.includeCourseSurfaces && snapshot.model.kind === 'course-v10'
       ? this.componentProjectFiles.createdSurfaceReceipts(runId, snapshot as ComponentProjectSnapshot) : undefined
     return { documentId: snapshot.documentId, kind: snapshot.model.kind, revision: snapshot.revision, target, writable,
-      ...(source ? { source } : {}), ...(surfaces ? { course: { surfaceCount: surfaces.length, surfaces,
+      ...(source ? { source, version: sourceDocumentVersion(snapshot) } : {}), ...(surfaces ? { course: { surfaceCount: surfaces.length, surfaces,
         note: '已有页面的 path 可供 project.apply，target 可供原生页面和状态工具直接接续。' } } : {}) }
   }
 

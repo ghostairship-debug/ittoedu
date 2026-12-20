@@ -112,7 +112,7 @@ export interface AgentFileContext {
   htmlCopySource?: string
   draftResources?: DocumentResources
   /** Last source the author saw or supplied, before any concurrent edits were merged. */
-  sourceBasis?: (documentId: string, epoch: string) => number | string | undefined
+  sourceBasis?: (documentId: string, epoch: string, filename: string) => number | string | { diskVersion: string } | undefined
   htmlCopyFrom?: string
   /** The ordinary web editor reads the author's work before the playback wrapper. */
   preferHtmlAuthorSource?: boolean

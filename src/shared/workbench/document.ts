@@ -31,6 +31,10 @@ export function isSourceDocumentModel(model: DocumentModel): model is Extract<Do
   return model.kind === 'markdown' || model.kind === 'text'
 }
 
+export function sourceDocumentVersion(snapshot: Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'revision'>, revision = snapshot.revision): string {
+  return `document:${snapshot.documentId}:${snapshot.epoch}:${revision}`
+}
+
 /** markdown.splice / markdown.replace 是 Markdown 与纯文本共用的源文命令。 */
 export type DocumentCommand =
   | ComponentOperationBatch
