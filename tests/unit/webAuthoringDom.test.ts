@@ -131,6 +131,29 @@ describe('persistent local DOM authoring', () => {
     expect(moon!.style.translate).toContain('-128px')
     moon!.className = 'different-action'; offline.refresh()
     expect(moon!.style.translate).toBe('')
+    moon!.className = 'spot'; offline.refresh()
+    expect(moon!.style.translate).toContain('-128px')
+    expect(offline.scan()[0]!.authorKey).toBe(selected.authorKey)
+  })
+  it('retains a moved counter only while the same button still serves the same action and scene', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    root.innerHTML = '<section aria-label="A"><button value="add">0</button></section>'
+    const scene = root.querySelector('section')!, button = root.querySelector('button')!
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const live = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => live.dispose())
+    const selected = live.scan()[0]!
+    records[selected.authorKey] = { ...selected.record, overrides: { geometry: { control: true, translateX: 24 } } }
+    live.refresh()
+    button.textContent = '1'; live.refresh()
+    expect(button.style.translate).toContain('24px')
+    button.value = 'reset'; live.refresh()
+    expect(button.style.translate).toBe('')
+    button.value = 'add'; live.refresh()
+    expect(button.style.translate).toContain('24px')
+    scene.setAttribute('aria-label', 'B'); live.refresh()
+    expect(button.style.translate).toBe('')
+    expect(button.textContent).toBe('1')
   })
   it('keeps a moved button when its contents change without moving the same button in another venue', () => {
     const root = document.createElement('div'); document.body.append(root)

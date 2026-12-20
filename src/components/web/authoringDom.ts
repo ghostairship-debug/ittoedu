@@ -663,10 +663,10 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
     const step = address?.path.at(-1)
     if (!address || step?.tag !== 'button') return
     const live = liveButtons.get(record.binding)?.deref()
-    // A counter can replace its text node on every click. Its still-mounted
-    // button owns the placement, never the next caption or a different button.
+    // A counter can replace its label on every click. The same mounted node
+    // can also be reused for another action, so keep its button path and scope.
     if (geometry.control) {
-      if (liveButtons.has(record.binding)) return live && within(live) && sameScope(live, address.scope) ? live : undefined
+      if (liveButtons.has(record.binding)) return live && elementsAt(address.path).includes(live) && sameScope(live, address.scope) ? live : undefined
       const button = initialButton(record)
       // A later mutation must not claim an ambiguous or absent startup target.
       liveButtons.set(record.binding, button ? new WeakRef(button) : null)
