@@ -6,6 +6,7 @@ export type ProgramReading = {
   reading: ProgramCell
   address: string
   assetId?: string
+  current?: ProgramCell
   value: number | boolean | string
 }
 
@@ -17,7 +18,7 @@ export function programCellReadings(project: CourseProjectV10, instance: Compone
   type Sheet = { name: string; originalName?: string; cells: Record<string, unknown> }
   const first: Sheet & { additional?: Sheet[]; error?: string } = JSON.parse(data)
   if (first.error) return []
-  const locations = new Map<string, { assetId: string; address: string }>()
+  const locations = new Map<string, { assetId: string; address: string; current: ProgramCell }>()
   const links = programWorkbooks(instance.authoring)
   for (const link of links) {
     const prefix = links.length > 1 ? (project.assets[link.assetId]?.filename || '工作簿') + ' · ' : ''
@@ -25,7 +26,7 @@ export function programCellReadings(project: CourseProjectV10, instance: Compone
       const current = splitWorkbookAddress(ref, link.sheet)
       const original = splitWorkbookAddress(link.aliases?.[ref] ?? ref, link.sheetAlias ?? link.sheet)
       locations.set(workbookAddress(original.sheet, original.cell), {
-        assetId: link.assetId, address: prefix + workbookAddress(current.sheet, current.cell),
+        assetId: link.assetId, current, address: prefix + workbookAddress(current.sheet, current.cell),
       })
     }
   }
@@ -43,4 +44,13 @@ export function programCellReadings(project: CourseProjectV10, instance: Compone
 
 export function selectedProgramCell(cells: ProgramReading[], ref?: ProgramCell) {
   return ref && cells.find(({ reading }) => reading.sheet === ref.sheet && reading.cell === ref.cell)
+}
+
+/** A rendered value can occur in several sheets. These are navigation hints,
+ * never bindings. Snapshots have no editable original. */
+export function matchingWorkbookCells(project: CourseProjectV10, instance: ComponentInstance, caption: string) {
+  const numbers = new Set(caption.match(/[+-]?\d+(?:\.\d+)?/g)?.map(Number))
+  return programCellReadings(project, instance).flatMap(({ address, assetId, current, value }) =>
+    assetId && current && (typeof value === 'number' ? numbers.has(value) : String(value) === caption.trim())
+      ? [{ assetId, current, address, value }] : [])
 }

@@ -1,7 +1,10 @@
 import { ImageIcon, Layers3, Type } from 'lucide-react'
 import { useState } from 'react'
 import type { ComponentAuthorField } from '../../../shared/contracts/component-platform/runtime'
+import { equalComponentValue } from '../../../shared/componentValue'
 import { programValueLocations } from '../../../shared/html/programDataContext'
+import type { matchingWorkbookCells } from '../../course/programCellReadings'
+import { OfficeSession, originalWorkbookTarget } from '../workspaces/EmbeddedOfficeEditor'
 import { writeProgramValue } from '../../../shared/html/programDataRows'
 import { TrialFigureProperties, type TrialFigureContext } from './TrialFigureProperties'
 import { BufferedInput, PropertyDraftBoundary, PropertyDraftFieldBoundary } from './PropertyControls'
@@ -20,6 +23,8 @@ export interface AuthorFieldPropertiesContext {
   readonly trialFigure?: TrialFigureContext
   readonly lessonPath?: LessonPathContext
   readonly program?: { html: string; field: ComponentAuthorField; modules?: { path: string; text: string }[]
+    workbook?: { documentId: string; selection: Extract<CourseInteractionSelection, { kind: 'author-field' }>
+      find(text: string): ReturnType<typeof matchingWorkbookCells> }
     change(html: string, path?: string): Promise<void>; onStale(): void }
   readonly readout?: { allStates: boolean; change(allStates: boolean): void }
   readonly fill?: { documentId: string; selection: Extract<CourseInteractionSelection, { kind: 'author-field' }>
@@ -30,8 +35,42 @@ export interface AuthorFieldPropertiesContext {
   readonly commands: { edit(): void; selectOwner(): void }
 }
 
-function ProgramValues({ program }: { program: NonNullable<AuthorFieldPropertiesContext['program']> }) {
-  const { html, field, modules = [] } = program
+type Program = NonNullable<AuthorFieldPropertiesContext['program']>
+
+function WorkbookMatches({ documentId, selection, find }: NonNullable<Program['workbook']>) {
+  // A remount can regenerate transient author keys. The same visible address
+  // may suggest values to look up, never a binding or a target for a write.
+  const spots = useRuntimeAuthorSpots(documentId, selection.instanceId)
+  const visible = spots.filter(spot => spot.kind === 'text' && spot.bindingStatus === 'bound')
+  const original = visible.find(spot => selectionMatchesSpot(selection, spot))
+  const { binding, scope } = selection.field
+  const atAddress = !original && binding ? visible.filter(spot => spot.binding
+    && equalComponentValue(spot.scope ?? {}, scope ?? {})
+    && equalComponentValue(spot.binding.path, binding.path)
+    && (spot.binding.textIndex ?? 0) === (binding.textIndex ?? 0)) : []
+  const live = original ?? (atAddress.length === 1 ? atAddress[0] : undefined)
+  const caption = live?.displayText ?? live?.initialValue
+  const cells = typeof caption === 'string' && caption.trim() ? find(caption) : []
+  const [book, openBook] = useState<ReturnType<typeof originalWorkbookTarget>>()
+  const [issue, report] = useState('')
+  return <>
+    {!!cells.length && window.desktopAPI?.embeddedWorkbook && <>
+      <p className="property-hint">原表同值仅供查找，请核对行列后修改。</p>
+      <div style={{ maxHeight: '12rem', overflow: 'auto' }}>
+        {cells.map(({ assetId, current, address, value }) => <button type="button" key={assetId + ':' + address}
+          className="secondary-button" onClick={() => {
+            try { report(''); openBook(originalWorkbookTarget({ assetId, ...current })) }
+            catch (error) { report(error instanceof Error ? error.message : String(error)) }
+          }}>编辑原表 · {address}（{String(value)}）</button>)}
+      </div>
+      {issue && <p role="alert">{issue}</p>}
+    </>}
+    {book && <OfficeSession target={book} close={() => openBook(undefined)} />}
+  </>
+}
+
+function ProgramValues({ program }: { program: Program }) {
+  const { html, field, modules = [], workbook } = program
   const search = () => [{ path: '', text: html }, ...modules].flatMap(file =>
     programValueLocations(file.text, field, file.path).map(location => ({ ...location, file })))
   const [lookup, setLookup] = useState<{ html: string; locations: ReturnType<typeof search> }>()
@@ -41,6 +80,7 @@ function ProgramValues({ program }: { program: NonNullable<AuthorFieldProperties
     file.path && !modules.some(m => m.path === file.path && m.text === file.text)))
   const locations = !changed && lookup ? lookup.locations : []
   return <>
+    {workbook && <WorkbookMatches {...workbook} />}
     <button type="button" className="secondary-button" aria-expanded={!!lookup}
       onClick={() => setLookup(lookup ? undefined : { html, locations: search() })}>
       {lookup ? '收起源码数据' : '查找同值的源码数据'}

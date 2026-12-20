@@ -8,6 +8,7 @@ import { planEmbeddedWorkbookEdit, planProgramWorkbook, planWorkbookBinding, pla
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
+import { matchingWorkbookCells } from '../../src/renderer/course/programCellReadings'
 import { selectedWorkbookSource } from '../../src/core/projectFiles/componentPlatform/projection'
 import { projectEmbeddedWorkbook as run } from '../../src/main/workbench/office/embeddedWorkbookProjection'
 import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
@@ -63,6 +64,7 @@ it('detaches only the chosen workbook and refuses ambiguous sheet names before r
   const current = apply(detached, edited.edits)
   expect(runtime(current.project.instances.reader, '路线').cell('B1')).toBe('书亭')
   expect(runtime(current.project.instances.reader).cell('B1')).toBe('北门')
+  expect(matchingWorkbookCells(current.project, current.project.instances.reader, '北门')).toEqual([])
   const frozen = apply(current, planWorkbookUnbinding(current, second, 'reader'))
   expect(frozen.project.instances.reader.authoring?.workbookProgram).toBeUndefined()
   expect(runtime(frozen.project.instances.reader).cell('B1')).toBe('北门')
@@ -120,6 +122,10 @@ it('keeps two visible sheets of one workbook separate across a rename, row inser
   const reopened = driver.load(driver.serialize(apply(linked, shifted.edits))) as Course
   const link = reopened.project.instances.reader!.authoring!.workbookProgram!
   expect(link.read).toEqual(['B2', '展厅!B3'])
+  const hits = (text: string) => matchingWorkbookCells(reopened.project, reopened.project.instances.reader, text)
+  expect(hits('合计 108 人').map(item => item.current)).toEqual([{ sheet: '展厅', cell: 'B3' }])
+  expect(hits('合计 1080 人，53.5 人')).toEqual([])
+  expect(hits('53 / 108').map(item => item.address).sort()).toEqual(['展厅!B3', '活动!B2'])
   const { html } = portableWorkbookHtml('<output></output>', link.values)
   const source = /<script [^>]*>(.*?)<\/script>/s.exec(html)![1]
   const api = runInNewContext(source + ';window.workbook', { window: {} })

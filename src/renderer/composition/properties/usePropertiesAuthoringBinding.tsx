@@ -41,6 +41,7 @@ import { isLinkableProgram } from '../embeddedProgram'
 import { imageSourceAssetId, openEmbeddedSvg } from '../embeddedImage'
 import { readGlxTrialFigure, editGlxTrialFigure, refreshGlxTrialFigure } from '../../documentFiles/html/glxTrialFigure'
 import { workbookScale } from '../../../core/course/workbookScale'
+import { matchingWorkbookCells } from '../../course/programCellReadings'
 import { webTextChoice } from './webTextChoice'
 import { editTrialText } from '../../../core/course/trialFigureText'
 import { readTrialDataSource, refreshTrialDataSource } from '../../../core/course/trialDataSource'
@@ -342,7 +343,7 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     const graphic = authorInlineGraphic(selected.field)
     const modules = lessonHtml && instance && !instance.authoring?.programLink
       ? programScriptEntries(instance.data as WebData) : []
-    const documentId = read.documentId
+    const { documentId, project } = read
     return { kind: 'author-field', draftBindingKey: key, fieldKind: graphic ? 'graphic' : selected.field.kind, trialFigure, lessonPath,
       fill: graphic === 'SVG' && documentId && !disabledReason ? {
         documentId, selection: selected, onStale: () => report(STALE),
@@ -356,6 +357,9 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
       program: !disabledReason && !graphic && lessonHtml && selected.field.kind === 'text' && binding?.baseline.trim()
         && !selected.field.scope?.['document:path'] && !selected.field.scope?.['html:frame'] ? {
         html: lessonHtml, modules, field: { ...selected.field, binding }, onStale: () => report(STALE),
+        workbook: documentId && instance?.authoring?.workbookProgram && project ? {
+          documentId, selection: selected, find: text => matchingWorkbookCells(project, instance, text),
+        } : undefined,
         change: (html, path) => commit(() => {
           const target = liveTarget(), instanceId = selected.instanceId
           const current = editingInstance(target, instanceId)
