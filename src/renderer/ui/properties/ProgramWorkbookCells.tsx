@@ -8,17 +8,21 @@ import { OfficeSession, originalWorkbookTarget } from '../workspaces/EmbeddedOff
 
 export interface ProgramWorkbookLookup {
   instance?: ComponentInstance
+  plotMark?: string
   source?: { html: string; apply(html: string): Promise<void> }
   documentId: string
   cells: ReturnType<typeof linkedWorkbookCells>
   context(assetId: string, version: string): Promise<ReturnType<typeof workbookCellContext> | undefined>
 }
 
-export function ProgramWorkbookCells({ documentId, cells, context, matched, instance, source }: ProgramWorkbookLookup & { matched?: boolean }) {
+export function ProgramWorkbookCells({ documentId, cells, context, matched, instance, plotMark, source }: ProgramWorkbookLookup & { matched?: boolean }) {
   const plot = useSyncExternalStore(subscribeProgramPlot, () => programPlot(instance))
   const [result, setResult] = useState<{ instance: ComponentInstance; effects: Map<string, string[]> }>()
   const compare = useEffectEvent((owner: ComponentInstance, signal: AbortSignal) => plotReadings(owner, cells, signal))
-  const inspecting = plot && instance
+  // A workbook edit replaces the instance. Only show an origin if the same
+  // rendered path and geometry still respond in the new projection.
+  const mark = plot?.mark ?? plotMark
+  const inspecting = mark ? instance : undefined
   useEffect(() => {
     if (!inspecting) return
     const controller = new AbortController()
@@ -28,7 +32,7 @@ export function ProgramWorkbookCells({ documentId, cells, context, matched, inst
     return () => controller.abort()
   }, [inspecting])
   const effects = result && result.instance === instance ? result.effects : undefined
-  const responds = plot ? effects?.get(plot.mark) : undefined
+  const responds = mark ? effects?.get(mark) : undefined
   const colors = useMemo(() => plot && source ? plotColors(source.html, plot.paints) : [], [plot, source?.html])
   const prefix = useId()
   const books = new Map<string, string>()
@@ -68,7 +72,7 @@ export function ProgramWorkbookCells({ documentId, cells, context, matched, inst
           <ColorInput id={key} label={item.label} value={value} onChange={color => source.apply(item.change(color))} />
         </div>
       })}
-      {plot && <div style={{ height: '4.6rem', overflow: 'auto' }} aria-live="polite">
+      {mark && <div style={{ height: '4.6rem', overflow: 'auto' }} aria-live="polite">
         <p className="property-hint">{!effects ? '正在副本中对照原表读数…'
           : responds?.length ? '单格加 1 时，副本里的定位或尺寸样式改变。' : '未找到会改变这里样式的读数。'}</p>
         {responds?.map(address => {

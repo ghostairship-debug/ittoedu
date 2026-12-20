@@ -4,6 +4,8 @@ import type { DocumentSelection } from '../../shared/document/ports'
 /** Surface coordinates describe a click on one rendered revision, never an editable address. */
 export interface CanvasSelectionPoint {
   surfaceId: string; stateId: string | null; epoch: string; revision: number; x: number; y: number
+  /** Recheck this mark in the current workbook projection. Never reuse a cell address. */
+  plot?: { mark: string; rendered?: string }
 }
 
 /** Current author intent. Browser geometry and AI authorization are separate facts. */

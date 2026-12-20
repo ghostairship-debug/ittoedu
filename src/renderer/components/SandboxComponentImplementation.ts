@@ -15,7 +15,10 @@ function plotReader(markAt: typeof inlinePlot, origins: typeof elementPaintOrigi
   return (element: Element): PlotHit | undefined => {
     const mark = markAt(element)
     if (!mark) return
-    const plot: PlotHit = { mark: JSON.stringify(mark), paints: [] }
+    const path = JSON.stringify(mark.path), style = JSON.stringify(mark.style)
+    const plot: PlotHit = { mark: JSON.stringify({ path, style }), paints: [],
+      rendered: mark.path.map(([tag, id, classes]) => tag + (id ? '#' + id : '')
+        + (classes ? '.' + classes.trim().split(/\s+/).join('.') : '')).reverse().join(' > ') + ' ' + mark.style.join(' ') }
     try {
       for (const { selector, property, declaration } of origins(element, true)) {
         if (selector !== 'style') plot.paints.push({ selector, property, declaration, count: document.querySelectorAll(selector).length })

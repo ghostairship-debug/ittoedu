@@ -5,6 +5,7 @@ import { pendingPropertyWrites } from '../properties/PropertyControls'
 import type { ImportedImageAsset } from '../../project/assetManager'
 import type { WorkspaceMediaDropHandler } from '../../lessonWorkspace/workspaceMediaDrop'
 import { selectActiveSlideContentEdit, useEditorStore } from '../../store/editorStore'
+import { programPlot } from '../../course/programWorkbookPlot'
 import { useCourseV10Runtime } from '../../components/CourseV10RuntimeView'
 import { SlideLocationWorkspace, type SlideWorkspaceSnapshot, type SlideWorkspacePorts } from './SlideLocationWorkspace'
 import { insertNativeMediaDrop } from '../../app/useMediaImport'
@@ -89,9 +90,12 @@ export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
       selectCanvas: (ids, groupId, point) => {
         const { courseView: view, courseBridge } = state()
         const { snapshot, surfaceId, activeStateId } = view
+        // Keep this paint observation with the click, never re-read the inspector at send time.
+        const hit = point && ids.length === 1 ? programPlot(runtimeRef.current.project.instances[ids[0]!]) : undefined
         courseBridge.selectInstances(runtime.documentId, ids, undefined, groupId,
           point && snapshot?.documentId === runtime.documentId && surfaceId
-            ? { x: point.x, y: point.y, surfaceId, stateId: activeStateId, epoch: snapshot.epoch, revision: snapshot.revision } : undefined)
+            ? { x: point.x, y: point.y, surfaceId, stateId: activeStateId, epoch: snapshot.epoch, revision: snapshot.revision,
+              ...(hit && { plot: { mark: hit.mark, rendered: hit.rendered } }) } : undefined)
       },
       selectAuthorSpot: spot => state().courseBridge.selectAuthorSpot(runtime.documentId, spot),
       selectSurface: id => state().courseBridge.selectSurface(runtime.documentId, id),

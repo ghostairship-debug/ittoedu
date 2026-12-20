@@ -259,8 +259,8 @@ export function inlinePlot(element: Element) {
     path.push([node.localName, node.id, node.className])
     if (node.id) break
   }
-  return { path: JSON.stringify(path), style: JSON.stringify(values) }
+  return { path, style: values }
 }
 
 export type PlotPaint = { selector: string; property: string; declaration: string; count: number }
-export type PlotHit = { mark: string; paints: PlotPaint[] }
+export type PlotHit = { mark: string; rendered?: string; paints: PlotPaint[] }

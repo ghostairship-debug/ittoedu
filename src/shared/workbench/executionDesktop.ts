@@ -64,7 +64,7 @@ export const executionDocumentReferenceSchema = z.object({ documentId: id, epoch
   programRoot: z.boolean().optional(),
   /** Click in surface coordinates, separate from selection/writable targets. */
   canvasPoint: z.object({ surfaceId: id, stateId: id.nullable(), epoch: id, revision: index,
-    x: z.number().finite(), y: z.number().finite() }).strict().optional(),
+    x: z.number().finite(), y: z.number().finite(), rendered: z.string().max(512).optional() }).strict().optional(),
   textNeighbors: z.object({ instanceId: id, authorKey: id, revision: index, epoch: id,
     before: z.string().max(80), after: z.string().max(80) }).strict().optional(),
 }).strict()

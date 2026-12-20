@@ -26,6 +26,7 @@ export interface PropertiesOwnerReadModel {
   readonly selectedInstance: ComponentInstance | null
   readonly selectedView: PropertiesItemView | null
   readonly selectedIsGlobal: boolean
+  readonly plotMark?: string
   readonly selectedField?: Extract<CourseInteractionSelection, { kind: 'author-field' }> | null
   readonly resources: DocumentResources
   readonly error: string | null
@@ -42,8 +43,11 @@ export function selectPropertiesAuthoringReadModel(state: EditorState): Properti
     ?? view.snapshot?.model.resources ?? EMPTY_RESOURCES
   const editingGlobal = selectEditingScope(state) === 'global'
   const selectedField = view.interactionSelection?.kind === 'author-field' ? view.interactionSelection : null
+  const point = view.interactionSelection?.kind === 'objects' ? view.interactionSelection.point : undefined
+  const plotMark = point && point.epoch === view.snapshot?.epoch && point.surfaceId === view.surfaceId
+    && point.stateId === view.activeStateId ? point.plot?.mark : undefined
   const inputs = [view.project, view.editingProject, view.activeDocumentId, view.snapshot?.epoch, view.rootInstanceId,
-    view.surfaceId, view.activeStateId, view.presentationStates, view.selectedInstanceIds, selectedField, draft,
+    view.surfaceId, view.activeStateId, view.presentationStates, view.selectedInstanceIds, selectedField, plotMark, draft,
     editingGlobal, resources, view.error, state.flowContextSelection,
     view.activeDocumentId && view.surfaceId && !view.selectedInstanceIds.length
       ? state.spatialViewStates?.[view.activeDocumentId]?.[view.surfaceId] : undefined]
@@ -81,6 +85,7 @@ export function selectPropertiesAuthoringReadModel(state: EditorState): Properti
     ?? componentContainers(project).find(surface => surface.id === view.surfaceId) ?? null : null
   const result: PropertiesOwnerReadModel = {
     documentId: view.activeDocumentId,
+    plotMark,
     rootInstanceId: view.rootInstanceId ?? null,
     epoch: view.snapshot?.epoch ?? null,
     activeStateId: surface?.id === view.surfaceId ? view.activeStateId : view.presentationStates?.[surface?.id ?? ''] ?? null,

@@ -3126,7 +3126,7 @@ export class ExecutionEngine {
           const click = document.canvasPoint
           const point = click && click.epoch === snapshot.epoch && click.revision === snapshot.revision
             && scope.kind === 'course-surface' && scope.surfaceId === click.surfaceId
-            ? { x: click.x, y: click.y, ...(click.stateId && { stateId: click.stateId }) } : undefined
+            ? { x: click.x, y: click.y, ...(click.stateId && { stateId: click.stateId }), ...(click.rendered && { rendered: click.rendered }) } : undefined
           const adjacent = document.textNeighbors
           const neighbors = adjacent && adjacent.epoch === snapshot.epoch && adjacent.revision === snapshot.revision
             && scope.kind === 'course-instance' && scope.instanceId === adjacent.instanceId

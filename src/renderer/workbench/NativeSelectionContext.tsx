@@ -259,7 +259,9 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
         && point.epoch === snapshot.epoch && point.revision === snapshot.revision) {
         const capture = itemIds.length ? captureCourseInstanceSelection(snapshot, locationId, itemIds, undefined, stateId)
           : captureSelection(snapshot, [{ kind: 'course-surface', surfaceId: locationId }], '当前页面')
-        return { ...capture, canvasPoint: point }
+        const { plot, ...position } = point
+        const rendered = plot?.rendered
+        return { ...capture, canvasPoint: { ...position, ...(typeof rendered === 'string' && rendered.length <= 512 && { rendered }) } }
       }
       if (!itemIds.length) return null
       if (selectedFields) return captureCourseAuthorFields(snapshot, locationId, selectedFields, stateId)

@@ -27,7 +27,9 @@ function samplePlot(nonce: string, read: typeof inlinePlot) {
     const result = new Map<string, string | null>()
     for (const node of document.querySelectorAll('[style]')) {
       const mark = read(node)
-      if (mark) result.set(mark.path, result.has(mark.path) ? null : mark.style)
+      if (!mark) continue
+      const path = JSON.stringify(mark.path)
+      result.set(path, result.has(path) ? null : JSON.stringify(mark.style))
     }
     parent.postMessage({ nonce, result }, '*')
   })), { once: true })

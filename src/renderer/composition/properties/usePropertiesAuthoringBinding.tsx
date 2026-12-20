@@ -246,7 +246,7 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
       })
       return { onStale: () => report(STALE),
         workbook: !read.selectedField && read.documentId ? {
-          documentId: read.documentId, instance: scaleOwner, cells: linkedWorkbookCells(read.project, scaleOwner), context: bookContext,
+          documentId: read.documentId, instance: scaleOwner, plotMark: read.plotMark, cells: linkedWorkbookCells(read.project, scaleOwner), context: bookContext,
           source: { html: scaleHtml, apply: html => apply(() => html) },
         } : undefined,
         scale: {
