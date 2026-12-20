@@ -43,9 +43,9 @@ function course(): CourseProjectV10 {
   })
 }
 
-async function editor() {
-  vi.stubGlobal('desktopAPI', { compileComponent: vi.fn(async () => ({ status: 'ready', artifact: { format: 'esm', code: '', css: '', diagnostics: [] } })) })
-  const project = course(), before = structuredClone(project), report = vi.fn()
+async function editor(project = course()) {
+  vi.stubGlobal('desktopAPI', { compileComponent: vi.fn(async () => ({ status: 'ready', artifact: { format: 'esm', code: '', css: '', diagnostics: [], modules: {} } })) })
+  const before = structuredClone(project), report = vi.fn()
   let ports!: CourseV10RuntimePorts
   function Editor() {
     const [surface, select] = useState('page-one'), [mode, setMode] = useState<'edit' | 'run'>('run')
@@ -65,6 +65,21 @@ async function editor() {
   const finish = async () => { ui.unmount(); await act(async () => { await ports.world.dispose() }) }
   return { ui, project, before, report, read: () => ports, finish }
 }
+
+it('prepares the author module entry after the workbook script without rewriting the source', async () => {
+  const project = course(), instance = project.instances.html
+  instance.data = { html: '<main></main><script type="module" src="./main.js"></script>',
+    modules: { 'main.js': 'document.querySelector("main").textContent = window.workbook.sheet("表").cell("A1")' } }
+  instance.authoring = { workbookProgram: { assetId: 'book', sheet: '表', read: ['A1'],
+    values: JSON.stringify({ name: '表', cells: { A1: 12 } }) } }
+  const run = await editor(project)
+  try {
+    await waitFor(() => expect(programs.contexts.get('html')?.[0]?.instance.data).toMatchObject({
+      moduleGraph: { entries: { '1': 'main.js' } },
+    }))
+    expect(run.project).toEqual(run.before)
+  } finally { await run.finish() }
+})
 
 it.each(['run', 'edit'] as const)('returns current Source and HTML closure/DOM state to initial from the real toolbar in %s', async mode => {
   const run = await editor()

@@ -2,6 +2,7 @@ import { Component, createContext, useCallback, useContext, useEffect, useLayout
 import { resolveComponentContainerSizing } from '../../shared/componentPresentation'
 import { equalComponentValue } from '../../shared/componentValue'
 import type { DocumentModel } from '../../shared/workbench/document'
+import { projectWorkbookRuntime } from '../../shared/workbench/workbookRuntime'
 import type { ComponentCompilationInput, ComponentCompilationResult } from '../../core/components/compilation/types'
 import { builtinWebRouteSource } from '../../core/components/source/builtinSources'
 import type { ComponentPlatformRuntime } from '../../player/components/ComponentPlatformRuntime'
@@ -191,7 +192,9 @@ export function CourseV10RuntimeView(props: CourseV10RuntimeViewProps) {
       teacherController, studentNavigation: navigation,
       onDispose: () => { for (const pending of projectionNavigation.pending.values()) pending.finish(false); navigation.dispose() },
       resolveBuiltin: async (_key, signal, instance) => {
-        const projected = await projectWebModuleGraph(instance, compileWeb, diagnostic)
+        // Entry keys count every script, including the workbook bootstrap
+        // inserted by the sandbox before any authored modules.
+        const projected = await projectWebModuleGraph(projectWorkbookRuntime(instance), compileWeb, diagnostic)
         const graph = (projected.data as unknown as WebRuntimeData).moduleGraph
         if (signal.aborted) throw new Error('组件源码准备已取消')
         const prepared = await prepareSandboxComponent({ format: 'esm', code: webContentRealmSource(), css: '', diagnostics: [] }, signal,
