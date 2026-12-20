@@ -5,7 +5,7 @@ import { defaultTeacherControllerConfig } from '../../shared/teacherControllerCo
 import { teacherControllerLayout } from '../../shared/teacherControllerLayout'
 import { hostNavigationExplicitlyHidden,type ProjectPlaybackSettings } from '../../shared/contracts/playback-v1'
 import { missingNavigationControls } from '../behaviors/navigation/navigationControls'
-import { navigationFallbackRect,navigationProtectedRects } from './navigationFallbackPlacement'
+import { fallbackRectForControllerOverlap,navigationFallbackRect,navigationProtectedRects } from './navigationFallbackPlacement'
 
 /** Full-size author viewport. Missing navigation never changes this rectangle. */
 export function createPlaybackNavigationContent(root:HTMLElement):HTMLElement {
@@ -25,7 +25,8 @@ export function mountPlaybackNavigationChrome(root:HTMLElement,navigation:Teache
  if(win.getComputedStyle(container).position==='static')container.style.position='relative'
  let disposed=false,scope:string|undefined,settled=false,timer:ReturnType<typeof setTimeout>|undefined,frame=0
  let chrome:HTMLElement|undefined,controller:ReturnType<typeof mountTeacherController>|undefined,abort:AbortController|undefined
- let collapsed=true,anchor:{x:number;y:number}|undefined
+ let collapsed=true,dragged=false,anchor:{x:number;y:number}|undefined
+ const size=52
  const localListeners=new Set<()=>void>(),cleanups=new Set<()=>void>()
  const data:TeacherControllerData=defaultTeacherControllerConfig()
  const instance={id:'playback-navigation-fallback',definitionId:'guoling.navigation',data}
@@ -33,7 +34,7 @@ export function mountPlaybackNavigationChrome(root:HTMLElement,navigation:Teache
  const direction=(action:{type:string})=>action.type==='step.next'?'next':action.type==='step.previous'?'previous':undefined
  const place=()=>{
    if(!chrome)return
-   const box=container.getBoundingClientRect(),gap=8,size=52
+   const box=container.getBoundingClientRect(),gap=8
    if(!anchor){
      const free=navigationFallbackRect(box,size,size,navigationProtectedRects(options.content))
      anchor={x:(free?.left??Math.max(box.left,box.right-size-gap))-box.left,y:(free?.top??Math.max(box.top,box.bottom-size-gap))-box.top}
@@ -44,12 +45,21 @@ export function mountPlaybackNavigationChrome(root:HTMLElement,navigation:Teache
    Object.assign(chrome.style,{left:left+'px',top:top+'px',width:width+'px',height:height+'px'})
  }
  const keepPanelInView=()=>{
-   if(!chrome||collapsed)return
+   if(!chrome)return
    const panel=chrome.querySelector<HTMLElement>('.guoling-controller'),box=container.getBoundingClientRect(),bounds=panel?.getBoundingClientRect()
    if(!bounds?.height)return
    // The shared console wraps on narrow screens. Its actual height, rather
    // than the nominal one-row frame, determines whether its buttons fit.
    const shift=Math.max(box.top-bounds.top,Math.min(0,box.bottom-bounds.bottom))
+   if(!dragged){
+     const free=fallbackRectForControllerOverlap(options.content,box,{left:bounds.left,right:bounds.right,top:bounds.top+shift,bottom:bounds.bottom+shift})
+     if(free){
+       // Both the launcher and the wrapped panel are anchored at bottom right.
+       anchor={x:free.right-box.left-size,y:free.bottom-box.top-size}
+       place()
+       return
+     }
+   }
    if(shift)chrome.style.top=(parseFloat(chrome.style.top)+shift)+'px'
  }
  const localChange=()=>{place();for(const listener of localListeners)listener();keepPanelInView()}
@@ -63,7 +73,7 @@ export function mountPlaybackNavigationChrome(root:HTMLElement,navigation:Teache
    canExecute:action=>{const command=direction(action);return authored&&command?options.authoredCommands?.().includes(command)===true&&options.canAuthoredCommand?.(command)!==false:navigation.canExecute(action)},
    execute:async(action,signal,onCommit)=>{if(disposed||signal?.aborted)return false;const command=direction(action);return authored&&command?options.onAuthoredCommand?.(command)??false:navigation.execute(action,signal,onCommit)},
    setCollapsed:value=>{collapsed=value;localChange()},
-   moveBy:(dx,dy)=>{if(anchor){anchor.x+=dx;anchor.y+=dy;localChange()}},
+   moveBy:(dx,dy)=>{if(anchor){dragged=true;anchor.x+=dx;anchor.y+=dy;localChange()}},
  }
  const remove=()=>{
    abort?.abort();abort=undefined

@@ -109,6 +109,36 @@ it('a full-size authored iframe still gets only a folded controller and produces
  h.chrome.destroy()
 })
 
+it('keeps the folded and expanded fallback off an authored console even with a full-frame iframe',async()=>{
+ vi.useFakeTimers()
+ const h=mounted(),iframe=document.createElement('iframe')
+ h.content.append(iframe)
+ vi.spyOn(iframe,'getBoundingClientRect').mockReturnValue(h.root.getBoundingClientRect())
+ await vi.advanceTimersByTimeAsync(30)
+ const chrome=h.root.querySelector<HTMLElement>('[data-playback-chrome="navigation"]')!
+ const panel=chrome.querySelector<HTMLElement>('.guoling-controller')!
+ vi.spyOn(panel,'getBoundingClientRect').mockImplementation(()=>new DOMRect(
+   parseFloat(chrome.style.left),parseFloat(chrome.style.top),parseFloat(chrome.style.width),parseFloat(chrome.style.height)))
+ const authored=document.createElement('nav')
+ authored.className='guoling-controller'
+ h.content.append(authored)
+ const frame=new DOMRect(566,530,220,64)
+ vi.spyOn(authored,'getBoundingClientRect').mockReturnValue(frame)
+ const clear=()=>{
+   const actual=panel.getBoundingClientRect()
+   expect(actual.right<=frame.left||actual.bottom<=frame.top).toBe(true)
+   expect(actual.left>=0&&actual.top>=0&&actual.right<=800&&actual.bottom<=600).toBe(true)
+ }
+ h.chrome.sync()
+ clear()
+ ;(panel.querySelector('[data-control="collapse"]') as HTMLButtonElement).click()
+ expect(panel.getBoundingClientRect().width).toBeGreaterThan(frame.left)
+ clear()
+ expect(authored.style.cssText).toBe('')
+ expect(h.content.style.cssText).toBe('')
+ h.chrome.destroy()
+})
+
 it('hands navigation to a usable lesson modal and resumes checking actual page controls on dismissal', async () => {
   vi.useFakeTimers()
   const h = mounted(), state = snapshot()

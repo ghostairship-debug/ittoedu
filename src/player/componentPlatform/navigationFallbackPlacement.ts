@@ -1,3 +1,5 @@
+import { navigationControlVisible } from '../behaviors/navigation/navigationControls'
+
 export interface NavigationRect {left:number;top:number;right:number;bottom:number}
 const overlap=(a:NavigationRect,b:NavigationRect)=>a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top
 /** Use existing empty host/paint space; never resize the content or cover visible reading/interactive content. */
@@ -23,4 +25,16 @@ export function navigationProtectedRects(root:HTMLElement):NavigationRect[]{
     for(const element of scope.querySelectorAll('*'))if(element.shadowRoot)visit(element.shadowRoot)
   }
   visit(root);return result
+}
+
+/** A full-viewport program can leave no empty candidate. Keep its authored
+ * console usable even then, without moving it or reserving space in the page. */
+export function fallbackRectForControllerOverlap(root:HTMLElement,host:NavigationRect,panel:NavigationRect):NavigationRect|null {
+  const elements=Array.from(root.querySelectorAll<HTMLElement>('.guoling-controller,.guoling-controller > .popover'))
+    .filter(element=>!element.closest('[data-playback-chrome]'))
+  if(!elements.some(element=>overlap(panel,element.getBoundingClientRect())&&navigationControlVisible(element)))return null
+  const controls=elements.filter(navigationControlVisible).map(element=>element.getBoundingClientRect())
+  const width=panel.right-panel.left,height=panel.bottom-panel.top
+  return navigationFallbackRect(host,width,height,[...controls,...navigationProtectedRects(root)])
+    ?? navigationFallbackRect(host,width,height,controls)
 }
