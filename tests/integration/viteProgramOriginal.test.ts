@@ -30,6 +30,49 @@ it('follows Vite entry modules, transitive imports and CSS beyond conventional r
   expect((await capture()).version).not.toBe(first.version)
 })
 
+it('collects real Vite glob imports and configured author files in the selected revision only', async () => {
+  const files = new Map(Object.entries({
+    'site/index.html': '<script type="module" src="/app/main.ts"></script>',
+    'site/package.json': '{"scripts":{"build":"vite build"}}',
+    'site/tsconfig.json': `{
+      // Unused author modules are part of this project.
+      "include": ["app/**/*.ts"], "exclude": ["app/archive"], "files": ["extra/manual.ts"],
+    }`,
+    'site/app/main.ts': `const payloads = import.meta.glob('./payloads/*.json', { eager:true, import:'default' })
+      const modules = import.meta.glob<string>(['/routes/**/*.ts', '!/routes/old/**'])
+      const hint = "import.meta.glob('/other/*.ts')"
+      // import.meta.glob('./*.md')
+    `,
+    'site/app/payloads/current.json': '{"count":5}',
+    'site/app/unused/backup.ts': 'export const later = 1',
+    'site/extra/manual.ts': 'export {}',
+    'site/routes/start.ts': 'import "../local/bytes.dat?url"',
+    'site/local/bytes.dat': 'raw',
+  }))
+  const paths = [...files.keys(), 'site/app/archive/obsolete.ts', 'site/app/notes.md', 'site/other/hint.ts',
+    'site/app/payloads/notes.txt', 'site/app/payloads/credentials.json', 'site/extra/unrelated.ts',
+    'site/routes/old/unused.ts', 'site/routes/.hidden.ts', 'site/routes/private/user.ts', 'routes/foreign.ts']
+  const capture = () => readVersionProgramFiles({ paths, read: async name => Buffer.from(files.get(name)!) }, 'site/index.html')
+  const first = await capture()
+  expect(first.paths).toEqual([...files.keys()].slice(1).sort())
+  files.set('site/app/payloads/current.json', '{"count":6}')
+  expect((await capture()).version).not.toBe(first.version)
+})
+
+it('keeps directory includes to configured source types and reports references outside the Vite project', async () => {
+  const files = new Map(Object.entries({
+    'site/index.html': '<script type="module">import.meta.glob("../shared/*.ts")</script>',
+    'site/package.json': '{"scripts":{"build":"vite build"}}',
+    'site/tsconfig.json': '{"include":["ui"],"files":["../shared/next.ts"],"compilerOptions":{"allowJs":true}}',
+    'site/ui/next.tsx': 'export {}',
+    'site/ui/legacy/view.js': 'export {}',
+  }))
+  const paths = [...files.keys(), 'site/ui/people.csv', 'site/ui/notes.json', 'shared/next.ts']
+  const capture = await readVersionProgramFiles({ paths, read: async name => Buffer.from(files.get(name)!) }, 'site/index.html')
+  expect(capture.paths).toEqual([...files.keys()].slice(1).sort())
+  expect(capture.notices).toEqual(expect.arrayContaining([expect.stringContaining('../shared/*.ts'), expect.stringContaining('../shared/next.ts')]))
+})
+
 it('embeds a Vite public binary response and leaves unknown API endpoints alone', () => {
   const data = Uint8Array.of(0, 255, 73)
   const result = extractHtmlResources({

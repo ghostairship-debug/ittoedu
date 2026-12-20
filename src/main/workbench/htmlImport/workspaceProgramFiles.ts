@@ -13,6 +13,7 @@ import { resolveSource } from '../workspaceLinks'
 import { openWorkspaceVersion, restoredWorkspaceBoundary } from '../workspaceVersions'
 import { analyzeHtmlResources } from './htmlResourceAnalysis'
 import { captureHtmlClosure, isHtmlDirectoryImage, validateHtmlImport } from './readHtmlClosure'
+import { configuredSources, viteGlob, type ProjectMatch } from './viteProjectPatterns'
 
 interface ProgramSource {
   read(name: string): Promise<Uint8Array>
@@ -31,7 +32,7 @@ function workspacePath(name: string) {
 
 // A Vite entry names build inputs, not a browser resource closure. Include
 // unreferenced modules under authoring roots without copying the workspace.
-async function viteInputs(base: string, source: ProgramSource, html: string) {
+async function viteInputs(base: string, source: ProgramSource, html: string, notices: string[]) {
   const manifest = await source.read(posix.join(base, 'package.json')).catch(() => undefined)
   if (!manifest) return
   try {
@@ -54,18 +55,20 @@ async function viteInputs(base: string, source: ProgramSource, html: string) {
   async function include(ref: string) {
     if (ref !== 'index.html' && !inputs.has(ref)) inputs.set(ref, await source.read(workspacePath(posix.join(base, ref))))
   }
-  async function visit(folder: string) {
+  async function collect(match: ProjectMatch, folder = '') {
     for (const { name, directory } of (await entries(folder)).values()) {
       const ref = posix.join(folder, name)
-      if (directory) {
-        if (folder || /^(src|public|assets|components|styles|data)$/.test(name)) await visit(ref)
-      } else if (ref.startsWith('public/') || /\.(?:[cm]?[jt]sx?|vue|css|scss|sass|less|styl|svg|webp|png|jpe?g|gif|ico|avif|woff2?|ttf|mp[34]|webm|wasm)$/i.test(name)
-        || (folder ? /\.(?:json|csv|html?|md|txt|ya?ml)$/i : /^(?:(?:package-lock|npm-shrinkwrap|tsconfig(?:\..+)?|jsconfig)\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/i).test(name)) {
-        await include(ref)
-      }
+      if (!match(ref, directory)) continue
+      if (directory) await collect(match, ref)
+      else await include(ref)
     }
   }
-  await visit('')
+  await collect((ref, directory) => {
+    const nested = ref.includes('/')
+    if (directory) return nested || /^(src|public|assets|components|styles|data)$/.test(ref)
+    return ref.startsWith('public/') || /\.(?:[cm]?[jt]sx?|vue|css|scss|sass|less|styl|svg|webp|png|jpe?g|gif|ico|avif|woff2?|ttf|mp[34]|webm|wasm)$/i.test(ref)
+      || (nested ? /\.(?:json|csv|html?|md|txt|ya?ml)$/i : /^(?:(?:package-lock|npm-shrinkwrap|tsconfig(?:\..+)?|jsconfig)\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/i).test(ref)
+  })
   // Resolve references against this revision only. Vite URLs starting with /
   // belong to the selected project, never to the filesystem or workspace root.
   const extensions = ['', '.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json']
@@ -73,6 +76,9 @@ async function viteInputs(base: string, source: ProgramSource, html: string) {
     const { pathname } = componentModuleSpecifier(url.trim(), 'resource')
     if (!pathname || pathname.startsWith('//') || module && !/^(?:\.{1,2})?\//.test(pathname)) return
     const ref = pathname.startsWith('/') ? posix.normalize(pathname.slice(1)) : posix.join(from, pathname)
+    await includeFile(ref, module)
+  }
+  async function includeFile(ref: string, module = false) {
     if (!documentRelativePathSchema.safeParse(ref).success || inputs.has(ref)) return
     const parts = ref.split('/'), name = parts.pop()!
     let folder = ''
@@ -91,8 +97,14 @@ async function viteInputs(base: string, source: ProgramSource, html: string) {
       if (entry) await include(posix.join(path, entry.name))
     }
   }
-  async function scripts(folder: string, text: string) {
-    for (const specifier of sourceImports(text, parseSourceSyntax) ?? []) await follow(folder, specifier, true)
+  async function scripts(file: string, text: string) {
+    const globs: ProjectMatch[] = []
+    const imports = sourceImports(text, parseSourceSyntax, node => {
+      const match = viteGlob(node, file, notices)
+      if (match) globs.push(match)
+    })
+    for (const specifier of imports ?? []) await follow(posix.dirname(file), specifier, true)
+    for (const match of globs) await collect(match)
   }
   async function styles(folder: string, text: string) {
     for (const { reference } of [...cssImportReferences(text), ...cssUrlReferences(text)]) await follow(folder, reference)
@@ -104,14 +116,18 @@ async function viteInputs(base: string, source: ProgramSource, html: string) {
           await follow('', attr.decodedValue)
       }
     } else if (token.kind === 'raw-text') {
-      if (token.rawKind === 'script') await scripts('', html.slice(token.span.start, token.span.end))
+      if (token.rawKind === 'script') await scripts('index.html', html.slice(token.span.start, token.span.end))
       if (token.rawKind === 'style') await styles('', html.slice(token.span.start, token.span.end))
     }
   }
   // Map iteration also visits newly discovered files, once each.
   for (const [file, bytes] of inputs) {
     if (file.startsWith('public/')) continue
-    if (/\.[cm]?[jt]sx?$/i.test(file)) await scripts(posix.dirname(file), decodeHtmlSource(bytes).text)
+    if (/^(?:tsconfig(?:\..+)?|jsconfig)\.json$/i.test(file)) {
+      const { files, match } = configuredSources(decodeHtmlSource(bytes, false).text, file, notices)
+      for (const name of files) await includeFile(name)
+      await collect(match)
+    } else if (/\.[cm]?[jt]sx?$/i.test(file)) await scripts(file, decodeHtmlSource(bytes).text)
     else if (/\.(?:css|scss|sass|less|styl)$/i.test(file)) await styles(posix.dirname(file), decodeHtmlSource(bytes).text)
   }
   return inputs
@@ -130,7 +146,7 @@ async function captureProgram(entry: string, source: ProgramSource) {
     return workspacePath(posix.join(base, reference))
   }
   const project = posix.basename(entry) === 'index.html' && /<script\b[^>]*\btype\s*=\s*["']?module\b/i.test(html)
-    ? await viteInputs(base, source, html) : undefined
+    ? await viteInputs(base, source, html, notices) : undefined
   if (project) return { vite: true, html, entryBytes, siblingFiles: project, version: programVersion(entryBytes, project),
     paths: [...project.keys()].map(relative).sort(), notices, diagnostics: [] }
   const closure = await captureHtmlClosure({

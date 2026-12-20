@@ -15,7 +15,8 @@ export function parseSourceSyntax(source:string): SourceSyntaxNode | undefined {
   try {return read(false)}catch{try{return read(true)}catch{return undefined}} // The compiler owns source diagnostics.
 }
 /** Runtime imports and lexical require bindings share the parser for JS, TS and TSX. */
-export function sourceImports(source:string,readSyntax:(source:string)=>SourceSyntaxNode|undefined):string[] | undefined {
+export function sourceImports(source:string,readSyntax:(source:string)=>SourceSyntaxNode|undefined,
+  onCall?:(node:SourceSyntaxNode)=>void):string[] | undefined {
   const imports:string[]=[], root=readSyntax(source)
   if (!root) return undefined
   const scopes=new Map<SyntaxNode,Scope>(),calls:SyntaxNode[]=[]
@@ -54,7 +55,10 @@ export function sourceImports(source:string,readSyntax:(source:string)=>SourceSy
     if(node.type==='ImportExpression')reference(node.source)
     if(node.type==='TSImportEqualsDeclaration' && node.importKind!=='type'){bind(node.id,scope);if(syntaxNode(node.moduleReference) && node.moduleReference.type==='TSExternalModuleReference')reference(node.moduleReference.expression)}
     const callee=expression(node.callee)
-    if(node.type==='CallExpression' && syntaxNode(callee) && callee.type==='Identifier' && callee.name==='require')calls.push(node)
+    if(node.type==='CallExpression'){
+      onCall?.(node)
+      if(syntaxNode(callee) && callee.type==='Identifier' && callee.name==='require')calls.push(node)
+    }
     for(const value of Object.values(node)){
       if(syntaxNode(value))visit(value,scope)
       else if(Array.isArray(value))for(const child of value)if(syntaxNode(child))visit(child,scope)
