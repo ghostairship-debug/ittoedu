@@ -5,17 +5,17 @@ import { isFunction, number, property, scripts, string, syntax, type Syntax } fr
 export type Scalar = string | number | boolean
 export type ProgramCell = { sheet: string; cell: string }
 type Field = { key: string; value: Scalar; source?: string; area?: ClickArea; reading?: ProgramCell }
-type Span = { start: number; end: number }
+type Span = { start: number; end: number; subtract?: boolean }
 export interface ProgramDataRows {
   name: string
   key: string
-  rows: { id: string; title: string; fields: Field[] }[]
+  rows: { id: string; title: string; fields: Field[]; offsets?: Partial<Record<'x' | 'y', Field>> }[]
   orderIssue?: string
   localWindow?: boolean
 }
 export type ProgramDataEdit =
   | { kind: 'order'; group: string; ids: string[] }
-  | { kind: 'move'; group: string; id: string; x: number; y: number; moveArea?: string }
+  | ({ kind: 'move'; group: string; id: string; moveArea?: string } & ({ x: number; y: number } | { dx: number; dy: number }))
   | { kind: 'field'; group: string; id: string; key: string; value: Scalar; moveArea?: string }
   | { kind: 'cell'; group: string; id: string; key: string; value: Scalar; reading?: ProgramCell }
 
@@ -319,8 +319,10 @@ export function inspectProgramDataRows(html: string, pageName?: string, kind: 'h
 
 /** The caller checks the exact current HTML before applying the returned
  * source through its normal document transaction. */
-export function writeProgramValue(source: string, { start, end }: Span, value: Scalar) {
-  return source.slice(0, start) + JSON.stringify(value).replace(/</g, '\\u003c') + source.slice(end)
+export function writeProgramValue(source: string, { start, end, subtract }: Span, value: Scalar) {
+  let encoded = JSON.stringify(subtract && typeof value === 'number' ? -value : value).replace(/</g, '\\u003c')
+  if (encoded.startsWith('-') && source[start - 1] === '-') encoded = ' ' + encoded
+  return source.slice(0, start) + encoded + source.slice(end)
 }
 
 export function applyProgramDataEdit(html: string, edit: ProgramDataEdit, kind: 'html' | 'module' = 'html'): string | undefined {
@@ -340,9 +342,13 @@ export function applyProgramDataEdit(html: string, edit: ProgramDataEdit, kind: 
       return html.slice(0, span.start) + 'window.workbook ? ' + call + ' : ' + quote(edit.value) + html.slice(span.end)
     }
     const changes: (Span & { value: Scalar })[] = []
-    const fields = edit.kind === 'field' ? [edit] : [{ key: 'x', value: edit.x }, { key: 'y', value: edit.y }]
-    for (const { key, value } of fields) {
-      const field = model.rows[index]?.fields.find(field => field.key === key)
+    const relative = edit.kind === 'move' && 'dx' in edit
+    const fields = edit.kind === 'field' ? [edit] : relative ? [{ key: 'x', value: edit.dx }, { key: 'y', value: edit.dy }]
+      : [{ key: 'x', value: edit.x }, { key: 'y', value: edit.y }]
+    const row = model.rows[index]
+    for (const { key, value: input } of fields) {
+      const field = row?.fields.find(field => field.key === key) ?? (relative && (key === 'x' || key === 'y') ? row?.offsets?.[key] : undefined)
+      const value = relative && typeof field?.value === 'number' && typeof input === 'number' ? field.value + input : input
       const span = values[index]?.get(key)
       if (!field || field.reading || !span || typeof field.value !== typeof value || typeof value === 'number' && !Number.isFinite(value)) return
       if (edit.kind === 'move' && (field.source || typeof value !== 'number')) return

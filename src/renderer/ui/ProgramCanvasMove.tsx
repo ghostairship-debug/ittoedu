@@ -36,10 +36,10 @@ export function ProgramCanvasMove({ box, root, row, source }: Props) {
       window.removeEventListener('scroll', outside, true)
     }
   }, [box])
-  const x = row.fields.find(field => field.key === 'x' && !field.source)
-  const y = row.fields.find(field => field.key === 'y' && !field.source)
+  const x = row.offsets?.x ?? row.fields.find(field => field.key === 'x' && !field.source && field.value === box.x)
+  const y = row.offsets?.y ?? row.fields.find(field => field.key === 'y' && !field.source && field.value === box.y)
   if (blocked || view.snapshot?.humanEditingBlocked || dismissed === box || !root.isConnected ||
-      x?.value !== box.x || y?.value !== box.y) return null
+      typeof x?.value !== 'number' || typeof y?.value !== 'number') return null
   const outer = componentClientMatrix(root)
   if (!outer) return null
   const matrix = multiplyMatrices(outer, box.matrix)
@@ -59,7 +59,7 @@ export function ProgramCanvasMove({ box, root, row, source }: Props) {
     setBusy(true)
     try {
       if (await changeProgramRoute(view, source, { kind: 'move', group: source.list!.key, id: row.id,
-        x: box.x + dx, y: box.y + dy, moveArea: together ? area?.x.group : undefined })) dismiss(box)
+        dx, dy, moveArea: together ? area?.x.group : undefined })) dismiss(box)
     } finally { setBusy(false) }
   }
   return createPortal(<div className="program-canvas-move" ref={host} onClick={event => event.stopPropagation()}>
@@ -67,8 +67,8 @@ export function ProgramCanvasMove({ box, root, row, source }: Props) {
       <g transform={'matrix(' + matrix.join(' ') + ')'}>
         <rect x={dx} y={dy} width={box.w} height={box.h} vectorEffect="non-scaling-stroke"
           stroke="#067b61" strokeWidth="2" fill={dx || dy ? '#22c79740' : 'none'} />
-        {area && (dx || dy) !== 0 && <rect x={area.x.origin - box.x + (together ? dx : 0)}
-          y={area.y.origin - box.y + (together ? dy : 0)} width={area.x.size} height={area.y.size}
+        {area && (dx || dy) !== 0 && <rect x={area.x.origin - x.value + (together ? dx : 0)}
+          y={area.y.origin - y.value + (together ? dy : 0)} width={area.x.size} height={area.y.size}
           vectorEffect="non-scaling-stroke" stroke="#1760bc" strokeDasharray="5 3" strokeWidth="2" fill="none" />}
       </g>
     </svg>
@@ -90,7 +90,7 @@ export function ProgramCanvasMove({ box, root, row, source }: Props) {
       left: Math.max(6, Math.min(innerWidth - 252, handle.x - 123)),
       top: handle.y > 145 ? handle.y - 140 : Math.max(6, handle.y + 20),
     }}>
-      <strong>{row.title} · x {box.x + dx}，y {box.y + dy}</strong>
+      <strong>{row.title} · x {Number((box.x + dx).toFixed(2))}，y {Number((box.y + dy).toFixed(2))}</strong>
       {area && <label><input type="checkbox" checked={together} onChange={event => check(event.target.checked)} />
         同移点击范围 · {area.x.name}（蓝色虚线）</label>}
       <div className="program-route__actions">

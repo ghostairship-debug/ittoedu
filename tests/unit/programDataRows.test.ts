@@ -35,6 +35,33 @@ it('moves only the explicitly chosen axis of the keyed hit row after sorting, ig
   ]) expect(lists(variant).flatMap(g => g.rows.flatMap(r => r.fields.filter(f => f.area)))).toEqual([])
 })
 
+it('moves only the selected getter offsets relative to the common origin, with optional hit area', () => {
+  const code = `const surface=element, ctx=surface.getContext("2d")
+    const center=()=>width/2, other=()=>width/2
+    const points=[{id:1,label:"A",get x(){return center()-5},y:25},{id:2,label:"A",get x(){return center()+60},y:25}]
+    const zones=[{id:2,get x(){return center()+58},y:23},{id:1,get x(){return center()-7},y:23}]
+    for(const row of points) ctx.fillRect(row.x,row.y,10,10)
+    surface.onclick=q=>zones.find(p=>q.x>=p.x&&q.x<p.x+14&&q.y>=p.y&&q.y<p.y+14)?.id`
+  const lists = (source: string) => inspectProgramDataRows(source, undefined, 'module')
+  const [points, zones] = lists(code)
+  const target = { group: points.key, id: points.rows[0].id }
+  expect(points.rows[0].fields.some(f => f.key === 'x')).toBe(false)
+  expect(applyProgramDataEdit(code, { ...target, kind: 'field', key: 'x', value: 20 }, 'module')).toBeUndefined()
+  expect(applyProgramDataEdit(code, { ...target, kind: 'move', x: 20, y: 26 }, 'module')).toBeUndefined()
+  const drag = { ...target, kind: 'move' as const, dx: 20, dy: 1 }
+  const alone = applyProgramDataEdit(code, drag, 'module')!
+  const moved = applyProgramDataEdit(code, { ...drag, moveArea: zones.key }, 'module')!
+  const play = (source: string, width: number, x: number) => Function('element', 'width', 'x',
+    source + '\nreturn [points.map(p=>[p.x,p.y]),surface.onclick({x,y:26})]')({ getContext: () => ({ fillRect() {} }) }, width, x)
+  expect(play(alone, 100, 70)).toEqual([[[65, 26], [110, 25]], undefined])
+  expect(play(moved, 100, 70)).toEqual([[[65, 26], [110, 25]], 1])
+  expect(play(moved, 200, 163)).toEqual([[[115, 26], [160, 25]], 2])
+  expect(lists(moved)[0].rows[0].offsets?.x?.area?.origin).toBe(13)
+  const different = code.replace('center()-7', 'other()-7')
+  expect(lists(different)[0].rows[0].offsets).toBeUndefined()
+  expect(applyProgramDataEdit(different, drag, 'module')).toBeUndefined()
+})
+
 it('observes the entry copy only, leaving ambiguous or untracked drawing on the whole canvas', () => {
   const code = `const points=[{id:"a",pos:20},{id:"b",pos:40}], c=surface.getContext("2d")
     for(const point of points) c.fillRect(point.pos,10,8,8)`
