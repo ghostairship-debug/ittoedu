@@ -16,6 +16,7 @@ import { componentSurface, isComponentVisibleAtSurface } from '../../../shared/c
 import { resolveTaskSourceBindings, validateSealedTaskModuleBindings, type SealedTaskModuleBindings } from '../../../shared/workbench/taskSourceBindings'
 import { CourseV10Driver } from '../../../core/drivers/CourseV10Driver'
 import { formalCreationScopeVersion } from '../../../core/tools/creationReviewScope'
+import { ComponentProjectFileCoordinator } from '../../../core/projectFiles/componentPlatform/coordinator'
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
@@ -78,6 +79,7 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
   // is needed. A draft does not acquire a checker just by having an instruction.
   const { requirements } = creationTaskContract(input, request)
   const units = input.units ?? input.pages!.map(page => ({ ...page, paths: [page.path], after: undefined }))
+  const handoffs = new Set(units.flatMap(unit => unit.after ?? []))
   const playbackControls = new Map<string, Set<string>>()
   if (input.entryCheck) {
     let source: string | undefined = scopePathKey(input.entryCheck.path)
@@ -139,6 +141,7 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
       nodes.push({ id: candidate, label: `${unit.name} · 候选${attempt + 1}`, kind: 'tool', needs: [producer],
         ...(previousGate ? { when: { node: previousGate, path: ['data', 'next'], equals: 'repair' } } : {}),
         call: { name: 'workflow.candidate', input: { storage: 'document', project: input.project, producer, production: ref(producer),
+          ...(!attempt && handoffs.has(unit.name) ? { handoff: true } : {}),
           paths: previousGate ? ref(previousGate, ['data', 'repairTarget', 'paths']) : unit.paths,
           ...(review ? { review, reviewContext } : {}), ...(necessary ? { requirements: necessary } : {}) } } })
       if (!review) { attempts.push({ candidate }); tails.push(candidate); break }
@@ -199,7 +202,7 @@ export interface CreationCandidateCapturePort {
   }>
   signal?: AbortSignal
 }
-export interface CreationCandidateInput { storage?: 'document'; project: string; paths: string[]; producer: string; production: unknown;
+export interface CreationCandidateInput { storage?: 'document'; handoff?: boolean; project: string; paths: string[]; producer: string; production: unknown;
   review?: CreationReviewIntent; reviewContext?: CreationReviewContext; requirements?: CreationRequirements }
 
 function validName(name: string): string {
@@ -379,8 +382,15 @@ export async function captureCreationCandidate(input: CreationCandidateInput, po
       producer: input.producer, project: input.project, scopes: prepared.scopes, files: [], evidence: [], runtimes,
       mechanical: { status: 'passed', checks: ['formal-scope', 'producer-committed'] },
       ...(input.reviewContext ? { reviewContext: input.reviewContext } : {}), ...(necessary ? { necessary } : {}) })
-    return { kind: 'read', data: { candidate, ...(input.review ? { reviewReady: checks.length > 0
-      && (!necessary || necessary.verdict === 'pass' || navigationReviewCanResolve(candidate, input.review)) } : {}) } }
+    if (!input.handoff) return formalCandidateResult(candidate, input.review)
+    // An after edge consumes this first version. Keep the formal checker and
+    // write scope intact, and freeze only author files for the dependent worker.
+    const snapshot = prepared.snapshots.get(runtimes[0]!.scope)!
+    if (runtimes.some(runtime => runtime.revision !== snapshot.revision))
+      fail('stale-revision', '交接页面来自不同版本，未混合首稿')
+    const sources = await ComponentProjectFileCoordinator.captureSurfaceSources(snapshot, runtimes.map(runtime =>
+      ({ surfaceId: runtime.locationId, stateId: runtime.stateId })))
+    return sealCreationCandidate(candidate, sources, port, input.review)
   }
   const allSources = [...prepared.sources, ...observations.sources, ...prepared.runtimeSources]
   const names = new Set(allSources.map(source => source.name))
@@ -393,23 +403,34 @@ export async function captureCreationCandidate(input: CreationCandidateInput, po
     return structuredClone(entry)
   })
   const mechanical: CreationCandidate['mechanical'] = { status: 'passed', checks: ['formal-scope', 'complete-source-closure', 'json-format', 'sealed-bytes'] }
+  return sealCreationCandidate({ id, producer: input.producer, project: input.project, scopes: prepared.scopes, mechanical, evidence,
+    ...(prepared.runtimes.length ? { runtimes: prepared.runtimes } : {}),
+    ...(input.reviewContext ? { reviewContext: input.reviewContext } : {}), ...(necessary ? { necessary } : {}) }, allSources, port, input.review)
+}
+
+function formalCandidateResult(candidate: CreationCandidate, review?: CreationReviewIntent): ToolResult {
+  const necessary = candidate.necessary
+  return { kind: 'read', data: { candidate, ...(review ? { reviewReady: requiredChecks(review).length > 0
+    && (!necessary || necessary.verdict === 'pass' || navigationReviewCanResolve(candidate, review)) } : {}) } }
+}
+
+async function sealCreationCandidate(candidate: Omit<CreationCandidate, 'files' | 'schemaVersion'>, allSources: PreparedTaskSource[],
+  port: CreationCandidateCapturePort, review?: CreationReviewIntent) {
+  const { id, evidence } = candidate
   const manifestName = '__creation_candidate.json'
-  if (names.has(manifestName)) fail('creation-candidate-protocol', '候选清单名称已占用')
+  if (allSources.some(source => source.name === manifestName)) fail('creation-candidate-protocol', '候选清单名称已占用')
   const bindings = new Map(resolveTaskSourceBindings(allSources, digest).map(entry => [entry.name, entry.moduleBindings]))
   const metadata = allSources.map(source => ({ name: source.name, mimeType: source.mimeType,
-    modelRole: source.modelRole ?? (observations.evidence.some(entry => entry.file === source.name) ? 'asset' : 'author-content'),
+    modelRole: source.modelRole ?? (evidence.some(entry => entry.file === source.name) ? 'asset' : 'author-content'),
     digest: digest(source.bytes), byteLength: source.bytes.byteLength,
     ...(bindings.has(source.name) ? { moduleBindings: bindings.get(source.name) } : {}) }))
-  const manifest = JSON.stringify({ schemaVersion: 1, candidateId: id,
-    candidate: { id, producer: input.producer, project: input.project, scopes: prepared.scopes, mechanical, evidence,
-      ...(prepared.runtimes.length ? { runtimes: prepared.runtimes } : {}),
-      ...(input.reviewContext ? { reviewContext: input.reviewContext } : {}), ...(necessary ? { necessary } : {}) }, files: metadata })
+  const manifest = JSON.stringify({ schemaVersion: 1, candidateId: id, candidate, files: metadata })
   allSources.push({ source: `creation:${id}`, name: manifestName, mimeType: 'application/json',
     version: 'sha256:' + digest(manifest), bytes: new TextEncoder().encode(manifest) })
   port.signal?.throwIfAborted()
   const sealed = await port.seal(allSources)
   port.signal?.throwIfAborted()
-  return recoverCreationCandidate(new TextEncoder().encode(manifest), sealed, input.review)
+  return recoverCreationCandidate(new TextEncoder().encode(manifest), sealed, review)
 }
 
 /** Cold recovery reads the original sealed Job group. It never recaptures a
@@ -453,6 +474,7 @@ export function recoverCreationCandidate(manifestBytes: Uint8Array,
   })
   if (owners.size !== 1) fail('creation-candidate-protocol', '候选文件来自不同Job，未混合封存版本')
   const candidate = creationCandidateValue({ ...captured, schemaVersion: 1, files })
+  if (candidate.storage === 'document') return formalCandidateResult(candidate, review)
   const checks = review ? requiredChecks(review) : [], interactive = checks.includes('interaction')
   const missing = checks.filter(check => check !== 'content' && candidate.scopes.some(scope => {
     const runtime = candidate.runtimes?.some(entry => entry.scope === scope.path && entry.scopeVersion === scope.version)
@@ -535,7 +557,7 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
     fail('creation-candidate-protocol', '缺少原始完整候选回执')
   const formal = candidate.storage === 'document'
   if (candidate.storage !== undefined && !formal || formal && (typeof candidate.sourceJob !== 'string' || !candidate.sourceJob
-    || candidate.files.length || candidate.evidence.length)) fail('creation-candidate-protocol', '正式页面回执不使用文件候选')
+    || candidate.evidence.length)) fail('creation-candidate-protocol', '正式页面回执须绑定原生产作业，检查直接使用正式范围')
   if (candidate.reviewContext !== undefined) {
     const context = object(candidate.reviewContext), design = object(context?.design)
     if (!context || typeof context.task !== 'string' || !context.task.trim() || !design
@@ -560,7 +582,7 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
       fail('creation-candidate-protocol', '候选原文件来源不属于唯一封存组')
     names.add(file.name); sources.add(file.source); jobs.add(owner.job)
   }
-  if (!formal && (jobs.size !== 1 || !names.has('__creation_candidate.json'))) fail('creation-candidate-protocol', '候选缺少原封存清单或混合了不同Job')
+  if ((!formal || candidate.files.length) && (jobs.size !== 1 || !names.has('__creation_candidate.json'))) fail('creation-candidate-protocol', '候选缺少原封存清单或混合了不同Job')
   for (const raw of candidate.files) validateSealedTaskModuleBindings(object(raw)!.moduleBindings,
     candidate.files as Array<{ name: string; digest: string }>)
   for (const raw of candidate.scopes) {
@@ -1044,29 +1066,29 @@ export async function validateCreationDelivery(input: CreationDeliveryGateInput,
     const missing = port.taskContract.paths.filter(path => !covered.has(scopePathKey(path)))
     if (missing.length) fail('creation-delivery-incomplete', `交付候选缺少原任务必要范围：${missing.join('、')}；局部候选不能替代完整原任务`)
   }
+  if (!accepted.size) fail('creation-delivery-incomplete', '没有可保存的正式候选')
+  port.signal?.throwIfAborted()
+  const actual = await port.currentScopes({ project: input.project, paths: [...accepted.keys()] })
+  port.signal?.throwIfAborted()
+  const current = actual[0], byPath = new Map(actual.map(scope => [scope.path, scope]))
+  if (!current || actual.length !== accepted.size || byPath.size !== actual.length
+    || actual.some(scope => scope.documentId !== current.documentId || scope.epoch !== current.epoch || scope.revision !== current.revision))
+    fail('creation-candidate-stale', '交付范围未来自同一当前文档快照；未把混合版本交给保存')
   for (const unit of input.units) for (const dependency of unit.dependencies ?? []) {
     const upstream = input.units.find(value => value.name === dependency.unit), final = finalUnits.get(dependency.unit)
     if (!upstream || !final || upstream.attempts[0]?.candidate !== dependency.candidate || port.status(dependency.candidate) !== 'succeeded')
       fail('creation-candidate-protocol', '交付依赖未指向下游实际消费的原始候选')
     const original = creationCandidateValue(readData(port.output(dependency.candidate))?.candidate)
-    const changed = original.scopes.filter(scope => {
-      const current = final.get(scope.path)
-      return !current || current.documentId !== scope.documentId || current.epoch !== scope.epoch || current.version !== scope.version
-    }).map(scope => scope.path)
+    // A user may have edited the source since production without a repair node.
+    // Compare the consumed page with both the final candidate and the page being saved.
+    const changed = original.scopes.filter(scope => [final.get(scope.path), byPath.get(scope.path)].some(page =>
+      !page || page.documentId !== scope.documentId || page.epoch !== scope.epoch || page.version !== scope.version)).map(scope => scope.path)
     changed.push(...[...final.keys()].filter(path => !original.scopes.some(scope => scope.path === path)))
     if (changed.length) fail('creation-dependency-stale',
       `工作单元“${unit.name}”消费的上游“${dependency.unit}”候选已变化：${changed.join('、')}；需重新判断该下游，未自动重跑或扩大返修。`)
   }
-  if (!accepted.size) fail('creation-delivery-incomplete', '没有可保存的正式候选')
-  port.signal?.throwIfAborted()
-  const actual = await port.currentScopes({ project: input.project, paths: [...accepted.keys()] })
-  port.signal?.throwIfAborted()
-  const current = actual[0]
-  if (!current || actual.length !== accepted.size || new Set(actual.map(scope => scope.path)).size !== actual.length
-    || actual.some(scope => scope.documentId !== current.documentId || scope.epoch !== current.epoch || scope.revision !== current.revision))
-    fail('creation-candidate-stale', '交付范围未来自同一当前文档快照；未把混合版本交给保存')
   for (const [path, expected] of accepted) {
-    const current = actual.find(scope => scope.path === path)
+    const current = byPath.get(path)
     if (current?.documentId === expected.documentId && current.epoch === expected.epoch
       && expected.moduleBindingsVersion === undefined && current.moduleBindingsVersion === 1)
       fail('creation-candidate-interpretation-unverified', `旧候选范围“${path}”未封存模块绑定，无法证明原检查适用于当前解释；原候选仍可读取和复核，需显式重新封存当前范围，未重生产或自动调用模型`)
@@ -1079,7 +1101,7 @@ export async function validateCreationDelivery(input: CreationDeliveryGateInput,
   }
   return { kind: 'read', data: { status: 'ready-to-save', units: selected,
     currentDocument: { documentId: current.documentId, epoch: current.epoch, revision: current.revision },
-    scopes: [...accepted.values()].map(({ path, version, documentId, epoch }) => ({ path, version, documentId, epoch })),
+    scopes: actual.map(({ path, version, documentId, epoch }) => ({ path, version, documentId, epoch })),
     quality: selected.every(unit => unit.necessary && unit.reviewed) ? 'necessary-conditions-passed'
       : selected.some(unit => !unit.reviewed) ? 'mechanical-only' : 'declared-checks-passed' } }
 }

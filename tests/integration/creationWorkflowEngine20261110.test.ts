@@ -6,6 +6,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
+import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { formalCreationScopeVersion } from '../../src/core/tools/creationReviewScope'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
@@ -46,7 +48,7 @@ function refs(request: ModelRequest): Array<{ target: string; writable: Array<{ 
   const message = request.messages.find(value => typeof value.content === 'string' && value.content.startsWith('本次固定文档与权限'))!
   return JSON.parse(String(message.content).split('：')[1]!)
 }
-function brief(request: ModelRequest): { goal: string; replyToParentJob: string } | undefined {
+function brief(request: ModelRequest): { goal: string; replyToParentJob: string; sources: Array<{ path: string }> } | undefined {
   const marker = '共享约定、目标、来源版本和成果如下：\n'
   const message = request.messages.find(value => typeof value.content === 'string' && value.content.includes(marker))
   return message ? JSON.parse(String(message.content).slice(String(message.content).indexOf(marker) + marker.length)) : undefined
@@ -56,10 +58,11 @@ function gate() { let release!: () => void; const promise = new Promise<void>(re
 async function fixture(review = false, loseSnapshotAcknowledgement = false, mutateAfterGate = false,
   interaction?: 'pass' | 'budget' | 'vision-budget' | 'unknown' | 'forbidden' | 'cancel' | 'runtime-repair', loseReviewAcknowledgement = false,
   necessary?: 'repair' | 'unrepaired', continueWritingAfterCreationStop = false, nativePageProjectionTargets = false,
-  rejectProgramPathFirst = false, continueFromReceipts = false) {
+  rejectProgramPathFirst = false, continueFromReceipts = false, consumeFirst: boolean | 'edit-source' | 'edit-result' = false) {
+  const manualEdit = typeof consumeFirst === 'string'
   const directory = await mkdtemp(path.join(tmpdir(), 'creation-engine-'))
   cleanups.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
-  if (loseSnapshotAcknowledgement) {
+  if (loseSnapshotAcknowledgement && !consumeFirst) {
     // Historical graphs lacked the additive formal-storage marker. Reproduce
     // that accepted graph here without changing the current product compiler.
     const compile = creationWorkflow.buildCreationWorkflow
@@ -229,12 +232,13 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
           }
           yield completed(request, [{ name: 'workflow', input: { action: 'start', preset: 'creation',
             project: refs(request)[0]!.target, design: { mode: 'open', summary: '三个可独立阅读的部分，使用自然阅读顺序。' },
-            requirements: { criteria: '各页都有本测试明确要求的可编辑原生完整正文。', checks: [],
-              conditions: [{ id: 'body', kind: 'native-text', text: '完整正文', description: '每页原生完整正文' }] },
+            ...(!manualEdit ? { requirements: { criteria: '各页都有本测试明确要求的可编辑原生完整正文。', checks: [],
+              conditions: [{ id: 'body', kind: 'native-text', text: '完整正文', description: '每页原生完整正文' }] } } : {}),
             units: [{ name: '两页成组', task: 'FAST_GROUP', paths: paths.slice(0, 2),
               ...(review ? { review: { criteria: interaction ? '实际操作关键按钮并确认结果，其他部分只需可阅读。' : '正文完整且能独立阅读。',
                 checks: [interaction ? 'interaction' : 'content'], maxRepairs: 1 } } : {}) },
-              { name: '独立第三页', task: 'SLOW_PAGE', paths: paths.slice(2) }] } }])
+              { name: consumeFirst ? '引用首稿' : '独立第三页', task: 'SLOW_PAGE', paths: paths.slice(2),
+                ...(consumeFirst ? { after: ['两页成组'] } : {}) }] } }])
         } else {
           if (continueWritingAfterCreationStop) {
             // Reproduce the small-run parent behavior without relying on a
@@ -261,13 +265,32 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
           if (interaction === 'pass' || interaction === 'runtime-repair') { observed.push('parent:final'); yield completed(request, [], '独立检查与交付状态以原宿主回执为准。'); return }
           const currentRun = await engine.read(parentRunId)
           expect(snapshot().dirty, JSON.stringify({ workflow: currentRun?.workflow, failures: currentRun?.tools.filter(tool => tool.result?.kind === 'error') })).toBe(false)
-          expect(snapshot().humanEditingBlocked).toBe(true)
+          // All delegated writers settled. The ordinary parent reply holds no editing lock.
+          expect(snapshot().humanEditingBlocked).toBe(false)
           observed.push('parent:final'); yield completed(request, [], '三页已正式保存，可结束生成。')
         }
         return
       }
       expect(JSON.stringify(request.messages)).not.toContain('PARENT_PRIVATE_HISTORY')
       const turn = (turns.get(child.replyToParentJob) ?? 0) + 1; turns.set(child.replyToParentJob, turn)
+      if (consumeFirst && child.goal === 'SLOW_PAGE') {
+        if (turn === 1) {
+          const files = child.sources.map(source => source.path).filter(path => path.startsWith('jobs/'))
+          const firstPage = '/' + paths[0]!.replace(/\.json$/, '/')
+          const source = files.find(path => path.includes(firstPage) && path.endsWith('.data.json'))
+          expect(source).toBeTruthy()
+          expect(files.some(path => path.endsWith(paths[2]!) || path.endsWith('.glx'))).toBe(false)
+          expect(refs(request)[0]!.writable).toHaveLength(1)
+          observed.push('produce:SLOW_PAGE')
+          yield completed(request, [{ name: 'file.read', input: { path: source! } }])
+        } else if (turn === 2) {
+          const data = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content)).data
+          const quote = JSON.parse(data.text).content.inlines[0].text
+          yield completed(request, [{ name: 'object.insert', input: { target: refs(request)[0]!.writable[0]!.target,
+            kind: 'text', text: '完整正文，引用首稿「' + quote + '」', width: 700, height: 100, x: 60, y: 80 } }])
+        } else { expect(turn).toBe(3); yield completed(request) }
+        return
+      }
       if (continueWritingAfterCreationStop && child.goal === 'SLOW_PAGE') {
         // A separate producer has a known partial outcome, as in the retained
         // sample. Its real failed receipt holds delivery pending; do not fake
@@ -372,6 +395,15 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       // must settle normally instead of waiting forever for a checker that
       // cannot start; preserve the original error for the outcome assertions.
       let result
+      if (manualEdit && args[1].call.name === 'workflow.review-gate' && args[1].call.input.mode === 'delivery') {
+        const current = snapshot(), surface = consumeFirst === 'edit-source' ? first.id : 'third'
+        if (current.model.kind !== 'course-v10') throw new Error('Expected editable native project')
+        const instanceId = current.model.project.instances[surface]!.childIds![0]!
+        expect(await session.execute({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
+          actor: 'human', operationId: 'manual-before-delivery', mutation: { type: 'command', command:
+            captureComponentOperation(current.model.project, [{ type: 'data.set', instanceId,
+              path: ['content', 'inlines'], value: [{ type: 'text', text: '作者当前定稿' }] }]) } })).toMatchObject({ status: 'applied' })
+      }
       try { result = await execute(...args) }
       catch (error) { if (args[1].call.name === 'workflow.candidate') slow.release(); throw error }
       if (args[1].call.name === 'workflow.candidate' && result.kind === 'error') slow.release()
@@ -479,7 +511,7 @@ it('continues both real native producers from scoped write receipts and saves on
   expect(Object.values(saved.project.instances).filter(instance => instance.container?.presentation?.states.some(state => state.title === '看见后果'))).toHaveLength(2)
 }, 30_000)
 
-it.each([false, true])('delivers grouped editable GLX via real Engine/Job/Session and unlocks only after save (review=%s)', async review => {
+it.each([false, true])('delivers grouped editable GLX via real Engine/Job/Session and returns to an editable saved draft (review=%s)', async review => {
   const h = await fixture(review, false, false, undefined, false, undefined, false, true), ended = await h.run()
   expect(ended.status, JSON.stringify({ issues: executionCompletionIssues(ended), failure: ended.failure, tools: ended.tools.filter(tool => tool.result?.kind === 'error') })).toBe('completed')
   expect(ended.workflow?.status, JSON.stringify(ended.tools)).toBe('completed')
@@ -533,6 +565,56 @@ it.each([false, true])('delivers grouped editable GLX via real Engine/Job/Sessio
     operationId: 'human-after-delivery', actor: 'human', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
 }, 30_000)
 
+
+it.each([false, true])('reads the first formal candidate through after and blocks stale delivery (repaired=%s)', async repaired => {
+  const h = await fixture(false, !repaired, false, undefined, false, repaired ? 'repair' : undefined, false, false, false, false, true)
+  let ended = await h.run()
+  if (!repaired) {
+    expect(ended.tools.some(tool => tool.result?.kind === 'error' && tool.result.code === 'creation-snapshot-outcome-unknown')).toBe(true)
+    expect(h.observed).not.toContain('produce:SLOW_PAGE')
+    ended = await h.resume(ended)
+  }
+  expect(h.seals).toBe(1)
+  expect(h.observed.filter(value => value.startsWith('produce:'))).toEqual(['produce:FAST_GROUP', 'produce:SLOW_PAGE'])
+  const disk = await new CourseV10Driver().load(await readFile(h.filename))
+  const saves = ended.tools.filter(tool => tool.call.name === 'file.save')
+  if (repaired) {
+    expect(ended.status).toBe('partial')
+    expect(ended.tools.some(tool => tool.result?.kind === 'error' && tool.result.code === 'creation-dependency-stale')).toBe(true)
+    expect(saves).toHaveLength(0)
+    expect(h.snapshot().dirty).toBe(true)
+    expect(JSON.stringify(h.snapshot().model)).toContain('引用首稿「缺少任务指定的正文内容」')
+    expect(JSON.stringify(h.snapshot().model)).toContain('经局部修复的完整正文')
+    expect(JSON.stringify(disk)).not.toContain('引用首稿')
+  } else {
+    expect(ended.status).toBe('completed')
+    expect(saves).toHaveLength(1)
+    expect(disk).toEqual(h.snapshot().model)
+    expect(JSON.stringify(disk)).toContain('引用首稿「FAST_GROUP 完整正文 1」')
+  }
+})
+
+it.each(['edit-source', 'edit-result'] as const)('checks consumed pages against the current unchecked draft (%s)', async edit => {
+  const h = await fixture(false, false, false, undefined, false, undefined, false, false, false, false, edit)
+  const ended = await h.run(), disk = await new CourseV10Driver().load(await readFile(h.filename))
+  expect(h.observed.filter(value => value.startsWith('produce:'))).toEqual(['produce:FAST_GROUP', 'produce:SLOW_PAGE'])
+  expect(JSON.stringify(h.snapshot().model)).toContain('作者当前定稿')
+  const gate = ended.tools.find(tool => tool.call.name === 'workflow.review-gate')!.result
+  if (edit === 'edit-source') {
+    expect(gate).toMatchObject({ kind: 'error', code: 'creation-dependency-stale', message: expect.stringContaining('第一部分') })
+    expect(ended.tools.some(tool => tool.call.name === 'file.save')).toBe(false)
+    expect(h.snapshot().dirty).toBe(true)
+    expect(JSON.stringify(h.snapshot().model)).toContain('引用首稿「FAST_GROUP 完整正文 1」')
+    expect(JSON.stringify(disk)).not.toContain('作者当前定稿')
+  } else {
+    expect(ended.status).toBe('completed')
+    expect(disk).toEqual(h.snapshot().model)
+    if (disk.kind !== 'course-v10') throw new Error('Expected editable native project')
+    expect(gate).toMatchObject({ kind: 'read', data: { scopes: expect.arrayContaining([
+      expect.objectContaining({ path: h.originalTargets[2]!.path, version: formalCreationScopeVersion(disk, 'third') }),
+    ]) } })
+  }
+})
 
 it('recovers a legacy sealed candidate after HTML projection loss through a cold Engine without replaying production or sealing', async () => {
   const h = await fixture(false, true, false, undefined, false, undefined, false, true), first = await h.run()

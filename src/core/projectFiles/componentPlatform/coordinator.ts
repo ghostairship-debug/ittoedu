@@ -999,6 +999,38 @@ export class ComponentProjectFileCoordinator {
     }
     const selected = localScope ? componentProjectScopeFiles(snapshot.model.project, scoped, localScope)
       : scoped.filter(file => file === entry || sameOwner(file) || entry.references?.some(ref => ref.path === file.path))
+    const { files, sources } = await ComponentProjectFileCoordinator.captureTaskFiles(snapshot, selected, existingSources)
+    const entryInput = files.find(file => file.projectPath === entry.path)
+    if (!entryInput) throw new Error('子任务目标未包含在已准备来源中。')
+    // A run-local selector cannot authorize a child. Formal identity is enough
+    // for the existing rebase owner; child tools use their own current grants.
+    const { project: _parentProject, ...frozenContext } = context
+    return {
+      ...(includeSnapshot ? { snapshot } : {}),
+      context: { ...frozenContext, inputs: {
+        entry: { ...entryInput, read: { tool: 'file.read', path: entryInput.path } },
+        files, access: 'frozen-input',
+        note: '这些路径是任务工作空间内的冻结来源，用 file.read 读取；材料副本不是正式工程写入。实际交付方式和可写目标以本次宿主授权为准。',
+      } },
+      sources,
+    }
+  }
+
+  /** Project only the already authorized producer pages from their original snapshot. */
+  static async captureSurfaceSources(snapshot: ComponentProjectSnapshot, surfaces: readonly { surfaceId: string; stateId?: string }[]) {
+    const selected = new Map<string, ComponentProjectFile>()
+    for (const { surfaceId, stateId } of surfaces) {
+      const state = stateId ? { surfaceId, stateId } : undefined
+      const files = authoringFiles(snapshot, state)
+      for (const file of componentProjectScopeFiles(snapshot.model.project, files, { kind: 'surface', surfaceId, state }))
+        selected.set(file.path, file)
+    }
+    return (await this.captureTaskFiles(snapshot, [...selected.values()], [])).sources
+  }
+
+  private static async captureTaskFiles(snapshot: ComponentProjectSnapshot, selected: ComponentProjectFile[],
+    existingSources: readonly PreparedTaskSource[]) {
+    const { documentId, epoch, revision } = snapshot
     const version = `document:${documentId}:${epoch}:${revision}`
     const captures: Array<{ file: ComponentProjectFile; bytes: Uint8Array }> = []
     for (const file of selected) {
@@ -1048,18 +1080,8 @@ export class ComponentProjectFileCoordinator {
       ...(file.implementation?.moduleBindings ? { moduleBindings: file.implementation.moduleBindings } : {}),
       ...(file.implementation?.resourceBindings ? { resourceBindings: file.implementation.resourceBindings } : {}),
     }))
-    const entryInput = files.find(file => file.projectPath === entry.path)
-    if (!entryInput) throw new Error('子任务目标未包含在已准备来源中。')
-    // A run-local selector cannot authorize a child. Formal identity is enough
-    // for the existing rebase owner; child tools use their own current grants.
-    const { project: _parentProject, ...frozenContext } = context
     return {
-      ...(includeSnapshot ? { snapshot } : {}),
-      context: { ...frozenContext, inputs: {
-        entry: { ...entryInput, read: { tool: 'file.read', path: entryInput.path } },
-        files, access: 'frozen-input',
-        note: '这些路径是任务工作空间内的冻结来源，用 file.read 读取；材料副本不是正式工程写入。实际交付方式和可写目标以本次宿主授权为准。',
-      } },
+      files,
       sources: reuseAll ? [] : captures.map(({ file, bytes }, index) => ({
         source: sourceIdentity(file), name: files[index]!.path,
         mimeType: file.mimeType ?? (file.kind === 'asset' ? 'application/octet-stream' : 'text/plain'), bytes, version,
