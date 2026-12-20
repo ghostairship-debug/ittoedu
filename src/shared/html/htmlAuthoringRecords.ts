@@ -89,11 +89,21 @@ export function extractHtmlAuthoringRecords(source: string): HtmlAuthoringAnalys
   return { authoringRecords: analysis.authoringRecords, frameSources: analysis.frameSources, source: analysis.source }
 }
 
-function authoringConsumerSource(shared: boolean): string {
-  // New files already install the same factory before authored scripts.
-  // A served legacy file may have an older bridge or none at all.
-  const factory = shared ? 'bridge.domFactory' : domAuthoringFactorySource(false)
-  return `const w=window;const data=JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent);const bridge=w.__cwHtmlFrameAuthoring;w.__cwHtmlAuthoringConsumer?.dispose();w.__cwHtmlAuthoringRecords=data.records;bridge?.setRecords(data.records);bridge?.setSources(data.sources??{});w.__cwHtmlAuthoringConsumer=(${createNestedDomAuthoring.toString()})(document.documentElement,${factory},{records:()=>w.__cwHtmlAuthoringRecords,imageLayout,inlineGraphics:'frame',shadowRoot:host=>bridge?.shadowRoot(host),resourceReference:value=>bridge?.resourceReference(value),resolveResource:value=>bridge?.resolveResource(value),matchesResource:(value,live)=>bridge?.matchesResource(value,live)??false},(${createAuthoringFrameGeometry.toString()}));`
+// Top-level text edits use the same DOM adapter for rebinding and redraw.
+// Frame documents, closed roots and resource resolution need the early bridge.
+function pageTextOnly(records: HtmlAuthoringRecords, sources: HtmlFrameSources) {
+  const items = Object.values(records)
+  return !Object.keys(sources).length && items.length > 0 && items.every(({ kind, binding, overrides, scope }) =>
+    kind === 'text' && !overrides.inlineImage && !overrides.src && !scope?.['html:frame'] && !scope?.['html:sources']
+    && !binding.path.some(step => step.tag === '#shadow-root')
+    && !binding.context?.some(item => item.path.some(step => step.tag === '#shadow-root')))
+}
+
+function authoringConsumerSource(mode: 'shared' | 'standalone' | 'page'): string {
+  const factory = mode === 'shared' ? 'bridge.domFactory' : domAuthoringFactorySource(false)
+  const load = `const w=window;const data=JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent);w.__cwHtmlAuthoringConsumer?.dispose();w.__cwHtmlAuthoringRecords=data.records;`
+  if (mode === 'page') return load + `w.__cwHtmlAuthoringConsumer=(${factory})(document.documentElement,{records:()=>w.__cwHtmlAuthoringRecords,imageLayout,inlineGraphics:'frame'});`
+  return load + `const bridge=w.__cwHtmlFrameAuthoring;bridge?.setRecords(data.records);bridge?.setSources(data.sources??{});w.__cwHtmlAuthoringConsumer=(${createNestedDomAuthoring.toString()})(document.documentElement,${factory},{records:()=>w.__cwHtmlAuthoringRecords,imageLayout,inlineGraphics:'frame',shadowRoot:host=>bridge?.shadowRoot(host),resourceReference:value=>bridge?.resourceReference(value),resolveResource:value=>bridge?.resolveResource(value),matchesResource:(value,live)=>bridge?.matchesResource(value,live)??false},(${createAuthoringFrameGeometry.toString()}));`
 }
 
 const needsImageLayout = (records: HtmlAuthoringRecords) =>
@@ -187,7 +197,7 @@ export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => read
   const records = recordsFromData(data)
   // Reconsider legacy offsets and newly added stylesheet dependencies at
   // export. Reuse the save path so stale runtimes are replaced as a unit.
-  if (!options?.editing && (consumer.name === 'style' || Object.values(records).some(record =>
+  if (!options?.editing && (consumer.name === 'style' || pageTextOnly(records, sourcesFromData(data)) || Object.values(records).some(record =>
     record.overrides.geometry && record.binding.path.at(-1)?.attributes?.['data-cw-author-key'])))
     return patchHtmlAuthoringRecords(source, records, { tokens })
   const { start, end } = consumer.content
@@ -197,7 +207,7 @@ export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => read
   // Saved files carry the solver only while an image actually uses it.
   const dynamic = options?.editing || needsImageLayout(records)
   const current = paragraphLayoutSource(source.includes('--flow-bilateral') ? tokens?.() ?? scanHtmlSource(source).tokens : [],
-    authoringConsumerSource(shared), dynamic)
+    authoringConsumerSource(shared ? 'shared' : 'standalone'), dynamic)
   if (consumer.name === 'style')
     return source.slice(0, consumer.full.start) + '<script id="' + HTML_AUTHORING_CONSUMER_ID + '">' + current + '</script>' + source.slice(consumer.full.end)
   return source.slice(start, end) === current ? source : source.slice(0, start) + current + source.slice(end)
@@ -222,9 +232,9 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
   const cleanTokens = regions.length ? () => cleanScan ??= scanHtmlSource(clean).tokens : tokens
   const data = `<script id="${HTML_AUTHORING_DATA_ID}" type="application/json">${json}</script>`
   const translation = !Object.keys(sources).length && translationLayer(clean, records, cleanTokens)
-  if (translation) {
+  if (translation || pageTextOnly(records, sources)) {
     const at = cleanTokens().findLast(t => t.kind === 'end-tag' && t.name === 'body')?.span.start ?? clean.length
-    const layer = data + translation
+    const layer = data + (translation || `<script id="${HTML_AUTHORING_CONSUMER_ID}">${paragraphLayoutSource(cleanTokens(), authoringConsumerSource('page'))}</script>`)
     changes?.push({ from: at, to: at, inserted: layer.length })
     return clean.slice(0, at) + layer + clean.slice(at)
   }
@@ -234,7 +244,7 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
   const bodyClose = decoratedTokens.filter(token => token.kind === 'end-tag' && token.name === 'body').at(-1)
   decorated = decorated.slice(0, bootstrap.full.start) + data + decorated.slice(bootstrap.full.start)
   changes?.push({ from: bootstrap.full.start, to: bootstrap.full.start, inserted: data.length })
-  const wrapper = `<script id="${HTML_AUTHORING_CONSUMER_ID}">${paragraphLayoutSource(decoratedTokens, authoringConsumerSource(true), needsImageLayout(records))}</script>`
+  const wrapper = `<script id="${HTML_AUTHORING_CONSUMER_ID}">${paragraphLayoutSource(decoratedTokens, authoringConsumerSource('shared'), needsImageLayout(records))}</script>`
   const at = bodyClose ? bodyClose.span.start + (bodyClose.span.start >= bootstrap.full.start ? data.length : 0) : decorated.length
   changes?.push({ from: at, to: at, inserted: wrapper.length })
   return decorated.slice(0, at) + wrapper + decorated.slice(at)

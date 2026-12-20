@@ -9,7 +9,7 @@ import { createDomAuthoring } from '../../src/components/web/authoringDom'
 import { equalComponentValue } from '../../src/shared/componentValue'
 import { jsonValueSchema } from '../../src/shared/contracts/component-platform/schema'
 import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
-import { HTML_AUTHORING_CONSUMER_ID, extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { HTML_AUTHORING_CONSUMER_ID, extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, refreshHtmlAuthoringConsumer } from '../../src/shared/html/htmlAuthoringRecords'
 import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
 import type { HtmlSelectedTarget } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import type { HtmlPreviewEditContext } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
@@ -67,6 +67,8 @@ it('saves an inert author data region plus the shared consumer and strips it onc
   const records = { [value.authorKey]: { ...value.record, overrides: { text: 'changed </script> only B' } } }
   const saved = patchHtmlAuthoringRecords(source, records)
   expect(saved).toContain('type="application/json"')
+  expect(saved).not.toContain('id="cw-html-frame-bootstrap"')
+  expect(refreshHtmlAuthoringConsumer(saved)).toBe(saved)
   expect(saved).not.toContain('changed </script>')
   expect(readHtmlAuthoringRecords(saved)).toEqual(records)
   expect(extractHtmlAuthoringRecords(saved)).toEqual({ source, authoringRecords: records, frameSources: {} })
@@ -78,6 +80,22 @@ it('saves an inert author data region plus the shared consumer and strips it onc
   expect([...doc.querySelectorAll('p')].map(node => node.textContent)).toEqual(['same', 'changed </script> only B'])
   ;(doc.defaultView as any).__cwHtmlAuthoringConsumer.dispose()
   frame.remove()
+})
+
+it('ships the frame bridge for child or shadow targets but reuses the main document adapter otherwise', () => {
+  const { record } = observation()
+  const source = '<html><body><p data-item-id="b">same</p></body></html>'
+  const local = { ...record, overrides: { text: 'updated' } }
+  const embedded = { ...local, scope: { 'html:frame': '/managed' } }
+  const shadow = { ...local, binding: { ...record.binding, path: [
+    { tag: 'body', index: 1 }, { tag: 'section', index: 0 }, { tag: '#shadow-root', index: 0 }, { tag: 'p', index: 0 },
+  ] } }
+  const bridge = 'id="cw-html-frame-bootstrap"'
+  const single = patchHtmlAuthoringRecords(source, { local })
+  expect(single).not.toContain(bridge)
+  expect(patchHtmlAuthoringRecords(single, { local, embedded })).toContain(bridge)
+  expect(patchHtmlAuthoringRecords(single, { shadow })).toContain(bridge)
+  expect(patchHtmlAuthoringRecords(single, { local }, { sources: { frame: { html: '<p>keep</p>', base: 'frame.html' } } })).toContain(bridge)
 })
 
 it('keeps dynamic IME input as a document draft until ACK, including typing after Save', () => {
