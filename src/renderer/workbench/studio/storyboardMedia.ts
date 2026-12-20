@@ -1,8 +1,10 @@
 import { maxSources, minSeconds, sourceAt, storyboardTypes, storyTimeline, type StoryProject, type StoryShot } from './storyboard'
 import { captionAt } from './storyboardCaptions'
 import { canvasTextLines } from './canvasText'
+import type { InputVideoTrack } from 'mediabunny'
 
 type Source = HTMLImageElement | HTMLVideoElement
+type Picture = Source | HTMLCanvasElement | OffscreenCanvas
 type Decoded = { element: Source; release(): void }
 function eventReady(node: Source | MediaRecorder, event: string, signal: AbortSignal, change?: () => void) {
   signal.throwIfAborted()
@@ -54,13 +56,13 @@ async function decode(blob: Blob, signal: AbortSignal, start = 0): Promise<Decod
   } catch (error) { release(); throw error }
 }
 
-function paintImage(canvas: HTMLCanvasElement, source: Source, fit: StoryShot['fit']) {
+function paintImage(canvas: HTMLCanvasElement, source: Picture, fit: StoryShot['fit']) {
   const { width, height } = canvas
   const ctx = canvas.getContext('2d')!
   ctx.fillStyle = '#11151b'
   ctx.fillRect(0, 0, width, height)
-  const w = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth
-  const h = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight
+  const w = 'videoWidth' in source ? source.videoWidth : 'naturalWidth' in source ? source.naturalWidth : source.width
+  const h = 'videoHeight' in source ? source.videoHeight : 'naturalHeight' in source ? source.naturalHeight : source.height
   const scale = (fit === 'cover' ? Math.max : Math.min)(width / w, height / h)
   ctx.drawImage(source, (width - w * scale) / 2, (height - h * scale) / 2, w * scale, h * scale)
   return ctx
@@ -83,11 +85,11 @@ export async function inspectShot(file: Blob, name: string, signal: AbortSignal)
 }
 
 /** Recompute layout only when the caption or shot changes. Playback and exported frames use the same draw calls. */
-function renderer(canvas: HTMLCanvasElement, source: Source, shot: StoryShot, text: string) {
+function renderer(canvas: HTMLCanvasElement, shot: StoryShot, text: string) {
   const { width, height } = canvas
   const ctx = canvas.getContext('2d')!
   const caption = text.trim()
-  if (!caption) return () => { paintImage(canvas, source, shot.fit); return false }
+  if (!caption) return (source: Picture) => { paintImage(canvas, source, shot.fit); return false }
   const wrap = (size: number) => {
     ctx.font = '600 ' + size + 'px system-ui, sans-serif'
     return [...canvasTextLines(ctx, caption, width * .85)]
@@ -114,7 +116,7 @@ function renderer(canvas: HTMLCanvasElement, source: Source, shot: StoryShot, te
   const layout = lines.map((line, i) => ({
     line, y: height * .94 - row * (lines.length - i - .5), w: ctx.measureText(line).width + size,
   }))
-  return () => {
+  return (source: Picture) => {
     paintImage(canvas, source, shot.fit)
     for (const { line, y, w } of layout) {
       ctx.fillStyle = 'rgba(8,12,18,.74)'
@@ -133,7 +135,7 @@ export async function preparePreview(file: Blob, start: number, signal: AbortSig
   signal.addEventListener('abort', media.release, { once: true })
   return (canvas: HTMLCanvasElement, shot: StoryShot, at = start) => {
     signal.throwIfAborted()
-    const crowded = renderer(canvas, media.element, shot, captionAt(shot, at))()
+    const crowded = renderer(canvas, shot, captionAt(shot, at))(media.element)
     canvas.dataset.rendered = shot.id
     return crowded
   }
@@ -216,21 +218,27 @@ function stretch(input: AudioBuffer, rate: number, length: number, tail: Float32
  * frames and discard the start of the audio each time a clip seeks. */
 async function timedWebm(canvas: HTMLCanvasElement, project: StoryProject, withAudio: boolean, signal: AbortSignal) {
   if (typeof VideoEncoder !== 'function' || (withAudio && typeof AudioEncoder !== 'function')) return
-  const { AudioBufferSink, AudioBufferSource, BlobSource, BufferTarget, CanvasSource, Input,
+  const { AudioBufferSink, AudioBufferSource, BlobSource, BufferTarget, CanvasSink, CanvasSource, Input,
     MP4, OGG, WEBM, Output, WebMOutputFormat, canEncodeVideo, canEncodeAudio } = await import('mediabunny')
   const settings = { bitrate: 4_000_000, hardwareAcceleration: 'prefer-software' as const }
   if (!await canEncodeVideo('vp8', { ...settings, width: canvas.width, height: canvas.height })
     || (withAudio && !await canEncodeAudio('opus'))) return
   const inputs = new Map<string, InstanceType<typeof Input>>()
+  const videos = new Map<string, InputVideoTrack>()
   const tracks = new Map<string, InstanceType<typeof AudioBufferSink>>()
+  const audible = new Set(project.story.shots.filter(shot => !shot.muted).map(shot => shot.asset))
   const dispose = () => { for (const input of inputs.values()) input.dispose() }
   try {
     for (const shot of project.story.shots) {
-      if (shot.duration === null || shot.muted || inputs.has(shot.asset)) continue
+      if (shot.duration === null || inputs.has(shot.asset)) continue
       signal.throwIfAborted()
       const input = new Input({ source: new BlobSource(project.media.get(shot.asset)!), formats: [WEBM, MP4, OGG] })
       inputs.set(shot.asset, input)
       if (!await input.canRead()) { dispose(); return }
+      const video = await input.getPrimaryVideoTrack()
+      if (!video || !await video.canDecode()) { dispose(); return }
+      videos.set(shot.asset, video)
+      if (!audible.has(shot.asset)) continue
       const track = await input.getPrimaryAudioTrack()
       if (track && !await track.canDecode()) { dispose(); return }
       if (track) tracks.set(shot.asset, new AudioBufferSink(track))
@@ -248,6 +256,11 @@ async function timedWebm(canvas: HTMLCanvasElement, project: StoryProject, withA
   }
   try { await output.start() } catch (error) { dispose(); throw error }
   return {
+    videoFor(shot: StoryShot, elapsed: number, end: number) {
+      const track = videos.get(shot.asset)
+      // Hold the displayed frame and look ahead by one source timestamp.
+      return track && new CanvasSink(track, { poolSize: 2, alpha: true }).canvases(sourceAt(shot, elapsed), end)
+    },
     // Bound decoded PCM to one second of the timeline plus overlap. The
     // packet's timestamp, not the first returned sample, determines placement.
     audioFor(shot: StoryShot, elapsed: number, start: number, end: number) {
@@ -352,53 +365,66 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
       const end = rows[i].end
       const offset = Math.max(start, from)
       signal.throwIfAborted()
-      const decoded = await decode(project.media.get(shot.asset)!, signal, sourceAt(shot, offset - start))
-      const video = decoded.element instanceof HTMLVideoElement ? decoded.element : undefined
+      const frames = timed?.videoFor(shot, offset - start, rows[i].shot.end)
+      const decoded = frames ? undefined : await decode(project.media.get(shot.asset)!, signal, sourceAt(shot, offset - start))
       let connected: MediaElementAudioSourceNode | undefined
       try {
         let text = captionAt(shot, sourceAt(shot, offset - start))
-        let draw = renderer(canvas, decoded.element, shot, text)
-        const drawAt = (time: number) => {
+        let draw = renderer(canvas, shot, text)
+        const drawAt = (time: number, picture: Picture) => {
           const before = active
           while (active < i && time >= rows[active].end) active++
           const row = rows[active]
           const caption = captionAt(row.shot, sourceAt(row.shot, time - row.start))
           if (before !== active || text !== caption) {
             text = caption
-            draw = renderer(canvas, decoded.element, row.shot, text)
+            draw = renderer(canvas, row.shot, text)
           }
-          draw()
+          draw(picture)
         }
-        const writeSound = timed?.audioFor(shot, offset - start, offset - from, end - from)
-        let nextFrame = offset
-        const present = async (elapsed: number) => {
-          const until = offset + elapsed
-          await writeSound?.(until - from)
-          // Stills only need refreshing when recording. A timed frame never
-          // crosses a cut, even when the browser missed an animation tick.
-          if (!timed) {
-            if (video || recorder || shot.cues?.length) drawAt(until)
-            return
-          }
-          while (nextFrame <= until && nextFrame < end) {
-            drawAt(nextFrame)
-            const boundary = rows[active].end
-            const next = boundary - nextFrame <= 1 / fps + 1e-7 ? boundary : nextFrame + 1 / fps
-            await timed.add(nextFrame - from, next - nextFrame)
+        if (timed) {
+          // Encode on the edit clock. During audio rendering and encoder backpressure
+          // a playing video can advance far beyond the requested frame or trim.
+          const writeSound = timed.audioFor(shot, offset - start, offset - from, end - from)
+          let upcoming = await frames?.next()
+          let picture = upcoming?.value?.canvas ?? decoded?.element
+          if (!picture) throw new Error('所选片段没有可用的视频帧。')
+          let lastProgress = -1
+          for (let time = offset; time < end;) {
             signal.throwIfAborted()
-            nextFrame = next
+            const at = sourceAt(shot, time - start)
+            while (frames && upcoming?.value && upcoming.value.timestamp <= at + 1e-8) {
+              picture = upcoming.value.canvas
+              upcoming = await frames.next()
+              signal.throwIfAborted()
+            }
+            drawAt(time, picture)
+            const boundary = rows[active].end
+            const next = boundary - time <= 1 / fps + 1e-7 ? boundary : time + 1 / fps
+            await writeSound(next - from)
+            signal.throwIfAborted()
+            await timed.add(time - from, next - time)
+            if (time - lastProgress >= .05) { progress(time); lastProgress = time }
+            time = next
           }
+          signal.throwIfAborted()
+          continue
+        }
+        const media = decoded!.element
+        const video = media instanceof HTMLVideoElement ? media : undefined
+        const present = async (elapsed: number) => {
+          if (video || recorder || shot.cues?.length) drawAt(offset + elapsed, media)
         }
         if (video) {
           video.playbackRate = shot.rate ?? 1
-          video.muted = !!timed || shot.muted
+          video.muted = shot.muted
           if (!shot.muted && audio && audioTrack) {
             connected = audio.createMediaElementSource(video)
             connected.connect(audioTrack)
           }
         }
         signal.throwIfAborted()
-        draw()
+        draw(media)
         await video?.play()
         signal.throwIfAborted()
         // MediaRecorder timestamps real recording time. Carry frame rounding
@@ -406,7 +432,7 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
         const began = performance.now()
         if (recorder?.state === 'inactive') recorder.start(1000)
         else if (recorder?.state === 'paused') recorder.resume()
-        await animate(decoded.element, end - offset, present, time => {
+        await animate(media, end - offset, present, time => {
           if (fault) throw fault
           progress(offset + time)
         }, signal, recorder ? recorded - (offset - from) : undefined)
@@ -418,10 +444,10 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
             // the import minimum. Hold its final image for one capture interval.
             await new Promise(resolve => window.setTimeout(resolve, 1000 / fps))
             signal.throwIfAborted()
-            draw()
+            draw(media)
           }
         }
-      } finally { connected?.disconnect(); decoded.release() }
+      } finally { connected?.disconnect(); decoded?.release(); await frames?.return() }
     }
     if (timed) return await timed.finish()
     if (recorder && recorder.state !== 'inactive') {
