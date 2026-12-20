@@ -40,12 +40,18 @@ function pageName({ binding }: DocumentSnapshot) {
   return binding.kind === 'file' ? path.basename(binding.path) : binding.suggestedName
 }
 
+/** The canvas can submit a program, its page or fields within it. A data
+ * range or an explicit state keeps its own editing context. */
+export function programSelection(selection: readonly ToolTarget[] = []) {
+  return selection.every(target => target.kind === 'course-surface' && !target.stateId
+    || target.kind === 'course-instance' && !target.stateId && (target.authorField
+      || !target.fieldScope && !target.dataPath && target.from === undefined && target.to === undefined))
+}
+
 /** The selected program is a page with its own source tree. The private
  * project paths stay with the host and never need to appear in the answer. */
 function programPage(snapshot: DocumentSnapshot, selection: readonly ToolTarget[] = []) {
-  if (snapshot.model.kind !== 'course-v10' || selection.some(target =>
-    target.kind !== 'course-surface' && (target.kind !== 'course-instance' || !target.authorField)
-    || 'stateId' in target && target.stateId)) return
+  if (snapshot.model.kind !== 'course-v10' || !programSelection(selection)) return
   const entry = projectEntryDirectory(snapshot.model, selection)
   if (!entry || entry.workbook || entry.original && !('directory' in entry.original)) return
   const authored = programAuthorFiles(snapshot.model, entry, selection)

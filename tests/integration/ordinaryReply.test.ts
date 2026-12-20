@@ -153,6 +153,36 @@ async function selectedNotice(documents: DocumentHostService) {
   return { original, source, session, references, direct }
 }
 
+it('carries a selected whole program with its source and canvas edits, without selecting its text', async () => {
+  await loadBuiltinComponentSource('guoling.html-program')
+  const project = createBlankProgramProject(), id = project.rootIds[0]!
+  const instance = project.instances[id]!, html = '<h1>灯会</h1><button>线路图</button>'
+  instance.data = { html }
+  instance.authoring = { records: { name: { kind: 'text', overrides: { text: '周六灯会' },
+    binding: { kind: 'dom', baseline: '灯会', path: [{ tag: 'body', index: 1 }, { tag: 'h1', index: 0 }] } } } }
+  const { send, documents, requests } = await fixture(['<h1>提议</h1>',
+    { name: 'project.apply', input: { path: 'entry.html', edits: [{ old: '线路图', new: '步行路线' }], finish: true } }])
+  const { documentId, epoch, revision } = await documents.internalAPI.create({ kind: 'course-v10', project,
+    resources: { assets: {}, components: {} } }, '灯会.glx')
+  const selection = [{ kind: 'course-instance' as const, surfaceId: id, instanceId: id }]
+  const scope = { documentId, epoch, revision, selection }
+  await send('看看这个程序。', { permission: 'read-only', documents: [{ ...scope, writable: [] }] })
+  const session = documents.registry.get(documentId)
+  expect(session.read()).toMatchObject({ revision, undoDepth: 0 })
+  expect(toolsIn(requests[0])).not.toContain(modelToolWireName('project.apply'))
+  await send('写清楚是步行路线。', { documents: [{ ...scope, writable: [{ kind: 'document' }] }] })
+  for (const request of requests) {
+    const brief = request.messages.map(m => String(m.content)).join('\n')
+    expect(brief).toContain('"webEntry"')
+    expect(brief).toContain('周六灯会')
+    expect(brief).not.toContain('definitionId')
+    expect(toolsIn(request)).not.toContain(modelToolWireName('text.replace'))
+  }
+  expect(session.read()).toMatchObject({ undoDepth: 1, model: { project: { instances: {
+    [id]: { data: { html: html.replace('线路图', '步行路线') }, authoring: instance.authoring },
+  } } } })
+})
+
 it.each(['inline', 'module', 'review', 'concurrent', 'conflict'])('keeps a GLX function reply separate from an explicit project edit (%s)', async mode => {
   await loadBuiltinComponentSource('guoling.html-program')
   const project = createBlankProgramProject(), id = project.rootIds[0]!

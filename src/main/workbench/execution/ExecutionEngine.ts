@@ -4,8 +4,9 @@ import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
 import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, copiedPages, hasTextAlternatives, manuscriptLookup,
-  ordinaryInput, ordinaryPage, pageHandEdits, writtenPages } from './ordinaryReply'
+  ordinaryInput, ordinaryPage, pageHandEdits, programSelection, writtenPages } from './ordinaryReply'
 import { programSelectionContext } from './programSelectionContext'
+import { boundedModelValue } from '../../../core/tools/modelDeliveryBudget'
 import { htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
 import type { PageSource } from '../../../shared/html/pageSources'
 import { programRecordExcerpts } from '../../../shared/html/programDataContext'
@@ -2997,8 +2998,7 @@ export class ExecutionEngine {
         && !frozen.contentOutput && !frozen.directOutput && !frozen.workflow && !frozen.orchestration
         && !frozen.studioProposal && !frozen.skills?.length && !frozen.webAuthorization && !options?.delegatedBy
         && !options?.frozenReview && !frozen.fileContext?.officeCard && !frozen.materials && frozen.capabilityProfile !== 'general'
-        && (single.selection ?? []).every(scope => scope.kind === 'course-surface' && !scope.stateId
-          || scope.kind === 'course-instance' && scope.authorField && !scope.stateId)
+        && programSelection(single.selection)
         && projectEntryDirectory(this.options.registry.get(single.documentId).read().model, single.selection))
       // A read-only page or field-only grant must not be enlarged via the same file's path.
       const protectedInputs = frozen.documents.flatMap(doc => boundPaths[doc.documentId] && !doc.writable.some(scope => scope.kind === 'document')
@@ -3072,7 +3072,11 @@ export class ExecutionEngine {
           // S04-T06: the selected content travels with the task, so a local edit needs no first read.
           // A continuation must still observe the current document before any side effect.
           let content: { text: string; total: number; truncated: boolean; nextCursor?: string; authoring?: unknown } | undefined
-          if ((!continuation || ordinaryProgram) && !(ordinaryProgram && scope.kind === 'course-surface' && source?.observed.length)) try {
+          // A program's serialized instance starts with the compiled projection.
+          // Its current source is supplied directly or through webEntry.
+          const represented = source && (scope.kind === 'course-surface' && source.observed.length
+            || scope.kind === 'course-instance' && !scope.authorField)
+          if ((!continuation || ordinaryProgram) && !represented) try {
             const preview = await this.options.gateway.previewTarget(runId, handle, SELECTION_PREVIEW_CHARS)
             content = { text: preview.text, total: preview.total, truncated: preview.truncated,
               ...(preview.nextCursor && { nextCursor: preview.nextCursor }), ...(preview.authoring && { authoring: preview.authoring }) }
@@ -3150,9 +3154,11 @@ export class ExecutionEngine {
         documentNames.set(snapshot.documentId, baseName(name))
         if (permission === 'workspace' && frozen.workspaceRoot && snapshot.binding.kind === 'file'
           && !isInsideRoot(frozen.workspaceRoot, snapshot.binding.path)) outsideDocuments.add(snapshot.documentId)
+        const edits = !pageAtSend && source?.currentEdits()
         references.push({ documentId: snapshot.documentId, kind: snapshot.model.kind, revision: snapshot.revision,
           ...(programContext
             ? { ...projectScriptDirectory(snapshot.model), webEntry, related: source?.related, styles: source?.styles, routes: programRoutes?.routes,
+              ...(edits && { currentEdits: boundedModelValue(edits) }),
               ...(ordinaryProgram && { dirty: snapshot.dirty, unsavedText: source?.unsavedText }) } : {}),
           name, target, writable, selection, ...(htmlCatalog && { epoch: snapshot.epoch, dirty: snapshot.dirty }),
           ...(related?.length && { related }), ...(draftSource && { draftSource }) })

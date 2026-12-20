@@ -1,6 +1,6 @@
 import { componentProjectFiles, type projectEntryDirectory } from '../../../core/projectFiles/componentPlatform'
 import { literalTextMatches } from '../../../core/tools/literalTextSearch'
-import { webAuthorText } from '../../../core/course/webAuthorContent'
+import { webAuthorChanges, webAuthorText } from '../../../core/course/webAuthorContent'
 import { singleProgramInstance } from '../../../core/course/embeddedProgram'
 import { programJsxLabels } from '../../../core/course/programJsxText'
 import { anchorOwnedDocumentAuthoring } from '../../../components/web/ownedDocumentIdentity'
@@ -227,6 +227,15 @@ export function programSelectionContext(model: DocumentModel, entry: WebEntry, s
   }
   const routes = inspectProgramRoutes(source)
   if (routes) observed.add(path)
+  // A complete manuscript already carries canvas edits. For a directory-only
+  // brief keep the other fields' edits alongside the source paths.
+  const currentEdits = () => {
+    const records = instance.authoring?.records
+    if (!records) return
+    const shown = new Set(selection.map(item => item.kind === 'course-instance' && item.authorField?.authorKey))
+    const rest = Object.entries(records).filter(([key]) => !shown.has(key))
+    if (rest.length) return webAuthorChanges({ data: instance.data, authoring: { records: Object.fromEntries(rest) } })
+  }
   return { focus, anchors, unsavedText: unsavedProgramText(saved, id, [html, ...modules]), observed: [...observed], related: related.length ? related : undefined, styles: styles.length ? styles : undefined,
-    routeBase: routes && { path, source, routes } }
+    currentEdits, routeBase: routes && { path, source, routes } }
 }
