@@ -196,6 +196,7 @@ export function AcpPermissionRequests({ snapshot, onPermission }: AcpPermissionR
   return <div className="acp-permission-requests" aria-label="Agent 权限请求">
     {snapshot.pendingPermissions.map(permission => <section key={permission.id} className="acp-permission-request" role="group" aria-label={permission.title}>
       <strong>{permission.title}</strong>
+      {permission.paths?.map(path => <code key={path}>{path}</code>)}
       <FitRow className="acp-permission-request__actions">{permission.options.map(option => <button key={option.optionId} type="button" className="secondary-button" disabled={Boolean(busyId)}
         onClick={() => { void decide(permission.id, option.optionId); }}>{option.name}</button>)}</FitRow>
     </section>)}

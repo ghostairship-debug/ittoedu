@@ -137,13 +137,15 @@ describe('ACP Agent selector', () => {
 
   it('shows native permission requests without opening an Agent menu and waits for a choice', async () => {
     const state = nativeSnapshot();
-    state.pendingPermissions = [{ id: 'request-1', title: 'Write a local file', options: [{ optionId: 'allow-1', name: 'Allow once', kind: 'allow_once' }, { optionId: 'deny-1', name: 'Reject', kind: 'reject_once' }] }];
+    state.pendingPermissions = [{ id: 'request-1', title: 'Write a local file', paths: ['原件/甲.html', '副本/甲.html'], options: [{ optionId: 'allow-1', name: 'Allow once', kind: 'allow_once' }, { optionId: 'deny-1', name: 'Reject', kind: 'reject_once' }] }];
     const permissions: string[] = [];
     const view = render(<><AcpAgentSelector snapshot={state} onSelect={noOp} onInstall={noOp} /><AcpPermissionRequests snapshot={state}
       onPermission={async (id, choice) => { permissions.push(`${id}:${choice}`); }} /></>);
     try {
       assert.equal(view.queryByRole('menu'), null);
       assert.ok(view.getByRole('group', { name: 'Write a local file' }));
+      assert.ok(view.getByText('原件/甲.html'));
+      assert.ok(view.getByText('副本/甲.html'));
       assert.deepEqual(permissions, []);
       await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Reject' })); });
       assert.deepEqual(permissions, ['request-1:deny-1']);

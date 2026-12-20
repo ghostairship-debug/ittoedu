@@ -79,6 +79,29 @@ describe('ACP product host', () => {
     await host.selectAgent('builtin'); assert.equal(agent.closed, true); assert.equal(host.snapshot.selectedAgentId, 'builtin');
   });
 
+  it('carries the exact paths from each permission without copying targets or decisions across calls', async () => {
+    const { host, agent } = fixture();
+    await host.selectAgent('codex');
+    const pending = host.prompt('Move one file'); await tick();
+    const ask = (id: number, locations?: unknown[]) => agent.emit({ jsonrpc: '2.0', id, method: 'session/request_permission',
+      params: { sessionId: 'native-1', toolCall: { title: 'Edit files', toolCallId: String(id), kind: 'edit', locations },
+        options: [{ optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }] } });
+    ask(501, [{ path: '原件/甲.html' }, { path: '副本/甲.html' }, { path: '原件/甲.html' }, {}, null]);
+    await tick();
+    const [first] = host.snapshot.pendingPermissions;
+    assert.deepEqual(first.paths, ['原件/甲.html', '副本/甲.html']);
+    assert(!agent.sent.some(message => message.id === 501));
+    host.respondPermission(first.id, 'yes'); await tick();
+    ask(502); await tick();
+    const [second] = host.snapshot.pendingPermissions;
+    assert.equal(second.paths, undefined);
+    assert(!agent.sent.some(message => message.id === 502));
+    host.respondPermission(second.id, 'no'); await tick();
+    assert.deepEqual(agent.sent.filter(message => [501, 502].includes(Number(message.id))).map(message => message.result),
+      ['yes', 'no'].map(optionId => ({ outcome: { outcome: 'selected', optionId } })));
+    agent.finish(); await pending; await host.dispose();
+  });
+
   it('keeps a healthy selected Agent and its native session when selecting it again', async () => {
     const { host, agent, order } = fixture();
     await host.selectAgent('codex');

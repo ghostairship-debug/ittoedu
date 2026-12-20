@@ -38,6 +38,7 @@
 .acp-permission-request { padding: 9px 10px; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--text-primary); background: var(--panel-bg); font-size: 13px; }
 .acp-permission-request + .acp-permission-request { margin-top: 6px; }
 .acp-permission-request > strong { display: block; overflow-wrap: anywhere; font-weight: 550; }
+.acp-permission-request > code { display: block; margin-top: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .acp-permission-request > div { margin-top: 7px; }
 .acp-permission-request__actions { gap: 6px; }
 .acp-permission-request button { padding: 4px 8px; min-height: 30px; font-size: 13px; }

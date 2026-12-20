@@ -59,6 +59,7 @@ export interface AcpPermissionPrompt {
   id: string;
   title: string;
   kind?: string;
+  paths?: string[];
   options: Array<{ optionId: string; name: string; kind: string }>;
 }
 

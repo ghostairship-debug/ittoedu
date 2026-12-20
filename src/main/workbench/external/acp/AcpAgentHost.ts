@@ -390,8 +390,14 @@ export class AcpAgentHost {
 
   private requestPermission(request: AcpPermissionRequest, signal: AbortSignal): Promise<string | undefined> {
     const id = randomUUID();
+    const paths = new Set<string>();
+    if (Array.isArray(request.toolCall.locations)) for (const location of request.toolCall.locations) {
+      const path = object(location).path;
+      if (typeof path === 'string' && path.trim()) paths.add(path);
+    }
     const prompt: AcpPermissionPrompt = { id, title: typeof request.toolCall.title === 'string' ? request.toolCall.title : 'Agent 请求执行操作',
       kind: typeof request.toolCall.kind === 'string' ? request.toolCall.kind : undefined,
+      ...(paths.size ? { paths: [...paths] } : {}),
       options: request.options.map(option => ({ ...option, name: option.name ?? option.kind })) };
     return new Promise(resolve => {
       const finish = (value?: string) => {
