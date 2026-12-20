@@ -1,3 +1,11 @@
+import { strToU8, zipSync } from 'fflate'
+import type { WebData } from '../../../components/web/data'
+import { webModuleCompilationInput } from '../../../components/web/moduleGraph'
+import { builtinWebRouteSource } from '../../../core/components/source/builtinSources'
+import { webNetworkDiagnostics } from '../../../core/publish/componentPlatform/buildPublishedCourseV3'
+import { htmlDocumentKind } from '../../../shared/html/documentKind'
+import { standaloneProgramHtml } from '../../composition/programOriginal'
+import { collectBundledFontFamiliesInUse } from '../bundledFontEmbedding'
 import type { PublishedCourseV3 } from '../../../shared/contracts/component-platform/published'
 import type { CourseDeliverySnapshot } from '../../app/courseDeliverySnapshot'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
@@ -45,6 +53,44 @@ function isProgram(project: CourseProjectV10, item: ComponentInstance) {
 
 function requiresCourse(item: ComponentInstance) {
   return !!(item.container || item.childIds?.length || item.attachments?.length || item.stateBindings && Object.keys(item.stateBindings).length)
+}
+
+/** The work itself must be a complete browser document. A lone program on
+ * a slide, a custom implementation or a presentation route still needs its host. */
+async function nativeWebDelivery(snapshot: DocumentSnapshot, format: 'single-html' | 'web-package') {
+  const model = snapshot.model
+  if (model.kind !== 'course-v10') return
+  const { project } = model, id = project.entry?.rootInstanceId
+  if (!id || project.rootIds.length !== 1 || project.rootIds[0] !== id
+    || project.global.overlay.length || project.global.underlay.length) return
+  const { playback, logic } = project
+  if (logic?.courseState.length || logic?.navigationGuards.length || logic?.network?.connectOrigins?.length
+    || project.media || project.background || playback?.controls === 'canvas'
+    || playback?.presenter.additionalBindings.length || playback?.presenter.strategy === 'authored-command') return
+  const item = project.instances[id]
+  if (!item || !isLinkableProgram(project, item) || requiresCourse(item)
+    || item.visible === false || item.playbackInitialVisibility === 'hidden' || item.tableLink
+    || item.authoring?.programCameras?.length || item.authoring?.programBookmarks?.length
+    || item.style && Object.keys(item.style).length) return
+  const implementation = item.implementationOverride ?? project.definitions[item.definitionId]?.implementation
+  if (!implementation || implementation.kind === 'source' && !await builtinWebRouteSource(implementation.source)) return
+  const data = item.data as WebData
+  if (data.lessonPages || data.authoringRecords || htmlDocumentKind(data.html) !== 'document'
+    || /\b(?:courseProgressReady|courseNavigationReady|__runtime\.activity|__guolingRuntimeActivity)\b/.test(data.html)
+    || format === 'web-package' && (data.resourceBindings || item.authoring?.resourceBindings)
+    || collectBundledFontFamiliesInUse(data).length) return
+  try {
+    if (webModuleCompilationInput(data)) return
+    const { html, notices } = await standaloneProgramHtml(model, id)
+    return { html, diagnostics: [
+      ...webNetworkDiagnostics(data, ['instances', id, 'data']),
+      ...notices.map(message => ({ code: 'program-source', message, instanceId: id })),
+    ] }
+  } catch {
+    // A directory or a resource that cannot be inlined still has the normal
+    // publisher, including its compilation and file diagnostics.
+    return
+  }
 }
 
 function programName(item: ComponentInstance) {
@@ -110,12 +156,16 @@ export async function buildComponentDelivery(snapshot: CourseDeliverySnapshot, f
   const webSnapshot = choices.programId ? standaloneProgram(snapshot.snapshot, choices.programId) : snapshot.snapshot
   const surfaces = componentSurfaces(project)
   const selectedPages = componentDeliveryPages(surfaces, format === 'single-html' || format === 'web-package' ? undefined : choices.pageIds)
+  const native = !choices.programId && (format === 'web-package'
+    || format === 'single-html' && options.singleHtmlMode !== 'online-lightweight')
+    ? await nativeWebDelivery(webSnapshot, format) : undefined
   if (format === 'single-html') {
-    const result = await buildComponentHtml(webSnapshot, options.compile, options.singleHtmlMode, options.signal, options.onProgress)
+    const result = native ?? await buildComponentHtml(webSnapshot, options.compile, options.singleHtmlMode, options.signal, options.onProgress)
     note(result.diagnostics)
     artifacts.push({ suggestedName: choices.programId ? exportSuggestedName(webSnapshot, 'html-offline') : `${project.title}.html`, extension: 'html', html: result.html })
   } else if (format === 'web-package') {
-    const result = await buildComponentWebPackage(webSnapshot, options.compile, options.signal, options.onProgress)
+    const result = native ? { diagnostics: native.diagnostics, bytes: zipSync({ 'index.html': strToU8(native.html) }) }
+      : await buildComponentWebPackage(webSnapshot, options.compile, options.signal, options.onProgress)
     note(result.diagnostics)
     artifacts.push({ suggestedName: choices.programId ? exportSuggestedName(webSnapshot, format) : `${project.title}-网页包.zip`, extension: 'zip', bytes: result.bytes })
   } else {

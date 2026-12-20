@@ -52,6 +52,15 @@ export interface ComponentPublishResult {
   offlineComplete: boolean
 }
 
+export function webNetworkDiagnostics(data: WebData, dataPath: Array<string | number>): ComponentPublishDiagnostic[] {
+  return collectWebNetworkResourceFacts(data).map(resource => ({
+    code: 'network-dependency', message: resource.url
+      ? `当前内容使用在线${resource.usage} ${resource.url}；导出保留该内容，离线时相应资源或功能需要网络。`
+      : `当前内容存在不能静态确定依赖的${resource.usage}；离线依赖尚未确定，原始程序与可用内容继续保留。`,
+    path: [...dataPath, resource.source],
+  }))
+}
+
 function portableUrl(value: string | undefined): value is string {
   return !!value && !/^(?:blob:|file:|[a-z]:[\\/]|[\\/])/i.test(value)
 }
@@ -215,12 +224,7 @@ export async function buildPublishedCourseV4(
       }
       check()
       const data = instance.data as WebData
-      for (const resource of collectWebNetworkResourceFacts(data)) diagnostics.push({
-        code: 'network-dependency', message: resource.url
-          ? `当前内容使用在线${resource.usage} ${resource.url}；导出保留该内容，离线时相应资源或功能需要网络。`
-          : `当前内容存在不能静态确定依赖的${resource.usage}；离线依赖尚未确定，原始程序与可用内容继续保留。`,
-        path: [...dataPath, resource.source],
-      })
+      diagnostics.push(...webNetworkDiagnostics(data, dataPath))
     }
     return runtimeInstance
   }

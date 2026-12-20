@@ -79,6 +79,43 @@ function webDelivery() {
   return { project, snapshot }
 }
 
+function documentProgram(script = '') {
+  const { project, snapshot } = sample()
+  project.definitions = { app: { id: 'app', role: 'mixed', implementation: { kind: 'builtin', key: 'guoling.html-program' } } }
+  project.instances = { app: { id: 'app', definitionId: 'app', data: {
+    html: '<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body><h1>未存标题</h1><script>' + script + '</script></body></html>',
+  } } }
+  project.rootIds = ['app']
+  project.entry = { rootInstanceId: 'app' }
+  snapshot.dirty = true
+  return { project, snapshot }
+}
+
+it('exports the whole native document with its viewport and current edits from the regular HTML and ZIP commands', async () => {
+  const { snapshot } = documentProgram('document.querySelector("h1").onclick=()=>document.body.classList.toggle("open")')
+  const delivery = courseDeliverySnapshot(snapshot)!
+  const html = (await buildComponentDelivery(delivery, 'single-html', { compile })).artifacts[0].html!
+  const zip = (await buildComponentDelivery(delivery, 'web-package', { compile })).artifacts[0].bytes!
+  for (const text of [html, strFromU8(unzipSync(zip)['index.html'])]) {
+    const reader = new DOMParser().parseFromString(text, 'text/html')
+    expect(reader.querySelector('h1')?.textContent).toBe('未存标题')
+    expect(reader.querySelector('meta[name=viewport]')?.getAttribute('content')).toBe('width=device-width')
+    expect(reader.querySelector('script')?.textContent).toContain('classList.toggle')
+    expect(reader.getElementById('course-data')).toBeNull()
+  }
+})
+
+it.each(['camera', 'progress', 'navigation'])('keeps the host of a single program that depends on %s', async feature => {
+  const { project, snapshot } = documentProgram(feature === 'camera' ? ''
+    : feature === 'progress' ? 'window.courseProgressReady.then(port => port.read())'
+      : 'window.courseNavigationReady.then(nav => nav.next())')
+  if (feature === 'camera') project.instances.app.authoring = {
+    programCameras: [{ id: 'zoom', title: '局部', kind: 'fixed', zoom: 2, x: 0.2, y: 0.3 }],
+  }
+  const html = (await buildComponentDelivery(courseDeliverySnapshot(snapshot)!, 'single-html', { compile })).artifacts[0].html!
+  expect(playback(html).course.entry?.rootInstanceId).toBe('app')
+})
+
 function playback(html: string) {
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const pool = doc.getElementById('course-resource-pool')?.textContent

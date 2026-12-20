@@ -41,7 +41,7 @@ export function ExportMenu({ busy, hasFlowSurface, onExport, onExportSettings, o
       <div className="export-menu__title">选择导出格式</div>
       <button type="button" role="menuitem" disabled={busy} data-testid="export-single-html" className="export-menu__item" onClick={(event) => choose(event, 'single-html', 'offline-portable')}>
         <Code size={18} />
-        <span><strong>单文件 HTML</strong><small>整件作品按画布布局播放，手机上可能缩小。需要联网时会提示</small></span>
+        <span><strong>单文件 HTML</strong><small>导出整件作品。独立网页保留自身布局，画布作品在手机上可能缩小。需要联网时会提示</small></span>
       </button>
       {onExportSettings && <button type="button" role="menuitem" disabled={busy} data-testid="export-settings" className="export-menu__item" onClick={event => {
         event.currentTarget.closest('details')?.removeAttribute('open')
