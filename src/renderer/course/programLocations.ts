@@ -56,6 +56,26 @@ export function projectLocations(raw: readonly ProgramLocation[], item: Componen
   })
 }
 
+// Without a replayable route, a saved field is a destination only while
+// that exact edit is on screen. Its text and DOM position can be shared.
+function visibleEdit(item: ComponentInstance, spot: ComponentAuthorSpot) {
+  if (spot.instanceId !== item.id || !spot.authorKey || spot.kind !== 'text' || spot.bindingStatus !== 'bound'
+    || spot.readingState === 'hidden' || spot.scope?.['document:path']) return
+  const record = item.authoring?.records?.[spot.authorKey]
+  if (record?.kind !== 'text' || record.scope?.['document:path']) return
+  const text = record.overrides.text?.trim()
+  if (text && norm(text) === norm(spot.displayText ?? String(spot.initialValue))) return text
+}
+
+export function visibleProgramEdits(item: ComponentInstance, spots: readonly ComponentAuthorSpot[]): Target[] {
+  if (!item.authoring?.records) return []
+  return spots.flatMap<Target>(spot => {
+    const title = visibleEdit(item, spot)
+    return title ? [{ id: 'field:' + spot.authorKey, kind: 'section', title, texts: [], stable: false,
+      location: { authorKey: spot.authorKey } }] : []
+  })
+}
+
 // One observed directory for the tree, filmstrip and canvas. It is a view,
 // not author data. Closing the last consumer releases the program and probes.
 function directory() {
@@ -148,8 +168,13 @@ export function useProgramLocations(documentId: string | null, rootInstanceId: s
       if (!entry.hasReaders() && directories.get(key) === entry) { entry.dispose(); directories.delete(key) }
     })
   }, [entry, html, key, otherPageId])
-  const places = useMemo<Target[]>(() => !item || html !== cache.html ? [] :
+  const indexed = useMemo<Target[]>(() => !item || html !== cache.html ? [] :
     [...cache.sections, ...projectLocations(cache.scenes, item)], [item, html, cache.sections, cache.scenes, cache.html])
+  const places = useMemo(() => {
+    if (!editing || !item || html !== cache.html || cache.busy || cache.scenes.length) return indexed
+    const edits = visibleProgramEdits(item, live)
+    return edits.length ? [...indexed, ...edits] : indexed
+  }, [editing, item, html, cache, indexed, live])
   const observed = useMemo(() => observedScene(places, live), [places, live])
   const current = places.find(p => p.id === cache.currentId)
   // The reader's progress can differ from the last author preview.
@@ -196,10 +221,18 @@ export function useProgramLocations(documentId: string | null, rootInstanceId: s
       const reached = await world.revealAuthorLocation(root, place.location)
       if (!active()) return
       if (!reached) throw new Error('当前画面无法直接到达该位置，请在试运行中查看。')
+      const fields = readRuntimeAuthorSpots(doc, root)
+      if (place.location.authorKey) {
+        const field = fields.find(spot => spot.authorKey === place.location.authorKey && visibleEdit(item, spot) === place.title)
+        if (!field) throw new Error('画面已变化，未能定位该字段。')
+        entry.select(id)
+        state.courseBridge.selectAuthorSpot(doc, field)
+        return
+      }
       entry.select(id)
       const needle = norm(query || place.title)
       const trial = place.kind === 'trial'
-      const spots = readRuntimeAuthorSpots(doc, root).filter(spot => {
+      const spots = fields.filter(spot => {
         if (spot.kind !== 'text') return false
         if (trial) return !!spot.scope?.['document:path']
         if (!place.scene) return true

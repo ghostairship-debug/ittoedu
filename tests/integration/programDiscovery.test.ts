@@ -5,12 +5,30 @@ import { chromium } from 'playwright'
 import { expect, it, vi } from 'vitest'
 import { createServer } from 'vite'
 import type { ProgramLocation } from '../../src/renderer/course/programDiscovery'
-import { observedScene, projectLocations } from '../../src/renderer/course/programLocations'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+import { observedScene, projectLocations, visibleProgramEdits } from '../../src/renderer/course/programLocations'
+import type { ComponentAuthorRecord, ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
 
 vi.mock('../../src/renderer/composition/runtime/runtimeLightEditCommands', () => ({}))
 vi.mock('../../src/renderer/store/editorStore', () => ({}))
 vi.mock('../../src/renderer/course/programSections', () => ({}))
+
+it('locates a displayed edit by its own key even when two states share a node and a label', () => {
+  const saved = (baseline: string): ComponentAuthorRecord => ({
+    kind: 'text', binding: { kind: 'dom', path: [{ tag: 'output', index: 0 }], baseline }, overrides: { text: 'Updated' },
+  })
+  const item = { id: 'a', definitionId: 'p', data: {}, authoring: { records: { first: saved('A'), second: saved('B') } } }
+  const spot: ComponentAuthorSpot = {
+    id: 'result', instanceId: item.id, mountGeneration: 1, kind: 'text', authorKey: 'second', bindingStatus: 'bound',
+    initialValue: 'B', displayText: 'Updated', localBounds: { width: 80, height: 20, transform: [1, 0, 0, 1, 0, 0] },
+  }
+  expect(visibleProgramEdits(item, [
+    { ...spot, authorKey: 'first', readingState: 'hidden' }, spot,
+    { ...spot, authorKey: 'first', bindingStatus: 'unmounted' }, { ...spot, authorKey: 'unknown' },
+    { ...spot, instanceId: 'other' }, { ...spot, displayText: 'Replaced' }, { ...spot, scope: { 'document:path': 'nested' } },
+  ])).toEqual([{ id: 'field:second', kind: 'section', title: 'Updated', texts: [], stable: false,
+    location: { authorKey: 'second' } }])
+  expect(visibleProgramEdits(item, [{ ...spot, authorKey: 'first' }])[0]?.location).toEqual({ authorKey: 'first' })
+})
 
 const branch = `<!doctype html><body><p id="message"></p><aside id="detail"></aside>
 <div id="choices"></div><footer><button id="again">Reset</button></footer>
