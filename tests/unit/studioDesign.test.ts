@@ -73,6 +73,24 @@ describe('Studio design board', () => {
     }
   })
 
+  it('fits a small single-line overhang in place and preserves existing wrap and height controls', () => {
+    const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), beginPath: vi.fn(), roundRect: vi.fn(),
+      clip: vi.fn(), save: vi.fn(), restore: vi.fn(), translate: vi.fn(), rotate: vi.fn(), fillText: vi.fn(),
+      measureText: (text: string) => ({ width: text.length * 10, actualBoundingBoxDescent: 3 }) }
+    const canvas = { getContext: () => ctx } as unknown as HTMLCanvasElement
+    const title = newLayer('text', { text: '来北馆听风', width: 48, height: 14, fontSize: 10, align: 'center' })
+    const tall = newLayer('text', { ...title, id: 'tall', height: 30 })
+    const long = newLayer('text', { ...title, id: 'long', text: '来北馆听风声' })
+    const board = { ...newDesign(), layers: [title, tall, long] }
+    for (const scale of [.5, 1]) {
+      ctx.fillText.mockClear()
+      expect(renderDesign(canvas, board, new Map(), scale, scale === 1)).toEqual(new Map([[long.id, 25]]))
+      expect(ctx.fillText.mock.calls[0]).toEqual([title.text, 24, 6.5, 48])
+      expect(ctx.fillText.mock.calls.slice(1).map(([text]) => text)).toEqual(['来北馆听', '风', '来北馆听', '风声'])
+      expect(title).toMatchObject({ width: 48, height: 14, fontSize: 10 })
+    }
+  })
+
   it('renders the same clipped image fit and transforms during preview and export, and refuses missing images', () => {
     const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), beginPath: vi.fn(), roundRect: vi.fn(),
       clip: vi.fn(), save: vi.fn(), restore: vi.fn(), translate: vi.fn(), scale: vi.fn(), rotate: vi.fn(), drawImage: vi.fn() }

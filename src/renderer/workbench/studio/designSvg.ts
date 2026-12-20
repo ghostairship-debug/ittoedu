@@ -1,6 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { designArchiveLimit, designArchiveTooLarge } from '../../../shared/workbench/designArchive'
-import { canvasTextLines } from './canvasText'
+import { designTextLines } from './designRender'
 import { boardSchema, blendNames, newLayer, type DesignBoard, type DesignLayer } from './designBoard'
 
 const mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', avif: 'image/avif' }
@@ -47,7 +47,9 @@ export async function exportDesignSvg(board: DesignBoard) {
       const x = l.align === 'center' ? cx : l.align === 'right' ? l.x + l.width : l.x
       const anchor = l.align === 'center' ? 'middle' : l.align === 'right' ? 'end' : 'start'
       const y = l.y + textBaseline(ctx, l)
-      const lines = [...canvasTextLines(ctx, l.text, l.width)]
+      const layout = designTextLines(ctx, l)
+      if (layout.fitted) common += ` textLength="${l.width}" lengthAdjust="spacingAndGlyphs"`
+      const lines = [...layout.lines]
       const body = lines.length === 1 ? xml(l.text) : lines.map((line, i) =>
         `<tspan x="${x}" y="${y + i * l.fontSize * 1.25}">${xml(line)}</tspan>`).join('')
       content.push(`<text ${common} x="${x}" y="${y}" text-anchor="${anchor}" xml:space="preserve" font-family="system-ui, sans-serif" font-size="${l.fontSize}" font-weight="${l.bold ? 700 : 400}" fill="${l.color}">${body}</text>`)

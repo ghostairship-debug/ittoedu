@@ -5,12 +5,26 @@ import { exportDesignSvg, mergeDesignSvg, readDesignSvg } from '../../src/render
 
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-    measureText: (text: string) => ({ width: text.length * 10, alphabeticBaseline: -7 }),
+    measureText: (text: string) => ({ width: text.length * 10, alphabeticBaseline: -7, actualBoundingBoxDescent: 3 }),
   } as unknown as CanvasRenderingContext2D)
 })
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('Editable SVG drawings', () => {
+  it('exports a fitted line as one editable text and keeps a returned move separate from the fit', async () => {
+    const title = newLayer('text', { text: '来北馆听风', width: 48, height: 14, fontSize: 10, x: 75 })
+    const board = { ...newDesign(), layers: [title] }
+    const base = await exportDesignSvg(board)
+    const drawing = strFromU8(unzipSync(base)['drawing.svg'])
+    const element = new DOMParser().parseFromString(drawing, 'image/svg+xml').querySelector('text')!
+    expect(element.children).toHaveLength(0)
+    expect(element.getAttribute('textLength')).toBe('48')
+    expect(element.getAttribute('lengthAdjust')).toBe('spacingAndGlyphs')
+    element.setAttribute('x', '38')
+    const moved = strToU8(new XMLSerializer().serializeToString(element.ownerDocument))
+    expect((await mergeDesignSvg(board, base, moved)).layers).toEqual([{ ...title, x: 38 }])
+  })
+
   it('reads ordinary vector objects without author markers, scripts or external fetches', () => {
     const { board, issues } = readDesignSvg(strToU8(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="5 10 410 300">
       <g id="logo" opacity=".8"><circle cx="15" cy="20" r="10" fill="#a45"/>

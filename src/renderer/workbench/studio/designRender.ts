@@ -15,6 +15,22 @@ export async function decodeDesignImage(blob: Blob): Promise<HTMLImageElement> {
 /** A number is a height that fits the remaining lines without moving the first one off its anchor. */
 export type TextOverflow = number | 'manual' | 'corner'
 
+/** Fit a short overhang only when wrapping would put the next baseline
+ * outside the frame. Leave explicit breaks, long text and true multiline
+ * frames to the normal line breaker and its existing height controls. */
+export function designTextLines(ctx: CanvasRenderingContext2D, layer: DesignLayer) {
+  const { text, width, height, fontSize } = layer
+  if (height < fontSize * (.65 + 1.25) && !/[\r\n]/.test(text)) {
+    const metrics = ctx.measureText(text)
+    const excess = metrics.width - width
+    if (excess > 0 && excess <= Math.min(width * .1, fontSize / 2) &&
+      fontSize * .65 + metrics.actualBoundingBoxDescent <= height) {
+      return { lines: [text], fitted: true }
+    }
+  }
+  return { lines: canvasTextLines(ctx, text, width), fitted: false }
+}
+
 function drawText(ctx: CanvasRenderingContext2D, layer: DesignLayer, boardHeight: number): TextOverflow | undefined {
   const { width, fontSize, align } = layer
   ctx.font = `${layer.bold ? 700 : 400} ${fontSize}px system-ui, sans-serif`
@@ -25,7 +41,8 @@ function drawText(ctx: CanvasRenderingContext2D, layer: DesignLayer, boardHeight
   const radius = Math.min(layer.radius, width / 2, layer.height / 2)
   let nearCorner = false
   let overflow: TextOverflow | undefined
-  for (const line of canvasTextLines(ctx, layer.text, width)) {
+  const { lines, fitted } = designTextLines(ctx, layer)
+  for (const line of lines) {
     const visible = y <= layer.height + fontSize
     if (line.trim()) {
       // Stop measuring once neither drawing nor a one-click fit is possible.
@@ -35,15 +52,17 @@ function drawText(ctx: CanvasRenderingContext2D, layer: DesignLayer, boardHeight
       if (radius && !nearCorner) {
         // roundRect clips against a quarter circle. The ink bounds can touch
         // that arc even when all lines fit the rectangular layer.
-        const dx = Math.min(left - metrics.actualBoundingBoxLeft, width - left - metrics.actualBoundingBoxRight)
+        const scale = fitted ? width / metrics.width : 1
+        const dx = Math.min(left - metrics.actualBoundingBoxLeft * scale, width - left - metrics.actualBoundingBoxRight * scale)
         const dy = Math.min(y - metrics.actualBoundingBoxAscent, layer.height - bottom)
         nearCorner = dx < radius && dy < radius && (radius - dx) ** 2 + (radius - dy) ** 2 > radius ** 2
       }
-      if (overflow !== 'manual' && (metrics.width > width || bottom > layer.height)) {
+      if (overflow !== 'manual' && !fitted && (metrics.width > width || bottom > layer.height)) {
         const height = Math.ceil(Math.max(bottom, y + fontSize * .6))
         overflow = metrics.width > width || height > room ? 'manual' : height
       }
-      if (visible) ctx.fillText(line, left, y)
+      if (fitted) ctx.fillText(line, left, y, width)
+      else if (visible) ctx.fillText(line, left, y)
     }
     y += fontSize * 1.25
   }
