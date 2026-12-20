@@ -7,12 +7,12 @@
 **主窗口亲自贯通普通创作到独立交件。** 按[收敛目标](AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture)、[A1](ai-native/02-authoring.md#a1) 与 [V2](ai-native/08-acceptance.md#v2) 实施。标准源码与专业原件保真，软件承担通用解析、定位、写入和交付，AI 决定创作与修改。普通聊天讨论不改稿，要求修改必须看到实际交件。不增加模式、例行确认或搬运。
 
 1. **先守住当前稿和交件。** [已交回的同稿](../../output/ai-native-ultra/ordinary-boundary/真实接入与同稿.md)沿真实编辑、绑定输出和授权文件变化接入。按[已读基稿与手改](../../output/ai-native-ultra/ordinary-boundary/打开后手改.md)核对未存合并和整笔撤销。沿同一来源、版本、区间提供材料，改版后更新有效内容、撤下旧观察，恢复不重放。仅在有新失败时回到已验样稿。
-2. **当前优先做[原生轻量交付](ai-native/06-engineering.md#native-delivery)。** 并行处理[电台从 GLX 常规整件导出](../../output/ai-native-ultra/ordinary-boundary/电台工程接手.md)和[出航首次拖动保存](../../output/ai-native-ultra/ordinary-main/GLX同稿.md#L30)。先用现有样件离线验证。普通出口按作品真实范围交付，不让用户绕走另存菜单。分别核对播放器、编辑脚本和正当资源开销。检查保留手改、交互、再次编辑导出和有真实依赖的旧工程。
-3. **下一件创作检验接手难度。** 落实[一次轻量建议](ai-native/02-authoring.md#guidance)与[疑难辅助](ai-native/04-mapping.md#assistance)。先测常规映射，具体修改受阻时通过已有回执提供事实。作者可局部整理，之后人要能断开模型直接改。分列首稿质量、请求与人工投入、整理收益和回归。不为比较提示版本额外发单。
+2. **沿实际交件核对接手成本。** [电台常规整件导出](../../output/ai-native-ultra/native-radio-review/README.md)和[出航首次拖动保存](../../output/ai-native-ultra/ordinary-boundary/首拖与再交件.md)已离线复验。[动态文字二次交付](../../output/ai-native-ultra/current-edit/动态文字再交.md)仍有本页适配代码。沿[真实范围](ai-native/06-engineering.md#native-delivery)保留行为、旧稿及必要依赖。继续追踪[打开文件后合并成功但下一包缺手改](../../output/ai-native-ultra/late-review/a3-current/original.json)，核对查找、重复原文和实际往返。
+3. **检验创作与接手难度。** [一次轻量建议与回执](../../output/ai-native-ultra/ordinary-boundary/创作建议与交接回执.md)已接入。按[疑难辅助](ai-native/04-mapping.md#assistance)在正常授权创作中看作者是否自主整理，之后断模直改。分列首稿质量、请求与人工投入、整理收益和回归。不为比较提示版本额外发单。
 4. **持续生产和外部验证。** 在真实缺口上继续专业共编、换题和多件交接。G16 改按适档模型与[费用边界](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)验收，不强制 Luna 独作高难任务，不重跑旧组。
 
 - **局部问题并行解决。** 子智能体分别处理局部错写、专业编辑与独验，主窗口负责必要的接口和集成。程序调序、灯社、书店改表和普通段落图文回验沿用[已有回执](CURRENT_STATUS.md#接手现场)。不重复已验动作，不重发旧委托。
-- **独立对照。** [纸编与工作簿](../../output/ai-native-ultra/v1-recheck/README.md)均有三轮独立回执，保留两次人工取件、不同计时边界和真实用量。由独验按[第五节](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)推进未证的独立比较。保护封存题，不重发已结或未知请求。
+- **独立对照。** [纸编与工作簿](../../output/ai-native-ultra/v1-recheck/README.md)均有三轮独立回执，保留两次人工取件、不同计时边界和真实用量。由独验按[第五节](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)推进未证的独立比较。[R4 双方中断](../../output/ai-native-ultra/independent-compare-r4/00/独验记录.md)，本题及依赖暂停。保护封存题，不重发已结或未知请求。
 
 ## 需要从产品中退出的设计
 
