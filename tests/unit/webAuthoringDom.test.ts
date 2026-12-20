@@ -72,6 +72,107 @@ describe('persistent local DOM authoring', () => {
     expect(root.textContent).toBe('夜读带信赴约')
   })
 
+  it('keeps a local edit in the selected dialog when the same result field and wording are reused', () => {
+    const root = document.createElement('main'); document.body.append(root)
+    root.innerHTML = '<dialog open aria-labelledby="heading" class="pick"><h2 id="heading">Pick</h2><p id="answer">Ready</p></dialog>'
+    const panel = root.querySelector('dialog')!, field = root.querySelector('p')!
+    const records: Record<string, ComponentAuthorRecord> = {}, states: string[] = []
+    const editor = createDomAuthoring(root, { records: () => records, report: (_, state) => states.push(state) })
+    cleanups.push(() => editor.dispose())
+    const first = editor.describe(field.firstChild!)!
+    records[first.authorKey] = { ...first.record, overrides: { text: 'Collect at the counter' } }
+    editor.refresh()
+    expect(field.textContent).toBe('Collect at the counter')
+    panel.className = 'ship'
+    panel.querySelector('h2')!.textContent = 'Ship'
+    field.textContent = 'Ready'
+    editor.refresh()
+    expect(field.textContent).toBe('Ready')
+    expect(states.at(-1)).toBe('unmounted')
+    panel.className = 'pick'
+    panel.querySelector('h2')!.textContent = 'Pick'
+    editor.refresh()
+    expect(field.textContent).toBe('Collect at the counter')
+    expect(states.at(-1)).toBe('bound')
+
+    // An independently opened reader can start in the other view.
+    const reader = root.cloneNode(true) as HTMLElement; document.body.append(reader)
+    const dialog = reader.querySelector('dialog')!, result = reader.querySelector('p')!
+    result.textContent = 'Ready'
+    dialog.className = 'ship'
+    const open = new Function(`return ${domAuthoringFactorySource(false, 'playback')}`)()
+    const playback = open(reader, { records: () => records })
+    cleanups.push(() => playback.dispose())
+    expect(result.textContent).toBe('Ready')
+    dialog.className = 'pick is-active'
+    playback.refresh()
+    expect(result.textContent).toBe('Collect at the counter')
+  })
+
+  it.each(['', 'data-id="form"'])('compares dialog view classes as a set with or without a data key %s', attrs => {
+    const root = document.createElement('main'); document.body.append(root)
+    root.innerHTML = '<div role="dialog" class="checkout compact" ' + attrs + '><p id="answer">Ready</p></div>'
+    const panel = root.firstElementChild!, field = root.querySelector('p')!
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const editor = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => editor.dispose())
+    const first = editor.describe(field.firstChild!)!
+    records[first.authorKey] = { ...first.record, overrides: { text: 'Collect' } }
+    panel.className = 'compact checkout is-active'
+    editor.refresh()
+    expect(field.textContent).toBe('Collect')
+    panel.classList.add('shipping')
+    editor.refresh()
+    expect(field.textContent).toBe('Ready')
+    expect(editor.describe(field.firstChild!)!.authorKey).not.toBe(first.authorKey)
+  })
+
+  it('defers a mismatched result while hidden and reports a real visible conflict', () => {
+    const root = document.createElement('main'); document.body.append(root)
+    root.innerHTML = '<section><p id="answer">Waiting</p></section>'
+    const group = root.firstElementChild!, field = root.querySelector('p')!
+    const records: Record<string, ComponentAuthorRecord> = {}, states: string[] = []
+    const editor = createDomAuthoring(root, { records: () => records, report: (_, state) => states.push(state) })
+    cleanups.push(() => editor.dispose())
+    const first = editor.describe(field.firstChild!)!
+    records[first.authorKey] = { ...first.record, overrides: { text: 'Please wait' } }
+    group.setAttribute('hidden', '')
+    for (const temporary of ['', 'Other result']) {
+      field.textContent = temporary
+      editor.refresh()
+      expect(field.textContent).toBe(temporary)
+      expect(states.at(-1)).toBe('unmounted')
+    }
+    group.removeAttribute('hidden')
+    editor.refresh()
+    expect(states.at(-1)).toBe('unresolved')
+    expect(field.textContent).toBe('Other result')
+    field.textContent = 'Waiting'
+    editor.refresh()
+    expect(states.at(-1)).toBe('bound')
+    expect(field.textContent).toBe('Please wait')
+  })
+
+  it('reads the shortened navigation marker of an existing step image inside a dialog', () => {
+    const root = document.createElement('main'); document.body.append(root)
+    root.innerHTML = '<dialog open class="panel"><nav><button aria-label="Start" aria-current="step">1</button></nav><img src="badge.png"></dialog>'
+    showImages(root)
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const editor = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => editor.dispose())
+    const image = root.querySelector('img')!, step = root.querySelector('button')!
+    const { record, authorKey } = editor.describe(image)!
+    record.binding.context = [{ path: [{ tag: 'dialog', index: 0 }, { tag: 'nav', index: 0 },
+      { tag: 'button', index: 0, attributes: { 'aria-label': 'Start' } }], value: 'step' }]
+    records[authorKey] = { ...record, overrides: { geometry: { translateY: -8 } } }
+    for (const label of ['Start', 'Next', 'Start']) {
+      step.setAttribute('aria-label', label)
+      editor.refresh()
+      if (label === 'Start') expect(image.style.translate).toContain('-8px')
+      else expect(image.style.translate).toBe('')
+    }
+  })
+
   it('allows distinct controls to update a shared panel without mistaking that panel for a unique item', () => {
     const root = document.createElement('div'); document.body.append(root)
     const button = (name: string) => `<button aria-controls="details"><span>${name}</span></button>`

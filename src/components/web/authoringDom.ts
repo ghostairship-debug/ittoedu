@@ -440,22 +440,32 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     }
     return path
   }
+  // Reused dialogs can display the same value in the same field in two
+  // different views. Compare the retained classes as a set on both paths.
+  const dialogView = (tag: string, role?: string, value = '') =>
+    tag === 'dialog' || role === 'dialog' || role === 'alertdialog'
+      ? [...new Set(authorClasses(tag, value))].sort().join(' ') : undefined
   const matches = (element: Element, step: Path[number]) => element.localName === step.tag
     && !(step.tag === 'path' && step.attributes?.d && !step.attributes['data-cw-author-key'] && element.hasAttribute('data-cw-author-key'))
     && Object.entries(step.attributes ?? {}).every(([name, value]) => name === 'class'
       ? authorClasses(step.tag, value).every(token => element.classList.contains(token)) : element.getAttribute(name) === value)
-  const elementsFrom = (start: Container | DocumentFragment, path: Path): Container[] => {
+  const elementsFrom = (start: Container | DocumentFragment, path: Path, marker = false): Container[] => {
     let candidates: (Container | DocumentFragment)[] = [start]
-    for (const step of path) candidates = step.tag === '#shadow-root'
-      ? candidates.flatMap(parent => parent.nodeType === 1 ? shadowOf(parent as Element) ?? [] : [])
-      : candidates.flatMap(parent => [...sourceChildren(parent)].filter(child => matches(child, step)))
+    for (const step of path) {
+      // Navigation markers intentionally store only a short id/href/label path.
+      const view = marker ? undefined : dialogView(step.tag, step.attributes?.role, step.attributes?.class)
+      candidates = step.tag === '#shadow-root'
+        ? candidates.flatMap(parent => parent.nodeType === 1 ? shadowOf(parent as Element) ?? [] : [])
+        : candidates.flatMap(parent => [...sourceChildren(parent)].filter(child => matches(child, step)
+          && (view === undefined || dialogView(step.tag, step.attributes?.role, child.classList.value) === view)))
+    }
     return candidates as Container[]
   }
-  const elementsAt = (path: Path): Container[] => {
-    const key = JSON.stringify(path.map(({ tag, attributes }) => ({ tag, attributes })))
+  const elementsAt = (path: Path, marker = false): Container[] => {
+    const key = JSON.stringify([marker, path.map(({ tag, attributes }) => ({ tag, attributes }))])
     const cached = lookup?.elements.get(key)
     if (cached) return cached
-    const candidates = elementsFrom(root, path)
+    const candidates = elementsFrom(root, path, marker)
     lookup?.elements.set(key, candidates)
     return candidates
   }
@@ -529,7 +539,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       const { id, href, 'aria-label': label } = attributes ?? {}
       return { tag, index, ...(id || href || label ? { attributes: id ? { id } : href ? { href } : { 'aria-label': label! } } : {}) }
     })
-    if (!path.at(-1)?.attributes || elementsAt(path).length !== 1) return
+    if (!path.at(-1)?.attributes || elementsAt(path, true).length !== 1) return
     const step = { path, value: marker.getAttribute('aria-current')! }
     if (lookup) lookup.imageStep = step
     return step
@@ -568,8 +578,9 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       const action = values && values.some(Boolean) ? values : undefined
       if (depth && !local && !id && !role && !name && !label && !action && (tag === 'div' || tag === 'span')) return []
       // Earlier projects may have captured an action while it was visited.
-      const classes = attributes?.class && (!depth || tag === 'button' || tag === 'a')
-        ? authorClasses(tag, attributes.class).join(' ') || undefined : undefined
+      const classes = dialogView(tag, role, attributes?.class)
+        ?? (attributes?.class && (!depth || tag === 'button' || tag === 'a')
+          ? authorClasses(tag, attributes.class).join(' ') || undefined : undefined)
       return [[tag, id, role, name, label, local && ordered(local), classes, action]]
     })
     return { address: JSON.stringify([ordered(ambient), ordered(facts.get(path.length) ?? {}), identity]), keyed, control }
@@ -699,11 +710,12 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       // of the same anchor are alternatives, distinct anchors must all match.
       const accepted = new Map<Container, Set<string>>()
       for (const { path, value } of record.binding.context) {
-        const anchors = elementsAt(path)
+        const marker = record.kind === 'image' && (value === 'step' || value === 'page')
+        const anchors = elementsAt(path, marker)
         if (anchors.length !== 1) return { status: anchors.length ? 'unresolved' : 'unmounted' }
-        if (record.kind === 'image' && (value === 'step' || value === 'page')) {
+        if (marker) {
           const current = currentImageStep()
-          if (!current || current.value !== value || elementsAt(current.path)[0] !== anchors[0]) return { status: 'unmounted' }
+          if (!current || current.value !== value || elementsAt(current.path, true)[0] !== anchors[0]) return { status: 'unmounted' }
           continue
         }
         const anchor = anchors[0]!, values = accepted.get(anchor) ?? new Set<string>()
@@ -731,6 +743,15 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
         if (slot?.allStates) return { node: matches[0], status: 'bound', geometryOnly: true }
         return { node: matches[0], status: override === undefined ? 'bound' : 'unresolved' }
       }
+    }
+    // A result panel can still contain the previous answer while a new
+    // input is in progress. Only defer a missing text match. An ambiguous
+    // target or a mismatch once the panel is shown still needs a diagnostic.
+    if (!nodes.size && record.kind === 'text') {
+      const owners = elementsAt(record.binding.path)
+      const owner = owners.length === 1 ? owners[0] : undefined
+      if (owner?.nodeType === 1 && (owner as Element).closest('[hidden]') && sameScope(owner, record.scope))
+        return { status: 'unmounted' }
     }
     return nodes.size === 1 ? { node: [...nodes][0], status: 'bound' } : { status: 'unresolved' }
   })
