@@ -60,11 +60,9 @@ export async function buildComponentHtml(snapshot: DocumentSnapshot, compile: Co
 }
 
 /** Save the same P0 into a package; actual resource bytes are separate ZIP entries. */
-export async function buildComponentWebPackage(snapshot: DocumentSnapshot, compile: ComponentCompilePort, signal?: AbortSignal, onProgress?: () => void,imageDemands?: DeliveryImageDemands) {
-  const files: Zippable = {}
-  const content = createResourceContentIndex(), preparedAssets: Record<string, string> = {}, preparedContent: Record<string, string> = {}
+function packageAssetWriter(files: Zippable) {
   const addresses = new Map<string, string>()
-  const writeAsset = (id: string, stored: ResourceContent, mimeType = 'application/octet-stream', sourceName = '') => {
+  return (stored: ResourceContent, mimeType = 'application/octet-stream', sourceName = '') => {
     const mime = mimeType.toLowerCase().split(';', 1)[0]!, key = `${stored.sha256}:${mime}`
     let filename = addresses.get(key)
     if (!filename) {
@@ -77,6 +75,29 @@ export async function buildComponentWebPackage(snapshot: DocumentSnapshot, compi
       files[filename] = store ? [stored.bytes, { level: 0 }] : stored.bytes
       addresses.set(key, filename)
     }
+    return filename
+  }
+}
+
+/** Use relative URLs only for bound media in passive markup. JS and data
+ * retain the portable form, including fetch() on file:// and module URLs. */
+export function buildNativeWebPackage(source: string, urls: ReadonlyMap<string, string>) {
+  const files: Zippable = {}
+  if (urls.size) {
+    const bound = new Set(urls.values()), content = createResourceContentIndex(), store = packageAssetWriter(files)
+    const media = mediaProjection((url, mime, bytes) => store(content.add(bytes), mime), bound)
+    source = media.html(source)
+  }
+  files['index.html'] = strToU8(source)
+  return zipSync(files)
+}
+
+export async function buildComponentWebPackage(snapshot: DocumentSnapshot, compile: ComponentCompilePort, signal?: AbortSignal, onProgress?: () => void,imageDemands?: DeliveryImageDemands) {
+  const files: Zippable = {}
+  const content = createResourceContentIndex(), preparedAssets: Record<string, string> = {}, preparedContent: Record<string, string> = {}
+  const store = packageAssetWriter(files)
+  const writeAsset = (id: string, stored: ResourceContent, mimeType?: string, sourceName?: string) => {
+    const filename = store(stored, mimeType, sourceName)
     preparedAssets[id] = stored.sha256
     preparedContent[stored.sha256] ??= bytesToBase64(stored.bytes)
     return filename
@@ -124,7 +145,8 @@ export async function buildComponentWebPackage(snapshot: DocumentSnapshot, compi
 /** Compiled passive markup has real URL consumers. Externalize those carriers,
  * while keeping authored script/data literals intact (they may inspect a data URI).
  * Runtime's existing delivery tokens resolve in the consuming iframe's realm. */
-function externalizeCompiledMedia(artifact: CompiledCoursePlayback, register: (url: string, mimeType: string, bytes: Uint8Array) => string) {
+type RegisterMedia = (url: string, mimeType: string, bytes: Uint8Array) => string
+function mediaProjection(register: RegisterMedia, bound?: ReadonlySet<string>) {
   const urls = new Map<string, string>()
   const resource = (reference: string): string | undefined => {
     // A fragment selects a view in the media. Split before decoding so %23
@@ -132,6 +154,7 @@ function externalizeCompiledMedia(artifact: CompiledCoursePlayback, register: (u
     const hash = reference.indexOf('#')
     const url = hash < 0 ? reference : reference.slice(0, hash)
     const fragment = hash < 0 ? '' : reference.slice(hash)
+    if (bound && !bound.has(url)) return
     const cached = urls.get(url)
     if (cached) return cached + fragment
     const match = /^data:((?:image|audio|video|font)\/[^;,]+|application\/(?:font-woff|vnd\.ms-fontobject))(;[^,]*)?,([\s\S]*)$/i.exec(url)
@@ -150,7 +173,10 @@ function externalizeCompiledMedia(artifact: CompiledCoursePlayback, register: (u
   const escape = (value: string, quote: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(quote === "'" ? /'/g : /"/g, quote === "'" ? '&#39;' : '&quot;')
   const html = (source: string): string => {
     const edits: Array<{ start: number; end: number; text: string }> = []
-    for (const token of scanHtmlSource(source).tokens) {
+    const { tokens } = scanHtmlSource(source)
+    // A document base can redirect relative paths outside the package.
+    if (bound && tokens.some(token => token.name === 'base' && token.attributes?.some(a => a.name === 'href'))) return source
+    for (const token of tokens) {
       if (token.kind === 'raw-text' && token.rawKind === 'style') {
         const original = source.slice(token.span.start, token.span.end), next = css(original)
         if (next !== original) edits.push({ ...token.span, text: next })
@@ -167,6 +193,11 @@ function externalizeCompiledMedia(artifact: CompiledCoursePlayback, register: (u
     for (const edit of edits.sort((a, b) => b.start - a.start)) source = source.slice(0, edit.start) + edit.text + source.slice(edit.end)
     return source
   }
+  return { html, css }
+}
+
+function externalizeCompiledMedia(artifact: CompiledCoursePlayback, register: RegisterMedia) {
+  const { html, css } = mediaProjection(register)
   artifact.html = html(artifact.html)
   for (const views of Object.values(artifact.staticViews)) for (const view of views) view.html = html(view.html)
   for (const [key, source] of Object.entries(artifact.sourceStyles)) artifact.sourceStyles[key] = css(source)

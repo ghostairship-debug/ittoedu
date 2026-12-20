@@ -1,6 +1,6 @@
 import { setRootContainers, appendRootContainers } from '../helpers/glxWorkFixture'
 import { afterEach, expect, it, vi } from 'vitest'
-import { strFromU8, unzipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync } from 'fflate'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { createTextComponentData } from '../../src/components/text/data'
 import { HTML_PROGRAM_DEFINITION, WEB_DEFINITION } from '../../src/components/web/data'
@@ -125,6 +125,30 @@ it('exports the whole native document with its viewport and current edits from t
     expect(reader.querySelector('script')?.textContent).toContain('classList.toggle')
     expect(reader.getElementById('course-data')).toBeNull()
   }
+})
+
+it('keeps a native package responsive with bound media beside the page and script reads inline', async () => {
+  const { project, snapshot } = documentProgram()
+  if (snapshot.model.kind !== 'course-v10') throw new Error('course')
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><title>集合点</title></svg>'
+  project.assets.pin = { id: 'pin', path: 'images/pin.svg', mimeType: 'image/svg+xml' }
+  snapshot.model.resources.assets.pin = strToU8(svg)
+  project.instances.app!.data = { resourceBindings: { 'cw-resource:pin': 'pin' },
+    html: '<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body>' +
+      '<img src="cw-resource:pin"><img src="cw-resource:pin#here"><script>fetch("cw-resource:pin")</script></body></html>' }
+  const delivery = courseDeliverySnapshot(snapshot)!
+  const files = unzipSync((await buildComponentDelivery(delivery, 'web-package', { compile })).artifacts[0]!.bytes!)
+  const page = new DOMParser().parseFromString(strFromU8(files['index.html']!), 'text/html')
+  expect(page.getElementById('course-data')).toBeNull()
+  expect(page.querySelector('meta[name=viewport]')?.getAttribute('content')).toBe('width=device-width')
+  const path = page.images[0]!.getAttribute('src')!
+  expect(path).toMatch(/^assets\/[^/]+\.svg$/)
+  expect(page.images[1]!.getAttribute('src')).toBe(path + '#here')
+  expect(strFromU8(files[path]!)).toBe(svg)
+  expect(Object.keys(files).sort()).toEqual([path, 'index.html'])
+  expect(page.querySelector('script')!.textContent).toContain('fetch("data:image/svg+xml;base64,')
+  const single = (await buildComponentDelivery(delivery, 'single-html', { compile })).artifacts[0]!.html!
+  expect(single).toContain('<img src="data:image/svg+xml;base64,')
 })
 
 it('delivers a single full-page program in its own viewport but keeps an authored slide placement', async () => {

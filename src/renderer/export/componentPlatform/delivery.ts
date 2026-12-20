@@ -1,4 +1,3 @@
-import { strToU8, zipSync } from 'fflate'
 import type { WebData } from '../../../components/web/data'
 import { webModuleCompilationInput } from '../../../components/web/moduleGraph'
 import { builtinWebRouteSource } from '../../../core/components/source/builtinSources'
@@ -11,7 +10,7 @@ import type { CourseDeliverySnapshot } from '../../app/courseDeliverySnapshot'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { exportSuggestedName } from '../../../shared/workbench/documentDelivery'
 import { isLinkableProgram } from '../../../core/course/embeddedProgram'
-import { buildComponentHtml, buildComponentPublished, buildComponentWebPackage, type ComponentCompilePort } from './buildHtml'
+import { buildComponentHtml, buildComponentPublished, buildComponentWebPackage, buildNativeWebPackage, type ComponentCompilePort } from './buildHtml'
 import { buildComponentPptx } from './pptx'
 import { buildComponentDocx } from './document'
 import { buildComponentPrintHtml, composeComponentPrintHtml } from './print'
@@ -78,7 +77,7 @@ function needsWebHost(source: string) {
   return /\b(?:courseProgressReady|courseNavigationReady|__runtime\.activity|__guolingRuntimeActivity)\b/.test(source)
 }
 
-async function nativeWebDelivery(snapshot: DocumentSnapshot, format: 'single-html' | 'web-package', compile: ComponentCompilePort) {
+async function nativeWebDelivery(snapshot: DocumentSnapshot, compile: ComponentCompilePort) {
   const model = snapshot.model
   if (model.kind !== 'course-v10') return
   const { project } = model, id = project.entry?.rootInstanceId
@@ -98,12 +97,11 @@ async function nativeWebDelivery(snapshot: DocumentSnapshot, format: 'single-htm
   const data = item.data as WebData
   if (data.lessonPages || data.authoringRecords || htmlDocumentKind(data.html.replace(/^\uFEFF/, '')) !== 'document'
     || needsWebHost(data.html) || Object.values(data.modules ?? {}).some(needsWebHost)
-    || format === 'web-package' && (data.resourceBindings || item.authoring?.resourceBindings)
     || collectBundledFontFamiliesInUse(data).length) return
   try {
     const graph = webModuleCompilationInput(data)
-    const { html, notices } = await standaloneProgramHtml(model, item.id, graph ? compile : undefined)
-    return { html, diagnostics: [
+    const { html, notices, urls } = await standaloneProgramHtml(model, item.id, graph ? compile : undefined)
+    return { html, urls, diagnostics: [
       ...webNetworkDiagnostics(data, ['instances', item.id, 'data']),
       ...notices.map(message => ({ code: 'program-source', message, instanceId: item.id })),
     ] }
@@ -186,13 +184,13 @@ export async function buildComponentDelivery(snapshot: CourseDeliverySnapshot, f
   const selectedPages = componentDeliveryPages(surfaces, format === 'single-html' || format === 'web-package' ? undefined : choices.pageIds)
   const native = !choices.programId && (format === 'web-package'
     || format === 'single-html' && options.singleHtmlMode !== 'online-lightweight')
-    ? await nativeWebDelivery(webSnapshot, format, input => options.compile(input, options.signal, options.onProgress)) : undefined
+    ? await nativeWebDelivery(webSnapshot, input => options.compile(input, options.signal, options.onProgress)) : undefined
   if (format === 'single-html') {
     const result = native ?? await buildComponentHtml(webSnapshot, options.compile, options.singleHtmlMode, options.signal, options.onProgress)
     note(result.diagnostics)
     artifacts.push({ suggestedName: choices.programId ? exportSuggestedName(webSnapshot, 'html-offline') : `${project.title}.html`, extension: 'html', html: result.html })
   } else if (format === 'web-package') {
-    const result = native ? { diagnostics: native.diagnostics, bytes: zipSync({ 'index.html': strToU8(native.html) }) }
+    const result = native ? { diagnostics: native.diagnostics, bytes: buildNativeWebPackage(native.html, native.urls) }
       : await buildComponentWebPackage(webSnapshot, options.compile, options.signal, options.onProgress)
     note(result.diagnostics)
     artifacts.push({ suggestedName: choices.programId ? exportSuggestedName(webSnapshot, format) : `${project.title}-网页包.zip`, extension: 'zip', bytes: result.bytes })
