@@ -1,5 +1,7 @@
 import type { ComponentAsset, ComponentAuthorGeometry, ComponentAuthorSpot, ComponentAuthorField, ComponentAuthorRecord, ComponentEdit, CourseProjectV10, JsonValue } from '../../../shared/contracts/component-platform'
 import type { DocumentResources } from '../../../shared/workbench/document'
+import { componentIsLocked, owningContainer } from '../../../shared/contracts/component-platform/project'
+import { renamedProgramHeading } from '../../../shared/html/programHeadings'
 import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource, type HtmlSourceScan } from '../../../shared/html/htmlSourceScanner'
 import { componentSourceOwnerIsShared } from '../source/sourceAuthoringEdits'
 import { assertAuthorRecordBinding, prepareWebAuthoringRecordEdits } from '../../../components/web/authoringRecords'
@@ -219,6 +221,44 @@ export function authorSpotEdit(project: CourseProjectV10, spot: ComponentAuthorF
   return { type: spot.fieldScope === 'authoring' ? 'authoring.set' : 'data.set', instanceId: instance.id, path: spot.dataPath, value }
 }
 
+/** Keep repeated stops and named returns in the same undo step as the title.
+ * The owning program can be a sibling on this page, never an unrelated page. */
+function headingBookmarkEdits(project: CourseProjectV10, edit: ComponentEdit, region: ComponentAuthorField['sourceRegion']): ComponentEdit[] {
+  if (region?.kind !== 'data' || region.encoding !== 'html-text' || edit.type !== 'data.set'
+    || edit.path.length !== 1 || edit.path[0] !== 'html' || typeof edit.value !== 'string') return []
+  const html = authorSpotValue(project.instances[edit.instanceId].data, edit.path)
+  if (typeof html !== 'string' || html === edit.value) return []
+  const owners = Object.values(project.instances).filter(owner => owner.authoring?.programBookmarks?.some(mark =>
+    (mark.instanceId ?? owner.id) === edit.instanceId && mark.id.startsWith('heading:')))
+  if (!owners.length) return []
+  const rename = renamedProgramHeading(html, edit.value, region)
+  if (!rename) return []
+  function page(id: string): string | undefined {
+    const parent = owningContainer(project, id)
+    return parent?.kind === 'instance' ? page(parent.instanceId) : parent?.kind === 'project' ? id : undefined
+  }
+  const edits: ComponentEdit[] = []
+  for (const owner of owners) {
+    if (owner.id !== edit.instanceId) {
+      const root = page(edit.instanceId)
+      if (!root || page(owner.id) !== root || componentIsLocked(project, owner.id)) continue
+    }
+    const marks = owner.authoring!.programBookmarks!
+    const updated = marks.map(mark => {
+      if (mark.unresolved || (mark.instanceId ?? owner.id) !== edit.instanceId || mark.id !== 'heading:' + rename.from) return mark
+      if (rename.to === null) return { ...mark, unresolved: true as const }
+      const id = 'heading:' + rename.to
+      if (!mark.customTitle && mark.title === rename.from) return { ...mark, id, title: rename.to }
+      // An older named stop may coincide with the new heading. Preserve the
+      // distinction before the next rename can mistake it for a default label.
+      return { ...mark, id, ...(mark.title === rename.to && { customTitle: true as const }) }
+    })
+    if (updated.some((mark, index) => mark !== marks[index]))
+      edits.push({ type: 'authoring.set', instanceId: owner.id, path: ['programBookmarks'], value: updated })
+  }
+  return edits
+}
+
 /** Source ranges address the entry by default, or the logical filename in region.path. */
 export function authorSpotEdits(project: CourseProjectV10, spot: ComponentAuthorField & { instanceId: string }, value: JsonValue, resources: DocumentResources): ComponentEdit[] {
   const instance = project.instances[spot.instanceId]
@@ -255,8 +295,10 @@ export function authorSpotEdits(project: CourseProjectV10, spot: ComponentAuthor
     }
     return prepareWebAuthoringRecordEdits(project, spot, spot.kind === 'text' ? { text: value } : { src: value })
   }
-  if (spot.sourceRegion?.kind !== 'implementation' || implementation?.kind !== 'source' || !implementation.workspace)
-    return withCurrentBinding([authorSpotEdit(project, spot, value)])
+  if (spot.sourceRegion?.kind !== 'implementation' || implementation?.kind !== 'source' || !implementation.workspace) {
+    const edit = authorSpotEdit(project, spot, value)
+    return withCurrentBinding([edit, ...headingBookmarkEdits(project, edit, spot.sourceRegion)])
+  }
   const { ownerId, entry } = implementation.workspace
   const name = spot.sourceRegion.path?.join('/') || entry, files = resources.components[ownerId], bytes = files?.[name]
   if (!files || !bytes) throw new Error(`原源码文件“${name}”已不存在，请打开组件源码编辑。`)

@@ -25,6 +25,7 @@ it('visits repeated talk stops by saved destination, keeps manual input and rest
       const session = mount(document.body, () => cameras ? [{ kind: 'overview', title: '全景', zoom: 1, id: 'wide' }] : undefined, () => undefined, undefined, () => [
         { id: 'heading:开场', title: '开场' }, { id: 'id:b', title: '开场' },
         { id: 'heading:开场', title: '回到开场' }, { id: 'heading:同名', title: '选场' },
+        { id: 'heading:开场', title: '原同名站', unresolved: true },
       ])
       window.scrollTo(0, 400)
       return { addCamera() { cameras = true; session.refresh() } }
@@ -54,6 +55,10 @@ it('visits repeated talk stops by saved destination, keeps manual input and rest
     expect(await choice.evaluate(el => (el as HTMLSelectElement).selectedIndex)).toBe(3)
     await next.click()
     await page.getByText('当前画面找不到唯一的讲解位置').waitFor()
+    expect(await active()).toEqual([])
+    await next.click()
+    expect(await choice.evaluate(el => (el as HTMLSelectElement).selectedIndex)).toBe(5)
+    expect(await hint.textContent()).toContain('找不到唯一')
     expect(await active()).toEqual([])
     await page.getByRole('button', { name: '退出讲解' }).click()
     expect(await page.evaluate(() => scrollY)).toBe(400)

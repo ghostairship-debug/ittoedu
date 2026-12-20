@@ -341,8 +341,9 @@ it('keeps A–B–A as three visits even when both programs have the same headin
   } finally { release() }
 })
 
-it.each(['program', 'slide'])('edits one occurrence of a repeated talk destination on a %s and never rebinds a missing one by title', async kind => {
-  const open = { id: 'id:start', title: '开场' }, missing = { id: 'id:lost', title: '开场' }
+it.each(['program', 'slide', 'split heading'])('edits one occurrence of a repeated talk destination on a %s and never rebinds a missing one by title', async kind => {
+  const open = { id: 'id:start', title: '开场' }
+  const missing = kind === 'split heading' ? { id: 'heading:同名', title: '开场', unresolved: true as const } : { id: 'id:lost', title: '开场' }
   const program = createBlankProgramProject('复习'), rootId = program.rootIds[0]
   const project = kind === 'slide' ? createBlankCourseProjectV10() : program
   if (kind === 'slide') {
@@ -350,7 +351,7 @@ it.each(['program', 'slide'])('edits one occurrence of a repeated talk destinati
     project.instances[rootId] = { ...program.instances[rootId], frame: { width: 800, height: 600, transform: [1, 0, 0, 1, 0, 0] } }
     project.instances[project.rootIds[0]].childIds = [rootId]
   }
-  project.instances[rootId].data = { html: '<h2 id="start">开场</h2><h2>临时</h2><h2>临时</h2>', css: '' }
+  project.instances[rootId].data = { html: '<h2 id="start">开场</h2><h2>临时</h2><h2>临时</h2><h2>同名</h2>', css: '' }
   project.instances[rootId].authoring = { programBookmarks: [open, missing] }
   const host = await createV10StoreHost(project, undefined, false)
   await store().connectCourseDocuments(host.api)
@@ -380,7 +381,7 @@ it.each(['program', 'slide'])('edits one occurrence of a repeated talk destinati
     const input = screen.getByRole('textbox', { name: '讲解位置名称' })
     fireEvent.change(input, { target: { value: '回顾' } })
     await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); await store().courseBridge.drain() })
-    const recap = { ...open, title: '回顾' }
+    const recap = { ...open, title: '回顾', customTitle: true }
     expect(marks()).toEqual([open, missing, recap])
     await choose('前移讲解位置')
     expect(marks()).toEqual([open, recap, missing])

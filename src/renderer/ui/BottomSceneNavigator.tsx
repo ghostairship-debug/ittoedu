@@ -81,7 +81,7 @@ function ProgramLocationButtons({ documentId, rootId, name, owner, showRoute, oc
   if (!rows.length && (!marks.length || !showRoute)) return null
   const title = path.map(place => place.title).join(' → ')
   const target = selected && selected.place.stable !== false ? selected.place : null
-  const matches = (mark?: ProgramBookmark) => !!mark && (mark.instanceId ?? owner) === rootId && mark.id === target?.id
+  const matches = (mark?: ProgramBookmark) => !!mark && !mark.unresolved && (mark.instanceId ?? owner) === rootId && mark.id === target?.id
   const index = !target ? -1 : matches(marks[occurrence]) ? occurrence : marks.findIndex(matches)
   const mixed = marks.some(mark => mark.instanceId)
   const labelOf = (mark: ProgramBookmark) => mixed ? (programName(mark.instanceId ?? owner) ?? '缺失程序') + ' / ' + mark.title : mark.title
@@ -99,9 +99,9 @@ function ProgramLocationButtons({ documentId, rootId, name, owner, showRoute, oc
         void setMarks([...marks, { id: target.id, title: target.title, ...(owner !== rootId ? { instanceId: rootId } : {}) }])
       } },
   ]
-  const reachable = (mark: ProgramBookmark) => (mark.instanceId ?? owner) === rootId
+  const reachable = (mark: ProgramBookmark) => !mark.unresolved && ((mark.instanceId ?? owner) === rootId
     ? rows.some(row => row.place.id === mark.id && row.place.stable !== false)
-    : !!siblingProgramLocation(documentId, mark.instanceId ?? owner, mark.id)
+    : !!siblingProgramLocation(documentId, mark.instanceId ?? owner, mark.id))
   function jump(i: number) {
     const mark = marks[i]
     if (!mark || !reachable(mark)) return
@@ -158,7 +158,7 @@ function ProgramLocationButtons({ documentId, rootId, name, owner, showRoute, oc
     {renaming === index && index >= 0 ? <RenameField label="讲解位置名称" value={marks[index].title}
       onCancel={() => setRenaming(null)} onCommit={name => {
         setRenaming(null)
-        void setMarks(marks.map((mark, i) => i === index ? { ...mark, title: name } : mark))
+        void setMarks(marks.map((mark, i) => i === index ? { ...mark, title: name, customTitle: true } : mark))
       }} /> : <div className="bottom-scene-card__state-list">
       {path.map((place, index) => <Fragment key={place.id}>
         {index > 0 && <ChevronRight size={12} aria-hidden="true" />}

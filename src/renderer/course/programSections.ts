@@ -1,4 +1,5 @@
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
+import { isProgramHeading, programElements as elements } from '../../shared/html/programHeadings'
 import { readGlxTrialFigure } from '../documentFiles/html/glxTrialFigure'
 
 /** Source spans are transient, valid only against the inspected HTML. */
@@ -29,14 +30,6 @@ const attr = (node: Element, key: string) => node.attrs.find(a => a.name === key
 const ignored = (node: Element) => /^(head|script|style|template|noscript|nav|footer)$/.test(node.tagName)
   || attr(node, 'hidden') !== undefined || attr(node, 'aria-hidden') === 'true'
   || /(?:^|;)\s*display\s*:\s*none\b/i.test(attr(node, 'style') ?? '')
-
-function* elements(node: DefaultTreeAdapterTypes.ParentNode): Generator<Element> {
-  for (const child of node.childNodes) {
-    if (!('tagName' in child)) continue
-    yield child
-    yield* elements(child)
-  }
-}
 
 function content(node: Node): string {
   if ('value' in node) return node.value
@@ -126,7 +119,7 @@ export function programSections(html: string): ProgramSection[] {
       current = previous
       return
     }
-    if (/^h[1-6]$/.test(tag) || role === 'heading') {
+    if (isProgramHeading(node)) {
       flush()
       const title = clean(content(node))
       if (!title) return

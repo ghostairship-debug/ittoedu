@@ -76,13 +76,14 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     }
     if (!host) return
     const mark = typeof active === 'number' ? marks[active - 1] : undefined
-    if (!mark?.instanceId) releaseRemote()
+    if (!mark?.instanceId || mark.unresolved) releaseRemote()
     if (remoteIndex === null || reveal) message.textContent = ''
     if (typeof active === 'number') {
       select.selectedIndex = frames.length + active
       previous.disabled = active <= 1
       next.disabled = active === marks.length
-      if (mark?.instanceId) {
+      if (mark?.unresolved) message.textContent = '当前画面找不到唯一的讲解位置'
+      else if (mark?.instanceId) {
         if (reveal) {
           restoreScroll()
           remoteIndex = active - 1

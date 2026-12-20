@@ -3,7 +3,7 @@ import { testContainerInstance } from '../helpers/glxWorkFixture'
 import { describe, expect, it } from 'vitest'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { WEB_DEFINITION } from '../../src/components/web/data'
-import { courseAuthorFieldTarget, containsTarget, mapExternalCourseTextTarget, readTarget, targetFootprint } from '../../src/core/tools/ToolTargets'
+import { courseAuthorFieldTarget, containsTarget, mapExternalCourseTextTarget, readTarget, replaceCourseAuthorField, targetFootprint } from '../../src/core/tools/ToolTargets'
 import { executionSelectionTargetSchema } from '../../src/shared/workbench/executionDesktop'
 import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
 import type { DocumentModel } from '../../src/shared/workbench/document'
@@ -31,6 +31,120 @@ async function harness(f=fixture()){
  return {...f,driver,registry,session,gateway,handle}
 }
 describe('A01 exact author field targets',()=>{
+ it('keeps an earlier custom stop name when two successive title edits meet and pass it',async()=>{
+  const f=fixture('<h1>周六</h1><h2>地图</h2>')
+  f.target=courseAuthorFieldTarget(f.surfaceId,{...f.spot,initialValue:'周六',sourceRegion:{...f.spot.sourceRegion!,end:6}})
+  const original=[{id:'heading:周六',title:'周六'},{id:'heading:周六',title:'开场'}]
+  f.project.instances.box.authoring={programBookmarks:original}
+  const h=await harness(f)
+  const marks=()=>{
+   const {model}=h.session.read()
+   if(model.kind!=='course-v10')throw Error('fixture')
+   return model.project.instances.box.authoring!.programBookmarks!
+  }
+  const first=await h.gateway.execute('r','meeting',{name:'text.replace',input:{target:h.handle,content:'开场'}})
+  if(first.kind!=='document-operation')throw Error('expected an applied edit')
+  const meeting=marks()
+  expect(meeting.map(m=>m.title)).toEqual(['开场','开场'])
+  const next=await h.gateway.execute('r','after',{name:'text.replace',input:{target:first.affected[0],content:'导览'}})
+  expect(next).toMatchObject({kind:'document-operation',result:{status:'applied'}})
+  expect(marks().map(m=>m.title)).toEqual(['导览','开场'])
+  expect(marks().map(m=>m.id)).toEqual(['heading:导览','heading:导览'])
+  for(const expected of [meeting,original]){
+   const {documentId,epoch,revision}=h.session.read()
+   await h.session.execute({documentId,epoch,baseRevision:revision,operationId:'undo-'+revision,actor:'human',mutation:{type:'undo'}})
+   expect(marks()).toEqual(expected)
+  }
+ })
+ it('keeps repeated stops on the actual renamed heading in one undo step, preserving a named return',async()=>{
+  const html='<h2>Other</h2><p>Same</p><h1><em>Same</em> day</h1>', f=fixture(html), start=html.lastIndexOf('Same')
+  f.target=courseAuthorFieldTarget(f.surfaceId,{...f.spot,sourceRegion:{...f.spot.sourceRegion!,start,end:start+4}})
+  const heading={id:'heading:Same day',title:'Same day'}, other={id:'heading:Other',title:'Other'}
+  const before=[heading,other,{...heading,title:'回到开头'}]
+  f.project.instances.box.authoring={programBookmarks:before}
+  const h=await harness(f)
+  const result=await h.gateway.execute('r','title',{name:'text.replace',input:{target:h.handle,content:'A & B'}})
+  expect(result).toMatchObject({kind:'document-operation',result:{status:'applied'}})
+  const updated={id:'heading:A & B day',title:'A & B day'}
+  expect(h.session.read()).toMatchObject({undoDepth:1,model:{project:{instances:{box:{
+   data:{html:html.replace('<em>Same','<em>A &amp; B')},authoring:{programBookmarks:[updated,other,{...updated,title:'回到开头'}]},
+  }}}}})
+  const {documentId,epoch,revision}=h.session.read()
+  await h.session.execute({documentId,epoch,baseRevision:revision,operationId:'undo',actor:'human',mutation:{type:'undo'}})
+  expect(h.session.read()).toMatchObject({undoDepth:0,model:{project:{instances:{box:{data:{html},authoring:{programBookmarks:before}}}}}})
+ })
+ it('allows a normal rename back but never hands an ambiguous stop to the remaining namesake',async()=>{
+  const f=fixture('<h1>Same</h1><h2>Next</h2>')
+  const mark={id:'heading:Same',title:'Return'}
+  f.project.instances.box.authoring={programBookmarks:[mark]}
+  const h=await harness(f)
+  const check=(html:string,unresolved=false)=>{
+   const {model}=h.session.read()
+   if(model.kind!=='course-v10')throw Error('fixture')
+   expect(model.project.instances.box.data).toMatchObject({html})
+   expect(model.project.instances.box.authoring?.programBookmarks).toEqual([unresolved?{...mark,unresolved:true}:mark])
+  }
+  const edit=async (type:'h1'|'h2'|'undo'|'redo',value='')=>{
+   const {documentId,epoch,revision,model}=h.session.read()
+   if(model.kind!=='course-v10')throw Error('fixture')
+   const request={documentId,epoch,baseRevision:revision,operationId:'edit-'+revision,actor:'human' as const}
+   if(type==='undo'||type==='redo')return h.session.execute({...request,mutation:{type}})
+   const html=(model.project.instances.box.data as {html:string}).html,start=html.indexOf('<'+type+'>')+4
+   const target=courseAuthorFieldTarget(f.surfaceId,{...f.spot,initialValue:html.slice(start,start+4),
+    sourceRegion:{...f.spot.sourceRegion!,start,end:start+4}})
+   const command=captureComponentOperation(model.project,replaceCourseAuthorField(model,target,value))
+   return h.session.execute({...request,mutation:{type:'command',command}})
+  }
+  await edit('h1','Open')
+  await edit('h1','Same')
+  check('<h1>Same</h1><h2>Next</h2>')
+  await edit('h2','Same')
+  check('<h1>Same</h1><h2>Same</h2>')
+  await edit('h1','Open')
+  check('<h1>Open</h1><h2>Same</h2>',true)
+  await edit('undo')
+  check('<h1>Same</h1><h2>Same</h2>')
+  await edit('redo')
+  check('<h1>Open</h1><h2>Same</h2>',true)
+  await edit('undo')
+  await edit('undo')
+  check('<h1>Same</h1><h2>Next</h2>')
+  await edit('h1','Next')
+  await edit('h2','Same')
+  check('<h1>Next</h1><h2>Same</h2>',true)
+ })
+ it('updates only explicit same-page references from a single field grant, leaving other programs and locked routes alone',async()=>{
+  const f=fixture(), {instances}=f.project
+  const local={id:'heading:Same',title:'Same'}, referenced={...local,instanceId:'box',title:'返回'}
+  const marks=[local,referenced,{...local,instanceId:'other'}]
+  for(const id of ['guide','locked','other']) {
+   instances[id]={...structuredClone(instances.box),id,locked:id==='locked',authoring:{programBookmarks:id==='other'?[local]:marks}}
+   testContainerInstance(f.project,0).childIds!.push(id)
+  }
+  const h=await harness(f)
+  const reply=await h.gateway.execute('r','text',{name:'text.replace',input:{target:h.handle,content:'Opening'}})
+  expect(reply).toMatchObject({kind:'document-operation',result:{status:'applied'}})
+  const {model}=h.session.read()
+  if(model.kind!=='course-v10')throw Error('fixture')
+  expect(model.project.instances.guide).toEqual({...instances.guide,authoring:{programBookmarks:[local,
+   {...referenced,id:'heading:Opening'},marks[2]]}})
+  expect(model.project.instances.locked).toEqual(instances.locked)
+  expect(model.project.instances.other).toEqual(instances.other)
+ })
+ it.each([
+  ['<p>Same</p><h2>Same</h2>',3,'Other',false],
+  ['<h1>Same</h1><h2>Other</h2>',4,'Other',true],
+ ] as const)('does not infer a heading redirect from an unrelated or ambiguous edit in %s', async(html,start,content,ambiguous)=>{
+  const f=fixture(html)
+  f.target=courseAuthorFieldTarget(f.surfaceId,{...f.spot,sourceRegion:{...f.spot.sourceRegion!,start,end:start+4}})
+  const marks=[{id:'heading:Same',title:'Same'},{id:'id:chapter',title:'Same'}]
+  f.project.instances.box.authoring={programBookmarks:marks}
+  const h=await harness(f)
+  const reply=await h.gateway.execute('r','text',{name:'text.replace',input:{target:h.handle,content}})
+  expect(reply).toMatchObject({kind:'document-operation',result:{status:'applied'}})
+  const expected=ambiguous?[{...marks[0],unresolved:true},marks[1]]:marks
+  expect(h.session.read().model).toMatchObject({project:{instances:{box:{data:{html:html.replace('Same',content)},authoring:{programBookmarks:expected}}}}})
+ })
  it('can acknowledge an in-place label change on one of two controls operating a shared panel',async()=>{
   const button=(label:string)=>`<button aria-controls="details"><span>${label}</span></button>`
   const initial=button('前一场')+button('后一场'), f=fixture(initial), start=initial.indexOf('后一场')
