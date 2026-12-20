@@ -10,7 +10,7 @@ import { registerFlowWorkspaceDrain } from '../../src/renderer/document/flowWork
 import { BottomSceneNavigator, CourseBottomNavigation, buildBottomSceneCards } from '../../src/renderer/ui/BottomSceneNavigator'
 import { createCourseDocumentHost } from '../helpers/courseDocumentHost'
 import { createV10StoreHost } from '../helpers/courseV10StoreHost'
-import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
+import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 vi.mock('../../src/renderer/ui/SceneThumbnail', () => ({ SceneThumbnail: () => <span aria-hidden="true">缩略图</span> }))
 const store = () => useEditorStore.getState()
 afterEach(() => { cleanup(); store().cancelTextEdit(); store().courseBridge.dispose() })
@@ -298,9 +298,15 @@ it('opens program destinations on demand and follows the shared route without tu
   } finally { hook.mockRestore() }
 })
 
-it('edits one occurrence of a repeated talk destination and never rebinds a missing one by title', async () => {
+it.each(['program', 'slide'])('edits one occurrence of a repeated talk destination on a %s and never rebinds a missing one by title', async kind => {
   const open = { id: 'id:start', title: '开场' }, missing = { id: 'id:lost', title: '开场' }
-  const project = createBlankProgramProject('复习'), rootId = project.rootIds[0]
+  const program = createBlankProgramProject('复习'), rootId = program.rootIds[0]
+  const project = kind === 'slide' ? createBlankCourseProjectV10() : program
+  if (kind === 'slide') {
+    Object.assign(project.definitions, program.definitions)
+    project.instances[rootId] = { ...program.instances[rootId], frame: { width: 800, height: 600, transform: [1, 0, 0, 1, 0, 0] } }
+    project.instances[project.rootIds[0]].childIds = [rootId]
+  }
   project.instances[rootId].data = { html: '<h2 id="start">开场</h2><h2>临时</h2><h2>临时</h2>', css: '' }
   project.instances[rootId].authoring = { programBookmarks: [open, missing] }
   const host = await createV10StoreHost(project, undefined, false)
@@ -322,6 +328,11 @@ it('edits one occurrence of a repeated talk destination and never rebinds a miss
     }
     await choose('加入讲解路线', '程序位置')
     expect(marks()).toEqual([open, missing, open])
+    if (kind === 'slide') {
+      expect(screen.getByRole('button', { name: /母版，所有命名状态/ })).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByRole('button', { name: '新建场景状态' })).toBeEnabled()
+      expect(host.model().project.rootIds).toEqual(project.rootIds)
+    }
     await choose('重命名讲解位置')
     const input = screen.getByRole('textbox', { name: '讲解位置名称' })
     fireEvent.change(input, { target: { value: '回顾' } })

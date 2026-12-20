@@ -135,6 +135,7 @@
 }
 .bottom-scene-card__states, .bottom-scene-card__children { flex: 0 0 29px; }
 .bottom-scene-card__children:empty { display: none; }
+.bottom-scene-card__children > .bottom-scene-card__states { flex: 1 0 min(166px, 100%); height: 100%; }
 .bottom-scene-card__state-list { flex: 1; height: 100%; }
 .bottom-scene-card__state-actions { flex: none; gap: 1px; }
 .bottom-scene-card--program:has(.bottom-scene-card__locations) {
@@ -142,6 +143,9 @@
 }
 .bottom-scene-card--program:has(.bottom-scene-card__location-picker ~ .bottom-scene-card__location-picker) {
   flex-basis: min(400px, 100%);
+}
+.bottom-scene-card:has(.bottom-scene-card__states + .bottom-scene-card__locations) {
+  flex-basis: min(440px, 100%);
 }
 .bottom-scene-card__locations {
   display: flex;
