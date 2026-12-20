@@ -1,8 +1,9 @@
-import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, pointerWithin, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { FileText, Globe2, GripVertical, Layers3, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
+import { courseObjectDescendants, courseObjectMoveEdits } from '../../core/course/courseObjectEdits'
 import { componentSurface, componentSurfaces, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { CapturedComponentOperation, CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { useContextMenu, type MenuCommand } from '../editing/commands/CommandMenu'
@@ -33,7 +34,7 @@ export interface CourseTreeNode {
 }
 
 export function buildCourseTreeView(project: CourseProjectV10): { pages: CourseTreeNode[] } {
-  return { pages: project.rootIds.flatMap<CourseTreeNode>(rootId => {
+  const pages = project.rootIds.flatMap<CourseTreeNode>(rootId => {
     const surface = componentSurface(project, rootId)
     if (!surface) {
       const root = project.instances[rootId]
@@ -59,9 +60,6 @@ export function buildCourseTreeView(project: CourseProjectV10): { pages: CourseT
         instance.childIds?.forEach(child => visit(child, id))
       }
       flowBodyIds(project, surface.id).forEach(id => visit(id, surface.id))
-      const counts = new Map<string, number>()
-      for (const child of children) if (child.sectionGroup) counts.set(child.sectionGroup, (counts.get(child.sectionGroup) ?? 0) + 1)
-      for (const child of children) if (child.sectionGroup && counts.get(child.sectionGroup) === 1) delete child.sectionGroup
     }
     if (surface.kind === 'spatial') children.push({ id: surface.id + ':cameras', kind: 'spatial-camera-group', label: '镜头', surfaceId: surface.id,
       children: (surface.spatial?.frames ?? []).map(frame => ({ id: surface.id + ':camera:' + frame.id, kind: 'spatial-camera', label: frame.title ?? '未命名镜头', surfaceId: surface.id, frameId: frame.id, children: [] })) })
@@ -76,21 +74,31 @@ export function buildCourseTreeView(project: CourseProjectV10): { pages: CourseT
     }
     return [{ id: surface.id, kind: surface.kind === 'slide' ? 'slide-page' as const : surface.kind === 'flow' ? 'flow-page' as const : 'spatial-page' as const,
       label: surface.title, surfaceId: surface.id, children }]
-  }) }
+  })
+  const sections = pages.flatMap(page => page.children.filter(child => child.sectionGroup))
+  if (sections.length === 1) delete sections[0].sectionGroup
+  return { pages }
 }
 
 export type CourseTreeReorderPlan = { kind: 'surfaces' | 'roots'; surfaceIds: string[] } | { kind: 'cameras'; surfaceId: string; frameIds: string[] }
   | { kind: 'chapters'; sectionIds: string[]; before: string[] }
+  | { kind: 'chapter-move'; source: string; destination: string; index: number }
 export function planCourseTreeReorder(project: CourseProjectV10, pages: readonly CourseTreeNode[], activeId: string, overId: string): CourseTreeReorderPlan | null {
   if (!activeId || !overId || activeId === overId) return null
   const from = pages.findIndex(page => page.id === activeId), to = pages.findIndex(page => page.id === overId)
   if (from >= 0 && to >= 0) return { kind: pages.some(page => page.kind === 'program-root') ? 'roots' : 'surfaces', surfaceIds: arrayMove(pages.map(page => page.surfaceId), from, to) }
-  for (const page of pages) {
-    const owner = page.children.find(child => child.id === activeId)?.sectionGroup
-    if (!owner) continue
-    const before = page.children.filter(child => child.sectionGroup === owner).map(child => child.id)
-    const index = before.indexOf(overId)
-    return index < 0 ? null : { kind: 'chapters', before, sectionIds: arrayMove(before, before.indexOf(activeId), index) }
+  const sections = pages.flatMap(page => page.children.filter(child => child.sectionGroup))
+  const start = sections.findIndex(child => child.id === activeId), end = sections.findIndex(child => child.id === overId)
+  const source = sections[start]?.sectionGroup, destination = sections[end]?.sectionGroup
+  if (source && destination) {
+    if (source === destination) {
+      const before = sections.filter(child => child.sectionGroup === source).map(child => child.id)
+      return { kind: 'chapters', before, sectionIds: arrayMove(before, before.indexOf(activeId), before.indexOf(overId)) }
+    }
+    if (courseObjectDescendants(project, [activeId], false).includes(destination)) return null
+    // Match arrayMove's direction, but count every sibling at the new reading position.
+    const index = project.instances[destination].childIds!.indexOf(overId)
+    return { kind: 'chapter-move', source, destination, index: index + (start < end ? 1 : 0) }
   }
   for (const surface of componentSurfaces(project)) {
     const frames = surface.spatial?.frames
@@ -254,10 +262,16 @@ export function ScenePanel() {
     if (!plan) return
     const state = useEditorStore.getState()
     if (state.courseView.activeDocumentId !== documentId) return
-    if (plan.kind === 'chapters') void state.navigateCourseView(doc => {
+    if (plan.kind === 'chapters' || plan.kind === 'chapter-move') void state.navigateCourseView(async doc => {
       const live = useEditorStore.getState(), current = live.courseView.project
       if (doc !== documentId || !current || live.canvasMode !== 'edit' || live.courseView.snapshot?.humanEditingBlocked) return
       const refreshed = planCourseTreeReorder(current, buildCourseTreeView(current).pages, String(active.id), String(over.id))
+      if (plan.kind === 'chapter-move') {
+        if (refreshed?.kind !== 'chapter-move' || refreshed.source !== plan.source || refreshed.destination !== plan.destination || refreshed.index !== plan.index)
+          throw new Error('章节位置已变化，请重新拖动。')
+        await live.courseBridge.edit(courseObjectMoveEdits(current, String(active.id), { kind: 'instance', instanceId: plan.destination }, plan.index), undefined, doc)
+        return
+      }
       if (refreshed?.kind !== 'chapters' || refreshed.before.length !== plan.before.length || refreshed.before.some((id, i) => plan.before[i] !== id))
         throw new Error('章节顺序已变化，请重新拖动。')
       live.reorderNodes(plan.sectionIds)
@@ -273,8 +287,12 @@ export function ScenePanel() {
     <div className="scene-panel__divider" role="separator" /><div className="panel-header panel-header--course-structure"><h2 className="panel-title">课程结构</h2>
       <AddCourseContentMenu disabled={authorBlocked} onAdd={add} /></div>
     <div className="course-page-tree" data-testid="course-page-tree"><DndContext sensors={sensors}
-      collisionDetection={args => closestCenter({ ...args, droppableContainers: args.droppableContainers.filter(container =>
-        container.data.current?.sectionGroup === args.active.data.current?.sectionGroup) })} onDragEnd={onDragEnd}>
+      collisionDetection={args => {
+        const chapter = Boolean(args.active.data.current?.sectionGroup)
+        const detect = chapter && args.pointerCoordinates ? pointerWithin : closestCenter
+        return detect({ ...args, droppableContainers: args.droppableContainers.filter(container =>
+          Boolean(container.data.current?.sectionGroup) === chapter) })
+      }} onDragEnd={onDragEnd}>
       <SortableContext items={treeView.pages.map(page => page.id)} strategy={verticalListSortingStrategy}><div className="course-page-tree__list">
         {treeView.pages.map(page => <CourseTreeNodeRow key={page.id} node={page} depth={0} activeSurfaceId={view.rootInstanceId ?? view.surfaceId} selectedInstanceId={view.selectedInstanceId}
           activeCameraFrameId={activeCameraFrameId} onActivate={activate} onDelete={requestDelete} />)}

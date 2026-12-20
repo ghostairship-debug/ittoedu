@@ -4,12 +4,40 @@ import { afterEach, expect, it } from 'vitest'
 import { useEditorStore } from '../../src/renderer/store/editorStore'
 import { buildCourseTreeView, planCourseTreeReorder, ScenePanel } from '../../src/renderer/ui/ScenePanel'
 import { createCourseDocumentHost } from '../helpers/courseDocumentHost'
+import { createV10StoreHost } from '../helpers/courseV10StoreHost'
+import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
+import { DOCUMENT_BLOCK_DEFINITION } from '../../src/components/document-block'
 import { createTextComponentData } from '../../src/components/text/data'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 function course(snapshot: DocumentSnapshot) { if (snapshot.model.kind !== 'course-v10') throw new Error('Expected V10'); return snapshot.model.project }
 
 const store = () => useEditorStore.getState()
 afterEach(() => { cleanup(); store().cancelTextEdit(); store().courseBridge.dispose() })
+
+it('targets the sole chapter in another parent and counts non-chapter siblings for the drop', async () => {
+  const definitionId = DOCUMENT_BLOCK_DEFINITION.id
+  const chapter = (id: string, childIds: string[]) => ({ id, definitionId, childIds,
+    data: { type: 'section', title: { inlines: [{ type: 'text', text: id }] }, collapsedByDefault: true } })
+  const heading = (id: string) => ({ id, definitionId, data: { type: 'heading', level: 2, content: { inlines: [{ type: 'text', text: id }] } } })
+  const project = createTestProjectFromLegacy({ schemaVersion: 10, id: 'guide', revision: 0, title: '导览',
+    definitions: { [definitionId]: DOCUMENT_BLOCK_DEFINITION }, global: { underlay: [], overlay: [] }, assets: {},
+    surfaces: [{ id: 'flow', kind: 'flow', title: '导览', childIds: ['intro', 'end'] }],
+    instances: { intro: chapter('intro', ['note', 'next']), note: chapter('note', ['detail']), detail: heading('detail'),
+      next: chapter('next', []), end: chapter('end', ['before', 'only', 'after']), only: chapter('only', []),
+      before: heading('before'), after: heading('after') } })
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  render(<ScenePanel />)
+  expect(screen.getByLabelText('拖动“only”')).toBeEnabled()
+  const { pages } = buildCourseTreeView(project)
+  const plan = (active: string, over: string) => planCourseTreeReorder(project, pages, active, over)
+  expect(plan('note', 'only')).toEqual({ kind: 'chapter-move', source: 'intro', destination: 'end', index: 2 })
+  expect(plan('only', 'next')).toEqual({ kind: 'chapter-move', source: 'end', destination: 'intro', index: 1 })
+  expect(plan('note', 'after')).toBeNull()
+  expect(plan('intro', 'note')).toBeNull()
+  expect(plan('note', 'next')).toMatchObject({ kind: 'chapters', sectionIds: ['next', 'note'] })
+})
+
 async function fixture() {
   const host = await createCourseDocumentHost()
   await store().connectCourseDocuments(host.api)
