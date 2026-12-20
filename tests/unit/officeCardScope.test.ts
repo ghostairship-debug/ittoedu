@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bindOfficeCardEdit, expandOfficeCardMatrix, officeCardProposal, validateOfficeCardPath } from '../../src/main/workbench/execution/officeCardScope'
+import { bindOfficeCardEdit, expandOfficeCardMatrix, expandOfficeCardReplacement, officeCardProposal, validateOfficeCardPath } from '../../src/main/workbench/execution/officeCardScope'
 import { officeCardMutationSchema, officeContentSchemas } from '../../src/core/tools/OfficeContentTools'
 import type { OfficeCardTarget } from '../../src/shared/workbench/fileContext'
 
@@ -69,6 +69,37 @@ describe('Office AI card write scope', () => {
     } } })
     expect(() => bindOfficeCardEdit(target, insert([{ name: 'p:txBody', index: 0 }]))).not.toThrow()
     expect(() => bindOfficeCardEdit(target, insert([]))).toThrow('选区外')
+  })
+
+  it('offers plain replacement text only for a bound Word text selection', () => {
+    const selection = { format: 'docx' as const, start: { paragraph: 1, offset: 0 }, end: { paragraph: 1, offset: 5 } }
+    const target = bind(selection)
+    const call = { name: 'office.edit', input: { content: ' 句一\r\n句二。', preview: true } }
+    const definition = (card?: OfficeCardTarget) => officeCardMutationSchema(call.name, 'docx', card?.selection)
+    const original = definition()
+    expect(definition(target)).toHaveProperty('properties.content.anyOf.2.type', 'string')
+    expect(definition(target)?.required).toEqual(['content'])
+    for (const other of [bind({ ...selection, wholeParagraphs: [1] }), bind({ ...selection, end: selection.start }),
+      bind({ ...selection, end: { paragraph: 2, offset: 4 } })]) {
+      expect(definition(other)).toEqual(original)
+      expect(() => expandOfficeCardReplacement(other, call)).toThrow('段内选区')
+    }
+    expect(officeContentSchemas['office.edit'].safeParse(call.input).success).toBe(false)
+    expect(expandOfficeCardReplacement(target, { ...call, name: 'office.inspect' })).toBeUndefined()
+    const input = expandOfficeCardReplacement(target, call)!
+    expect(input).toEqual({ path: target.path, preview: true, content: { format: 'docx', edits: [{
+      type: 'replaceRange', start: selection.start, end: selection.end,
+      paragraphs: [{ runs: [{ text: ' 句一' }] }, { runs: [{ text: '句二。' }] }],
+    }] } })
+    const explicit = { ...call, input }
+    expect(expandOfficeCardReplacement(target, explicit)).toBeUndefined()
+    expect(bindOfficeCardEdit(target, explicit)).toBe(explicit)
+    expect(officeCardProposal(target, explicit)).toContain(' 句一\n句二。')
+    const other = expandOfficeCardReplacement(target, { ...call, input: { ...call.input,
+      path: 'workspace/another.docx', expectedVersion: 'other' } })!
+    expect(other.expectedVersion).toBe('other')
+    expect(() => validateOfficeCardPath(target, other.path)).toThrow('文件')
+    expect(() => expandOfficeCardReplacement(target, { ...call, input: { ...call.input, start: selection.start } })).toThrow()
   })
 
   it('accepts a confined Word edit and rejects neighboring text', () => {

@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { officeContentSchemas, xlsxCardMatrixSchema, xlsxCardRectangle } from '../../../core/tools/OfficeContentTools'
+import { docxCardReplacementSchema, docxCardTextRange, officeContentSchemas, xlsxCardMatrixSchema, xlsxCardRectangle } from '../../../core/tools/OfficeContentTools'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
 import { toolRegistration } from '../../../core/tools/ToolCatalog'
@@ -40,6 +40,17 @@ export function expandOfficeCardMatrix(target: OfficeCardTarget, call: ModelTool
   return { ...input, content: { format: input.content.format, edits: values.flatMap((row, r) => row.map((value, c) => ({
     sheet, cell: cellName({ row: first.row + r, column: first.column + c }), value,
   }))) } }
+}
+
+export function expandOfficeCardReplacement(target: OfficeCardTarget, call: ModelToolCall) {
+  if (call.name !== 'office.edit' || typeof (call.input as { content?: unknown } | null)?.content !== 'string') return
+  const range = docxCardTextRange(target.selection)
+  if (!range) throw new Error('直接替换文字需要一个明确的 Word 段内选区。')
+  const input = docxCardReplacementSchema.parse(call.input)
+  const paragraphs = input.content.split(/\r\n?|\n/).map(text => ({ runs: [{ text }] }))
+  return { ...input, path: input.path ?? target.path, content: {
+    format: 'docx' as const, edits: [{ type: 'replaceRange' as const, ...range, paragraphs }],
+  } }
 }
 
 export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall, resolved = false): ModelToolCall {

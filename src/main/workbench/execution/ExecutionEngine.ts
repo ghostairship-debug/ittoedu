@@ -97,7 +97,7 @@ import { programmaticTools } from '../../../core/tools/ProgrammaticTools'
 import type { NativeCollaborationPeer, NativeDelegationMessage, NativeRunIdentity } from '../../../shared/workbench/delegation'
 import { hostWorkFactSignature } from './hostWorkFacts'
 import { ExecutionModelImageProjection } from './ExecutionModelImageProjection'
-import { bindOfficeCardEdit, expandOfficeCardMatrix, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
+import { bindOfficeCardEdit, expandOfficeCardMatrix, expandOfficeCardReplacement, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
 import { discloseProducedJobTools } from './jobToolDiscovery'
 import { creationExperienceFlowFacts, creationExperienceObservations, mergeExperienceFlowDecisions, rebindExperienceFlowDecisions } from './creationExperienceFlow'
 import { existingDeliveryStart, existingDeliveryTool, inlineProgramStart, workflowTool, workflowInputSchema, workflowAdvancedInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
@@ -4991,11 +4991,12 @@ export class ExecutionEngine {
       if (alreadyRestricted && !officeCardAuxiliaryAllowed(tool.call.name)) throw new Error('仅修改选区任务不能通过其他文件或文档写入工具绕过范围限制。')
       if (tool.call.name === 'office.edit' || tool.call.name === 'office.deepEdit' || tool.call.name === 'office.acceptCandidate') {
         const matrix = expandOfficeCardMatrix(officeCard, tool.call)
-        if (matrix) tool.call.input = matrix
+        const expanded = matrix ?? expandOfficeCardReplacement(officeCard, tool.call)
+        if (expanded) tool.call.input = expanded
         const input = officeContentSchemas[tool.call.name].parse(tool.call.input)
         const previousEdits = priorOfficeEdits
         const restricted = alreadyRestricted || input.onlySelection
-        if (restricted || matrix) {
+        if (restricted || expanded) {
           bindOfficeCardEdit(officeCard, tool.call)
           const selection = officeCard.selection
           const lastScoped = previousEdits.findLast(prior => (prior.call.input as { onlySelection?: boolean } | null)?.onlySelection === true

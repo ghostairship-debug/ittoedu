@@ -69,21 +69,41 @@ const selectedCells = z.strictObject({
 })
 export const xlsxCardMatrixSchema = officeContentSchemas['office.edit'].extend({ content: selectedCells })
 
+export function docxCardTextRange(selection: OfficeCardTarget['selection']) {
+  if (selection?.format !== 'docx') return
+  const { start, end, wholeParagraphs } = selection
+  // A caret also opens a card for its whole paragraph. Do not turn that
+  // paragraph context into a selected sentence.
+  if (start.paragraph === end.paragraph && start.offset < end.offset && !wholeParagraphs?.includes(start.paragraph))
+    return { start, end }
+}
+const selectedText = z.string().describe('直接用新文字替换卡片打开时选中的原文。空字符串删除选中文字，换行分段。')
+export const docxCardReplacementSchema = officeContentSchemas['office.edit'].extend({
+  path: path.optional().describe('直接替换选句时省略，使用当前卡片文档。其他操作需传 path。'),
+  content: selectedText,
+})
+
 /** A bound card can edit one existing file. Omit other formats' parameter
  * branches without changing tool availability, authorizations or execution schemas. */
 export function officeCardMutationSchema(name: string, format?: string, selection?: OfficeCardTarget['selection']): ModelJsonObject | undefined {
   if ((name !== 'office.edit' && name !== 'office.deepEdit') || !['docx', 'xlsx', 'pptx'].includes(format ?? '')) return
   const matrix = name === 'office.edit' && format === 'xlsx' && !!xlsxCardRectangle(selection)
-  const key = `${name}:${format}:${matrix}`
+  const replacement = name === 'office.edit' && format === 'docx' && !!docxCardTextRange(selection)
+  const key = `${name}:${format}:${matrix || replacement}`
   let schema = cardMutationSchemas.get(key)
   if (!schema) {
     const ordinary = officeAgentEditContentSchema.options.find(branch => branch.shape.format.safeParse(format).success)!
-    const content = name === 'office.edit'
-      ? matrix ? z.union([ordinary, selectedCells])
-        : format === 'xlsx' ? ordinary : z.union([ordinary, fieldEdit.extend({ format: z.literal(format!) })])
-      : z.union(officeAgentObjectEditSchema.options.filter(branch => branch.shape.format.safeParse(format).success)
+    let content: z.ZodType = ordinary
+    if (name === 'office.deepEdit') {
+      content = z.union(officeAgentObjectEditSchema.options.filter(branch => branch.shape.format.safeParse(format).success)
         .map(branch => branch.extend({ format: z.literal(format!) })))
-    schema = { ...(z.toJSONSchema(officeContentSchemas[name].extend({ content })) as ModelJsonObject), type: 'object' }
+    } else if (matrix) content = z.union([ordinary, selectedCells])
+    else if (format !== 'xlsx') {
+      const fields = fieldEdit.extend({ format: z.literal(format!) })
+      content = replacement ? z.union([ordinary, fields, selectedText]) : z.union([ordinary, fields])
+    }
+    const envelope = replacement ? docxCardReplacementSchema : officeContentSchemas[name]
+    schema = { ...(z.toJSONSchema(envelope.extend({ content })) as ModelJsonObject), type: 'object' }
     cardMutationSchemas.set(key, schema)
   }
   return structuredClone(schema)

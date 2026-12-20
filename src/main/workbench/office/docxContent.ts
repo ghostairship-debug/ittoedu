@@ -239,11 +239,13 @@ function splitRunsAt(paragraph: Element, offset: number) {
     at += length
   }
 }
-function insertionRun(paragraph: Element, offset: number): Element | undefined {
+function insertionRun(paragraph: Element, offset: number, replacing: boolean): Element | undefined {
   let at = 0, previous: Element | undefined
   for (const run of descendants(paragraph, NS.word, 'r')) {
     const end = at + textOf(run, NS.word).length
-    if (end >= offset && end > at) return run
+    // At a formatting boundary, insertion inherits the preceding text.
+    // Replacement inherits the first selected character instead.
+    if (end > at && (end > offset || !replacing && end === offset)) return run
     at = end; previous = run
   }
   return previous
@@ -268,7 +270,7 @@ function replaceInlineRange(paragraph: Element, from: number, to: number, runs: 
   if (!runs.length) runs.push({ text: '' })
   if (splitsCharacter(original, from)) { runs[0].text = original[from - 1] + runs[0].text; from-- }
   if (splitsCharacter(original, to)) { runs[runs.length - 1].text += original[to]; to++ }
-  const template = insertionRun(paragraph, from)?.cloneNode(true) as Element | undefined
+  const template = insertionRun(paragraph, from, from < to)?.cloneNode(true) as Element | undefined
   splitRunsAt(paragraph, to); splitRunsAt(paragraph, from)
   let at = 0, anchor: Element | undefined
   for (const run of descendants(paragraph, NS.word, 'r')) {
@@ -308,7 +310,7 @@ function replaceRange(pkg: OfficePackage, paragraphs: Element[], edit: WordRepla
   if (!selected.every(paragraph => paragraph.parentNode === parent && structureEditable(paragraph))) throw new Error('此范围跨越表格边界或含受保护对象；可修改段内文字，不能直接拆分或合并其结构。')
   const siblings = Array.from(parent.childNodes).filter((node): node is Element => node.nodeType === 1)
   if (siblings.indexOf(last) - siblings.indexOf(first) !== selected.length - 1) throw new Error('段落之间含原件对象，不能跨对象合并正文。')
-  const template = insertionRun(first, edit.start.offset)?.cloneNode(true) as Element | undefined
+  const template = insertionRun(first, edit.start.offset, first !== last || edit.start.offset < edit.end.offset)?.cloneNode(true) as Element | undefined
   const after = last.nextSibling, tail = splitParagraph(last, edit.end.offset)
   splitParagraph(first, edit.start.offset)
   for (const paragraph of selected.slice(1)) parent.removeChild(paragraph)
