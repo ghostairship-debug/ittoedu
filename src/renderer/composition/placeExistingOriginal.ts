@@ -37,5 +37,5 @@ export async function extractExistingOriginal(kernel: EditorStoreKernel, target:
   const name = current.project.assets[assetId].filename, bytes = current.resources.assets[assetId]
   if (format === 'xlsx') return extractWorkbookAsset(name ?? '工作簿.xlsx', bytes)
   if (format === 'design') return extractDesignAsset(name ?? '画布.design.json', bytes)
-  return extractOfficeAsset(current, assetId)
+  return extractOfficeAsset(current, assetId, kernel)
 }

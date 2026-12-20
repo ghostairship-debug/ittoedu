@@ -2,7 +2,9 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FileArchive, FileSpreadsheet, FileText, Presentation, X } from 'lucide-react'
 import type { WorkspaceEmbeddedSource } from '../../shared/workbench/workspaceLinks'
+import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { CapturedCourseTarget } from './CourseV10DocumentBridge'
+import { rememberWordCopy, wordCopyOrigin } from './programCopyHistory'
 import type { prepareOfficeBundle } from '../composition/officeBundle'
 import './PortableOfficeDialog.css'
 
@@ -10,6 +12,7 @@ type Bundle = Awaited<ReturnType<typeof prepareOfficeBundle>>
 export interface OfficeBundleStart {
   target: CapturedCourseTarget
   documents: WorkspaceEmbeddedSource[]
+  snapshot: DocumentSnapshot | null
 }
 
 /** Keep the review and the delivered ZIP on the same revision, even when a
@@ -42,7 +45,12 @@ export function OfficeBundleDialog({ start, changed, close }: {
       } else {
         const { suggestedName, bytes } = bundle
         const saved = await window.desktopAPI.exportBinary({ extension: 'zip', suggestedName, bytes })
-        if (saved) close(saved.path)
+        if (saved) {
+          const snapshot = start.snapshot
+          if (snapshot?.documentId === target.documentId && snapshot.epoch === target.epoch)
+            await Promise.all(bundle.wordCopies.map(copy => rememberWordCopy(wordCopyOrigin(target, copy.id, snapshot), copy.bytes)))
+          close(saved.path)
+        }
       }
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setPending(false) }

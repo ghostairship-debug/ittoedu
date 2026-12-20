@@ -15,6 +15,7 @@ import type { OfficeTableTarget } from '../../shared/workbench/officeFields'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import { rangeReadings } from '../../shared/workbench/officeCellValue'
 import { capturedCourseViewIsCurrent, settleCourseComponentInput, type CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
+import { rememberWordCopy, wordCopyOrigin } from '../documents/programCopyHistory'
 import type { EditorStoreKernel } from '../store/editorStoreKernel'
 import { flushPropertiesDrafts } from '../ui/properties/PropertyControls'
 
@@ -179,13 +180,20 @@ export async function extractEmbeddedOffice(kernel: EditorStoreKernel, address: 
   const { target, source } = capture(kernel, address, owner)
   if (!await flushPropertiesDrafts(target.documentId)) throw new Error('请先完成文档中的输入。')
   const current = capture(kernel, address, { ...target, assetId: source.id })
-  return extractOfficeAsset(current.target, source.id)
+  return extractOfficeAsset(current.target, source.id, kernel)
 }
 
-export async function extractOfficeAsset(target: CapturedCourseTarget, assetId: string) {
+export async function extractOfficeAsset(target: CapturedCourseTarget, assetId: string, kernel: EditorStoreKernel) {
   if (!window.desktopAPI?.extractOffice) throw new Error('当前环境无法取出内嵌文档。')
   const { version, ...source } = embeddedOfficeAsset(target, assetId)
+  const snapshot = kernel.readView().documents.find(item => item.documentId === target.documentId)
   const bytes = target.project.assets[assetId].officeCells
     ? (await run({ ...source, expectedVersion: version, fieldEdit: { type: 'extract' } })).bytes : source.bytes
-  return window.desktopAPI.extractOffice({ name: source.name, format: source.format, bytes })
+  const saved = await window.desktopAPI.extractOffice({ name: source.name, format: source.format, bytes })
+  if (saved && source.format === 'docx' && snapshot?.epoch === target.epoch) {
+    const remembered = await rememberWordCopy(wordCopyOrigin(target, assetId, snapshot), bytes)
+    if (!remembered && capturedCourseViewIsCurrent(kernel.readView(), target))
+      kernel.setFeedback({ statusMessage: '请保留这份 Word 文件，合回正文时需补选本次取出稿。' })
+  }
+  return saved
 }

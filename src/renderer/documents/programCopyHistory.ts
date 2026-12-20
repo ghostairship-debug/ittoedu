@@ -15,23 +15,28 @@ export type ProgramCopyOrigin = {
 type Copy = ProgramCopyOrigin & { files: Map<string, Uint8Array | null> }
 
 /** A Save As can have the same project, revision and instance IDs as its parent. */
-export function programCopyOrigin(target: CapturedCourseTarget, id: string, snapshot: DocumentSnapshot | null): ProgramCopyOrigin {
-  const instance = target.project.instances[id]
-  if (!instance || snapshot?.documentId !== target.documentId || snapshot.epoch !== target.epoch)
+function copyOrigin(target: CapturedCourseTarget, snapshot: DocumentSnapshot | null | undefined,
+  id: string, entry: string, source: string): ProgramCopyOrigin {
+  if (snapshot?.documentId !== target.documentId || snapshot.epoch !== target.epoch)
     throw new Error('原文档已关闭，请重新选择。')
   const { binding, epoch, revision } = snapshot
   const file = binding.kind === 'file' ? focusPathKey(binding.path) : target.documentId
+  return { key: [file, target.project.id, id, entry], epoch, revision, saved: binding.kind === 'file' ? binding.version : null, source }
+}
+
+export function programCopyOrigin(target: CapturedCourseTarget, id: string, snapshot: DocumentSnapshot | null): ProgramCopyOrigin {
+  const instance = target.project.instances[id]
+  if (!instance) throw new Error('原文档已关闭，请重新选择。')
   const folder = instance.authoring?.programOriginal
   // localProgramVersion covers active imports only. Retained modules can
   // differ on two branches even when the current entry no longer imports them.
   const members = folder?.files.filter(member => programMemberPath(member.path))
     .map(({ path, assetId }) => [path, target.project.assets[assetId]?.programFileVersion])
-  return { key: [file, target.project.id, id, folder?.entry ?? 'index.html'],
-    epoch, revision, saved: binding.kind === 'file' ? binding.version : null,
-    source: JSON.stringify([localProgramVersion(instance, target.resources.assets), members]) }
+  return copyOrigin(target, snapshot, id, folder?.entry ?? 'index.html',
+    JSON.stringify([localProgramVersion(instance, target.resources.assets), members]))
 }
 
-// Keep only mergeable text in this desktop profile. Repeated identical exports
+// Keep only mergeable content in this desktop profile. Repeated identical exports
 // share one base. Distinct versions have no common base for that member.
 export function commonCopyFiles(prior: Copy['files'] | undefined, files: Map<string, Uint8Array>) {
   const common: Copy['files'] = new Map(files)
@@ -40,6 +45,34 @@ export function commonCopyFiles(prior: Copy['files'] | undefined, files: Map<str
     if (!a || !b || a.length !== b.length || !a.every((byte, i) => byte === b[i])) common.set(path, null)
   }
   return common
+}
+
+// The independent Word file lacks the GLX's field markers. Save the actual
+// delivered file, not a later projection of the embedded asset.
+const wordFile = 'document.docx'
+export function wordCopyOrigin(target: CapturedCourseTarget, id: string, snapshot: DocumentSnapshot | null | undefined) {
+  const source = target.project.assets[id]?.officeVersion
+  if (!source) throw new Error('请选择原来的 Word 原件。')
+  return copyOrigin(target, snapshot, id, '', source)
+}
+
+export async function rememberWordCopy(origin: ProgramCopyOrigin, bytes: Uint8Array) {
+  const key = JSON.stringify(origin.key)
+  try {
+    const copy = await localCopy(origin, new Map([[wordFile, bytes]]))
+    failedCopies.delete(key)
+    return !!copy?.files.get(wordFile)
+  } catch {
+    failedCopies.add(key)
+    await localCopy(origin, null).catch(() => {})
+    return false
+  }
+}
+
+export async function wordCopyBase(origin: ProgramCopyOrigin) {
+  if (failedCopies.has(JSON.stringify(origin.key))) return
+  const copy = await localCopy(origin).catch(() => undefined)
+  return copy?.files.get(wordFile) ?? undefined
 }
 
 const failedCopies = new Set<string>()
