@@ -8,6 +8,7 @@ import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -70,7 +71,8 @@ async function desktopFixture(fetcher:typeof fetch){
  const documents=new DocumentHostService(path.join(root,'documents')),settings=new ExecutionSettingsStore({directory:path.join(root,'settings'),encryption:{isEncryptionAvailable:()=>true,encryptString:t=>Buffer.from(t),decryptString:b=>Buffer.from(b).toString()}})
  const saved=await settings.saveConnection({apiKey:'fixture',connection:{provider:'fixture',protocol:'openai-chat',baseURL:'http://127.0.0.1:1/v1',accountId:'fixture',authKind:'api-key',billing:{kind:'unknown'},capabilities:{tools:'supported',vision:'supported',stream:'supported',reasoning:'supported'}}})
  await settings.saveProfile({expectedRevision:0,roles:{conversation:{connectionId:saved.connection.id,model:'fixture'},vision:null,imageGenerate:null,imageEdit:null}})
- const service=new ExecutionDesktopService({directory:path.join(root,'desktop'),documents,settings,fetch:fetcher,authorizeWorkspaceRoot:async p=>({resolvedPath:p})});cleanup.push(()=>service.shutdown())
+ const service=new ExecutionDesktopService({directory:path.join(root,'desktop'),documents,settings,fetch:fetcher,
+  delegation:new DelegationJobService({directory:path.join(root,'jobs'),copyRootBase:path.join(root,'copies')}),authorizeWorkspaceRoot:async p=>({resolvedPath:p})});cleanup.push(()=>service.shutdown())
  const space=await service.operate({type:'workspace',root:workspace}) as {workspace:{workspaceId:string}},current=await service.operate({type:'create-conversation',workspaceId:space.workspace.workspaceId}) as ConversationRecord
  return {service,settings,documents,root,workspace,current,identity:{workspaceId:current.workspaceId,conversationId:current.conversationId}}
 }
@@ -104,7 +106,7 @@ it('repair22 budgets real Desktop Compiler Engine payload, reuses persisted hist
  const current=await h.service.conversations.updateConversation({...h.identity,expectedRevision:h.current.revision,patch:{messages:history,runIndex:{builtinRunIds:history.map(m=>m.runId!),externalRunIds:[],externalPortIds:[]}}})
  const attachment=await h.service.attachments.receiveBytes({name:'current.txt',bytes:new TextEncoder().encode('current attachment'),source:{kind:'paste',authorizationId:'fixture'}})
  const sent=await h.service.operate({type:'send',...h.identity,submissionId:randomUUID(),expectedRevision:current.revision,text:'继续',documents:[],attachments:[{attachmentId:attachment.id,representationId:attachment.representations[0]!.id}]}) as {run:ExecutionRunRecord}
- const end=await h.service.engine.wait(sent.run.runId);expect(end.status).toBe('completed');expect(summaryCalls).toBeGreaterThan(0);expect(conversationCalls).toBe(2)
+ const end=await h.service.engine.wait(sent.run.runId);expect(end.status,JSON.stringify(end.failure)).toBe('completed');expect(summaryCalls).toBeGreaterThan(0);expect(conversationCalls).toBe(2)
  expect(end.compacted?.history?.sourceIds).toContain(firstSource)
  expect(end.initialPayload?.userMessageIndex).toBeLessThan(end.initialUserMessageIndex!)
  expect(end.initialPayload?.explicitAttachments[0]?.messageIndex).toBe(end.initialPayload?.userMessageIndex)
@@ -119,22 +121,22 @@ it('repair16 ordinary Desktop continuation carries the original goal and untouch
  let turn=0,link='origin-goal'
  const h=await desktopFixture(async(_url,init)=>{
   const payload=JSON.parse(String(init?.body));turn++
-  if(turn===1||turn===5)return wire(payload,'继续先前任务',[{name:'task.note',input:{continuationRunId:link}}])
-  if(turn===2)return wire(payload,'阶段结果，文件尚未写入')
-  if(turn===3){expect(JSON.stringify(payload)).toContain('最近工作笔记仍有剩余事项');return wire(payload,'完成文件交付',[{name:'file.write',input:{path:'result.txt',content:'已完成授权结果',mode:'create'}},{name:'task.note',input:{remaining:[]}}])}
+  if(turn===1||turn===5)return wire(payload,'读取笔记工具',[{name:'tools.load',input:{names:['task.note']}}])
+  if(turn===2||turn===6)return wire(payload,'继续先前任务',[{name:'task.note',input:{continuationRunId:link}}])
+  if(turn===3){expect(JSON.stringify(payload)).toContain('写入 result.txt');return wire(payload,'完成文件交付',[{name:'file.write',input:{path:'result.txt',content:'已完成授权结果',mode:'create'}},{name:'task.note',input:{remaining:[]}}])}
   return wire(payload,'本轮结果已说明')
  })
  const old:ExecutionRunRecord={schemaVersion:1,runId:link,version:1,input:{conversationId:h.current.conversationId,taskId:link,instruction:'创建 result.txt 并交付完整结果',selection,documents:[]},status:'partial',createdAt:1,updatedAt:1,messages:[{role:'user',content:'创建 result.txt 并交付完整结果'}],initialMessageCount:1,initialUserMessageIndex:0,requests:[],tools:[],workingNote:{goal:'创建 result.txt 并交付完整结果',userConstraints:['保留已有文件'],decisions:[],remaining:['写入 result.txt'],openQuestions:[],risks:[]},workingNoteRemainingUpdated:true}
  await h.service.runs.save(old)
  let current=await h.service.conversations.updateConversation({...h.identity,expectedRevision:h.current.revision,patch:{messages:[{messageId:link,role:'user',text:old.input.instruction,attachmentIds:[],runId:link,createdAt:1}],runIndex:{builtinRunIds:[link],externalRunIds:[],externalPortIds:[]}}})
  const first=await h.service.operate({type:'send',...h.identity,submissionId:randomUUID(),expectedRevision:current.revision,text:'继续',documents:[]}) as {run:ExecutionRunRecord}
- const completed=await h.service.engine.wait(first.run.runId);expect(completed.status).toBe('completed');expect(completed.taskContinuedFrom).toBeUndefined();expect(completed.goalContinuationRunId).toBe(link);expect(completed.workingNote?.goal).toBe(old.input.instruction);expect(completed.tools.filter(t=>t.call.name==='file.write')).toHaveLength(1);expect(await import('node:fs/promises').then(fs=>fs.readFile(path.join(h.workspace,'result.txt'),'utf8'))).toBe('已完成授权结果');expect(turn).toBe(4)
+ const completed=await h.service.engine.wait(first.run.runId);expect(completed.status).toBe('completed');expect(completed.taskContinuedFrom).toBeUndefined();expect(completed.goalContinuationRunId,JSON.stringify(completed.tools.map(t=>t.result?.kind==='error'?t.result:t.call.name))).toBe(link);expect(completed.workingNote?.goal).toBe(old.input.instruction);expect(completed.tools.filter(t=>t.call.name==='file.write')).toHaveLength(1);expect(await import('node:fs/promises').then(fs=>fs.readFile(path.join(h.workspace,'result.txt'),'utf8'))).toBe('已完成授权结果');expect(turn).toBe(4)
  link=completed.runId;current=await h.service.operate({type:'conversation',...h.identity}) as ConversationRecord
  const second=await h.service.operate({type:'send',...h.identity,submissionId:randomUUID(),expectedRevision:current.revision,text:'继续说明本次结果',documents:[]}) as {run:ExecutionRunRecord}
- const ended=await h.service.engine.wait(second.run.runId);expect(ended.status).toBe('completed');expect(ended.workingNote?.remaining).toEqual([]);expect(ended.workingNote?.goal).toBe(old.input.instruction);expect(turn).toBe(6)
+ const ended=await h.service.engine.wait(second.run.runId);expect(ended.status).toBe('completed');expect(ended.workingNote?.remaining).toEqual([]);expect(ended.workingNote?.goal).toBe(old.input.instruction);expect(turn).toBe(7)
  current=await h.service.operate({type:'conversation',...h.identity}) as ConversationRecord
  const discussion=await h.service.operate({type:'send',...h.identity,submissionId:randomUUID(),expectedRevision:current.revision,text:'只讨论自动推进的含义',documents:[]}) as {run:ExecutionRunRecord}
- const natural=await h.service.engine.wait(discussion.run.runId);expect(natural.status).toBe('completed');expect(natural.goalContinuationRunId).toBeUndefined();expect(turn).toBe(7)
+ const natural=await h.service.engine.wait(discussion.run.runId);expect(natural.status).toBe('completed');expect(natural.goalContinuationRunId).toBeUndefined();expect(turn).toBe(8)
 })
 it.each(['server_error','authentication_error'] as const)('repair10 consumes a real Responses SSE %s, retains usage and diagnostics, and never retries the committed tool',async errorCode=>{
  let requests=0

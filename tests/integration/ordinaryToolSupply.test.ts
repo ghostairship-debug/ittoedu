@@ -149,6 +149,8 @@ it('keeps a located source and one draft when the model asks to inspect an alrea
   const { documents, workspace, send, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
   await writeFile(join(workspace.rootPath, '排期.txt'), '开放日限额 9 席。')
   const run = await send('根据排期.txt 做一个报名网页。')
+  expect(String(bodies[0].messages[0].content)).toContain('达到当前要求后及时交付')
+  expect(bodies[1].messages.slice(0, bodies[0].messages.length)).toEqual(bodies[0].messages)
   expect(parameters(bodies[1], 'file.read')).toEqual(parameters(bodies[0], 'file.read'))
   expect(JSON.stringify(bodies[1])).not.toContain('project.read')
   expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { text: '开放日限额 9 席。' } })
@@ -703,12 +705,13 @@ it.each(['draft', 'file'])('continues from the applied caption in the next respo
   const material = (index: number) => bodies[index].messages.map(m => String(m.content)).join('\n')
   expect(material(1)).toContain('<button>初稿</button>')
   expect(material(2)).toContain('<button>定稿</button>')
-  expect(material(2)).not.toContain('<button>原名</button>')
+  expect(bodies[2].messages.slice(0, bodies[1].messages.length)).toEqual(bodies[1].messages)
+  expect(String(bodies[2].messages.at(-1)!.content)).toContain('<button>定稿</button>')
   expect(bodies).toHaveLength(3)
   if (mode === 'file') expect(await readFile(filename, 'utf8')).toBe(source)
 })
 
-it.each(['draft', 'file', 'open'])('keeps the changed lines of a long page once, including after a full reread (%s)', async mode => {
+it.each(['draft', 'file', 'open'])('appends the changed lines once, then delivers an explicitly requested full reread (%s)', async mode => {
   const middle = '<button>第二场</button>'
   const source = '<html>\n<body>\n' + '<p>说明</p>\n'.repeat(740) + middle + '\n' + '<p>附录</p>\n'.repeat(640) + '</body></html>'
   const path = '手册.html'
@@ -729,13 +732,15 @@ it.each(['draft', 'file', 'open'])('keeps the changed lines of a long page once,
       : (await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, path)).read()
     await send(prompt, { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
   }
-  const sent = (index: number) => bodies[index + Number(mode === 'open')].messages.map(m => String(m.content)).join('\n')
-  for (const i of [1, 2]) {
-    expect(sent(i).split('<button>第二场·加场</button>')).toHaveLength(2)
-    expect(sent(i)).not.toContain(middle)
-  }
-  expect(sent(1)).not.toContain('附录')
-  expect(sent(2)).toContain('附录')
+  const [before, edited, reread] = bodies.slice(Number(mode === 'open')).map(body => body.messages)
+  expect(edited.slice(0, before.length)).toEqual(before)
+  expect(reread.slice(0, edited.length)).toEqual(edited)
+  const delta = edited.slice(before.length).map(m => String(m.content)).join('\n')
+  expect(delta.split('<button>第二场·加场</button>')).toHaveLength(2)
+  expect(delta).not.toContain(middle)
+  expect(delta).not.toContain('附录')
+  const read = reread.slice(edited.length).find(m => m.role === 'tool')!
+  expect(JSON.parse(String(read.content)).data.text).toBe(source.replace('第二场', '第二场·加场'))
 })
 
 it('continues an untitled patch after a concurrent edit without moving to the new duplicate', async () => {
@@ -1605,8 +1610,8 @@ it.each([
   const run = await h.send('把' + path + '的入场时间改为18时。', {}, conflict ? 'partial' : 'completed')
   expect(run.tools.at(-1)).toMatchObject({ call: { name: 'file.write' }, result: { kind: conflict ? 'error' : 'read' } })
   if (scenario === 'open' || scenario === 'open twice') {
-    const delivery = h.bodies.at(-1)!.messages.filter(m => m.role === 'tool').at(-1)!
-    const current = JSON.parse(String(delivery.content))
+    const update = String(h.bodies.at(-1)!.messages.at(-1)!.content)
+    const current = JSON.parse(update.slice(update.indexOf('{'))).currentDocuments[0]
     expect(current.currentSource).toContain(human.replace('16', '18'))
     expect(current.currentSource).toContain('修订 2')
     expect(run.tools.at(-1)!.result).not.toHaveProperty('currentSource')
@@ -1616,9 +1621,7 @@ it.each([
     const [sent] = receipts(1)
     expect(sent.data.markdown.content).toBe(original)
     const [old, latest] = receipts(2)
-    expect(old).toMatchObject({ archivedContext: expect.stringContaining(run.runId), data: { version: sent.data.version } })
-    expect(old.data.markdown).toBeUndefined()
-    expect(old.data.target).toBeUndefined()
+    expect(old).toEqual(sent)
     expect(latest.data.markdown.content).toBe(human)
     expect(JSON.parse(String(run.messages.find(m => m.role === 'tool')!.content)).data.markdown.content).toBe(original)
   }
@@ -1698,12 +1701,36 @@ it.each(['different field', 'competing new occurrence', 'same field', 'read agai
     const [doc] = h.documents.registry.list()
     const next = scenario === 'successive' ? '东门集合 18 时整' : '东门集合 18 时'
     if (scenario === 'successive') {
-      const receipts = h.bodies.at(-1)!.messages.filter(m => m.role === 'tool').map(m => JSON.parse(String(m.content)))
-      expect(receipts.filter(r => r.currentSource)).toHaveLength(1)
-      expect(receipts.at(-1).currentSource).toContain(live.replace('16 时', '18 时整'))
+      const messages = h.bodies.at(-1)!.messages
+      const previous = h.bodies.at(-2)!.messages
+      expect(messages.slice(0, previous.length)).toEqual(previous)
+      const update = String(messages.at(-1)!.content)
+      expect(JSON.parse(update.slice(update.indexOf('{'))).currentDocuments[0].currentSource).toContain(live.replace('16 时', '18 时整'))
     }
     expect(doc.model).toMatchObject({ source: conflict ? live : live.replace(/东门集合 .. 时/, next) })
     expect(doc.undoDepth).toBe(conflict ? 1 : 2)
     expect(run.tools.at(-1)?.result?.kind).toBe(conflict ? 'error' : 'read')
     expect(await readFile(disk, 'utf8')).toBe(original)
   })
+
+it('keeps the original attachment address and initial host facts when a large first packet is rejected', async () => {
+  const { documents, service, send, bodies } = await desktop((_, i) =>
+    i === 0 ? new Response(null, { status: 413 }) : '仅列出附件，未修改正文。')
+  const bytes = await sharp({ create: { width: 220, height: 100, channels: 3, background: 'green' } })
+    .png({ compressionLevel: 0 }).toBuffer()
+  const photo = await service.attachments.receiveBytes({ name: '场景.png', bytes, source: { kind: 'drop' } })
+  const { documentId, epoch, revision } = (await documents.registry.create(
+    { kind: 'markdown', source: '原稿', resources: { assets: {}, components: {} } }, '入口.md')).read()
+  const run = await send('列出附件，不改当前稿。', {
+    documents: [{ documentId, epoch, revision, writable: [] }],
+    attachments: [{ attachmentId: photo.id, representationId: 'original-image', delivery: 'inline', role: 'reference' }],
+  })
+  expect(run.requests.map(r => r.state)).toEqual(['failed', 'completed'])
+  expect(JSON.stringify(bodies[0])).toContain('data:image/png;base64,')
+  expect(JSON.stringify(bodies[1])).not.toContain('data:image/png;base64,')
+  expect(JSON.stringify(bodies[1])).toContain(photo.id)
+  const suffix = bodies[0].messages.slice(run.initialMessageCount)
+  expect(suffix.length).toBeGreaterThan(0)
+  expect(bodies[1].messages.slice(run.initialMessageCount)).toEqual(suffix)
+  expect(run.tools).toHaveLength(0)
+})

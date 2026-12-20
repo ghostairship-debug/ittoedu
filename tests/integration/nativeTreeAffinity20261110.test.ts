@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -67,9 +68,10 @@ it('consumes one OAuth routing hint across actual native siblings and cold resum
   expect(wire.slice(0, 3).map(item => item.sessionId)).toEqual([expected, expected, expected])
   for (const item of wire.slice(1, 3)) {
     expect(item.body).not.toContain('PRIVATE_PARENT_HISTORY_MUST_NOT_BE_FORKED')
-    expect(item.body).not.toContain('office.inspect')
-    expect(item.body).not.toContain('project.apply')
     const body = JSON.parse(item.body)
+    // Help text may name a related operation. Check actual callable schemas.
+    const names = body.tools.map((t: { name: string }) => t.name)
+    for (const name of ['office.inspect', 'project.apply']) expect(names).not.toContain(modelToolWireName(name))
     for (const key of ['sessionAffinity', 'prompt_cache_key', 'previous_response_id']) expect(body).not.toHaveProperty(key)
   }
   override = structuredClone(selection); override.model = 'gpt-6.1-sol'

@@ -14,7 +14,6 @@ it('shrinks only the model working view with exact derived metadata and a read a
     { type: 'image_url', image_url: { url: originalUrl } }] } as ModelChatMessage
   const originals: ModelChatMessage[] = [{ role: 'user', content: 'Create an editable result' }, capture]
   const before = JSON.stringify(originals), projection = new ExecutionModelImageProjection()
-  const archivedOverviews = new Set(['run:fixture-run:1'])
   const result = await projection.project(originals, { runId: 'fixture-run', originals })
   expect(result[0]).toBe(originals[0])
   expect(result[1]).not.toBe(capture)
@@ -39,14 +38,6 @@ it('shrinks only the model working view with exact derived metadata and a read a
   expect(thumbnail).toMatchObject({ width: 768, height: 384 })
   expect(payload[0]!.text).toContain('run:fixture-run:0')
   // A requested original round uses the captured bytes, not the cached derivative.
-  const archived = await projection.project(originals, { runId: 'fixture-run', originals, archivedOverviews })
-  const archivedParts = archived[1]!.content as Array<{ text?: string }>
-  const overview = archivedParts.find(part => part.text?.startsWith('模型观察图的表示信息'))!.text!
-  expect(JSON.parse(overview.slice(overview.indexOf('{')))).toMatchObject({
-    width: 768, height: 384, original: facts.original, originalRead: facts.originalRead,
-  })
-  expect(JSON.stringify(archived).length).toBeLessThan(JSON.stringify(result).length)
-  expect(JSON.stringify(originals)).toBe(before)
   const explicit = { ...capture, content: [{ type: 'image_url', image_url: { url: originalUrl, detail: 'high' } }] } as ModelChatMessage
   expect((await projection.project([explicit], { runId: 'fixture-run', originals }))[0]).toBe(explicit)
   expect((await projection.project([capture], { runId: 'fixture-run', originals, originalMessages: new Set([capture]) }))[0]).toBe(capture)
@@ -97,4 +88,25 @@ it('retains original bytes after an optimization failure and does not swallow ca
   }, onFailure })
   await expect(cancelled.project(originals, { runId: 'fixture', originals, signal: controller.signal })).rejects.toThrow('Fixture stop')
   expect(onFailure).toHaveBeenCalledOnce()
+})
+
+it('uses one stable overview at the captured viewport, with explicit access to the unmodified PNG', async () => {
+  const png = await sharp(Buffer.from('<svg width="1280" height="720"><defs><linearGradient id="sky" x2="1" y2="1">'
+    + '<stop stop-color="#103161"/><stop offset="1" stop-color="#afd0ee"/></linearGradient></defs>'
+    + '<rect width="100%" height="100%" fill="url(#sky)"/><text x="50" y="90" fill="white" font-size="16">Open at 18:30</text></svg>')).png().toBuffer()
+  const original = 'data:image/png;base64,' + png.toString('base64')
+  const capture: ModelChatMessage = { role: 'user', content: [{ type: 'image_url', image_url: { url: original, detail: 'auto' } }] }
+  const projection = new ExecutionModelImageProjection()
+  projection.markOverview(capture)
+  const originals = [capture]
+  const [frame] = await projection.project(originals, { runId: 'preview', originals })
+  const [note, image] = frame.content as Array<{ text: string; image_url: { url: string } }>
+  expect(note.text).toContain('run:preview:0')
+  expect(note.text).toContain('有损')
+  expect(await sharp(Buffer.from(image.image_url.url.split(',')[1], 'base64')).metadata())
+    .toMatchObject({ format: 'webp', width: 1280, height: 720 })
+  expect(JSON.stringify(frame).length).toBeLessThan(JSON.stringify(capture).length)
+  originals.push({ role: 'assistant', content: 'changed viewport' })
+  expect((await projection.project(originals, { runId: 'preview', originals }))[0]).toEqual(frame)
+  expect(JSON.stringify(capture)).toContain(original)
 })

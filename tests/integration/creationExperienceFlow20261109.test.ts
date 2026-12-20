@@ -100,7 +100,7 @@ async function fixture(initialStep: Step) {
   }
 }
 
-it.each([false, true])('saves the first usable direct GLX after one entry capture (already observed: %s)', async observedByAuthor => {
+it.each([false, true])('saves a direct GLX without forcing another model turn (author chose observation: %s)', async observedByAuthor => {
   const images = new ObservationImageStore()
   const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'))
   let target = '', documentId = ''
@@ -135,8 +135,9 @@ it.each([false, true])('saves the first usable direct GLX after one entry captur
     connection: { ...selection.connection, capabilities: { ...selection.connection.capabilities, vision: 'supported' } } } })
   expect(h.providerErrors).toEqual([])
   expect(result.status, JSON.stringify({ failure: result.failure, tools: result.tools.map(t => [t.call.name, t.result?.kind === 'error' ? t.result : t.result?.kind, t.observationFailure]) })).toBe('completed')
-  expect(observe).toHaveBeenCalledOnce()
-  expect(result.tools.map(tool => tool.call.name)).toEqual(['file.create', 'project.apply', 'view.observe', 'task.delivery'])
+  expect(observe).toHaveBeenCalledTimes(observedByAuthor ? 1 : 0)
+  expect(result.requests).toHaveLength(observedByAuthor ? 4 : 3)
+  expect(result.tools.map(tool => tool.call.name)).toEqual(['file.create', 'project.apply', ...(observedByAuthor ? ['view.observe'] : []), 'task.delivery'])
   expect(await h.host.internalAPI.read(documentId)).toMatchObject({ dirty: false, undoDepth: 1 })
   const reopened = await new DocumentHostService(path.join(h.directory, 'reopen')).open(path.join(h.workspaceRoot, '首稿.glx'))
   expect(JSON.stringify(course(reopened).project.instances)).toContain('灯塔小径')

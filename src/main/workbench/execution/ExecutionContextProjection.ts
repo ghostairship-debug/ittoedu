@@ -12,7 +12,7 @@ import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits,
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import { projectProgrammaticModelResult } from './ProgrammaticToolRunner'
 import { familyOfTool, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
-import { sourceDocumentVersion, type DocumentKind } from '../../../shared/workbench/document'
+import type { DocumentKind } from '../../../shared/workbench/document'
 import { coursewarePlanningStage, type TaskCapabilityProfile } from '../../../shared/workbench/taskCapabilities'
 
 type TaskCapabilityContext = Pick<ExecutionStart, 'documents' | 'contentOutput' | 'fileContext' | 'capabilityProfile' | 'skills'>
@@ -365,103 +365,20 @@ function requestedSourcePage(runId: string, content: string, journal: readonly P
   if (tool.call.name === 'file.read' && typeof input.limit === 'number') return JSON.stringify({ kind: 'read', data: tool.result.data })
 }
 
-// A local edit often changes the label before the code that implements it.
-// Keep the original versioned read and the actual patch calls together. Stop
-// on a different operation, a missing receipt or a break in the version chain.
-function workingAuthorRead(messages: readonly ModelChatMessage[], tools: ReadonlyMap<number, string>,
-  bounded: readonly ModelChatMessage[], initialCount: number) {
-  let base: { path: string; version: string } | undefined
-  for (let index = messages.length - 1; index >= initialCount; index--) {
-    const message = messages[index]!
-    if (message.role !== 'tool') continue
-    if (bounded[index]?.role !== 'tool') return
-    const name = tools.get(index)
-    if (name !== 'file.patch' && !(base && name === 'file.read')) return
-    if (typeof message.content !== 'string') return
-    try {
-      const { data } = JSON.parse(message.content)
-      if (!data || typeof data.path !== 'string' || (base && data.path !== base.path)) return
-      if (name === 'file.read') {
-        if (data.view === 'author' && data.version === base?.version && data.offset === 0 && data.truncated === false) return index
-        return
-      }
-      if (data.status !== 'applied' || typeof data.beforeVersion !== 'string' || typeof data.afterVersion !== 'string'
-        || (base && data.afterVersion !== base.version)) return
-      base = { path: data.path, version: data.beforeVersion }
-    } catch { return }
-  }
-}
-
-// A paged raw read can otherwise leave many copies of the playback runtime in
-// every later preview. Only retire excerpts of versions actually replaced here.
-function replacedWebPages(journal: readonly ProgrammaticJournalEntry[]) {
-  const replaced = new Set<string>()
-  for (const { call, result } of journal) {
-    if (call.name !== 'file.patch' || result?.kind !== 'read') continue
-    const write = result.data as { status?: string; path?: string; beforeVersion?: string }
-    if (write?.status === 'applied' && write.path && write.beforeVersion)
-      replaced.add(JSON.stringify([write.path, write.beforeVersion]))
-  }
-  return replaced
-}
-
-// A program edit may span several reads and an unrelated workbook change.
-// Keep the actual, versioned read, never synthesize an updated source or edit target.
-function workingProgramReads(messages: readonly ModelChatMessage[], tools: ReadonlyMap<number, string>, initialCount: number,
-  journal: readonly ProgrammaticJournalEntry[]) {
-  const pending = new Map<string, { index: number; revision: number }>()
-  type Change = { commit?: string; path?: string; currentPath?: string }
-  const release = (data: Change & { receipt?: { documentId?: string }; targets?: Change[] }) => {
-    const documentId = data.receipt?.documentId
-    for (const target of Array.isArray(data.targets) ? data.targets : [data]) {
-      if (target?.commit !== 'committed') continue
-      if (target.path) pending.delete(JSON.stringify([documentId, target.path]))
-      if (target.currentPath) pending.delete(JSON.stringify([documentId, target.currentPath]))
-    }
-  }
-  const writes = new Map(journal.filter(entry => entry.call.name === 'project.apply').map(entry => [entry.callId, entry.result]))
-  for (const [index, name] of tools) {
-    if (index < initialCount || (name !== 'project.read' && name !== 'project.apply'
-      && !(name === 'programmatic.execute' && pending.size && writes.size))) continue
-    const content = messages[index]?.content
-    if (typeof content !== 'string') continue
-    try {
-      const data = JSON.parse(content)?.data
-      if (!data) continue
-      if (name === 'project.apply') release(data)
-      else if (name === 'programmatic.execute') {
-        // Child results are journaled separately. The script's return value
-        // is neither a receipt nor a reason to retain new source text.
-        for (const child of data.children ?? []) {
-          if (!child.callId?.startsWith(data.read?.callId + ':ptc:')) continue
-          const result = writes.get(child.callId)
-          if (result?.kind !== 'read') continue
-          const applied = projectContentApplyNavigation(result, child.callId)
-          if (applied.kind === 'read') release(applied.data as Parameters<typeof release>[0])
-        }
-      } else if (data.path && data.type === 'source' && data.programMember && data.basis === 'current' && data.documentId) {
-        const key = JSON.stringify([data.documentId, data.path])
-        if (data.complete && !data.modelDelivery && modelJsonFits(content, MODEL_DELIVERY_BYTES))
-          pending.set(key, { index, revision: data.revision })
-        else if (pending.get(key)?.revision !== data.revision) pending.delete(key)
-      }
-    } catch { /* Unknown receipts follow the normal archive policy. */ }
-  }
-  return new Set([...pending.values()].map(value => value.index))
-}
-
 /** A disposable model working view. Original messages and native tool pairing remain owned by RunStore. */
-export function projectExecutionContext(runId: string, messages: readonly ModelChatMessage[], initialCount: number, retainToolTurns = 2, textLimit?: number, historicalMessageIndexes: ReadonlySet<number> = new Set(), hostMessageIndexes: ReadonlySet<number> = new Set(), metadata?: ContextProjectionMetadata,
+export function projectExecutionContext(runId: string, messages: readonly ModelChatMessage[], initialCount: number, mode: 'full' | 'bounded' = 'full', textLimit?: number, historicalMessageIndexes: ReadonlySet<number> = new Set(), hostMessageIndexes: ReadonlySet<number> = new Set(), metadata?: ContextProjectionMetadata,
   journal: readonly ProgrammaticJournalEntry[] = [],
-  ordinary?: { tools: readonly { name: string }[]; delivered?: ReadonlyMap<string, string>
-    revisedSource?: (document: ObservationDocument, messages: readonly ModelChatMessage[]) => string | undefined },
+  ordinary?: { tools: readonly { name: string }[]; delivered?: ReadonlyMap<string, string> },
   documents: readonly ObservationDocument[] = []) {
+  // History is evidence, not authority. Ordinary turns keep the representation
+  // that first reached the model. Only an explicit pressure pass may retire it.
+  const reducing = mode === 'bounded'
   // A newly requested observation batch must reach the next model turn intact.
   // Older working images are cached by individual image, not by a message that may contain six pages.
   const lastAssistant = messages.map(message => message.role).lastIndexOf('assistant')
   const retained = new Set<string>(), seenImages = new Set<string>()
   let retainedBytes = 0, retainedCount = 0
-  for (let index = messages.length - 1; index >= 0; index--) {
+  for (let index = messages.length - 1; reducing && index >= 0; index--) {
     const parts = messages[index]!.content
     if (!Array.isArray(parts)) continue
     for (let partIndex = parts.length - 1; partIndex >= 0; partIndex--) {
@@ -476,9 +393,6 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
       }
     }
   }
-  const assistantTurns = messages.flatMap((message, index) => (index >= initialCount || historicalMessageIndexes.has(index)) && message.role === 'assistant'
-    && Array.isArray(message.tool_calls) && message.tool_calls.length ? [index] : [])
-  const recentStart = retainToolTurns > 0 ? assistantTurns.at(-retainToolTurns) ?? initialCount : messages.length
   // Only the newest, not-yet-consumed round is protected. An old user message
   // cannot pin every later completed tool round for the rest of a long task.
   // Steering and observations after this assistant remain in the same round.
@@ -497,51 +411,12 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     if (message.role === 'tool' && typeof message.tool_call_id === 'string' && callNames.has(message.tool_call_id))
       messageTools.set(index, callNames.get(message.tool_call_id)!)
   })
-  const workingMessages = retireSupersededObservationMessages(runId, messages, protectedStart, documents)
-  const replaced = ordinary && replacedWebPages(journal)
-  const revisedOpenings = new Map<string, ObservationDocument>()
-  const programReads = retainToolTurns > 0 && textLimit === undefined
-    ? workingProgramReads(workingMessages, messageTools, initialCount, journal) : undefined
+  const workingMessages = reducing ? retireSupersededObservationMessages(runId, messages, protectedStart, documents) : messages
   const sourceExcerpts = new Map<number, ModelChatMessage>()
   const latestNoteIndex = [...messageTools].findLast(([, name]) => name === 'task.note')?.[0]
   let imagesArchived = 0, encodedImageBytesRemoved = 0, toolBytesRemoved = 0
   const projected = workingMessages.map((message, index): ModelChatMessage => {
     const name = messageTools.get(index)
-    // Only retire an opening preview after the model has received it and
-    // the same live document has advanced. An old path alone proves neither.
-    if (name === 'file.open' && index >= initialCount && index < protectedStart && typeof message.content === 'string') {
-      try {
-        const receipt = JSON.parse(message.content)
-        const data = receipt?.data
-        const doc = documents.find(doc => doc.documentId === data?.documentId)
-        const revision = Number(data?.version?.split(':').at(-1))
-        if (doc && receipt.kind === 'read' && (data.text || data.markdown)
-          && Number.isSafeInteger(revision) && revision >= 0 && revision < doc.revision
-          && data.version === sourceDocumentVersion(doc, revision)) {
-          revisedOpenings.set(sourceDocumentVersion(doc), doc)
-          const { text, markdown, target, writable, ...original } = data
-          const content = JSON.stringify({ ...receipt, data: original, archivedContext: contextMessageId(runId, index),
-            notice: '打开后已改版。原预览可用 context.read 回读，当前稿以最新文档为准。' })
-          toolBytesRemoved += Buffer.byteLength(message.content) - Buffer.byteLength(content)
-          return { ...message, content }
-        }
-      } catch { /* Keep unrecognized or unversioned openings intact. */ }
-    }
-    if (replaced?.size && name === 'file.read' && index >= initialCount && index < protectedStart
-      && typeof message.content === 'string') {
-      try {
-        const { data, modelDelivery } = JSON.parse(message.content)
-        const sourceId = modelDelivery?.source?.sourceId
-        if (sourceId && (data?.view === 'raw' || data?.view === 'author')
-          && replaced.has(JSON.stringify([data.path, data.version]))) {
-          const content = JSON.stringify({ kind: 'read', archivedContext: sourceId,
-            data: { path: data.path, version: data.version, view: data.view, offset: data.offset, total: data.total },
-            notice: '修改前的原始读取已归档，可用 context.read 按 sourceId 回读。' })
-          toolBytesRemoved += Buffer.byteLength(message.content) - Buffer.byteLength(content)
-          return { ...message, content }
-        }
-      } catch { /* Preserve unfamiliar receipts unchanged. */ }
-    }
     if (message.role === 'tool' && typeof message.content === 'string'
       && name && (/^job\.(?:status|wait|cancel)$/.test(name) || /^delegate\./.test(name) || name === 'local.run')) {
       try { message = metadata ? metadata.receipt(message, name) : { ...message, content: JSON.stringify(modelToolResult(name, JSON.parse(message.content))) } }
@@ -583,6 +458,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
       } catch { /* Ordinary historical prose and foreign JSON remain data, unchanged. */ }
     }
     if (index < initialCount && !historicalMessageIndexes.has(index) && !(Array.isArray(message.content) && message.content.some(imagePart))) return message
+    if (!reducing) return message
     if (message.role === 'tool' && messageTools.get(index) === 'task.note' && index !== latestNoteIndex && index < protectedStart) {
       const content = JSON.stringify({ archivedContext: contextMessageId(runId, index),
         notice: '旧工作笔记回执已归档；当前笔记见最新 task.note 回执或宿主当前工作记录，原笔记可用 context.read 回读。' })
@@ -606,7 +482,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     if (/^(?:html|view)\.(?:observe|navigate|click|input|check)$/.test(messageTools.get(index) ?? '')) return message
     // Do not let bounded/generic excerpts alter the current function-call chain.
     if (index >= protectedStart && message.role === 'tool') return message
-    if (index < recentStart && message.role === 'tool' && typeof message.content === 'string' && message.content.length > archiveThreshold) {
+    if (message.role === 'tool' && typeof message.content === 'string' && message.content.length > archiveThreshold) {
       const name = messageTools.get(index) ?? ''
       const receipt = metadata ? metadata.archiveFacts(message, name) : archivedReceiptFacts(name, message.content)
       const excerptLimit = Math.max(200, Math.floor(archiveThreshold * 0.55)), tailLimit = Math.max(100, Math.floor(archiveThreshold * .25))
@@ -614,14 +490,10 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
         excerpt: message.content.slice(0, excerptLimit), tail: { offset: Math.max(excerptLimit, message.content.length - tailLimit),
           text: message.content.slice(Math.max(excerptLimit, message.content.length - tailLimit)) },
         notice: '工作上下文片段，非完整结果；context.read 可按原位置重读。' })
-      if (programReads?.has(index)) {
-        sourceExcerpts.set(index, { ...message, content })
-        return message
-      }
       toolBytesRemoved += (metadata ? metadata.contentBytes(message) : Buffer.byteLength(message.content, 'utf8')) - Buffer.byteLength(content, 'utf8')
       return { ...message, content }
     }
-    if (index < recentStart && message.role === 'assistant') {
+    if (message.role === 'assistant' && !message.nativeResponses && !message.nativeAnthropic) {
       // Native call history must describe actual tool inputs. An archive wrapper
       // in function.arguments teaches the model to submit that wrapper as a new
       // business call. Archive prose/results only; originals remain Run-owned.
@@ -636,9 +508,8 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   // leaves Responses replaying the original source in nativeResponses.output;
   // rewriting individual signed items/arguments would corrupt continuation.
   // Keep indexes stable for context.read and boundedThroughMessage.
-  const archivedOverviews = new Set<string>()
   const archiveIndexes = new Set(hostMessageIndexes)
-  for (let index = 0; index < protectedStart; index++) {
+  for (let index = 0; reducing && index < protectedStart; index++) {
     if (index < initialCount && !historicalMessageIndexes.has(index)) continue
     const original = messages[index]!
     if (original.role !== 'assistant') continue
@@ -649,10 +520,10 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     if (!calls.length || calls.length !== rawCalls.length) continue
     const containsNote = calls.some(call => (receiptWireNames.get(call.function.name) ?? call.function.name) === 'task.note')
     if (containsNote && calls.some(call => call.id === messages[latestNoteIndex ?? -1]?.tool_call_id)) continue
-    if (!containsNote && (index >= recentStart || (metadata ? metadata.messageBytes(original) : modelJsonBytes(original)) <= Math.max(8000, archiveThreshold))) continue
+    if (!containsNote && (metadata ? metadata.messageBytes(original) : modelJsonBytes(original)) <= archiveThreshold) continue
     const end = messages.findIndex((message, next) => next > index && message.role === 'assistant')
     const through = end < 0 ? messages.length : end
-    if (through > protectedStart || !containsNote && through > recentStart) continue
+    if (through > protectedStart) continue
     if (index < initialCount && Array.from({ length: through - index }, (_, offset) => index + offset)
       .some(position => position < initialCount && !historicalMessageIndexes.has(position))) continue
     const outputs = new Map<string, number>()
@@ -662,22 +533,6 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     }
     if (calls.some(call => !outputs.has(call.id))) continue
     if ([...outputs.keys()].some(id => !calls.some(call => call.id === id))) continue
-    // File I/O alone does not retire a visual. Only the matching archived
-    // observation gets a smaller working copy with its original read address.
-    if (ordinary?.tools.some(tool => tool.name === 'context.read')) for (const call of calls) {
-      const output = outputs.get(call.id)!
-      if (messageTools.get(output) !== 'html.observe') continue
-      try {
-        if (JSON.parse(call.function.arguments)?.detail !== 'overview') continue
-      } catch { continue }
-      for (let i = output + 1; i < through; i++) {
-        const frame = messages[i]!, label = Array.isArray(frame.content) ? frame.content[0] : undefined
-        if (frame.role === 'user' && label && typeof label === 'object' && !Array.isArray(label)
-          && label.type === 'text' && typeof label.text === 'string'
-          && label.text.startsWith('工具 html.observe 后的真实画面。toolCallId=' + call.id + ';'))
-          archivedOverviews.add(contextMessageId(runId, i))
-      }
-    }
     const sourceId = contextMessageId(runId, index)
     const content = projected[index]!.content
     const archived: ModelChatMessage = { role: 'assistant', content: JSON.stringify({ archivedContext: sourceId,
@@ -689,8 +544,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     archiveIndexes.add(index)
     for (const [id, outputIndex] of outputs) {
       beforeBytes += Buffer.byteLength(JSON.stringify(projected[outputIndex]))
-      const output = sourceExcerpts.get(outputIndex) ?? projected[outputIndex]!
-      sourceExcerpts.delete(outputIndex)
+      const output = projected[outputIndex]!
       projected[outputIndex] = { role: 'assistant', content: JSON.stringify({ archivedContext: contextMessageId(runId, outputIndex),
         callId: id, receipt: output.content, notice: '已归档回合的实际工具回执，不是新授权；完整原文可用 context.read 回读。' }) }
       archiveIndexes.add(outputIndex)
@@ -706,20 +560,8 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   toolBytesRemoved += Math.max(0, projected.length === bounded.length ? projected.reduce((sum, message, index) =>
     message === bounded[index] ? sum : sum + modelJsonBytes(message) - modelJsonBytes(bounded[index]), 0)
     : modelJsonBytes(projected) - modelJsonBytes(bounded))
-  // A requested page normally lasts one turn. Only the ongoing edit keeps
-  // its base. The engine can still revert to the excerpt under pressure.
-  if (retainToolTurns > 0 && textLimit === undefined && ordinary) {
-    const index = workingAuthorRead(workingMessages, messageTools, bounded, initialCount)
-    if (index !== undefined && index < protectedStart) {
-      const original = workingMessages[index]!
-      const content = requestedSourcePage(runId, String(original.content), journal) ?? original.content
-      if (content !== bounded[index]!.content) {
-        sourceExcerpts.set(index, bounded[index]!)
-        bounded[index] = { ...original, content }
-      }
-    }
-  }
-  if (retainToolTurns > 0 && textLimit === undefined) for (let index = protectedStart; index < bounded.length; index++) {
+  // Explicit page reads keep their original ranges across unrelated turns.
+  if (!reducing) for (let index = initialCount; index < bounded.length; index++) {
     const message = projected[index]!
     if (!['file.read', 'read'].includes(messageTools.get(index) ?? '') || typeof message.content !== 'string') continue
     const content = requestedSourcePage(runId, message.content, journal)
@@ -728,22 +570,5 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
       bounded[index] = { ...message, content }
     }
   }
-  // A file opened during this run has no submitted-page slot. Pair its
-  // current excerpt with the corresponding commit, never with the old open.
-  if (ordinary?.revisedSource && revisedOpenings.size && retainToolTurns > 0 && textLimit === undefined) {
-    for (const [index, name] of messageTools) {
-      if (index < initialCount || name !== 'file.patch' && name !== 'file.write') continue
-      const message = bounded[index]
-      if (message?.role !== 'tool' || typeof message.content !== 'string') continue
-      let receipt
-      try { receipt = JSON.parse(message.content) } catch { continue }
-      const doc = revisedOpenings.get(receipt?.data?.afterVersion)
-      if (!doc || receipt.data.status !== 'applied') continue
-      const currentSource = ordinary.revisedSource(doc, bounded)
-      if (!currentSource) continue
-      sourceExcerpts.set(index, message)
-      bounded[index] = { ...message, content: JSON.stringify({ ...receipt, currentSource }) }
-    }
-  }
-  return { messages: bounded, archivedOverviews, imagesArchived, encodedImageBytesRemoved, toolBytesRemoved, sourceExcerpts }
+  return { messages: bounded, imagesArchived, encodedImageBytesRemoved, toolBytesRemoved, sourceExcerpts }
 }

@@ -88,6 +88,11 @@ it.each([
   let target = ''
   const h = await fixture((request, turn) => {
     catalogs.push(structuredClone(request.tools))
+    for (const [index, message] of request.messages.entries()) {
+      if (message.role !== 'assistant' || !Array.isArray(message.tool_calls)) continue
+      expect(request.messages.slice(index + 1, index + 1 + message.tool_calls.length).map(m => m.tool_call_id))
+        .toEqual((message.tool_calls as { id: string }[]).map(call => call.id))
+    }
     if (turn === 1) return { name: 'tools.load', input: { ...(families.length && { families }), names: ['file.create'] } }
     if (turn === 2) return { name: 'file.create', input: { name } }
     if (turn === 3) {
@@ -125,7 +130,8 @@ it.each([
     if (i >= 2) expect(names).toEqual(expect.arrayContaining(['file.write', 'file.read', 'file.save', 'document.export', 'tools.load']))
     if (i < 5) {
       expect(names).not.toContain('file.search')
-      expect(tools!.find(t => t.name === 'tools.load')!.description).toContain('file.search')
+      // Opening discovery offers names or a directory, not an exhaustive list.
+      expect(tools!.find(t => t.name === 'tools.load')!.inputSchema.properties).toHaveProperty('names')
     } else expect(names).toContain('file.search')
     expect(names).not.toContain('web.search')
   }
@@ -229,11 +235,11 @@ it('keeps one committed edit recoverable and reports a failed save without repla
     if (turn === 1) return { name: 'file.create', input: { name: '演示.glx' } }
     if (turn === 2) { target = lastData(request).target; documentId = lastData(request).documentId; return { name: 'project.read', input: { project: target, path: 'project.json' } } }
     if (turn === 3) return { name: 'project.apply', input: { project: target, path: 'project.json', content: JSON.stringify({ title: '保留的生成内容' }) } }
-    if (turn >= 5) expect(request.messages.some(message => message.role === 'system' && String(message.content).includes('保存文件被占用'))).toBe(true)
   })
   const saving = vi.spyOn(h.host, 'saveWithFact').mockRejectedValue(new DocumentSaveFailure('not-published', new Error('保存文件被占用')))
   const result = await h.run()
   expect(result.status).toBe('partial')
+  expect(result.requests).toHaveLength(4)
   expect(saving).toHaveBeenCalledOnce()
   expect(result.tools.filter(tool => tool.call.name === 'project.apply')).toHaveLength(1)
   expect(result.tools.filter(tool => tool.origin === 'host')).toMatchObject([{ result: { kind: 'error', code: 'delivery-rejected', message: '保存文件被占用' } }])

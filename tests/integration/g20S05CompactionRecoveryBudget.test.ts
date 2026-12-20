@@ -321,8 +321,13 @@ it('lets a pending, never-invoked write proceed after the earlier read ACK was l
   await h.events.readTiming(h.input.conversationId, 'resume')
 })
 
-it.each([['text.replace', 'batch'], ['batch', 'text.replace']] as const)(
-  'blocks an unknown %s side effect replayed through %s after a fresh read', async (oldName, newName) => {
+it.each([
+  ['text.replace', 'batch', 'direct'],
+  ['batch', 'text.replace', 'direct'],
+  ['text.replace', 'batch', 'dependencies'],
+  ['batch', 'text.replace', 'plain-format'],
+] as const)(
+  'blocks an unknown %s side effect replayed through %s after a fresh read (%s)', async (oldName, newName, variant) => {
     let requestCount = 0
     const provider: ModelProvider = { async *stream(request) {
       const reference = refs(request)[0]!
@@ -330,10 +335,11 @@ it.each([['text.replace', 'batch'], ['batch', 'text.replace']] as const)(
         failure: { outcome: 'unknown', kind: 'transport', code: 'fixture-response-lost', message: '结果未知' } }
       else if (requestCount === 2) yield complete(request, [{ id: 'fresh-read', name: 'read', input: { target: reference.target } }])
       else if (requestCount === 3) {
-        const mutation = { name: 'text.replace', input: { target: reference.writable[0]!.target, content: 'DUPLICATE' } }
+        const mutation = { name: 'text.replace', input: { target: reference.writable[0]!.target, content: 'DUPLICATE',
+          ...(variant === 'plain-format' ? { format: 'text' } : {}) } }
         yield complete(request, [{ id: 'replay-attempt', name: newName,
-          input: newName === 'batch' ? { operations: [mutation] } : mutation.input }])
-      } else yield complete(request)
+          input: newName === 'batch' ? { operations: [mutation], ...(variant === 'dependencies' ? { dependsOn: [] } : {}) } : mutation.input }])
+      } else yield complete(request, [], '已保留未确认的写入。')
     } }
     const h = await markdownFixture(`${oldName}-to-${newName}`, provider)
     const first = await h.engine.start(h.input)
@@ -352,7 +358,7 @@ it.each([['text.replace', 'batch'], ['batch', 'text.replace']] as const)(
     expect(final.tools[1]?.result).toMatchObject({ kind: 'error', code: 'unresolved-prior-tool' })
     expect(execute).toHaveBeenCalledTimes(1)
     expect(snapshot).toMatchObject({ revision: 0, undoDepth: 0, model: { source: 'AAA BBB' } })
-    await writeEvidence(`${oldName}-to-${newName}.json`, { oldName, newName, status: final.status,
+    if (variant === 'direct') await writeEvidence(`${oldName}-to-${newName}.json`, { oldName, newName, status: final.status,
       rejectedWrite: final.tools[1]?.result, gatewayExecutions: execute.mock.calls.length,
       revision: snapshot.revision, undoDepth: snapshot.undoDepth })
     await h.events.readTiming(h.input.conversationId, 'first')

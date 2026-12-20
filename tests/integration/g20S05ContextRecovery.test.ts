@@ -265,15 +265,17 @@ it('queries a terminal run lost tool receipt when the task continues without rep
   expect((await h.events.snapshot('conversation')).items.filter(item => item.type === 'document.commit')).toHaveLength(1)
 })
 
-it('blocks a fresh same-name side effect when the previous tool has no recoverable receipt', async () => {
+it.each(['direct', 'batch'])('blocks a fresh same-name side effect when the previous tool has no recoverable receipt (%s)', async mode => {
   let requests = 0
   const provider: ModelProvider = { async *stream(request) {
     requests += 1
     if (requests === 1) yield { requestId: request.requestId, sequence: 1, type: 'response.failed',
       failure: { outcome: 'unknown', kind: 'transport', code: 'lost-response', message: '结果未知' } }
     else if (requests === 2) yield complete(request, [{ id: 'observe', name: 'read', input: { target: refs(request)[0]!.target } }])
-    else if (requests === 3) yield complete(request, [{ id: 'replay-attempt', name: 'text.replace',
-      input: { target: refs(request)[0]!.writable[0]!.target, content: 'DUPLICATE' } }])
+    else if (requests === 3) {
+      const edit = { name: 'text.replace', input: { target: refs(request)[0]!.writable[0]!.target, content: 'DUPLICATE' } }
+      yield complete(request, [{ id: 'replay-attempt', ...(mode === 'batch' ? { name: 'batch', input: { operations: [edit] } } : edit) }])
+    }
     else yield complete(request, [], '原操作结果仍未知，不能重放。')
   } }
   const h = await fixture(provider)
@@ -410,6 +412,9 @@ it('splits summary sources only as the helper input budget requires, including t
   expect(helpers.slice(1).every(request => JSON.parse(String(request.messages[1]!.content)).previous === previous)).toBe(true)
   expect(helpers.every(request => request.selection.parameters?.max_tokens === 4000)).toBe(true)
   expect(final.compacted?.summary).toBe(previous)
+  const next = requests.at(-1)!
+  expect(estimateSerializedTokens(serializeModelPayload(next))).toBeLessThanOrEqual(modelContextBudget(next.selection).inputTokens)
+  expect(JSON.stringify(next.messages)).toContain('已保留前段材料与来源。')
 })
 
 it('stops during budgeted summarization without another provider request or replaying a committed edit', async () => {

@@ -968,7 +968,7 @@ it('keeps a newly opened HTML file in the author view without changing raw reads
   expect(latest(3)).toMatchObject({ version, text: raw.slice(0, 900), view: 'raw', truncated: true })
 })
 
-it('delivers the requested author page once while keeping default file reads and history compact', async () => {
+it('keeps the requested author page unchanged while paging default file reads', async () => {
   const page = '<!doctype html><html><body>' + '道具'.repeat(12500) + '<script>const limits=[6,4]</script></body></html>'
   const { send, requests, workspace, documents } = await fixture([
     { name: 'file.read', input: { path: 'show.html', view: 'author', limit: 64000 } },
@@ -982,7 +982,7 @@ it('delivers the requested author page once while keeping default file reads and
     .map(message => JSON.parse(String(message.content)))
   expect(output(1)).toMatchObject([{ kind: 'read', data: { text: page, view: 'author', truncated: false } }])
   const [prior, current] = output(2)
-  expect(prior.modelDelivery).toMatchObject({ complete: false, source: { sourceId: expect.stringContaining(':tool:') } })
+  expect(prior).toEqual(output(1)[0])
   expect(current.modelDelivery).toMatchObject({ complete: false })
   expect(current.data.nextCursor).toBeTruthy()
 })
@@ -1019,11 +1019,8 @@ it.each(['x'.repeat(9500), '落叶'.repeat(11000)])('keeps one requested author 
       actor: 'human', mutation: { type } })
     expect(session.read()).toMatchObject({ model: { source: type === 'undo' ? page : changed } })
   }
-  // The smaller page uses the normal history excerpt, which includes its tail.
-  const [retired] = outputs(4)
-  expect(retired.archivedContext).toBeTruthy()
-  expect(retired.data?.text).toBeUndefined()
-  expect(JSON.stringify(requests[4].messages)).not.toContain(filler)
+  expect(outputs(4)[0]).toEqual(base)
+  expect(requests[4].messages.slice(0, requests[3].messages.length)).toEqual(requests[3].messages)
 })
 
 it('keeps same-name attachment reads directly available while comparing with the current HTML page', async () => {

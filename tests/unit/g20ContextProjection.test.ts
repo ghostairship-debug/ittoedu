@@ -1,78 +1,57 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
-import type { ModelChatMessage } from '../../src/shared/workbench/modelProvider'
+import { MODEL_DELIVERY_BYTES, modelJsonBytes } from '../../src/core/tools/modelDeliveryBudget'
+import type { ModelChatMessage, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { contextMessageId, contextSourceIndex, projectExecutionContext, initialHistorySources, ContextProjectionMetadata, projectCurrentToolResult } from '../../src/main/workbench/execution/ExecutionContextProjection'
 import { contextReadSchema, readContextMessage } from '../../src/main/workbench/execution/ContextReadTool'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { CHATGPT_RESPONSES_BASE_URL, serializeChatGPTResponsesRequest } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
-import type { ModelSelection } from '../../src/shared/workbench/modelProvider'
+
 const pixels = (id: number) => `data:image/png;base64,${Buffer.from(`purpose-created-image-${id}`).toString('base64')}`
 const picture = (id: number): ModelChatMessage => ({ role: 'user', content: [{ type: 'text', text: `capture ${id}` }, { type: 'image_url', image_url: { url: pixels(id) } }] })
-const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
-it('keeps working pixels available, then references only the archived HTML overview and its original', () => {
-  function round(id: string, name: string, detail = 'overview'): ModelChatMessage[] {
-    return [{ role: 'assistant', content: '历史'.repeat(4500), tool_calls: [{ id, type: 'function',
-      function: { name: modelToolWireName(name), arguments: JSON.stringify({ detail }) } }] },
-    { role: 'tool', tool_call_id: id, content: '{"kind":"read","data":{}}' }]
-  }
-  const frame: ModelChatMessage = { role: 'user', content: [
-    { type: 'text', text: '工具 html.observe 后的真实画面。toolCallId=one; resourceId=png;' },
-    { type: 'image_url', image_url: { url: pixels(1) } }] }
-  const messages: ModelChatMessage[] = [picture(0), ...round('one', 'html.observe'), frame]
-  const current = (tools = [{ name: 'context.read' }]) => projectExecutionContext('run', messages, 1,
-    2, undefined, undefined, undefined, undefined, [], { tools })
-  expect(current().archivedOverviews.size).toBe(0)
-  messages.push(...round('two', 'file.save'))
-  expect(current().archivedOverviews.size).toBe(0)
-  expect(JSON.stringify(current().messages[3])).toContain(pixels(1))
-  messages.push(...round('three', 'file.read'))
-  expect(current([]).archivedOverviews.size).toBe(0)
-  const delivery = current()
-  expect(delivery.messages[0]).toEqual(messages[0])
-  expect([...delivery.archivedOverviews]).toEqual(['run:run:3'])
-  const original = readContextMessage(messages[3]!, contextReadSchema.parse({ sourceId: 'run:run:3', imageIndexes: [0] }))
-  expect(JSON.stringify(original.modelMessage)).toContain(pixels(1))
-  messages.splice(1, 2, ...round('one', 'html.observe', 'full'))
-  expect(current().archivedOverviews.size).toBe(0)
-  messages.splice(1, 2, ...round('other', 'html.observe'))
-  expect(current().archivedOverviews.size).toBe(0)
-})
-
-it('keeps a complete source available across unrelated operations until its own commit or context pressure', () => {
+it('keeps earlier versioned program reads after a commit, with excerpts only under pressure', () => {
+  const path = 'roots/page.program/guide.js'
+  const source = { type: 'source', path, documentId: 'a', revision: 8, basis: 'current',
+    programMember: { path: 'guide.js' }, complete: true, content: 'x'.repeat(10000) }
   const messages: ModelChatMessage[] = []
   const pair = (name: string, data: object) => {
     const id = String(messages.length)
     messages.push({ role: 'assistant', content: '', tool_calls: [{ type: 'function', id,
-      function: { name: modelToolWireName(name), arguments: '{}' } }] },
+      function: { name: modelToolWireName(name), arguments: JSON.stringify({ path }) } }] },
     { role: 'tool', tool_call_id: id, content: JSON.stringify({ kind: 'read', data }) })
   }
-  const path = 'roots/page.program/guide.js', receipt = { documentId: 'a' }
-  pair('project.read', { type: 'source', path, documentId: 'a', revision: 8, basis: 'current',
-    programMember: { path: 'guide.js' }, complete: true, content: 'x'.repeat(10000) })
-  pair('project.apply', { receipt, path: 'workbooks/source.xlsx', commit: 'committed' })
-  pair('project.apply', { receipt: { documentId: 'b' }, path, commit: 'committed' })
-  pair('project.apply', { receipt, path, commit: 'rejected' })
-  const full = projectExecutionContext('r', messages, 0)
-  expect(full.messages[1]).toBe(messages[1])
-  expect(full.sourceExcerpts.get(1)?.content).toContain('archivedContext')
-  expect(projectExecutionContext('r', messages, 0, 0, 2000).messages[1]?.content).not.toBe(messages[1]?.content)
-  pair('project.apply', { receipt, path, commit: 'committed' })
-  expect(projectExecutionContext('r', messages, 0).messages[1]?.content).toContain('archivedContext')
-  messages.splice(-2)
-  pair('project.apply', { receipt, targets: [{ path, commit: 'committed' }] })
-  expect(projectExecutionContext('r', messages, 0).messages[1]?.content).toContain('archivedContext')
-  messages.splice(-2)
-  const callId = 'apply:ptc:2'
-  pair('programmatic.execute', { read: { callId: 'apply' }, children: [{ callId, name: 'project.apply' }],
-    value: { receipt, path, commit: 'committed' } })
-  expect(projectExecutionContext('r', messages, 0).messages[1]).toBe(messages[1])
-  const submitted = projectExecutionContext('r', messages, 0, 2, undefined, undefined, undefined, undefined,
-    [{ callId, call: { name: 'project.apply', input: {} }, result: { kind: 'read', data: {
-      receipt, commit: 'committed', insertedIds: [], operations: [{ kind: 'read', data: { path, commit: 'committed' } }],
-    } } }])
-  expect(submitted.messages[1]?.content).toContain('archivedContext')
+  pair('project.read', source)
+  const first = projectExecutionContext('r', messages, 0).messages
+  pair('project.apply', { receipt: { documentId: 'a', revision: 9 }, path, commit: 'committed' })
+  pair('project.read', { ...source, revision: 9, content: 'updated' })
+  const before = structuredClone(messages)
+  const full = projectExecutionContext('r', messages, 0, 'full')
+  expect(full.messages.slice(0, first.length)).toEqual(first)
+  expect(full.messages).toEqual(before)
+  const bounded = projectExecutionContext('r', messages, 0, 'bounded', 2000)
+  expect(JSON.parse(String(bounded.messages[1]!.content))).toMatchObject({ archivedContext: 'run:r:1' })
+  expect(bounded.messages.slice(-2)).toEqual(before.slice(-2))
+  expect(messages).toEqual(before)
+})
+
+it.each(['read', 'file.read'])('keeps the explicitly requested %s page from its original receipt after another turn', name => {
+  const input = { limit: 12000 }
+  const result = { kind: 'read' as const, data: { text: '页'.repeat(input.limit), version: 'original', nextCursor: 'next' } }
+  const journal = [{ callId: 'page', call: { name, input }, result }]
+  const messages: ModelChatMessage[] = [
+    { role: 'assistant', tool_calls: [{ id: 'page', type: 'function', function: { name: modelToolWireName(name), arguments: JSON.stringify(input) } }] },
+    { role: 'tool', tool_call_id: 'page', content: JSON.stringify({ kind: 'read', data: { text: '页' },
+      modelDelivery: { complete: false, source: { sourceId: 'run:r:tool:page' } } }) },
+  ]
+  const original = structuredClone(messages)
+  const full = () => projectExecutionContext('r', messages, 0, 'full', undefined, undefined, undefined, undefined, journal).messages
+  const delivered = full()
+  expect(JSON.parse(String(delivered[1]!.content))).toEqual(result)
+  messages.push({ role: 'assistant', content: 'Read the requested page' })
+  expect(full().slice(0, 2)).toEqual(delivered)
+  expect(messages.slice(0, 2)).toEqual(original)
 })
 
 it('projects catalog discovery as a source-backed delta while retaining current outcomes and full original receipts', () => {
@@ -125,21 +104,21 @@ it('reuses immutable receipt and image metadata without retaining old projection
   const messages: ModelChatMessage[] = [{ role: 'user', content: urls.map(url => ({ type: 'image_url', image_url: { url } })) },
     { role: 'assistant', content: null, tool_calls: [{ id: 'read', type: 'function', function: { name: 'project.read', arguments: '{}' } }] },
     { role: 'tool', tool_call_id: 'read', content: receipt }, { role: 'assistant', content: 'next round' }]
-  const expected = projectExecutionContext('run', messages, 1, 0)
+  const expected = projectExecutionContext('run', messages, 1, 'bounded')
   const metadata = new ContextProjectionMetadata(), parse = vi.spyOn(JSON, 'parse'), byteLength = vi.spyOn(Buffer, 'byteLength')
   try {
-    expect(projectExecutionContext('run', messages, 1, 0, undefined, new Set(), new Set(), metadata)).toEqual(expected)
-    expect(projectExecutionContext('run', messages, 1, 0, undefined, new Set(), new Set(), metadata)).toEqual(expected)
+    expect(projectExecutionContext('run', messages, 1, 'bounded', undefined, new Set(), new Set(), metadata)).toEqual(expected)
+    expect(projectExecutionContext('run', messages, 1, 'bounded', undefined, new Set(), new Set(), metadata)).toEqual(expected)
     expect(parse.mock.calls.filter(([value]) => value === receipt)).toHaveLength(1)
     for (const url of urls) expect(byteLength.mock.calls.filter(([value]) => value === url)).toHaveLength(1)
     // A changed policy still projects the original receipt at the new limit.
-    const smaller = projectExecutionContext('run', messages, 1, 0, 2000, new Set(), new Set(), metadata)
-    expect(smaller).toEqual(projectExecutionContext('run', messages, 1, 0, 2000))
+    const smaller = projectExecutionContext('run', messages, 1, 'bounded', 2000, new Set(), new Set(), metadata)
+    expect(smaller).toEqual(projectExecutionContext('run', messages, 1, 'bounded', 2000))
     expect(smaller.messages[2]).not.toEqual(expected.messages[2])
     const changedReceipt = JSON.stringify({ kind: 'read', data: { text: 'new result'.repeat(5000) } })
     const changed = [...messages]; changed[2] = { ...messages[2]!, content: changedReceipt }
-    expect(projectExecutionContext('run', changed, 1, 0, undefined, new Set(), new Set(), metadata))
-      .toEqual(projectExecutionContext('run', changed, 1, 0))
+    expect(projectExecutionContext('run', changed, 1, 'bounded', undefined, new Set(), new Set(), metadata))
+      .toEqual(projectExecutionContext('run', changed, 1, 'bounded'))
     expect(parse.mock.calls.filter(([value]) => value === changedReceipt)).toHaveLength(2) // cached path + reference path
   } finally { parse.mockRestore(); byteLength.mockRestore() }
 })
@@ -174,70 +153,78 @@ it('does not serialize the initial payload when it contains no supplied history'
   } finally { stringify.mockRestore() }
 })
 
-it('retires old native source and its call/output together in the actual wire, keeping recent native items and steering intact', () => {
+it('appends small viewport calls with large native reasoning to the OAuth wire until pressure retires complete rounds', () => {
   const selection: ModelSelection = { model: 'fixture', connection: { id: 'local', revision: 1, provider: 'openai',
     protocol: 'chatgpt-responses', baseURL: CHATGPT_RESPONSES_BASE_URL, accountId: 'local',
     auth: { kind: 'oauth', credentialRef: 'local' }, billing: { kind: 'subscription' },
     capabilities: { tools: 'supported', vision: 'supported', stream: 'supported', reasoning: 'supported' } } }
   const messages: ModelChatMessage[] = [{ role: 'system', content: '固定目标与授权' }, { role: 'user', content: '原目标' }]
-  for (const id of ['old', 'recent-one', 'recent-two']) {
-    const name = modelToolWireName('project.apply'), args = JSON.stringify({ target: 'current', content: `${id}-source-` + '源码'.repeat(6000) })
-    messages.push({ role: 'assistant', content: '沿原设计推进', tool_calls: [{ id, type: 'function', function: { name, arguments: args } }],
+  const wire = (items: ModelChatMessage[]) => JSON.parse(serializeChatGPTResponsesRequest({ selection, messages: items })).input as Record<string, unknown>[]
+  const ids = (items: Record<string, unknown>[], type: string) => items.filter(item => item.type === type).map(item => item.call_id)
+  let previous = wire(messages)
+  for (const [generation, width] of [1280, 390, 768].entries()) {
+    const id = 'view-' + width, name = modelToolWireName('html.observe'), viewport = { width, height: 800 }
+    const args = JSON.stringify({ detail: 'overview', viewport })
+    const identity = { documentId: 'doc', epoch: 'epoch', revision: 2, loadId: id }
+    const data = { identity, generation, source: 'isolated-html-preview', viewport, diagnostics: [], structure: ['下一页'],
+      elements: [{ handle: 'element-' + width, text: '下一页' }], image: { resourceId: id, mimeType: 'image/png', ...viewport } }
+    messages.push({ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: args } }],
       nativeResponses: { protocol: 'chatgpt-responses', responseId: id, output: [
-        { type: 'reasoning', id: `${id}-reason`, encrypted_content: `${id}-signature` },
+        { type: 'reasoning', id: id + '-reason', encrypted_content: id + 's'.repeat(12000) },
         { type: 'function_call', call_id: id, name, arguments: args },
-      ] } }, { role: 'tool', tool_call_id: id, content: JSON.stringify({ kind: 'read', data: { status: 'applied', revision: 1 } }) })
+      ] } }, { role: 'tool', tool_call_id: id, content: JSON.stringify({ kind: 'read', data }) },
+    { role: 'user', content: [
+      { type: 'text', text: '工具 html.observe 后的真实画面。toolCallId=' + id + '; resourceId=' + id + ';' },
+      { type: 'image_url', image_url: { url: pixels(width) } }] })
+    const expected = wire(messages)
+    const current = wire(projectExecutionContext('r', messages, 2).messages)
+    expect(current.slice(0, previous.length)).toEqual(previous)
+    expect(current).toEqual(expected)
+    previous = current
   }
+  const calls = ['view-1280', 'view-390', 'view-768']
+  expect(ids(previous, 'function_call')).toEqual(calls)
+  expect(ids(previous, 'function_call_output')).toEqual(calls)
   messages.push({ role: 'user', content: '人工调整：保留我新改的标题' })
-  const before = structuredClone(messages), view = projectExecutionContext('r', messages, 2)
-  const wire = serializeChatGPTResponsesRequest({ selection, messages: view.messages }), input = JSON.parse(wire).input as Record<string, unknown>[]
-  expect(wire).not.toContain('old-source-')
-  expect(wire).not.toContain('old-signature')
-  expect(input.filter(item => item.type === 'function_call').map(item => item.call_id)).toEqual(['recent-one', 'recent-two'])
-  expect(input.filter(item => item.type === 'function_call_output').map(item => item.call_id)).toEqual(['recent-one', 'recent-two'])
-  expect(view.messages.slice(4)).toEqual(messages.slice(4))
-  expect(view.messages.slice(0, 2)).toEqual(messages.slice(0, 2))
-  expect(wire).toContain('人工调整：保留我新改的标题')
-  expect(readContextMessage(messages[2]!, contextReadSchema.parse({ sourceId: 'run:r:2', maxChars: 20000 })).data.text).toContain('old-source-')
+  const before = structuredClone(messages), view = projectExecutionContext('r', messages, 2, 'bounded')
+  const compact = wire(view.messages)
+  expect(ids(compact, 'function_call')).toEqual(['view-768'])
+  expect(ids(compact, 'function_call_output')).toEqual(['view-768'])
+  expect(compact.filter(item => item.type === 'reasoning')).toEqual(previous.filter(item => item.id === 'view-768-reason'))
+  expect(view.messages.slice(0, 2)).toEqual(before.slice(0, 2))
+  expect(view.messages.slice(-4)).toEqual(before.slice(-4))
+  expect(JSON.stringify(compact)).not.toContain(pixels(1280))
+  const sourceId = contextMessageId('r', 4)
+  expect(JSON.stringify(view.messages[4])).toContain(sourceId)
+  const frame = readContextMessage(messages[4]!, contextReadSchema.parse({ sourceId, imageIndexes: [0] }))
+  expect(JSON.stringify(frame.modelMessage)).toContain(pixels(1280))
+  expect(readContextMessage(messages[2]!, contextReadSchema.parse({ sourceId: 'run:r:2' })).data.text).toContain('1280')
   expect(messages).toEqual(before)
-  // An incomplete old round cannot be retired: no invented successful output.
-  const incomplete = messages.filter(message => message.tool_call_id !== 'old')
-  expect(projectExecutionContext('r', incomplete, 2).messages[2]).toEqual(incomplete[2])
+  const incomplete = messages.filter(message => message.tool_call_id !== 'view-1280')
+  expect(projectExecutionContext('r', incomplete, 2, 'bounded').messages[2]).toEqual(incomplete[2])
 })
 
-it('M26 old images leave only the working view while originals, first input and latest two captures remain exact', () => {
-  const messages: ModelChatMessage[] = [{ role: 'system', content: 'frozen scope' }, picture(0), picture(1), picture(2), picture(3), picture(4)]
-  const original = hash(messages), result = projectExecutionContext('run-one', messages, 2)
-  expect(hash(messages)).toBe(original)
-  expect(result.messages.slice(0, 2)).toEqual(messages.slice(0, 2))
-  expect(result.messages.slice(-2)).toEqual(messages.slice(-2))
-  expect(JSON.stringify(result.messages[2])).not.toContain(pixels(1))
-  expect(JSON.stringify(result.messages[2])).toContain(contextMessageId('run-one', 2))
-  expect(result.imagesArchived).toBe(2)
-  expect(result.encodedImageBytesRemoved).toBe(Buffer.byteLength(pixels(1)) + Buffer.byteLength(pixels(2)))
-  const fetched = readContextMessage(messages[2]!, contextReadSchema.parse({ sourceId: contextMessageId('run-one', 2), imageIndexes: [0] }))
-  expect(fetched.data).toMatchObject({ imagesPrepared: 1, images: [{ index: 0, available: true }] })
-  expect(fetched.modelMessage?.content).toEqual(expect.arrayContaining([{ type: 'image_url', image_url: { url: pixels(1) } }]))
-})
-
-
-it('M26 archives complete large old rounds while recent pairs and original message indexes remain readable', () => {
+it('bounds single tool deliveries in full history and keeps original offsets after pressure archives large calls', () => {
   const messages: ModelChatMessage[] = [{ role: 'system', content: 'permission is unchanged' }]
   for (let i = 0; i < 3; i++) messages.push({ role: 'assistant', tool_calls: [{ id: `call-${i}`, type: 'function', function: { name: 'file.read', arguments: JSON.stringify({ data: `${i}`.repeat(9000) }) } }] },
     { role: 'tool', tool_call_id: `call-${i}`, content: JSON.stringify({ kind: 'read', text: '中文'.repeat(9000) }) })
-  const original = hash(messages), view = projectExecutionContext('r', messages, 1)
-  expect(hash(messages)).toBe(original)
-  expect(view.messages.map(message => message.role)).toEqual(['system', 'assistant', 'assistant', 'assistant', 'tool', 'assistant', 'tool'])
-  expect(view.messages.filter(message => message.role === 'tool').map(message => message.tool_call_id)).toEqual(['call-1', 'call-2'])
-  expect(view.messages[1]!.tool_calls).toBeUndefined()
-  expect(view.messages[1]!.content).toContain('run:r:1')
-  expect(JSON.stringify(view.messages[1])).not.toContain('archivedArguments')
-  expect(view.messages[3]).toEqual(messages[3])
-  expect(view.messages[5]).toEqual(messages[5])
-  for (const index of [4, 6]) {
-    expect(view.messages[index].tool_call_id).toBe(messages[index].tool_call_id)
-    expect(JSON.parse(String(view.messages[index].content)).modelDelivery).toMatchObject({ complete: false, sourceId: `run:r:${index}` })
+  const original = structuredClone(messages), full = projectExecutionContext('r', messages, 1)
+  for (const index of [2, 4, 6]) {
+    expect(full.messages[index - 1]).toEqual(original[index - 1])
+    const output = full.messages[index]!
+    expect(output.tool_call_id).toBe(original[index]!.tool_call_id)
+    expect(modelJsonBytes(output.content)).toBeLessThanOrEqual(MODEL_DELIVERY_BYTES)
+    expect(JSON.parse(String(output.content)).modelDelivery).toMatchObject({ complete: false, sourceId: `run:r:${index}` })
   }
+  const view = projectExecutionContext('r', messages, 1, 'bounded')
+  expect(view.messages.map(message => message.role)).toEqual(['system', 'assistant', 'assistant', 'assistant', 'assistant', 'assistant', 'tool'])
+  expect(view.messages.slice(-2)).toEqual(full.messages.slice(-2))
+  for (const index of [1, 3]) {
+    expect(view.messages[index]!.tool_calls).toBeUndefined()
+    expect(view.messages[index]!.content).toContain(`run:r:${index}`)
+    expect(view.messages[index + 1]!.content).toContain(`run:r:${index + 1}`)
+  }
+  expect(messages).toEqual(original)
   expect(view.toolBytesRemoved).toBeGreaterThan(20000)
   const first = readContextMessage(messages[2]!, contextReadSchema.parse({ sourceId: 'run:r:2', maxChars: 6000 }))
   const next = readContextMessage(messages[2]!, contextReadSchema.parse({ sourceId: 'run:r:2', offset: first.data.nextOffset, maxChars: 12000 }))
@@ -276,7 +263,7 @@ it('retains unknown apply, save and export facts from both current and stored op
         { role: 'tool', tool_call_id: 'call', content: JSON.stringify({ kind: 'read', data, padding: 'x'.repeat(9000) }) },
         { role: 'assistant', content: 'The receipt has been consumed' },
       ]
-      const view = projectExecutionContext('r', messages, 0, 0)
+      const view = projectExecutionContext('r', messages, 0, 'bounded')
       expect(view.messages[0]).toEqual(messages[0])
       expect(JSON.parse(view.messages[1]!.content as string).receipt).toMatchObject(fact)
     }
@@ -286,42 +273,36 @@ it('retains unknown apply, save and export facts from both current and stored op
     { role: 'tool', tool_call_id: 'read', content: JSON.stringify({ kind: 'read', data: apply, padding: 'x'.repeat(9000) }) },
     { role: 'assistant', content: 'The receipt has been consumed' },
   ]
-  expect(JSON.parse(projectExecutionContext('r', ordinaryRead, 0, 0).messages[1]!.content as string).receipt).not.toHaveProperty('commit')
+  expect(JSON.parse(projectExecutionContext('r', ordinaryRead, 0, 'bounded').messages[1]!.content as string).receipt).not.toHaveProperty('commit')
 })
 
-it('sends a newly requested six-image batch once, then retains individual recent pictures rather than two whole batches', () => {
-  const first: ModelChatMessage = { role: 'system', content: 'scope' }
-  const batch: ModelChatMessage = { role: 'user', content: Array.from({ length: 6 }, (_, i) => ({ type: 'image_url', image_url: { url: pixels(i) } })) }
-  const request: ModelChatMessage = { role: 'assistant', content: null, tool_calls: [{ id: 'observe', type: 'function', function: { name: 'view.observe', arguments: '{}' } }] }
-  const result: ModelChatMessage = { role: 'tool', tool_call_id: 'observe', content: '{}' }
-  const pending = [first, request, result, batch], original = hash(pending)
-  expect(projectExecutionContext('r', pending, 1).messages.at(-1)).toEqual(batch)
-  const later = [...pending, { role: 'assistant', content: 'observed' } as ModelChatMessage]
-  const projected = projectExecutionContext('r', later, 1)
-  const parts = projected.messages[3]!.content as { type: string }[]
-  expect(parts.filter(part => part.type === 'image_url')).toHaveLength(2)
+it.each(['initial', 'observation'])('delivers a fresh six-image %s batch intact and retires consumed pixels only under pressure', origin => {
+  const images = Array.from({ length: 6 }, (_, i) => ({ type: 'image_url', image_url: { url: pixels(i) } }))
+  const batch: ModelChatMessage = { role: 'user', content: images }
+  const messages: ModelChatMessage[] = [{ role: 'system', content: 'scope' }]
+  if (origin === 'observation') messages.push(
+    { role: 'assistant', content: null, tool_calls: [{ id: 'observe', type: 'function', function: { name: 'view.observe', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'observe', content: '{}' })
+  const index = messages.push(batch) - 1
+  const initial = origin === 'initial' ? messages.length : 1
+  const before = structuredClone(messages)
+  expect(projectExecutionContext('r', messages, initial, 'bounded').messages).toEqual(before)
+  messages.push({ role: 'assistant', content: 'observed' })
+  expect(projectExecutionContext('r', messages, initial).messages.slice(0, index + 1)).toEqual(before)
+  const projected = projectExecutionContext('r', messages, initial, 'bounded')
+  const parts = projected.messages[index]!.content as { type: string }[]
+  expect(parts.filter(part => part.type === 'image_url')).toEqual(images.slice(-2))
   expect(projected.imagesArchived).toBe(4)
+  expect(projected.encodedImageBytesRemoved).toBe([0, 1, 2, 3].reduce((sum, i) => sum + Buffer.byteLength(pixels(i)), 0))
+  const sourceId = contextMessageId('r', index)
+  expect(JSON.stringify(parts[0])).toContain(sourceId)
   expect(JSON.stringify(parts[0])).toContain('imageIndexes=[0]')
-  expect(hash(pending)).toBe(original)
-  const reread = readContextMessage(batch, contextReadSchema.parse({ sourceId: 'run:r:3', imageIndexes: [0, 1, 2, 3, 4, 5] }))
+  const reread = readContextMessage(batch, contextReadSchema.parse({ sourceId, imageIndexes: [0, 1, 2, 3, 4, 5] }))
   expect(reread.data.imagesPrepared).toBe(6)
+  expect(messages.slice(0, index + 1)).toEqual(before)
 })
 
-
-it('sends every explicit initial image on the first model turn and archives older initial pixels only after acknowledgement', () => {
-  const initial: ModelChatMessage[] = [{ role: 'system', content: 'fixed scope' }, { role: 'user', content:
-    Array.from({ length: 6 }, (_, i) => ({ type: 'image_url', image_url: { url: pixels(i) } })) }]
-  expect(projectExecutionContext('initial', initial, 2).messages).toEqual(initial)
-  const messages = [...initial, { role: 'assistant', content: '已观察六张图' } as ModelChatMessage]
-  const before = hash(messages), next = projectExecutionContext('initial', messages, 2)
-  expect(next.imagesArchived).toBe(4)
-  expect(JSON.stringify(next.messages)).not.toContain(pixels(0))
-  expect(hash(messages)).toBe(before)
-  const reread = readContextMessage(initial[1]!, contextReadSchema.parse({ sourceId: 'run:initial:1', imageIndexes: [0, 1] }))
-  expect(reread.data.imagesPrepared).toBe(2)
-})
-
-it('archives only superseded HTML snapshots while current native rounds, latest handles, failures and original sources stay complete', () => {
+it('preserves HTML diagnostics, failures and unknown actions during bounded delivery', () => {
   const identity = { runId: 'r', documentId: 'html-doc', epoch: 'epoch', revision: 2,
     bindingVersion: 1, leaseId: 'lease', loadId: 'load', url: 'courseware-preview://lesson/module.html' }
   const observation = (generation: number) => ({ kind: 'read', data: { identity, generation, source: 'isolated-html-preview',
@@ -349,8 +330,7 @@ it('archives only superseded HTML snapshots while current native rounds, latest 
     ...round('current-2', 'file.read', { kind: 'read', data: { text: 'x'.repeat(9000) } }),
     ...round('current-3', 'file.read', { kind: 'read', data: { text: 'y'.repeat(9000) } })]
   const before = structuredClone(messages)
-  // A consumed observation cannot pin all later rounds; only the newest producing round is protected.
-  const view = projectExecutionContext('r', messages, 1, 0, 300)
+  const view = projectExecutionContext('r', messages, 1, 'bounded', 2000)
   const old = JSON.parse(view.messages[2]!.content as string)
   expect(old).toMatchObject({ kind: 'read', data: { archivedContext: 'run:r:2', observationStatus: 'historical',
     identity, generation: 1, diagnostics: observation(1).data.diagnostics, errors: observation(1).data.errors,
@@ -376,14 +356,13 @@ it('archives only superseded HTML snapshots while current native rounds, latest 
   expect(reread.data.text).toBe(messages[2]!.content)
 })
 
-
 it('archives consumed long tool rounds after an old steering message without changing source indexes or the newest round', () => {
   const messages: ModelChatMessage[] = [{ role: 'system', content: 'fixed' }, { role: 'user', content: 'goal' }, { role: 'user', content: 'keep the blue title' }]
   for (let index = 0; index < 6; index++) messages.push(
     { role: 'assistant', content: null, tool_calls: [{ id: `step-${index}`, type: 'function', function: { name: 'file.read', arguments: '{}' } }] },
     { role: 'tool', tool_call_id: `step-${index}`, content: `original-${index}:` + 'source data '.repeat(3000) })
   messages.push({ role: 'user', content: 'A new adjustment awaiting its first model response' })
-  const original = structuredClone(messages), view = projectExecutionContext('long', messages, 2, 0, 800)
+  const original = structuredClone(messages), view = projectExecutionContext('long', messages, 2, 'bounded', 800)
   expect(view.toolBytesRemoved).toBeGreaterThan(120000)
   expect(view.messages[2]).toEqual(messages[2])
   expect(view.messages.at(-3)).toEqual(messages.at(-3))
@@ -397,7 +376,6 @@ it('archives consumed long tool rounds after an old steering message without cha
   expect(messages).toEqual(original)
 })
 
-
 it('projects consumed initial history by complete native rounds while retaining the original user constraints and latest suffix', () => {
   const messages: ModelChatMessage[] = [{ role: 'system', content: 'fixed host policy' }]
   const historical = new Set<number>()
@@ -409,35 +387,18 @@ it('projects consumed initial history by complete native rounds while retaining 
       { role: 'tool', tool_call_id: id, content: JSON.stringify({ kind: 'read', data: { status: 'written', path: `${id}.html` } }) })
   }
   messages.push({ role: 'user', content: 'Current request: preserve my blue title and never overwrite lesson B' })
-  const original = structuredClone(messages), view = projectExecutionContext('history', messages, messages.length, 2, undefined, historical)
+  const original = structuredClone(messages)
+  expect(projectExecutionContext('history', messages, messages.length, 'full', undefined, historical).messages).toEqual(original)
+  const view = projectExecutionContext('history', messages, messages.length, 'bounded', undefined, historical)
   expect(view.messages[1].tool_calls).toBeUndefined()
   expect(view.messages[1].nativeResponses).toBeUndefined()
   expect(view.messages[1].content).toContain('run:history:1')
-  expect(view.messages.slice(3)).toEqual(messages.slice(3))
+  expect(view.messages[3].content).toContain('run:history:3')
+  expect(view.messages.slice(5)).toEqual(messages.slice(5))
   expect(messages).toEqual(original)
 })
 
-it('retires consumed note snapshots into source references without rewriting the current signed tool round', () => {
-  const messages: ModelChatMessage[] = [{ role: 'user', content: 'Keep the original constraints' }]
-  for (const [id, remaining] of [['old-note', 'old required item'], ['latest-note', 'current item']] as const) {
-    const argumentsText = JSON.stringify({ remaining: [remaining] })
-    messages.push({ role: 'assistant', tool_calls: [{ id, type: 'function', function: { name: 'task.note', arguments: argumentsText } }],
-      nativeResponses: { protocol: 'chatgpt-responses', responseId: id, output: [{ type: 'function_call', call_id: id, name: 'task.note', arguments: argumentsText }] } },
-      { role: 'tool', tool_call_id: id, content: JSON.stringify({ kind: 'read', data: { workingNote: { remaining: [remaining] } } }) })
-  }
-  messages.push({ role: 'assistant', content: 'The host currentWork is the current advisory record' })
-  const original = structuredClone(messages), view = projectExecutionContext('notes', messages, 1)
-  expect(JSON.stringify(view.messages)).not.toContain('old required item')
-  expect(JSON.stringify(view.messages)).toContain('current item') // Latest receipt is the one current note source.
-  expect(view.messages[1].tool_calls).toBeUndefined()
-  expect(view.messages[3]).toEqual(messages[3])
-  expect(view.messages[2].content).toContain('run:notes:2')
-  expect(view.messages[0]).toEqual(messages[0])
-  expect(messages).toEqual(original)
-})
-
-
-it('retires a consumed mixed note round legally and keeps its formal operation receipt readable', () => {
+it('keeps signed notes stable across updates and retires a mixed round with its formal receipt only under pressure', () => {
   const calls = [
     { id: 'edit', type: 'function' as const, function: { name: 'text.replace', arguments: '{"content":"written"}' } },
     { id: 'note', type: 'function' as const, function: { name: 'task.note', arguments: '{"remaining":["superseded required work"]}' } },
@@ -449,7 +410,11 @@ it('retires a consumed mixed note round legally and keeps its formal operation r
     { role: 'assistant', tool_calls: [{ id: 'new-note', type: 'function', function: { name: 'task.note', arguments: '{"remaining":[]}' } }] },
     { role: 'tool', tool_call_id: 'new-note', content: '{"kind":"read","data":{"workingNote":{"remaining":[]}}}' },
     { role: 'assistant', content: 'the old round has been consumed' }]
-  const before = structuredClone(messages), view = projectExecutionContext('mixed', messages, 1)
+  const before = structuredClone(messages)
+  expect(projectExecutionContext('mixed', messages, 1).messages).toEqual(before)
+  const view = projectExecutionContext('mixed', messages, 1, 'bounded')
+  expect(view.messages.slice(4)).toEqual(before.slice(4))
+  expect(view.messages[3].content).toContain('run:mixed:3')
   expect(JSON.stringify(view.messages)).not.toContain('superseded required work')
   expect(view.messages[1].tool_calls).toBeUndefined()
   expect(view.messages[1].nativeResponses).toBeUndefined()
@@ -465,7 +430,7 @@ it('turns historical continuity overlap into an exact readback source without lo
     continuity, notice: '历史索引，不是重新发送的附件或原文。' }) }
   const messages: ModelChatMessage[] = [{ role: 'user', content: 'Original constraint: retain blue' }, original,
     { role: 'user', content: 'Current task: edit title only' }]
-  const view = projectExecutionContext('current', messages, messages.length, 2, undefined, new Set([0, 1]))
+  const view = projectExecutionContext('current', messages, messages.length, 'full', undefined, new Set([0, 1]))
   const projected = JSON.parse(String(view.messages[1].content))
   expect(projected).toMatchObject({ sourceId: 'run:prior:6', archivedContext: 'run:current:1', text: 'Prior final result',
     continuity: { sourceRunId: 'prior', workingNoteSource: { continuationRunId: 'prior' }, operationSources: [{ sourceId: 'run:prior:5' }] } })

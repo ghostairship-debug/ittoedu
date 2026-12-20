@@ -28,12 +28,19 @@ const isImage = (part: unknown): part is ImagePart => !!part && typeof part === 
  * Keeping the journal intact is what makes context.read restore exact originals
  * after a stop/restart, when a live observation resource may no longer exist. */
 export class ExecutionModelImageProjection {
-  private readonly cache = new WeakMap<object, { url: string; edge: number; value: Promise<ProjectedImage | null> }>()
+  private readonly cache = new WeakMap<object, { url: string; edge: number; value: Promise<ProjectedImage | null>;
+    representation?: { position?: OriginalPosition; parts: ModelJsonObject[] } }>()
+  private readonly overviews = new WeakSet<object>()
+  /** Only host-captured preview frames. Never classify user images from text. */
+  markOverview(message: ModelChatMessage) {
+    if (Array.isArray(message.content)) for (const part of message.content)
+      if (isImage(part)) this.overviews.add(part.image_url)
+  }
   private positions = new WeakMap<object, OriginalPosition>()
   private originals?: readonly ModelChatMessage[]
   private indexed = 0
   constructor(private readonly options: {
-    prepare?(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, edge?: number): Promise<ProjectedImage | null>
+    prepare?(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, edge?: number, overview?: boolean): Promise<ProjectedImage | null>
     onFailure?(error: unknown): void | Promise<void>
   } = {}) {}
 
@@ -41,9 +48,8 @@ export class ExecutionModelImageProjection {
     runId: string
     originals: readonly ModelChatMessage[]
     signal?: AbortSignal
-    /** Explicit first-send attachments and full-detail reads bypass compression this round. */
+    /** Keep explicit attachment representations stable across turns. */
     originalMessages?: ReadonlySet<ModelChatMessage>
-    archivedOverviews?: ReadonlySet<string>
   }): Promise<ModelChatMessage[]> {
     input.signal?.throwIfAborted()
     if (input.originals !== this.originals || this.indexed > input.originals.length) {
@@ -68,16 +74,15 @@ export class ExecutionModelImageProjection {
         // high is the existing full-detail request. image.preview original and
         // context.read explicitly select it; do not shrink a requested detail.
         if (!isImage(part) || part.image_url.detail === 'high') { content.push(part as ModelJsonObject); continue }
-        const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\r\n]+)$/.exec(part.image_url.url)
-        if (!match) { content.push(part as ModelJsonObject); continue }
         // A low-detail preview is for the overall layout. Preserve the original
         // viewport and handles, and keep the full-resolution read address.
         const position = this.positions.get(part.image_url)
-        const overview = position && input.archivedOverviews?.has(position.sourceId)
-        const edge = part.image_url.detail === 'low' || overview ? 768 : 2048
+        const edge = part.image_url.detail === 'low' ? 768 : 2048
         let cached = this.cache.get(part.image_url)
         if (!cached || cached.url !== part.image_url.url || cached.edge !== edge) {
-          const value = (this.options.prepare ?? prepareModelImage)(Buffer.from(match[2]!, 'base64'), match[1]!, input.signal, edge).catch(async error => {
+          const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\r\n]+)$/.exec(part.image_url.url)
+          if (!match) { content.push(part as ModelJsonObject); continue }
+          const value = (this.options.prepare ?? prepareModelImage)(Buffer.from(match[2]!, 'base64'), match[1]!, input.signal, edge, this.overviews.has(part.image_url)).catch(async error => {
             input.signal?.throwIfAborted()
             if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') throw error
             // This is optional transport preparation, not a new image-admission
@@ -94,12 +99,17 @@ export class ExecutionModelImageProjection {
           this.cache.set(part.image_url, cached)
           void value.catch(() => { if (this.cache.get(part.image_url)?.value === value) this.cache.delete(part.image_url) })
         }
+        if (cached.representation && cached.representation.position === position) {
+          content.push(...cached.representation.parts)
+          changed = true
+          continue
+        }
         const projected = await cached.value
         input.signal?.throwIfAborted()
         if (!projected) { content.push(part as ModelJsonObject); continue }
         const represented: ModelJsonObject[] = [{ type: 'text', text: '模型观察图的表示信息（上一回执仍描述原图；不改变捕获身份、元素句柄或权限）：'
           + JSON.stringify({ ...projected.facts, ...(position ? { originalRead: { sourceId: position.sourceId, imageIndexes: [position.imageIndex] } } : {}),
-            notice: '需要小字或图示细节时显式回读原图；以下图片对应本表示的尺寸、类型和字节长度。' }) },
+            notice: (projected.facts.mimeType === 'image/webp' ? '布局预览使用有损压缩。' : '') + '需要小字或图示细节时显式回读原图；以下图片对应本表示的尺寸、类型和字节长度。' }) },
           { ...projected.image, image_url: { ...projected.image.image_url,
             ...(part.image_url.detail ? { detail: part.image_url.detail } : {}) } } as unknown as ModelJsonObject]
         // Count the complete transport representation, including its mandatory
@@ -108,6 +118,7 @@ export class ExecutionModelImageProjection {
         if (Buffer.byteLength(JSON.stringify(represented)) >= Buffer.byteLength(JSON.stringify([part]))) {
           content.push(part as ModelJsonObject); continue
         }
+        cached.representation = { position, parts: represented }
         content.push(...represented)
         changed = true
       }
@@ -120,7 +131,7 @@ export class ExecutionModelImageProjection {
 /** Uses the app's existing lazy native decoder and derivative sizing rule.
  * Unclassified text/diagrams retain a lossless carrier; no photo classifier or
  * paid request is involved. Animated/vector originals keep their semantics. */
-async function prepareModelImage(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, edge = 2048): Promise<ProjectedImage | null> {
+async function prepareModelImage(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, edge = 2048, overview = false): Promise<ProjectedImage | null> {
   signal?.throwIfAborted()
   const traits = imageDerivativeTraits(bytes, mimeType)
   if (traits.animated || mimeType === 'image/svg+xml') return null
@@ -135,14 +146,18 @@ async function prepareModelImage(bytes: Uint8Array, mimeType: string, signal?: A
   const swapped = metadata.orientation !== undefined && metadata.orientation >= 5 && metadata.orientation <= 8
   const size = { width: swapped ? metadata.height : metadata.width, height: swapped ? metadata.width : metadata.height }
   const plan = imageDerivativePlan(size, mimeType, traits, { width: edge, height: edge, dpr: 1, fit: 'contain', quality: 'detail' })
-  const output = await decoder(original, { failOn: 'error' }).rotate()
+  // Use a compact working copy from the very first overview. Keep the
+  // viewport resolution and lossless source for details or pixel inspection.
+  const pipeline = decoder(original, { failOn: 'error' }).rotate()
     .resize({ width: plan.width, height: plan.height, fit: 'inside', withoutEnlargement: true })
-    .png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer({ resolveWithObject: true })
+  const imageType = overview ? 'image/webp' : 'image/png'
+  const output = await (overview ? pipeline.webp({ quality: 92, smartSubsample: true })
+    : pipeline.png({ compressionLevel: 9, adaptiveFiltering: true })).toBuffer({ resolveWithObject: true })
   signal?.throwIfAborted()
   // Do not enlarge a compact, correctly oriented source just to rename it.
   if (!plan.resized && (!metadata.orientation || metadata.orientation === 1)
     && (mimeType === 'image/png' || mimeType === 'image/jpeg') && output.data.byteLength >= bytes.byteLength) return null
-  const facts: ModelImageFacts = { resourceId: `model-image:${hash(output.data)}`, mimeType: 'image/png',
+  const facts: ModelImageFacts = { resourceId: `model-image:${hash(output.data)}`, mimeType: imageType,
     width: output.info.width, height: output.info.height, byteLength: output.data.byteLength,
     original: { digest: `sha256:${hash(bytes)}`, mimeType, width: size.width, height: size.height, byteLength: bytes.byteLength } }
   return { image: { type: 'image_url', image_url: { url: `data:${facts.mimeType};base64,${output.data.toString('base64')}` } }, facts }

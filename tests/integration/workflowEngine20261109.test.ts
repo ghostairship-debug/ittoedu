@@ -735,3 +735,19 @@ it('retains a completed write but replans an unstarted sibling with a new attemp
   expect(ended.tools.find(tool => tool.callId === obsoleteCallId)?.notInvokedReason).toBe('steering')
   expect((await new ExecutionRunStore(h.runsDirectory).read(ended.runId))?.workflow).toEqual(ended.workflow)
 })
+
+it('retains the active stage and its dependency across pressure without a summary provider', async () => {
+  const h = await fixture((request, turn) => {
+    if (turn === 1) return { content: '保留尾页批注' }
+    const stage = currentStage(request)
+    expect(stage.current?.task).toBe('根据前阶段成果完成交付')
+    expect(JSON.stringify(stage.current?.inputs)).toContain('保留尾页批注')
+    if (turn === 2) return { content: 'x'.repeat(400_000), calls: [{ name: 'file.list', input: {} }] }
+    return { content: '已完成' }
+  })
+  const ended = await h.run({ workflow: stages(), selection: { ...selection, contextWindow: 110_000 } })
+  expect(h.providerErrors).toEqual([])
+  expect(ended.status).toBe('completed')
+  expect(ended.compacted?.fromMessage).toBeDefined()
+  expect(h.requests).toHaveLength(3)
+})

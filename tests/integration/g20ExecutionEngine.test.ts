@@ -528,7 +528,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     continueStream.resolve()
     const final = await h.engine.wait(started.runId)
     expect(final.status).toBe('completed'); expect(requests).toHaveLength(2); expect(executeSpy).toHaveBeenCalledTimes(1)
-    expect(lookupSpy).toHaveBeenLastCalledWith(started.runId, final.tools[0]!.callId, final.tools[0]!.call)
+    expect(lookupSpy.mock.calls.at(-1)?.slice(0, 3)).toEqual([started.runId, final.tools[0]!.callId, final.tools[0]!.call])
     await expect(lookupSpy.mock.results.at(-1)!.value).resolves.toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
     expect(h.session.read().model).toMatchObject({ source: '前文 新的😀内容\n第二行\\引用" 后文' })
     expect(h.other.read().model).toMatchObject({ source: '另一份文档' })
@@ -588,7 +588,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const execute = vi.spyOn(h.gateway, 'execute')
     const started = await h.engine.start(h.input), run = await h.engine.wait(started.runId)
     expect(begin).toHaveBeenCalledTimes(1)
-    expect(execute).toHaveBeenCalledWith(started.runId, run.tools[0]!.callId, expect.objectContaining({ name: 'text.replace' }))
+    expect(execute.mock.calls.map(call => call.slice(0, 3))).toContainEqual([started.runId, run.tools[0]!.callId, expect.objectContaining({ name: 'text.replace' })])
     expect(run).toMatchObject({ status: 'completed', tools: [{ result: { kind: 'document-operation', result: { status: 'applied' } } }] })
     const changed = h.session.read()
     expect(changed).toMatchObject({ revision: 1, undoDepth: 1, model: { source: '前文 NEW 后文' } })
@@ -933,14 +933,16 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     h.input.documents[0].selection = [{ kind: 'markdown-range', from: 3, to: 6 }]
     const run = await h.engine.start(h.input), final = await h.engine.wait(run.runId)
     expect(h.session.read()).toMatchObject({ revision: 0, undoDepth: 0, model: { source: '前文 OLD 后文' } })
-    expect(final.tools[0].result).toMatchObject({ kind: 'error', code: 'not-authorized' })
+    // The stream parser rejects a switch from the writable default to a
+    // different, read-only handle before the gateway can execute it.
+    expect(final.tools[0].result).toMatchObject({ kind: 'error', code: 'invalid-tool-arguments', message: '工具调用的编辑目标已改变' })
     await h.engine.recover(); await h.engine.recover()
     const page = await h.events.readPage({ conversationId: 'conversation' })
     expect(page.events.filter(value => value.type === 'run.end')).toHaveLength(1)
     expect(page.events.some(value => value.type === 'run.state' && value.data.status === 'running')).toBe(true)
     expect(page.events.some(value => value.type === 'tool' && value.update === 'append' && value.data.status === 'running' && value.data.input === undefined)).toBe(true)
     expect(page.events.every(value => value.type !== 'tool' || value.data.input === undefined)).toBe(true)
-    expect(page.events.some(value => value.type === 'tool' && value.data.output?.includes('not-authorized'))).toBe(true)
+    expect(page.events.some(value => value.type === 'tool' && value.data.output?.includes('invalid-tool-arguments'))).toBe(true)
     expect(page.events.filter(value => value.type === 'document.commit')).toHaveLength(0)
   })
 
@@ -1580,10 +1582,10 @@ it('aligns OAuth streamed edits and multiple tools after reasoning and message i
   expect(turns).toBe(2)
 })
 
-it('archives whole OAuth rounds on actual wire and never resurrects old native payloads in later turns', async () => {
-  const wires: string[] = [], requests: ModelRequest[] = []; let turns = 0
+it('keeps opaque native history append-only while provider usage and the new items fit the window', async () => {
+  const wires: string[] = []; let turns = 0
   const provider: ModelProvider = { async *stream(request) {
-    requests.push(structuredClone(request)); wires.push(serializeChatGPTResponsesRequest(request)); turns++
+    wires.push(serializeChatGPTResponsesRequest(request)); turns++
     if (turns > 4) { yield complete(request); return }
     const call = { id: `call-${turns}`, name: turns % 2 ? 'read' : 'inspect', argumentsText: JSON.stringify({ target: refsOf(request)[0].target }) }
     const event = complete(request, [call], `turn-${turns}`)
@@ -1595,7 +1597,7 @@ it('archives whole OAuth rounds on actual wire and never resurrects old native p
     yield event
   } }
   const h = await fixture(provider)
-  // Projection archives complete old native rounds before budget compaction is necessary.
+  // The encrypted envelope grows past the raw estimate, but the measured input remains small.
   const oauth = { ...selection, contextWindow: 600_000, connection: { ...selection.connection, provider: 'openai', protocol: 'chatgpt-responses' as const,
     baseURL: CHATGPT_RESPONSES_BASE_URL, auth: { kind: 'oauth' as const, credentialRef: 'fixture-only' } } }
   const engine = new ExecutionEngine({ registry: h.registry, gateway: h.gateway, edits: h.edits, runs: h.runs,
@@ -1603,16 +1605,13 @@ it('archives whole OAuth rounds on actual wire and never resurrects old native p
   const started = await engine.start({ ...h.input, selection: oauth }), final = await engine.wait(started.runId)
   expect(final.status).toBe('completed')
   expect(wires).toHaveLength(5)
-  expect(wires[3]).not.toContain('MARKER-1-')
-  expect(wires[4]).not.toContain('MARKER-1-')
-  expect(wires[3]).toContain('MARKER-2-' + 'x'.repeat(550_000))
+  expect(final.compacted).toBeUndefined()
+  for (let i = 1; i < wires.length; i++) {
+    const previous = JSON.parse(wires[i - 1]!).input
+    expect(JSON.parse(wires[i]!).input.slice(0, previous.length)).toEqual(previous)
+  }
+  expect(wires.at(-1)).toContain('MARKER-1-' + 'x'.repeat(550_000))
   expect(JSON.stringify(final.messages)).toContain('MARKER-1-' + 'x'.repeat(550_000))
-  const archived = requests[3].messages.find(message => typeof message.content === 'string' && message.content.includes('"archivedContext"') && message.content.includes('"call-1"'))!
-  expect(archived).toBeDefined()
-  const archive = JSON.parse(String(archived.content))
-  expect(archive.archivedContext).toMatch(new RegExp(`^run:${started.runId}:\\d+$`))
-  expect(archive.calls).toEqual([{ id: 'call-1', name: 'read', resultSourceId: expect.stringMatching(new RegExp(`^run:${started.runId}:\\d+$`)) }])
-  expect(JSON.parse(wires[3]).input.filter((item: { type: string }) => item.type === 'function_call').map((item: { call_id: string }) => item.call_id)).toEqual(['call-2', 'call-3'])
   expect(final.requests[0].inputTokens).toBe(90_000)
   for (const wire of wires) {
     const input = JSON.parse(wire).input
@@ -1673,4 +1672,60 @@ it('compacts OAuth requests against their actual serialized budget without resur
     }
     expect(estimateSerializedTokens(wires[index]!)).toBeLessThanOrEqual(inputBudget)
   }
+})
+
+it('shrinks a confirmed HTTP 413 once, preserves the compacted prefix and never repeats a committed write', async () => {
+  const requests: ModelRequest[] = []
+  const provider: ModelProvider = { async *stream(request) {
+    requests.push(structuredClone(request))
+    const n = requests.length
+    if (n === 1) {
+      const target = refsOf(request)[0].writable[0].target
+      yield complete(request, [{ id: 'apply', name: 'text.replace', argumentsText: JSON.stringify({ target, content: 'ONCE' }) }], 'x'.repeat(120_000))
+    } else if (n === 2) {
+      yield { type: 'response.failed', requestId: request.requestId, sequence: 1,
+        failure: { outcome: 'rejected', kind: 'protocol', httpStatus: 413, code: 'http-413', message: 'Too large' } }
+    } else if (n === 3) {
+      yield complete(request, [{ id: 'read', name: 'read', argumentsText: JSON.stringify({ target: refsOf(request)[0].target }) }])
+    } else yield complete(request)
+  } }
+  const h = await fixture(provider)
+  const start = await h.engine.start(h.input), end = await h.engine.wait(start.runId)
+  expect(end.status).toBe('completed')
+  expect(requests).toHaveLength(4)
+  expect(end.requests[2].payload!.serializedBytes).toBeLessThan(end.requests[1].payload!.serializedBytes)
+  expect(requests[3].messages.slice(0, requests[2].messages.length)).toEqual(requests[2].messages)
+  expect(end.tools.map(t => t.call.name)).toEqual(['text.replace', 'read'])
+  expect(h.session.read()).toMatchObject({ undoDepth: 1, model: { source: '前文 ONCE 后文' } })
+})
+
+it('preserves a compacted observation when the next edit changes the live document revision', async () => {
+  const requests: ModelRequest[] = []
+  const h = await fixture({ async *stream(request) {
+    requests.push(structuredClone(request))
+    const ref = refsOf(request)[0]!
+    if (requests.length === 1)
+      yield complete(request, [{ id: 'observe', name: 'view.observe', argumentsText: JSON.stringify({ target: ref.target }) }], 'x'.repeat(120_000))
+    else if (requests.length === 2)
+      yield { type: 'response.failed', requestId: request.requestId, sequence: 1,
+        failure: { outcome: 'rejected', kind: 'protocol', httpStatus: 413, code: 'http-413', message: 'Too large' } }
+    else if (requests.length === 3)
+      yield complete(request, [{ id: 'apply', name: 'text.replace', argumentsText: JSON.stringify({ target: ref.writable[0]!.target, content: 'NEW' }) }])
+    else yield complete(request)
+  } })
+  const { documentId, epoch, revision } = h.session.read()
+  vi.spyOn(h.gateway, 'execute').mockResolvedValueOnce({ kind: 'read', data: {
+    identity: { documentId, epoch, revision, loadId: 'load' }, source: 'isolated-html-preview', generation: 1,
+    structure: ['old state'], elements: [{ handle: 'old-control' }], diagnostics: [],
+  } })
+  const start = await h.engine.start(h.input), end = await h.engine.wait(start.runId)
+  expect(end.status).toBe('completed')
+  expect(end.compacted?.boundedThroughMessage).toBeGreaterThan(0)
+  expect(requests).toHaveLength(4)
+  const accepted = requests[2]!.messages
+  expect(JSON.stringify(accepted)).toContain('old-control')
+  expect(h.session.read().revision).toBe(revision + 1)
+  expect(requests[3]!.messages.slice(0, accepted.length)).toEqual(accepted)
+  const update = requests[3]!.messages.slice(accepted.length).find(isHostWorkFacts)
+  expect(JSON.parse(String(update?.content).split('\n')[1]!)).toMatchObject({ currentDocuments: [{ documentId, revision: revision + 1 }] })
 })
