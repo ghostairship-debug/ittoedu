@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { matchTextPatch } from '../../src/main/workbench/execution/textPatchMatch'
+import { matchHtmlTextPatch, matchTextPatch } from '../../src/main/workbench/execution/textPatchMatch'
 
 it('maps LF request offsets back to exact CRLF source offsets and preserves BOM and outside mixed endings', () => {
   const source = '\uFEFF前\r\n目标甲\r\n目标乙\r\n尾\n'
@@ -19,4 +19,16 @@ it('never widens a supplied range and preserves intended exact replacement bytes
     .toMatchObject({ from: 1, to: 5, text: '新甲\r\n新乙', equivalent: true })
   expect(() => matchTextPatch('x甲\r\n乙z', '甲\n乙', 'X', { from: 0, to: 5 })).toThrow('已改变')
   expect(matchTextPatch('甲\r\n乙', '甲\r\n乙', '新甲\n新乙').text).toBe('新甲\n新乙')
+})
+
+it('keeps raw ranges explicit and never patches a hidden copy or jumps across the playback wrapper', () => {
+  const block = '<script id="cw-html-authoring-records" type="application/json">{"version":1,"records":{}}</script>'
+  const raw = '前' + block + '甲\r\n乙'
+  expect(matchHtmlTextPatch(raw, '甲\n乙', '新')).toMatchObject({ from: 1 + block.length, to: raw.length })
+  expect(() => matchHtmlTextPatch(raw, 'version', 'v')).toThrow('不存在')
+  expect(() => matchHtmlTextPatch(raw, '前甲', '新')).toThrow('跨过')
+  expect(() => matchHtmlTextPatch(raw + '甲', '甲', '新')).toThrow('多处')
+  expect(() => matchHtmlTextPatch(raw, '甲', '新', { from: 1, to: 2 })).toThrow('已改变')
+  const from = raw.indexOf('甲')
+  expect(matchHtmlTextPatch(raw + '甲', '甲', '新', { from, to: from + 1 })).toMatchObject({ from, to: from + 1 })
 })

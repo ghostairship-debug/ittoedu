@@ -108,7 +108,7 @@ function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAu
   })
   const material = ['当前网页 ' + JSON.stringify(pageName(snapshot)),
     ...(picked.length ? ['选区 ' + JSON.stringify(picked)] : []),
-    ...(authoring ? ['手动修改 ' + JSON.stringify(authoring.edits)] : []), source,
+    ...(authoring ? ['手动修改 ' + (authoring.textEffect ?? '') + JSON.stringify(authoring.edits)] : []), source,
     ...files.map(file => JSON.stringify(file.path) + '\n' + file.text)].join('\n')
   return { snapshot, material, files }
 }

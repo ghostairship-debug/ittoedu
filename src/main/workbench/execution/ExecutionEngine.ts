@@ -8,7 +8,7 @@ import { programSelectionContext } from './programSelectionContext'
 import { htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
 import type { PageSource } from '../../../shared/html/pageSources'
 import { programRecordExcerpts } from '../../../shared/html/programDataContext'
-import { matchTextPatch } from './textPatchMatch'
+import { matchHtmlTextPatch } from './textPatchMatch'
 import { compileProgramRouteEdit, routeApply, type ProgramRouteBase } from './programRouteEdit'
 import { compileProgramSelection, prepareProgramEdit, refreshProgramSelection, selectionApply, type ProgramEditSelection } from './programSelectionEdit'
 import { verifyProgramEdit, programVerificationSummary, programLayoutIssues, type ProgramLayoutCheck } from './programEditVerification'
@@ -5766,7 +5766,7 @@ export class ExecutionEngine {
   private async prepareDraftPatch(active: ActiveRun, tool: ExecutionToolRecord, patch: z.infer<typeof draftPatch>) {
     const { record } = active, { runId } = record, { gateway } = this.options
     const { basis, source } = await gateway.draftPatchBasis(runId, patch.target, record.input.documents[0]?.documentId)
-    const { from, to, text } = matchTextPatch(source, patch.oldText, patch.newText, patch.range)
+    const { from, to, text } = matchHtmlTextPatch(source, patch.oldText, patch.newText, patch.range)
     let target = await gateway.issueTarget(runId, basis.documentId, { kind: 'markdown-range', from, to }, { observed: basis })
     const original = source.slice(from, to)
     for (let attempt = 1; ; attempt++) {

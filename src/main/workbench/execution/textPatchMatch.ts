@@ -1,3 +1,5 @@
+import { htmlAuthorRead, rawPageRange } from '../../../core/tools/htmlAuthorRead'
+
 const normalize = (text: string) => text.replace(/\r\n/g, '\n')
 
 /** Prefer byte-equivalent text. Newline equivalence is used only when that exact match is absent. */
@@ -36,4 +38,20 @@ export function matchTextPatch(source: string, oldText: string, newText: string,
   let index = 0
   const text = equivalent ? newText.replace(/\r?\n/g, () => endings[index++] ?? endings.at(-1) ?? '\n') : newText
   return { from, to, text, equivalent }
+}
+
+/** A literal names author source, never matching copies inside the playback
+ * wrapper. Explicit ranges are still offsets in the complete file. */
+export function matchHtmlTextPatch(source: string, oldText: string, newText: string, range?: { from: number; to: number }) {
+  if (!range) {
+    const view = htmlAuthorRead(source)
+    if (view.omitted?.length) {
+      const match = matchTextPatch(view.source, oldText, newText)
+      range = rawPageRange(view, match)
+      // Adjacent in the view does not mean contiguous in the actual file.
+      if (range.to - range.from !== match.to - match.from)
+        throw new Error('补丁跨过了回放代码，请分段修改创作源码')
+    }
+  }
+  return matchTextPatch(source, oldText, newText, range)
 }

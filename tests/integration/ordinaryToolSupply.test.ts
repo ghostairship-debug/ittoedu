@@ -808,6 +808,27 @@ it('shows the author draft and the human change while patching the actual untitl
   expect(session.read()).toMatchObject({ model: { source: human }, undoDepth: before.undoDepth })
 })
 
+it('shows the parent of a local caption and patches its source apart from the playback copy', async () => {
+  const page = '<html><body><button id="first"></button><script>const caption="上午班";const label=document.createElement("span");label.textContent=caption;document.querySelector("button").append(label)</script></body></html>'
+  const raw = patchHtmlAuthoringRecords(page, {
+    caption: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 },
+      { tag: 'button', index: 0, attributes: { id: 'first' } }, { tag: 'span', index: 0 }], textIndex: 0, baseline: '上午班' },
+      overrides: { text: '上午体验班' } },
+  })
+  const { documents, send, bodies } = await desktop((body, i) => i ? '已修改名称。' : patchCall(body, '上午班', '上午体验班'))
+  const session = await documents.registry.create({ kind: 'text', source: raw, resources: { assets: {}, components: {} } }, '日程.html')
+  const { documentId, epoch, revision, undoDepth } = session.read()
+  await send('把手动改的班名也同步到原数据。', {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+  })
+  const material = bodies[0].messages.map(m => String(m.content)).find(text => text.includes(page))
+  expect(material).toContain('"attributes":{"id":"first"}')
+  expect(material).toContain('"baseline":"上午班","text":"上午体验班"')
+  expect(material).toContain('画面文字')
+  expect(session.read()).toMatchObject({ revision: revision + 1, undoDepth: undoDepth + 1,
+    model: { source: raw.replace('caption="上午班"', 'caption="上午体验班"') } })
+})
+
 it('keeps the draft target after discovery and does not insert the same prefix twice', async () => {
   let target = ''
   const { documents, send, bodies } = await desktop((body, i) => {

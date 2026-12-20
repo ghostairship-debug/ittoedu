@@ -1,5 +1,5 @@
 import { mapMarkdownRange } from '../../../core/tools/ToolTargets'
-import { matchTextPatch } from './textPatchMatch'
+import { matchHtmlTextPatch, matchTextPatch } from './textPatchMatch'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -192,12 +192,13 @@ export class AgentFileText {
       // A resolved edit already has the exact live version and range. An
       // unbound literal must be located before a human can move it elsewhere.
       const base = expectedVersion && range ? undefined : this.authorSource(context, filename, current)
+      const match = /\.html?$/i.test(filename) ? matchHtmlTextPatch : matchTextPatch
       let target = range
       if (base !== undefined && base !== current.source) {
-        const { from, to } = matchTextPatch(base, oldText, newText, range)
+        const { from, to } = match(base, oldText, newText, range)
         target = mapMarkdownRange(base, current.source, { kind: 'markdown-range', from, to })
       }
-      const { from, to, text } = matchTextPatch(current.source, oldText, newText, target)
+      const { from, to, text } = match(current.source, oldText, newText, target)
       const next = current.source.slice(0, from) + text + current.source.slice(to)
       this.assertText(filename, next)
       return this.commit(context, filename, current, next, operationId, { from, to, newText: text })
