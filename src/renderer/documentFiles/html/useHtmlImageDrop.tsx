@@ -16,8 +16,8 @@ import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 type Point = { x: number; y: number }
 type Move = { rect: HtmlElementProbe['rect']; grab: Point; start: Point }
   & ({ node: HtmlSourceNode; inlineKey?: undefined } | { node?: undefined; inlineKey: string })
-type ParagraphDrop = { rect: HtmlElementProbe['rect'] }
-  & ({ paragraph: HtmlSourceNode; side: 'left' | 'right' | 'both' } | { target: HtmlTargetReport; side: 'left' | 'right' })
+type ParagraphDrop = { rect: HtmlElementProbe['rect']; side: 'left' | 'right' | 'both' }
+  & ({ paragraph: HtmlSourceNode } | { target: HtmlTargetReport })
 type Guide = { point: Point; move?: Move; pending?: boolean; blocked?: boolean; paragraph?: ParagraphDrop }
 export type ImageChange = { beforeSource: string; afterSource: string; image: { forward: PlacedImagePatch; reverse: PlacedImagePatch } }
 
@@ -94,26 +94,26 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
   const locate = async (point: Point, move?: Move): Promise<ParagraphDrop | undefined> => {
     const hits = await broker.current?.inspect([point], true)
     const probe = hits?.find(item => item.path.at(-1)?.name === 'p')
+    if (!probe) {
+      if (move?.inlineKey) throw new Error('请拖到原段落内。')
+      return
+    }
+    // Use the same reading lanes for source paragraphs and redrawable ones.
+    // The actual image is measured again when loaded or resized.
+    const laneWidth = probe.rect.width, xRatio = (point.x - probe.rect.x) / laneWidth
+    const { wrap } = flowImageDropLayout({ laneWidth, xRatio }, move?.rect.width ?? 0)
+    const side = wrap === 'both' ? 'both' : xRatio < .5 ? 'left' : 'right'
     if (move?.inlineKey) {
       // A projected image is owned by its paragraph. Changing sides must
       // neither create a static copy nor overwrite another paragraph's image.
-      const target = probe?.textTarget
+      const target = probe.textTarget
       const owner = target?.geometry?.textBlock?.authorKey ?? target?.authoring?.authorKey
-      if (!probe || !target || target.bindingStatus !== 'bound' || owner !== move.inlineKey)
-        throw new Error('请拖到原段落的左侧或右侧。')
-      return { target, rect: probe.rect, side: point.x < probe.rect.x + probe.rect.width / 2 ? 'left' : 'right' }
+      if (!target || target.bindingStatus !== 'bound' || owner !== move.inlineKey)
+        throw new Error('请拖到原段落内。')
+      return { target, rect: probe.rect, side }
     }
-    if (!probe) return
     const paragraph = resolveHtmlProbe(analysis, probe)
-    const side = point.x < probe.rect.x + probe.rect.width / 2 ? 'left' : 'right'
-    if (paragraph) {
-      const laneWidth = probe.rect.width
-      // Before drop the file's dimensions are unavailable. Keep a centre drop
-      // where both text lanes fit. The paragraph measures the actual image and
-      // stacks it above the text whenever the remaining space is too narrow.
-      const { wrap } = flowImageDropLayout({ laneWidth, xRatio: (point.x - probe.rect.x) / laneWidth }, move?.rect.width ?? 0)
-      return { paragraph, rect: probe.rect, side: wrap === 'both' ? 'both' : side }
-    }
+    if (paragraph) return { paragraph, rect: probe.rect, side }
     // A generated paragraph can be recreated on each step. Bind a new image
     // to the text under the drop, never to the current position of that step.
     const target = probe.textTarget
@@ -140,7 +140,7 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
       focus()
       if (wrap && 'target' in wrap) {
         const inline = move?.inlineKey ? analysis.authoring.authoringRecords[move.inlineKey]?.overrides.inlineImage : file
-        if (!inline) return
+        if (!inline || 'side' in inline && inline.side === wrap.side) return
         const { src, alt, width } = inline
         const result = await current.insertInlineImage(wrap.target, committed.revision, { src, alt, width, side: wrap.side })
         if (result.status === 'rejected') throw new Error('未能定位原段落，请重新拖入图片。')

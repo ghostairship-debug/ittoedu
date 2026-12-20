@@ -1,6 +1,44 @@
 import { expect, it } from 'vitest'
 import { createDomAuthoring, domAuthoringFactorySource } from '../../src/components/web/authoringDom'
-import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords, type HtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords, refreshHtmlAuthoringConsumer, type HtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { createFlowBilateralDom } from '../../src/shared/flowBilateralLayout'
+
+it('keeps both sides of a projected image in a single editable text record', () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  root.innerHTML = '<p>前半句，后半句。</p>'
+  const records: HtmlAuthoringRecords = {}
+  const factory = new Function('return ' + domAuthoringFactorySource())() as typeof createDomAuthoring
+  const consumer = factory(root, { records: () => records })
+  try {
+    const paragraph = root.querySelector('p')!, text = paragraph.firstChild as Text
+    const { authorKey, record } = consumer.describe(text)!
+    const inlineImage = { src: 'a.png', alt: '', side: 'both', width: 60 } as const
+    records[authorKey] = { ...record, overrides: { inlineImage } }
+    consumer.refresh()
+    const image = paragraph.querySelector('img')!
+    createFlowBilateralDom().applyFlowBilateralDomGaps(paragraph, [{ node: text, offset: 4, width: 100 }])
+    const right = paragraph.lastChild as Text
+    consumer.refresh()
+    expect(consumer.targets()).toEqual([text])
+    expect(consumer.describe(right)).toMatchObject({ authorKey, bindingStatus: 'bound', initialValue: '前半句，后半句。' })
+    expect(paragraph.querySelector('img')).toBe(image)
+    records[authorKey] = { ...record, overrides: { inlineImage, text: '前半句，新后句。' } }
+    consumer.refresh()
+    expect(paragraph.textContent).toBe('前半句，新后句。')
+    const saved = patchHtmlAuthoringRecords('<html><body></body></html>', records)
+    expect(readHtmlAuthoringRecords(saved)[authorKey]?.overrides.inlineImage?.side).toBe('both')
+    expect(refreshHtmlAuthoringConsumer(saved)).toContain('data-flow-bilateral-gap')
+    records[authorKey] = { ...record, overrides: { inlineImage: { ...inlineImage, side: 'right' } } }
+    consumer.refresh()
+    expect(image.style.cssFloat).toBe('right')
+    expect(paragraph.textContent).toBe('前半句，后半句。')
+    expect(paragraph.childNodes).toHaveLength(2)
+    const sided = patchHtmlAuthoringRecords(saved, records)
+    expect(sided).not.toContain('data-flow-bilateral-gap')
+    expect(refreshHtmlAuthoringConsumer(sided, undefined, { editing: true })).toContain('data-flow-bilateral-gap')
+  } finally { consumer.dispose(); root.remove() }
+})
 
 it('keeps a renamed keyed JSX leaf bound after projecting its image', () => {
   const root = document.createElement('div')

@@ -1,6 +1,11 @@
-import type { createFlowBilateralDom } from '../flowBilateralLayout'
+import { createFlowBilateralDom } from '../flowBilateralLayout'
+import { FLOW_TEXT_LANE_WITH_GAP_PX } from '../flowMediaLayout'
 
 export type HtmlParagraphLayout = { destroy(): void; pauseForInput(): () => void }
+
+export function htmlImageLayoutSource() {
+  return `(${createHtmlImageLayout.toString()})((${layoutHtmlParagraphImage.toString()}),(${createFlowBilateralDom.toString()})(),${FLOW_TEXT_LANE_WITH_GAP_PX})`
+}
 
 /** Same paragraph wrap in source edits and in the embedded DOM consumer. */
 export function htmlInlineImageStyle(side: 'left' | 'right' | 'both'): Record<string, string> {
@@ -67,4 +72,37 @@ export function layoutHtmlParagraphImage(image: HTMLImageElement, dom: ReturnTyp
       }
     },
   }
+  return paragraph[key]
 }
+
+function createHtmlImageLayout(mount: typeof layoutHtmlParagraphImage, dom: ReturnType<typeof createFlowBilateralDom>, lane: number) {
+  const gap = (n: Node | null) => n?.nodeType === 1 && (n as Element).hasAttribute('data-flow-bilateral-gap')
+  const key = Symbol.for('flow-bilateral-layout')
+  const of = (element: Element | null) => (element as (Element & { [key]?: HtmlParagraphLayout }) | null)?.[key]
+  /** The empty display spacers can split one source text run. An inline mark or
+   * another image is still a real source boundary. */
+  function textRun(node: Text) {
+    if (!gap(node.previousSibling) && !gap(node.nextSibling)) return
+    const root = node.parentElement?.closest('p')
+    const layout = of(root ?? null)
+    if (!layout) return
+    let first: Node = node, last: Node = node
+    while (gap(first.previousSibling) || first.previousSibling?.nodeType === 3) first = first.previousSibling!
+    while (gap(last.nextSibling) || last.nextSibling?.nodeType === 3) last = last.nextSibling!
+    const fragments: Text[] = []
+    let offset = 0, text = ''
+    for (let item: Node | null = first; item; item = item.nextSibling) {
+      if (item === node) offset = text.length
+      if (item.nodeType === 3) { fragments.push(item as Text); text += (item as Text).data }
+      if (item === last) break
+    }
+    const range = node.ownerDocument.createRange()
+    range.setStart(fragments[0]!, 0)
+    range.setEnd(fragments.at(-1)!, fragments.at(-1)!.length)
+    return { fragments, offset, text, range, layout }
+  }
+  return { gap, of, textRun, mount: (image: HTMLImageElement) => mount(image, dom, lane) }
+}
+
+export const htmlImageLayout = createHtmlImageLayout(layoutHtmlParagraphImage, createFlowBilateralDom(), FLOW_TEXT_LANE_WITH_GAP_PX)
+export const paragraphTextRun = htmlImageLayout.textRun

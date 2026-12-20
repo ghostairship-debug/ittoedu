@@ -1,35 +1,5 @@
 import type { PlacedImagePatch, PlacedImageState } from '../../shared/workbench/htmlPreview'
-import { createFlowBilateralDom } from '../../shared/flowBilateralLayout'
-import { FLOW_TEXT_LANE_WITH_GAP_PX } from '../../shared/flowMediaLayout'
-import { layoutHtmlParagraphImage, type HtmlParagraphLayout } from '../../shared/html/htmlInlineImageStyle'
-
-const layoutKey = Symbol.for('flow-bilateral-layout')
-const paragraphLayout = (element: Element | null) =>
-  (element as (Element & { [layoutKey]?: HtmlParagraphLayout }) | null)?.[layoutKey]
-
-/** The empty display spacers can split one source text run. An inline mark or
- * another image is still a real source boundary. */
-export function paragraphTextRun(node: Text) {
-  const gap = (n: Node | null) => n?.nodeType === 1 && (n as Element).hasAttribute('data-flow-bilateral-gap')
-  if (!gap(node.previousSibling) && !gap(node.nextSibling)) return
-  const root = node.parentElement?.closest('p')
-  const layout = paragraphLayout(root ?? null)
-  if (!layout) return
-  let first: Node = node, last: Node = node
-  while (gap(first.previousSibling) || first.previousSibling?.nodeType === 3) first = first.previousSibling!
-  while (gap(last.nextSibling) || last.nextSibling?.nodeType === 3) last = last.nextSibling!
-  const fragments: Text[] = []
-  let offset = 0, text = ''
-  for (let item: Node | null = first; item; item = item.nextSibling) {
-    if (item === node) offset = text.length
-    if (item.nodeType === 3) { fragments.push(item as Text); text += (item as Text).data }
-    if (item === last) break
-  }
-  const range = node.ownerDocument.createRange()
-  range.setStart(fragments[0]!, 0)
-  range.setEnd(fragments.at(-1)!, fragments.at(-1)!.length)
-  return { fragments, offset, text, range, layout }
-}
+import { htmlImageLayout } from '../../shared/html/htmlInlineImageStyle'
 
 export function findHtmlElement(doc: Document, path: PlacedImageState['path']): Element | null {
   let element: Element | null = null
@@ -54,7 +24,7 @@ export function patchPlacedImage(doc: Document, { before, after, paragraph }: Pl
   const p = paragraph && findHtmlElement(doc, paragraph.path)
   if (paragraph && (p?.localName !== 'p' || p !== parent && p !== image.parentElement)) return false
   const release = () => {
-    if (image.getAttribute('style')?.includes('--flow-bilateral')) paragraphLayout(image.parentElement)?.destroy()
+    if (image.getAttribute('style')?.includes('--flow-bilateral')) htmlImageLayout.of(image.parentElement)?.destroy()
   }
 
   if (after && parent) {
@@ -82,6 +52,6 @@ export function patchPlacedImage(doc: Document, { before, after, paragraph }: Pl
   else return false
   if (p && paragraph) setStyle(p, paragraph.style)
   if (after?.attributes.style?.includes('--flow-bilateral'))
-    layoutHtmlParagraphImage(image as HTMLImageElement, createFlowBilateralDom(), FLOW_TEXT_LANE_WITH_GAP_PX)
+    htmlImageLayout.mount(image as HTMLImageElement)
   return true
 }

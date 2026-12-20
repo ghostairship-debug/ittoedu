@@ -5,9 +5,7 @@ import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDo
 import { createAuthoringFrameGeometry } from '../../components/web/authoringFrame'
 import { decorateHtmlFrameAuthoring, htmlFrameAuthoringBootstrapSource, type HtmlFrameSources } from './htmlFrameAuthoring'
 import { indexHtmlElements, scanHtmlSource, type HtmlSourceToken } from './htmlSourceScanner'
-import { createFlowBilateralDom } from '../flowBilateralLayout'
-import { FLOW_TEXT_LANE_WITH_GAP_PX } from '../flowMediaLayout'
-import { layoutHtmlParagraphImage } from './htmlInlineImageStyle'
+import { htmlImageLayoutSource } from './htmlInlineImageStyle'
 
 export const HTML_AUTHORING_DATA_ID = 'cw-html-authoring-records'
 export const HTML_AUTHORING_CONSUMER_ID = 'cw-html-authoring-consumer'
@@ -92,15 +90,19 @@ export function extractHtmlAuthoringRecords(source: string): HtmlAuthoringAnalys
 function authoringConsumerSource(shared: boolean): string {
   // New files already install the same factory before authored scripts.
   // A served legacy file may have an older bridge or none at all.
-  const factory = shared ? 'bridge.domFactory' : domAuthoringFactorySource()
-  return `(()=>{const w=window;const data=JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent);const bridge=w.__cwHtmlFrameAuthoring;w.__cwHtmlAuthoringConsumer?.dispose();w.__cwHtmlAuthoringRecords=data.records;bridge?.setRecords(data.records);bridge?.setSources(data.sources??{});w.__cwHtmlAuthoringConsumer=(${createNestedDomAuthoring.toString()})(document.documentElement,${factory},{records:()=>w.__cwHtmlAuthoringRecords,inlineGraphics:'frame',shadowRoot:host=>bridge?.shadowRoot(host),resourceReference:value=>bridge?.resourceReference(value),resolveResource:value=>bridge?.resolveResource(value),matchesResource:(value,live)=>bridge?.matchesResource(value,live)??false},(${createAuthoringFrameGeometry.toString()}));})();`
-    .replace(/<\/script/gi, '<\\/script')
+  const factory = shared ? 'bridge.domFactory' : domAuthoringFactorySource(false)
+  return `const w=window;const data=JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent);const bridge=w.__cwHtmlFrameAuthoring;w.__cwHtmlAuthoringConsumer?.dispose();w.__cwHtmlAuthoringRecords=data.records;bridge?.setRecords(data.records);bridge?.setSources(data.sources??{});w.__cwHtmlAuthoringConsumer=(${createNestedDomAuthoring.toString()})(document.documentElement,${factory},{records:()=>w.__cwHtmlAuthoringRecords,imageLayout,inlineGraphics:'frame',shadowRoot:host=>bridge?.shadowRoot(host),resourceReference:value=>bridge?.resourceReference(value),resolveResource:value=>bridge?.resolveResource(value),matchesResource:(value,live)=>bridge?.matchesResource(value,live)??false},(${createAuthoringFrameGeometry.toString()}));`
 }
 
-function paragraphLayoutSource(tokens: readonly HtmlSourceToken[]): string {
-  if (!tokens.some(token => token.kind === 'start-tag' && token.name === 'img' &&
-    token.attributes?.some(a => a.name === 'style' && a.decodedValue?.includes('--flow-bilateral')))) return ''
-  return `(()=>{const dom=(${createFlowBilateralDom.toString()})();for(const img of document.querySelectorAll('p>img[style*="--flow-bilateral"]'))(${layoutHtmlParagraphImage.toString()})(img,dom,${FLOW_TEXT_LANE_WITH_GAP_PX})})();`
+const needsImageLayout = (records: HtmlAuthoringRecords) =>
+  Object.values(records).some(record => record.overrides.inlineImage?.side === 'both')
+
+function paragraphLayoutSource(tokens: readonly HtmlSourceToken[], consumer = '', dynamic = false): string {
+  const placed = tokens.some(token => token.kind === 'start-tag' && token.name === 'img' &&
+    token.attributes?.some(a => a.name === 'style' && a.decodedValue?.includes('--flow-bilateral')))
+  if (!placed && !consumer) return ''
+  const mount = placed ? `for(const img of document.querySelectorAll('p>img[style*="--flow-bilateral"]:not([data-cw-inline-image])'))imageLayout.mount(img);` : ''
+  return `((imageLayout)=>{${consumer}${mount}})(${placed || dynamic ? htmlImageLayoutSource() : 'undefined'});`
     .replace(/<\/script/gi, '<\\/script')
 }
 
@@ -121,16 +123,19 @@ export function updateHtmlParagraphLayout(source: string) {
 
 /** A saved consumer can expose today's API but still replay older binding rules.
  * Refresh its body in the served copy, keeping the source session and records intact. */
-export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => readonly HtmlSourceToken[]): string {
+export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => readonly HtmlSourceToken[], options?: { editing: boolean }): string {
   if (!source.includes(HTML_AUTHORING_CONSUMER_ID) || !source.includes(HTML_AUTHORING_DATA_ID)) return source
   const regions = softwareRegions(source, tokens)
   const consumer = regions.find(region => region.id === HTML_AUTHORING_CONSUMER_ID)
   if (!consumer || !regions.some(region => region.id === HTML_AUTHORING_DATA_ID)) return source
   const { start, end } = consumer.content
   const bootstrap = regions.find(region => region.id === 'cw-html-frame-bootstrap' && region.full.end <= consumer.full.start)
-  const current = authoringConsumerSource(!!bootstrap &&
-    source.slice(bootstrap.content.start, bootstrap.content.end) === htmlFrameAuthoringBootstrapSource())
-    + (source.includes('--flow-bilateral') ? paragraphLayoutSource(tokens?.() ?? scanHtmlSource(source).tokens) : '')
+  const shared = !!bootstrap && source.slice(bootstrap.content.start, bootstrap.content.end) === htmlFrameAuthoringBootstrapSource()
+  // The preview can gain its first centred image without reloading the page.
+  // Saved files carry the solver only while an image actually uses it.
+  const dynamic = options?.editing || needsImageLayout(recordsFromData(authoringData(source, regions)))
+  const current = paragraphLayoutSource(source.includes('--flow-bilateral') ? tokens?.() ?? scanHtmlSource(source).tokens : [],
+    authoringConsumerSource(shared), dynamic)
   return source.slice(start, end) === current ? source : source.slice(0, start) + current + source.slice(end)
 }
 
@@ -156,7 +161,7 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
   const bodyClose = decoratedTokens.filter(token => token.kind === 'end-tag' && token.name === 'body').at(-1)
   decorated = decorated.slice(0, bootstrap.full.start) + data + decorated.slice(bootstrap.full.start)
   changes?.push({ from: bootstrap.full.start, to: bootstrap.full.start, inserted: data.length })
-  const wrapper = `<script id="${HTML_AUTHORING_CONSUMER_ID}">${authoringConsumerSource(true)}${paragraphLayoutSource(decoratedTokens)}</script>`
+  const wrapper = `<script id="${HTML_AUTHORING_CONSUMER_ID}">${paragraphLayoutSource(decoratedTokens, authoringConsumerSource(true), needsImageLayout(records))}</script>`
   const at = bodyClose ? bodyClose.span.start + (bodyClose.span.start >= bootstrap.full.start ? data.length : 0) : decorated.length
   changes?.push({ from: at, to: at, inserted: wrapper.length })
   return decorated.slice(0, at) + wrapper + decorated.slice(at)

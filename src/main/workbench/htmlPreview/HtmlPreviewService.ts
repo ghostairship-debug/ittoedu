@@ -176,7 +176,7 @@ function injectEarlyPreviewAgent(source: string, script: string): string {
     if (token.kind === 'doctype') offset = token.span.end
     break
   }
-  const page = refreshHtmlAuthoringConsumer(source, () => tokens)
+  const page = refreshHtmlAuthoringConsumer(source, () => tokens, { editing: true })
   return `${page.slice(0, offset)}${script}${page.slice(offset)}`
 }
 

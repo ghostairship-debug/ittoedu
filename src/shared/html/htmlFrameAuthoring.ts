@@ -643,7 +643,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
 }
 
 export function htmlFrameAuthoringBootstrapSource(): string {
-  return `(${installHtmlFrameAuthoring.toString()})(${domAuthoringFactorySource()},undefined,(${installAuthoringInputArbitration.toString()}),true,(${installHtmlBlobCapture.toString()}),(${createAuthoringFrameGeometry.toString()}),(${authoringCaretOffset.toString()}));`.replace(/<\/script/gi, '<\\/script')
+  return `(${installHtmlFrameAuthoring.toString()})(${domAuthoringFactorySource(false)},undefined,(${installAuthoringInputArbitration.toString()}),true,(${installHtmlBlobCapture.toString()}),(${createAuthoringFrameGeometry.toString()}),(${authoringCaretOffset.toString()}));`.replace(/<\/script/gi, '<\\/script')
 }
 
 /** Inject the same ordinary DOM bridge before authored scripts, retaining source outside software additions. */

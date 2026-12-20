@@ -5,7 +5,8 @@ import { mountPlaceholders } from './htmlPreviewPlaceholders'
 import { watchHtmlPreviewDiagnostics } from './htmlPreviewDiagnostics'
 import { vueCallSite } from './vueCallSite'
 import { HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema } from '../../shared/workbench/htmlPreview'
-import { paragraphTextRun, patchPlacedImage } from './patchPlacedImage'
+import { patchPlacedImage } from './patchPlacedImage'
+import { paragraphTextRun } from '../../shared/html/htmlInlineImageStyle'
 import type { z } from 'zod'
 import type { HtmlPointProbeRequest, PlacedImagePatch } from '../../shared/workbench/htmlPreview'
 import { createElementDragPreview, inlineMarkupWrites, probeHtmlElements } from './probeHtmlElements'
@@ -404,7 +405,11 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       const rect = run.range.getBoundingClientRect()
       if (!rect.width || !rect.height) return null
       const { x, y, width, height } = rect
-      return { handle: handleOf(run.fragments[0]!), kind: 'text', rawText: run.text, attributeName: null,
+      const first = run.fragments[0]!
+      const observation = authoring.describe(first)
+      return { handle: handleOf(first), kind: 'text', rawText: run.text, attributeName: null,
+        ...(observation?.record.overrides.inlineImage && { bindingStatus: observation.bindingStatus,
+          authoring: { authorKey: observation.authorKey, record: observation.record } }),
         domPath: pathFor(element, sourceChildren), sectionOrder: sectionOrder(element, sourceChildren),
         scriptCreated: run.fragments.some(fragment => tracking.isRuntimeNode(fragment)),
         rect: { x, y, width, height }, textStyle: authoring.textStyle(node) }
@@ -765,6 +770,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         let text: Text | undefined
         for (const child of element.childNodes) {
           if (!isText(child) || !child.data.trim()) continue
+          const run = paragraphTextRun(child)
+          if (run && run.fragments[0] !== child) continue
           if (text) return
           text = child
         }

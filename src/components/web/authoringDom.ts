@@ -1,7 +1,7 @@
 import type { ComponentAuthorBinding, ComponentAuthorRecord, ComponentAuthorScope, ComponentAuthorGeometryObservation, ComponentAuthorGeometry, ComponentAuthorSpotInput } from '../../shared/contracts/component-platform/runtime'
 import { componentPaintStack } from './paintHit'
 import { htmlAuthorClasses } from '../../shared/html/htmlAuthorClasses'
-import { htmlInlineImageStyle } from '../../shared/html/htmlInlineImageStyle'
+import { htmlImageLayout, htmlImageLayoutSource, htmlInlineImageStyle, type HtmlParagraphLayout } from '../../shared/html/htmlInlineImageStyle'
 import { svgShapeKeys } from '../../shared/html/inlineGraphic'
 
 /** Author-content invalidation shared by the adapter and the HTML observer.
@@ -118,7 +118,7 @@ export function createDomAuthoring(root: HTMLElement, options: {
   report?(authorKey: string, status: 'bound' | 'unmounted' | 'unresolved'): void
 }, paintStack: typeof componentPaintStack = componentPaintStack, mutationRoots = authoringMutationRoots, cssAxes = splitCssAxes,
 readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = htmlAuthorClasses, imageStyle = htmlInlineImageStyle,
-shapeKeys = svgShapeKeys) {
+shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImageLayout) {
   type Target = DomAuthorObservation['node']
   type Container = Element | ShadowRoot
   type Path = ComponentAuthorBinding['path']
@@ -127,7 +127,7 @@ shapeKeys = svgShapeKeys) {
   type Styled = HTMLElement | SVGElement
   // A button can retain its frame while the program replaces all its labels.
   type Applied = { node?: Target; element: Styled; content?: Property; attributes: Map<Element, Map<string, Property>>; styles: Styles;
-    illustration?: { image: HTMLImageElement; paragraph: HTMLParagraphElement; styles: Styles }
+    illustration?: { image: HTMLImageElement; paragraph: HTMLParagraphElement; styles: Styles; layout?: HtmlParagraphLayout }
     control?: { element: Styled; styles: Styles }; basis?: Element; resize?: ResizeObserver }
   type ValueIndex = Map<string, Target[]>
   type ScanLookup = { elements: Map<string, Container[]>; scopes: WeakMap<Element, ComponentAuthorScope>;
@@ -165,9 +165,15 @@ shapeKeys = svgShapeKeys) {
   // A floated illustration belongs to the text record. Keep the program's
   // child indices and editable text runs independent of this projection.
   const illustrations = new WeakSet<Node>()
+  const displayOnly = (node: Node) => {
+    if (node.nodeType === 1) return illustrations.has(node) || imageLayout?.gap(node)
+    if (node.nodeType !== 3) return false
+    const run = imageLayout?.textRun(node as Text)
+    return !!run && run.fragments[0] !== node
+  }
   const sourceChildren = (parent: Container | DocumentFragment) => parent.firstElementChild && illustrations.has(parent.firstElementChild)
-    ? [...parent.children].filter(child => !illustrations.has(child)) : parent.children
-  const sourceNodes = (parent: ParentNode) => [...parent.childNodes].filter(node => !illustrations.has(node))
+    ? [...parent.children].filter(child => !displayOnly(child)) : parent.children
+  const sourceNodes = (parent: ParentNode) => [...parent.childNodes].filter(node => !displayOnly(node))
   const contentSiblings = (element: Element) => sourceNodes(element).filter(child => child.nodeType === 1 || child.textContent?.trim())
   const liveButtons = new WeakMap<ComponentAuthorBinding, WeakRef<HTMLButtonElement> | null>()
   let disposed = false, queued = false, refreshing = false, observationActive = true, dirty = false
@@ -216,7 +222,11 @@ shapeKeys = svgShapeKeys) {
     const style = win.getComputedStyle(node)
     return style.fill.startsWith('rgb(') && Number(style.fillOpacity) > 0 && style.pointerEvents !== 'none'
   }
-  const valueOf = (node: Target) => node.nodeType === 3 ? node.nodeValue ?? '' : graphic(node) ? '' : (node as HTMLImageElement).getAttribute('src') ?? ''
+  const valueOf = (node: Target) => node.nodeType === 3 ? imageLayout?.textRun(node as Text)?.text ?? node.nodeValue ?? '' : graphic(node) ? '' : (node as HTMLImageElement).getAttribute('src') ?? ''
+  const setText = (node: Text, value: string | null) => {
+    for (const fragment of imageLayout?.textRun(node)?.fragments.slice(1) ?? []) fragment.remove()
+    node.nodeValue = value
+  }
   const authorValueOf = (node: Target) => node.nodeType === 3 ? options.originalText?.(node as Text) ?? valueOf(node)
     : options.resourceReference?.(valueOf(node)) ?? valueOf(node)
   const visibleBounds = (node: Node) => {
@@ -366,8 +376,9 @@ shapeKeys = svgShapeKeys) {
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       // The anchor itself is editable. A renamed heading is still the
       // original scene, including in standalone adapters without page rules.
+      if (displayOnly(node)) continue
       const key = descriptions.get(node)?.observation.authorKey, state = key ? active.get(key) : undefined
-      values.push(state?.node === node && state.content && node.nodeValue === state.content.applied
+      values.push(state?.node === node && state.content && valueOf(node as Text) === state.content.applied
         ? state.content.original ?? '' : authorValueOf(node as Text))
     }
     return values.join('')
@@ -375,9 +386,8 @@ shapeKeys = svgShapeKeys) {
   const eligible = (node: Node): node is Target => node.nodeType === 1 && !illustrations.has(node) && ((node as Element).localName === 'img' || movableDrawing(node))
     || node.nodeType === 3 && Boolean(node.nodeValue?.trim()) && Boolean(node.parentElement ?? hostOf(node.parentNode))
       && !elementOf(node as Text).closest('script,style,noscript,template,textarea,title,option,[contenteditable],[data-html-preview-edit-markers]')
-  const targets = () => {
-    return nodesWithin(root).filter(eligible)
-  }
+  const sourceTarget = (node: Node): node is Target => eligible(node) && !displayOnly(node)
+  const targets = () => nodesWithin(root).filter(sourceTarget)
   // A control's unique label remains the content address. Its ring, ornament
   // and click area share the actual control's frame, never a copied DOM tree.
   const controlSelector = 'button,a[href],[role="button"],[role="link"]'
@@ -400,7 +410,7 @@ shapeKeys = svgShapeKeys) {
     if (css.position !== 'absolute' && !((prose || button) && /^(static|relative)$/.test(css.position))
       || css.display !== 'block' && css.display !== 'flow-root' && !flex && !(button && css.display === 'grid') || !box.offsetParent || shadowOf(box)) return
     for (const child of box.querySelectorAll('*')) {
-      if (illustrations.has(child)) continue
+      if (displayOnly(child)) continue
       // A decorative swatch inside a button can include its own SVG or IMG.
       // Check every descendant so a nested action still disqualifies the block.
       if (button && box.contains(child.closest('[aria-hidden="true"]'))
@@ -763,7 +773,7 @@ shapeKeys = svgShapeKeys) {
       if (!child.matches('span,b,strong,em,i,u,mark,small') || [...field.childNodes].some(node => node.nodeType === 3 && node.nodeValue?.trim())) break
       field = child
     }
-    const texts = [...field.childNodes].filter(node => node.nodeType === 3) as Text[]
+    const texts = sourceNodes(field).filter(node => node.nodeType === 3) as Text[]
     if (field === element) return texts[index]
     if (!field.children.length && texts.length === 1 && eligible(texts[0]!)) return texts[0]
   }
@@ -903,7 +913,8 @@ shapeKeys = svgShapeKeys) {
   }
   const removeIllustration = (state: Applied) => {
     if (!state.illustration) return
-    const { image, paragraph, styles } = state.illustration
+    const { image, paragraph, styles, layout } = state.illustration
+    layout?.destroy()
     image.remove()
     restoreStyles(paragraph, styles)
     state.illustration = undefined
@@ -912,23 +923,30 @@ shapeKeys = svgShapeKeys) {
     const paragraph = value && state.element.closest('p')
     if (state.illustration && state.illustration.paragraph !== paragraph) removeIllustration(state)
     if (!value || !paragraph || !within(paragraph)) return
-    const { image, styles } = state.illustration ??= { image: doc.createElement('img'), paragraph, styles: new Map() }
+    const item: NonNullable<Applied['illustration']> = state.illustration ??= { image: doc.createElement('img'), paragraph, styles: new Map() }
+    const { image, styles } = item
     illustrations.add(image)
     setAttribute(image, 'data-cw-inline-image', key)
     setAttribute(image, 'alt', value.alt)
     setAttribute(image, 'width', String(value.width))
-    const css = { height: 'auto', ...imageStyle(value.side) }
-    setAttribute(image, 'style', Object.entries(css).map(([name, style]) => name + ':' + style).join(';'))
+    if (item.layout && value.side !== 'both') { item.layout.destroy(); item.layout = undefined }
+    // While centred the layout owns the live position, including its narrow
+    // fallback. A refresh must not reset it or start a second observer.
+    if (!item.layout) {
+      const css = { height: 'auto', ...imageStyle(value.side) }
+      setAttribute(image, 'style', Object.entries(css).map(([name, style]) => name + ':' + style).join(';'))
+    }
     setAttribute(image, 'src', options.resolveResource?.(value.src) ?? value.src)
     if (image.parentElement !== paragraph) paragraph.prepend(image)
     // Contain tall floats without turning a hidden paragraph back on.
     if (!state.styles.has('display') && win.getComputedStyle(paragraph).display === 'block')
       applyStyles(paragraph, styles, { display: 'flow-root' }, undefined, 'text')
+    if (value.side === 'both') item.layout ??= imageLayout?.mount(image)
   }
   const restore = (state: Applied) => {
     removeIllustration(state)
     if (state.node && state.content && valueOf(state.node) === state.content.applied) {
-      if (state.node.nodeType === 3) state.node.nodeValue = state.content.original
+      if (state.node.nodeType === 3) setText(state.node as Text, state.content.original)
       else setAttribute(state.node as HTMLImageElement, 'src', state.content.original)
     }
     if (state.node?.nodeType === 3) options.claimText?.(state.node as Text, null)
@@ -951,12 +969,12 @@ shapeKeys = svgShapeKeys) {
       if (!state.content || current !== state.content.applied) state.content = { original: current, applied: content }
       else state.content.applied = content
       if (current !== content) {
-        if (state.node.nodeType === 3) state.node.nodeValue = content
+        if (state.node.nodeType === 3) setText(state.node as Text, content)
         else (state.node as HTMLImageElement).setAttribute('src', content)
       }
     } else if (state.content) {
       if (valueOf(state.node) === state.content.applied) {
-        if (state.node.nodeType === 3) state.node.nodeValue = state.content.original
+        if (state.node.nodeType === 3) setText(state.node as Text, state.content.original)
         else setAttribute(state.node as HTMLImageElement, 'src', state.content.original)
       }
       state.content = undefined
@@ -1192,6 +1210,13 @@ shapeKeys = svgShapeKeys) {
   })
   const describe = (node: Node): DomAuthorObservation | null => {
     if (!eligible(node) || !within(node)) return null
+    // The pointer can land on the right-hand fragment. Keep its caret node
+    // but use the same author record as the first fragment.
+    const first = node.nodeType === 3 && imageLayout?.textRun(node as Text)?.fragments[0]
+    if (first && first !== node) {
+      const owner = describe(first)
+      return owner && { ...owner, node }
+    }
     const element = elementOf(node), scope = scopeOf(element), scopeKey = ordered(scope)
     const previous = descriptions.get(node)
     if (previous?.scope === scopeKey) {
@@ -1205,7 +1230,7 @@ shapeKeys = svgShapeKeys) {
     }
     const container = containerOf(node)
     let binding: ComponentAuthorBinding = { kind: 'dom', path: pathFor(container), baseline: authorValueOf(node),
-      ...(node.nodeType === 3 ? { textIndex: [...container.childNodes].filter(child => child.nodeType === 3).indexOf(node) } : {}) }
+      ...(node.nodeType === 3 ? { textIndex: sourceNodes(container).filter(child => child.nodeType === 3).indexOf(node) } : {}) }
     // A second step may decorate that same image with an extra class. Keep
     // the proven common address when creating the shared fallback there.
     if (node instanceof win.HTMLImageElement) for (const other of Object.values(options.records())) {
@@ -1524,7 +1549,7 @@ shapeKeys = svgShapeKeys) {
     targets(scope: Node = root): Target[] {
       if (scope === doc) scope = root
       if (!within(scope)) return []
-      return (scope === root ? nodesWithin(root) : [scope, ...nodesWithin(scope)]).filter(eligible)
+      return (scope === root ? nodesWithin(root) : [scope, ...nodesWithin(scope)]).filter(sourceTarget)
     },
     describe,
     /** The source owner edited this exact original Text in place. Script
@@ -1675,6 +1700,8 @@ shapeKeys = svgShapeKeys) {
 }
 
 /** Keep the embedded and in-process consumers on the same paint reader. */
-export function domAuthoringFactorySource(): string {
-  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()})))`
+export function domAuthoringFactorySource(includeImageLayout = true): string {
+  // Ordinary HTML supplies this once in the consumer, only if needed.
+  const layout = includeImageLayout ? htmlImageLayoutSource() : 'options.imageLayout??null'
+  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()}),${layout}))`
 }
