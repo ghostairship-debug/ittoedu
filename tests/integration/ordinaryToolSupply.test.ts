@@ -1673,6 +1673,31 @@ it.each(['partial', 'partial with version', 'same response', 'full'])(
     expect(await readFile(filename, 'utf8')).toBe(original)
   })
 
+it.each(['one', 'several', 'external', 'between'])('continues a written disk patch after opening the same file (%s)', async scenario => {
+  const path = 'sample.html', content = '<!doctype html><html><body><p>Draft</p><i>Blue</i></body></html>'
+  const patch = (oldText: string, newText: string) => ({ name: 'file.patch', input: { path, oldText, newText } })
+  const extra = scenario === 'several' || scenario === 'between'
+  const reject = scenario === 'external' || scenario === 'between'
+  const first = content.replace('Draft', 'First')
+  const replies: Reply[] = [{ name: 'file.write', input: { path, mode: 'create', content } }, patch('Draft', 'First'),
+    ...(extra ? [patch('First', 'Second')] : []), { name: 'file.open', input: { path } }, patch('Blue', 'Green')]
+  const h = await desktop(async (_, i) => {
+    if (reject && i === 2) await writeFile(disk, first.replace('<body>', '<body>Human'))
+    return replies[i] ?? '请查看当前稿。'
+  })
+  const disk = join(h.workspace.rootPath, path)
+  const run = await h.send('先写入 sample.html，修订标题，再在打开的当前稿把 Blue 改为 Green。')
+  const saved = (reject ? first.replace('<body>', '<body>Human') : first).replace('First', extra ? 'Second' : 'First')
+  expect(run.tools[1]?.result).toMatchObject({ kind: 'read', data: { status: 'written' } })
+  expect(run.tools.at(-1)?.result).toMatchObject(reject
+    ? { kind: 'error', code: 'file-tool-failed', message: '原文件在读取后已改变，请重新读取当前稿。' }
+    : { kind: 'read', data: { status: 'applied', saved: false } })
+  expect(h.documents.registry.list()).toMatchObject([{ dirty: !reject, undoDepth: reject ? 0 : 1,
+    model: { source: reject ? saved : saved.replace('Blue', 'Green') } }])
+  expect(await readFile(disk, 'utf8')).toBe(saved)
+  expect(h.bodies).toHaveLength(replies.length + 1)
+})
+
 it.each(['different field', 'competing new occurrence', 'same field', 'read again', 'read disk', 'successive'])(
   'keeps an opened patch on its original field across a human edit (%s)', async scenario => {
     const path = '分场.txt'

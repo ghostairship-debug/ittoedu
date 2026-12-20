@@ -434,15 +434,19 @@ function rewriteBasis(active: ActiveRun, requestId: string, documentId: string, 
   const prefix = 'document:' + documentId + ':' + epoch + ':'
   const sent = record.input.documents.find(doc => doc.documentId === documentId)
   let firstPreview: number | undefined, firstPatch: number | undefined
+  const diskPatches: { before: string; after: string }[] = []
   const initial = sent?.revision ?? (submittedPage?.documentId === documentId ? submittedPage.revision : undefined)
   for (let i = record.tools.length - 1; i >= 0; i--) {
     const prior = record.tools[i]!
     if (prior.result?.kind !== 'read') continue
     const name = prior.call.name
     if (name === 'file.patch') {
-      const patch = prior.result.data as { beforeVersion?: string; status?: string }
+      const patch = prior.result.data as { beforeVersion?: string; afterVersion?: string; path?: string; status?: string }
       if (patch?.status === 'applied' && patch.beforeVersion?.startsWith(prefix))
         firstPatch = Number(patch.beforeVersion.slice(prefix.length))
+      else if (patch?.status === 'written' && prior.requestId !== requestId && patch.path && !path.relative(filename, patch.path)
+        && patch.beforeVersion && patch.afterVersion)
+        diskPatches.push({ before: patch.beforeVersion, after: patch.afterVersion })
       continue
     }
     if (name !== 'file.read' && name !== 'file.write' && name !== 'file.open' && name !== 'file.create') continue
@@ -453,7 +457,16 @@ function rewriteBasis(active: ActiveRun, requestId: string, documentId: string, 
       return { revision: Number(version.slice(prefix.length)), source: (prior.call.input as { content: string }).content }
     if (prior.requestId === requestId) continue
     if ((name === 'file.read' || name === 'file.write') && version.startsWith('sha256:')
-      && data.path && !path.relative(filename, data.path)) return { diskVersion: version, revision: firstPatch }
+      && data.path && !path.relative(filename, data.path)) {
+      // Advance only from the author's known disk source. A later successful
+      // patch can otherwise absorb an unseen external edit into the basis.
+      let diskVersion = version
+      for (const patch of diskPatches.reverse()) {
+        if (patch.before !== diskVersion) break
+        diskVersion = patch.after
+      }
+      return { diskVersion, revision: firstPatch }
+    }
     if (!version.startsWith(prefix)) continue
     const revision = Number(version.slice(prefix.length))
     if (name === 'file.read' && data.offset === 0 && data.truncated === false) return revision
