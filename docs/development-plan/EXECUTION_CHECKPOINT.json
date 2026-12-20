@@ -73624,7 +73624,7 @@
       "criteria": [
         {
           "id": "A1",
-          "text": "普通回答直接形成工作稿，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "同一会话由 AI 自选答复和通用操作，纯聊天不写，在普通委托下实际完成创作与修改，明确交付自动接入。覆盖 A1 和第 11 章对应取舍。",
           "status": "pending",
           "requires": [
             "operation"
@@ -73678,7 +73678,7 @@
         },
         {
           "id": "joint",
-          "text": "同一真实稿分别从普通原答和实际文件只接一次，零专用负担，直接改字、首拖、图层、绕排、缩宽回宽、交互、撤销与重开，划清独立比较边界",
+          "text": "同一真实稿经自主编辑、指定返回或真实文件接入，同一成果只应用一次。讨论不改稿，修改须交付，无专用装配负担，直接改字、首拖、图层、绕排、缩宽回宽、交互、撤销与重开，划清独立比较边界",
           "status": "pending",
           "requires": [
             "joint-operation"
@@ -73694,7 +73694,17 @@
         "action": "G22/J01 两路接手同稿联合判断，优先处理首个实际受阻动作，六包全部承诺分别核查。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
-      "contractHash": "39b4d5717bda48e220ac9d6d73746019e92cda86720a1ee7c7e756331440d651"
+      "contractHash": "1051df10c9b8fef6bbc334388d081cab744bf25985ab18504c9051df68ba9b06",
+      "contractChanges": [
+        {
+          "at": "2026-12-20T00:01:30.346Z",
+          "before": "39b4d5717bda48e220ac9d6d73746019e92cda86720a1ee7c7e756331440d651",
+          "kind": "scope",
+          "reason": "2026-12-20 用户要求将讨论结论定稿并执行新 Goal。普通聊天意图归 AI，验收真实交付及人机共编，取消从自由正文推断写入。保留明确返回与文件交付，未签收任何产品结果。",
+          "reviewRef": "docs/development-plan/ai-native/08-acceptance.md#v2",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#launch"
+        }
+      ]
     },
     "G23": {
       "id": "G23",
