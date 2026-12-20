@@ -1,3 +1,4 @@
+import { chromium } from 'playwright'
 import { expect, it, vi } from 'vitest'
 import * as scanner from '../../src/shared/html/htmlSourceScanner'
 import { analyzeHtmlAuthoringRecords, extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, readHtmlFrameSources, refreshHtmlAuthoringConsumer } from '../../src/shared/html/htmlAuthoringRecords'
@@ -100,4 +101,42 @@ it('projects a source-bound offset once and keeps the same record editable in th
   expect(styled).not.toContain('translate:7px -4px')
   const ambiguous = raw.replace('</body>', '<p data-cw-author-key="field">Original</p></body>')
   expect(patchHtmlAuthoringRecords(ambiguous, { field: moved(7) })).not.toContain('translate:7px -4px')
+})
+
+it('moves a directly anchored button without the editor and leaves nested controls to the DOM adapter', async () => {
+  const html = '<body><button style="transform:rotate(3deg)" data-cw-author-key="field">Original</button><script>var count = 0</script></body>'
+  const button = { tag: 'button', index: 0, attributes: { 'data-cw-author-key': 'field' } }
+  const moved: ComponentAuthorRecord = { ...record, binding: { ...record.binding, path: [record.binding.path[0], button] },
+    overrides: { geometry: { control: true, translateX: 29 } } }
+  const saved = patchHtmlAuthoringRecords(html, { field: moved })
+  expect(saved).toContain('MutationObserver')
+  expect(saved).not.toContain('__cwHtmlAuthoringConsumer')
+  expect(extractHtmlAuthoringRecords(saved)).toMatchObject({ source: html, authoringRecords: { field: moved } })
+  expect(refreshHtmlAuthoringConsumer(saved, undefined, { editing: true })).toContain('__cwHtmlAuthoringConsumer')
+
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  try {
+    const page = await browser.newPage()
+    await page.setContent(saved)
+    const action = page.locator('button').first()
+    const offset = () => action.evaluate(node => getComputedStyle(node).translate)
+    expect(await offset()).toBe('29px')
+    await action.evaluate(node => {
+      const copy = node.cloneNode(true)
+      copy.textContent = 'Another action'
+      node.after(copy)
+      node.textContent = '1'
+    })
+    expect(await offset()).toBe('29px')
+    expect(await page.locator('button').last().evaluate(node => getComputedStyle(node).translate)).toBe('none')
+    await action.evaluate(node => node.replaceWith(node.cloneNode(true)))
+    expect(await offset()).toBe('none')
+    await action.evaluate(node => { node.textContent = 'Original' })
+    expect(await offset()).toBe('29px')
+  } finally { await browser.close() }
+
+  const nested = html.replace(' data-cw', '><span data-cw').replace('</button>', '</span></button>')
+  const label = { ...moved, binding: { ...moved.binding,
+    path: [record.binding.path[0], { tag: 'button', index: 0 }, { ...button, tag: 'span' }] } }
+  expect(patchHtmlAuthoringRecords(nested, { field: label })).toContain('__cwHtmlAuthoringConsumer')
 })

@@ -135,16 +135,20 @@ export function updateHtmlParagraphLayout(source: string) {
 
 /** A page can clone its source anchor. Follow just the unique live text
  * and add the delta to the browser's current translate, including redraws. */
-function mountTextOffsets(records: HtmlAuthoringRecords) {
+function mountAnchoredOffsets(records: HtmlAuthoringRecords) {
   const active = new Map<string, Animation>()
   const update = () => {
     for (const [key, { binding, overrides }] of Object.entries(records)) {
-      const nodes = Array.from(document.querySelectorAll('[data-cw-author-key="' + CSS.escape(key) + '"]'))
-        .filter(el => el.localName === binding.path.at(-1)!.tag &&
-          Array.from(el.childNodes).filter(n => n.nodeType === 3)[binding.textIndex ?? 0]?.nodeValue === binding.baseline)
-      const element = nodes.length === 1 ? nodes[0] : undefined
       const prior = active.get(key)
-      if (element === (prior?.effect as KeyframeEffect | undefined)?.target) continue
+      const previous = (prior?.effect as KeyframeEffect | undefined)?.target
+      // A mounted button can replace its caption. For clones, keep
+      // the original text check before testing uniqueness.
+      const nodes = Array.from(document.querySelectorAll('[data-cw-author-key="' + CSS.escape(key) + '"]'))
+        .filter(el => el.localName === binding.path.at(-1)!.tag && (
+          overrides.geometry?.control && el === previous ||
+          Array.from(el.childNodes).filter(n => n.nodeType === 3)[binding.textIndex ?? 0]?.nodeValue === binding.baseline))
+      const element = nodes.length === 1 ? nodes[0] : undefined
+      if (element === previous) continue
       prior?.cancel()
       active.delete(key)
       if (element) {
@@ -165,10 +169,15 @@ function translationLayer(source: string, records: HtmlAuthoringRecords, tokens:
   const rules: string[] = []
   for (const [key, record] of Object.entries(records)) {
     const { geometry } = record.overrides
-    const anchor = record.binding.path.at(-1)?.attributes?.['data-cw-author-key']
+    const target = record.binding.path.at(-1)
+    const anchor = target?.attributes?.['data-cw-author-key']
+    // Nested labels move a surrounding control. Keep the DOM adapter
+    // for those, and for placements that depend on further path selectors.
+    if (geometry?.control && (target?.tag !== 'button' ||
+      record.binding.path.some(step => Object.keys(step.attributes ?? {}).some(name => name !== 'data-cw-author-key')))) return
     if (!geometry || record.kind !== 'text' || !anchor || anchor !== key || !/^[\w-]+$/.test(anchor)
       || Object.keys(record.overrides).some(k => k !== 'geometry')
-      || Object.keys(geometry).some(k => k !== 'translateX' && k !== 'translateY')
+      || Object.keys(geometry).some(k => k !== 'translateX' && k !== 'translateY' && k !== 'control')
       || record.binding.jsxLiteral || record.binding.textSlot || record.binding.context || Object.keys(record.scope ?? {}).length
       || !locator.locateAuthorRecord(record, key)) return
     rules.push(`[data-cw-author-key="${anchor}"]{translate:${geometry.translateX ?? 0}px ${geometry.translateY ?? 0}px}`)
@@ -182,7 +191,7 @@ function translationLayer(source: string, records: HtmlAuthoringRecords, tokens:
       || token.attributes?.some(a => a.name.startsWith('on') || a.name === 'style' && /\btranslate\s*:/i.test(a.decodedValue ?? '')))
     || token.rawKind === 'style' && /\btranslate\s*:|@import\b/i.test(source.slice(token.span.start, token.span.end)))
   return dynamic
-    ? `<script id="${HTML_AUTHORING_CONSUMER_ID}">(${mountTextOffsets.toString()})(JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent).records)</script>`
+    ? `<script id="${HTML_AUTHORING_CONSUMER_ID}">(${mountAnchoredOffsets.toString()})(JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent).records)</script>`
     : `<style id="${HTML_AUTHORING_CONSUMER_ID}">${rules.join('\n')}</style>`
 }
 
