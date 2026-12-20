@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ExcelJS from 'exceljs'
 import { expect, it } from 'vitest'
+import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
+import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
@@ -99,5 +101,20 @@ it('gives opening chat the visible recalculated sheet, keeps the original availa
     expect(found.data).toMatchObject({ attachmentId, hits: [{ location: { part: 'xl/worksheets/sheet1.xml' } }] })
     const read = await dispatchMaterialTool(materials, new Set([attachmentId]), 'material.read', { attachmentId })
     expect(read.data).toMatchObject({ coverage: { format: 'xlsx' }, sections: [{ text: expect.stringContaining('可按需回读') }] })
+
+    // Attaching the same reference to an existing program must not hide
+    // the reader named in its preview behind a separate discovery round.
+    await loadBuiltinComponentSource('guoling.html-program')
+    const project = createBlankProgramProject(), surfaceId = project.rootIds[0]!
+    project.instances[surfaceId]!.data = { html: '<h1>活动排期</h1>' }
+    const { documentId } = await host.internalAPI.create({ kind: 'course-v10', project, resources: { components: {}, assets: {} } }, '排期.glx')
+    const program = await engine.start({ conversationId: 'program', taskId: 'program', selection, workspaceRoot: root,
+      permission: 'workspace', instruction, inputContext: result.input.inputContext,
+      documents: [{ documentId, writable: [{ kind: 'document' }], selection: [{ kind: 'course-instance', surfaceId, instanceId: surfaceId }] }] })
+    expect((await engine.wait(program.runId)).status).toBe('completed')
+    const actions = requests[2].tools?.map(tool => tool.name)
+    expect(actions).toContain('project.read')
+    expect(actions).toContain('material.read')
+    expect(host.registry.get(documentId).read().undoDepth).toBe(0)
   } finally { await engine.shutdown() }
 }, 20_000)

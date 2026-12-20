@@ -560,6 +560,9 @@ function previewActions(active?: ActiveRun) {
   if (view?.errors?.length) actions.add('html.errors')
   return actions
 }
+function needsMaterialReader(attachments: NonNullable<ExecutionStart['inputContext']>['attachments'] | undefined) {
+  return attachments?.some(item => item.delivery === 'source' || item.representationId === 'original-file')
+}
 function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, active?: ActiveRun,
   attachments = active?.record.input.inputContext?.attachments, workspaceInput = active?.workspaceInput,
   history = active?.record.input.inputContext?.context.length): ModelToolDefinition[] {
@@ -588,7 +591,7 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
     })) quick.add('text.replace')
     if (project) for (const tool of tools) if (isViewObservationTool(tool.name)) quick.add(tool.name)
   }
-  if (attachments?.some(item => item.delivery === 'source' || item.representationId === 'original-file')) quick.add('material.read')
+  if (needsMaterialReader(attachments)) quick.add('material.read')
   const imageJob = active?.record.tools.some(tool => ['image.generate', 'image.edit'].includes(tool.call.name) && tool.result?.kind === 'read')
   if (imageJob) {
     quick.add('image.preview')
@@ -703,11 +706,12 @@ function hasComputation(run: ExecutionRunRecord) {
 }
 function programEditingTools(tools: ModelToolDefinition[], selection: readonly ToolTarget[], scripts: boolean, active?: ActiveRun,
   base = active?.programEdit, routes = active?.programRoutes, readOnly = active?.permission === 'read-only',
-  hasPriorJob = active?.priorProgramJob) {
+  hasPriorJob = active?.priorProgramJob, attachments = active?.record.input.inputContext?.attachments) {
   const expanded = (name: string) => active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? '')
   const jobs = hasPriorJob || active && hasComputation(active.record)
   const preview = active && active.documentNames.size > 1
   const quick = new Set(programActions)
+  if (needsMaterialReader(attachments)) quick.add('material.read')
   // Let the author try the new draft without searching for the preview service.
   // A receipt offers an observation, never an automatic click or a new grant.
   const latest = active?.record.tools.findLast(t => isViewObservationTool(t.call.name)
@@ -3404,7 +3408,7 @@ export class ExecutionEngine {
         && hasComputation(run))
       if (programCatalog) {
         tools = programEditingTools(tools, single?.selection ?? [], !!(reference && 'projectScripts' in reference && reference.projectScripts), undefined,
-          programEdit, programRoutes, permission === 'read-only', priorProgramJob)
+          programEdit, programRoutes, permission === 'read-only', priorProgramJob, attachments)
         const sourceHint = reference.selection.some(item => 'focus' in item)
           ? 'focus 是所选实例，related 是线索。' : 'webEntry 指向当前网页，related 是线索。'
         automatic[0] = { role: 'system', content: permission === 'read-only'
