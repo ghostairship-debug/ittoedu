@@ -12,7 +12,8 @@ export type ProgramCopyOrigin = {
   saved: string | null
   source: string
 }
-type Copy = ProgramCopyOrigin & { files: Map<string, Uint8Array | null> }
+type Edition = { revision: number; files: Map<string, Uint8Array> }
+type Copy = ProgramCopyOrigin & { files: Map<string, Uint8Array | null>; editions?: Edition[] }
 
 /** A Save As can have the same project, revision and instance IDs as its parent. */
 function copyOrigin(target: CapturedCourseTarget, snapshot: DocumentSnapshot | null | undefined,
@@ -36,15 +37,42 @@ export function programCopyOrigin(target: CapturedCourseTarget, id: string, snap
     JSON.stringify([localProgramVersion(instance, target.resources.assets), members]))
 }
 
-// Keep only mergeable content in this desktop profile. Repeated identical exports
-// share one base. Distinct versions have no common base for that member.
+function matches(a: Uint8Array | null | undefined, b: Uint8Array) {
+  return a === b || !!a && a.length === b.length && a.every((byte, i) => byte === b[i])
+}
+
+// null means this path has more than one possible base (including absent).
 export function commonCopyFiles(prior: Copy['files'] | undefined, files: Map<string, Uint8Array>) {
   const common: Copy['files'] = new Map(files)
   if (prior) for (const path of new Set([...prior.keys(), ...files.keys()])) {
     const a = prior.get(path), b = files.get(path)
-    if (!a || !b || a.length !== b.length || !a.every((byte, i) => byte === b[i])) common.set(path, null)
+    if (!b || !matches(a, b)) common.set(path, null)
   }
   return common
+}
+
+// Older desktop records may have discarded the differing files. Keep their
+// ambiguity, but never offer an incomplete export as a specific edition.
+export function recordCopy(origin: ProgramCopyOrigin, prior: Copy | undefined, files: Edition['files']): Copy {
+  const common = commonCopyFiles(prior?.files, files)
+
+  const copy: Copy = { ...origin, files: common }
+  if (!prior || !origin.key[3] || ![...common.values()].includes(null)) return copy
+  const editions = prior.editions ?? ([...prior.files.values()].includes(null)
+    ? [] : [{ revision: prior.revision, files: prior.files as Edition['files'] }])
+  // IndexedDB's structured clone can share unchanged members across editions.
+  const shared = new Map(files)
+  const last = editions[0]?.files
+  for (const [path, bytes] of files) {
+    const previous = last?.get(path)
+    if (!previous || !matches(previous, bytes)) continue
+    shared.set(path, previous)
+    if (common.get(path)) common.set(path, previous)
+  }
+  const distinct = editions.filter(base => files.size !== base.files.size ||
+    [...shared].some(([path, bytes]) => !matches(base.files.get(path), bytes)))
+  copy.editions = [{ revision: origin.revision, files: shared }, ...distinct]
+  return copy
 }
 
 // The independent Word file lacks the GLX's field markers. Save the actual
@@ -89,7 +117,7 @@ function localCopy(origin: ProgramCopyOrigin, files?: Map<string, Uint8Array> | 
       read.onsuccess = () => {
         if (files === null) store.delete(origin.key)
         else if (files) {
-          result = { ...origin, files: commonCopyFiles(read.result?.files, files) }
+          result = recordCopy(origin, read.result, files)
           store.put(result, origin.key)
         } else result = read.result
       }
@@ -117,7 +145,7 @@ export async function rememberProgramCopy(target: CapturedCourseTarget, id: stri
     const copy = await localCopy(origin, files)
     failedCopies.delete(JSON.stringify(origin.key))
     return copy && [...copy.files.values()].includes(null)
-      ? '有文件曾取出不同版本，请保留这份文件用于合回。' : '已在本机保留合回所需的源码。'
+      ? '已在本机记录本次取出版本，合回时可选择。' : '已在本机保留合回所需的源码。'
   } catch {
     // A previous delivery must not silently stand in for the failed one.
     if (origin) {
@@ -132,12 +160,8 @@ export async function programCopyBase(origin: ProgramCopyOrigin, returned: Map<s
   const copy = !failedCopies.has(JSON.stringify(origin.key)) && await localCopy(origin).catch(() => undefined)
   if (!copy || copy.epoch !== origin.epoch && (!origin.saved || origin.saved !== copy.saved) && copy.source !== origin.source)
     throw new Error('未找到对应的本机取出稿，请补选取出时的文件。')
-  const files = new Map<string, Uint8Array>()
-  for (const path of returned.keys()) {
-    const base = copy.files.get(path)
-    if (base === null && path.toLowerCase() !== protectedPath?.toLowerCase())
-      throw new Error('「' + path + '」有不同的取出版本，请补选本次改动所用的取出稿。')
-    if (base) files.set(path, base)
-  }
-  return { files, revision: copy.revision }
+  const ambiguous = [...returned.keys()].some(path =>
+    copy.files.get(path) === null && path.toLowerCase() !== protectedPath?.toLowerCase())
+  if (ambiguous) return { files: copy.files, editions: copy.editions ?? [] }
+  return { files: copy.files, revision: copy.revision }
 }

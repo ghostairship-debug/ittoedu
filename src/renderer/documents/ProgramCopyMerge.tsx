@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { mergedDocumentSource } from '../../shared/document/sourceMerge'
-import { compareProgramCopies, programCopyFiles, resolvedCopyEdits, type CopyEdit } from './programCopyFiles'
+import { compareProgramCopies, programCopyFiles, resolvedCopyEdits, type CopyEdit, type CopyComparison } from './programCopyFiles'
 import { programCopyBase, type ProgramCopyOrigin } from './programCopyHistory'
 import { SourceCodeDiff } from '../lessonWorkspace/view/WorkspaceSourceDiff'
 import type { ComponentAuthoring } from '../../shared/contracts/component-platform'
@@ -31,19 +31,35 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
   const accept = batch ? '.zip' : html ? '.html,.htm' : /\.[a-z0-9]+$/i.exec(path)?.[0]
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
-  const [preview, setPreview] = useState<ReturnType<typeof compareProgramCopies> & { revision?: number }>()
+  type Comparison = ReturnType<typeof compareProgramCopies>
+  const [preview, setPreview] = useState<Comparison & {
+    revision?: number
+    editions?: { revision: number }[]
+    selected: string
+    compare(selected: string): Comparison
+    choices: Map<string, CopyComparison>
+  }>()
   const form = useRef<HTMLFormElement>(null)
   const compared = !!preview
   useEffect(() => {
     if (compared) form.current?.nextElementSibling?.scrollIntoView?.({ block: 'nearest' })
   }, [compared])
   if (!open) return <button type="button" disabled={disabled} onClick={() => setOpen(true)}>合回独立网页改动</button>
-  const rows = preview?.comparisons ?? []
+  const rows = preview?.comparisons.map(row => {
+    const choice = preview.choices.get(row.path)
+    if (!choice) return row
+    // Changing the source edition must not reselect a file. A conflict
+    // resolution only belongs to the same exported and local sources.
+    if (choice.initial === row.initial && choice.before === row.before) return choice
+    return choice.selected ? row : { ...row, selected: false }
+  }) ?? []
   const notices: string[] = []
   const edits = resolvedCopyEdits(rows, notices)
   const unresolved = rows.some(row => row.selected && row.plan.conflicts.some(item => item.resolution === null))
   const update = (index: number, change: Partial<typeof rows[number]>) => {
-    if (preview) setPreview({ ...preview, comparisons: rows.map((row, i) => i === index ? { ...row, ...change } : row) })
+    if (!preview) return
+    const row = { ...rows[index], ...change }
+    setPreview({ ...preview, choices: new Map(preview.choices).set(row.path, row) })
   }
   async function run(action: () => Promise<void>) {
     setBusy(true)
@@ -70,10 +86,12 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
         if (!incoming) throw new Error('请选择外部改后的文件。')
         const returned = programCopyFiles(entry, path, new Uint8Array(await incoming.arrayBuffer()))
         const { read, records, origin } = current()
-        const original = base ? { files: await exportedBase(entry, path, base), revision: undefined }
+        const original = base ? { files: await exportedBase(entry, path, base), revision: undefined, editions: undefined }
           : await programCopyBase(origin(), returned, protectedPath)
-        const result = compareProgramCopies(entry, members, path, original.files, returned, read, protectedPath, records)
-        setPreview({ ...result, revision: original.revision })
+        const { editions, revision } = original
+        const compare = (selected: string) => compareProgramCopies(entry, members, path,
+          selected && editions ? editions[Number(selected)].files : original.files, returned, read, protectedPath, records)
+        setPreview({ ...compare(''), revision, editions, compare, selected: '', choices: new Map() })
       })
     }}>
       {(['incoming', 'base'] as const).map(name => <label key={name}>
@@ -84,6 +102,19 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
     </form>
     {preview && <div>
       {preview.revision !== undefined && <p>已对比本机记录的第 {preview.revision} 版取出稿。</p>}
+      {preview.editions && (preview.editions.length ? <label>改动基于
+        <select aria-label="取出版本" value={preview.selected} onChange={event => {
+          const selected = event.target.value
+          try {
+            setPreview({ ...preview, ...preview.compare(selected), selected })
+            setIssue('')
+          } catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
+        }}>
+          <option value="">仅比较各版相同的文件</option>
+          {preview.editions.map(({ revision }, i) =>
+            <option key={i} value={i}>第 {revision} 版{i === 0 ? '（最近取出）' : ''}</option>)}
+        </select>
+      </label> : <p>本机只保留了各版相同的文件。若要合回其他文件，请补选取出稿。</p>)}
       {[...preview.notices, ...notices].map((message, i) => <p key={i} role="alert">{message}</p>)}
       {rows.map((row, index) => <div key={row.path}>
         {batch && <label><input type="checkbox" checked={row.selected} onChange={e => update(index, { selected: e.target.checked })} />
@@ -106,7 +137,8 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
         {!row.plan.conflicts.some(item => item.resolution === null) && row.before !== mergedDocumentSource(row.plan) &&
           <SourceCodeDiff path={row.path} before={row.before ?? ''} after={mergedDocumentSource(row.plan)} beforeName="当前工程" afterName="合回后" />}
       </div>)}
-      {!unresolved && (!edits.length ? <p>{rows.length && !rows.some(row => row.selected) ? '请选择要合回的文件。' : '当前工程无需更改。'}</p> :
+      {!unresolved && (!edits.length ? <p>{rows.length && !rows.some(row => row.selected) ? '请选择要合回的文件。'
+        : preview.notices.length || notices.length ? '当前没有可直接合回的改动。' : '当前工程无需更改。'}</p> :
         <button type="button" onClick={() => void run(async () => {
           await apply(edits)
           setPreview(undefined)

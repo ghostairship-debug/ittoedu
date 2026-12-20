@@ -2,7 +2,7 @@
 import { strToU8, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
 import { compareProgramCopies, programCopyFiles, resolvedCopyEdits } from '../../src/renderer/documents/programCopyFiles'
-import { commonCopyFiles } from '../../src/renderer/documents/programCopyHistory'
+import { commonCopyFiles, recordCopy, type ProgramCopyOrigin } from '../../src/renderer/documents/programCopyHistory'
 import { applyProgramDataEdit, inspectProgramDataRows } from '../../src/shared/html/programDataRows'
 import type { ComponentAuthoring } from '../../src/shared/contracts/component-platform'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
@@ -19,12 +19,35 @@ it('keeps an unambiguous member usable when other exported files have forked', (
   expect(common.get(entry)).toBeNull()
   expect(common.get('former.js')).toBeNull()
   expect(common.get('new.js')).toBeNull()
-  const base = new Map([[file, common.get(file)!]])
-  const incoming = programCopyFiles(entry, '', pack({ [file]: 'const name = "North"' }))
-  const result = compareProgramCopies(entry, [file], '', base, incoming, () => script)
+  const incoming = programCopyFiles(entry, '', pack({
+    [entry]: 'changed', [file]: 'const name = "North"', 'former.js': '3', 'new.js': '2',
+  }))
+  const result = compareProgramCopies(entry, [file, 'new.js'], '', common, incoming, () => script)
+  expect(result.comparisons.map(row => row.path)).toEqual([file])
+  expect(result.notices).toEqual(['index.html', 'former.js', 'new.js'].map(name => expect.stringContaining(name)))
   expect(resolvedCopyEdits(result.comparisons)).toEqual([{ path: file, before: script, next: 'const name = "North"' }])
-  expect(compareProgramCopies(entry, [file], '', base, incoming, () => 'const name = "East"')
+  expect(compareProgramCopies(entry, [file], '', common, incoming, () => 'const name = "East"')
     .comparisons[0].plan.conflicts.length).toBeGreaterThan(0)
+})
+
+it('keeps distinct exported sources selectable without promoting the last export to the base', () => {
+  const origin: ProgramCopyOrigin = { key: ['work', 'project', 'app', entry], revision: 20, saved: 'v', source: 's', epoch: 'e' }
+  const packFiles = (text: string) => new Map([[entry, strToU8(text)], ['a.ts', strToU8('common')]])
+  const first = recordCopy(origin, undefined, packFiles('first'))
+  const next = recordCopy({ ...origin, revision: 21 }, first, packFiles('second'))
+  const saved = structuredClone(recordCopy({ ...origin, revision: 22 }, next, packFiles('second')))
+  expect(saved.files.get(entry)).toBeNull()
+  expect(saved.editions?.map(e => e.revision)).toEqual([22, 20])
+  const [latest, older] = saved.editions!
+  expect(latest.files.get('a.ts')).toBe(older.files.get('a.ts'))
+  const incoming = packFiles('second')
+  const run = (files: typeof saved.files) => compareProgramCopies(entry, ['a.ts'], '', files, incoming, () => 'first')
+  expect(run(saved.files).comparisons).toEqual([])
+  expect(run(latest.files).comparisons).toEqual([])
+  expect(resolvedCopyEdits(run(older.files).comparisons)[0].next).toBe('second')
+  const legacy = recordCopy(origin, { ...next, editions: undefined }, packFiles('third'))
+  expect(legacy.editions?.map(e => e.revision)).toEqual([20])
+  expect(legacy.files.get(entry)).toBeNull()
 })
 
 it('merges new display labels with an unsaved amount on the same record', () => {

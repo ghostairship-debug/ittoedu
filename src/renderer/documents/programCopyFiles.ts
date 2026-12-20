@@ -14,7 +14,7 @@ type TextRebinding = { key: string; from: string; to: string }
 export type CopyEdit = { path: string; before?: string; next: string; rebindings?: TextRebinding[]
   unplaced?: { key: string; from: string }[] }
 export type CopyComparison = {
-  path: string; before?: string; plan: DocumentSourceMerge; changedSnapshot: boolean; selected: boolean
+  path: string; initial?: string; before?: string; plan: DocumentSourceMerge; changedSnapshot: boolean; selected: boolean
   rebindings?: TextRebinding[]
   jsx?: { captions: ReturnType<typeof canvasCaptions>; labels: ReturnType<typeof programJsxLabels> }
 }
@@ -69,7 +69,7 @@ export function programCopyFiles(entry: string, single: string, bytes: Uint8Arra
 /** Compare the two handed-off copies first. An unchanged exported member
  * must never replace a later canvas edit or a newer project reading. */
 type CopyInput = Uint8Array | Map<string, Uint8Array>
-export function compareProgramCopies(entry: string, members: string[] | undefined, single: string, base: CopyInput,
+export function compareProgramCopies(entry: string, members: string[] | undefined, single: string, base: Uint8Array | Map<string, Uint8Array | null>,
   incoming: CopyInput, current: (path: string) => string, protectedPath?: string, records?: ComponentAuthoring['records']) {
   const original = base instanceof Map ? base : programCopyFiles(entry, single, base)
   const returned = incoming instanceof Map ? incoming : programCopyFiles(entry, single, incoming)
@@ -89,6 +89,10 @@ export function compareProgramCopies(entry: string, members: string[] | undefine
       notices.push('单页工程未合回 ' + path + '，请核对网页是否依赖它。')
       continue
     }
+    if (prior === null) {
+      notices.push(path + ' 有不同的取出版本，暂未合回。')
+      continue
+    }
     if (Boolean(prior) !== paths.has(path)) {
       notices.push(path + ' 缺少对应的取出版本或工程文件，已跳过。')
       continue
@@ -103,7 +107,7 @@ export function compareProgramCopies(entry: string, members: string[] | undefine
       const copies = html ? entryCopies(initial, before!, revised) : undefined
       const plan = copies ? planProgramScriptMerge(copies.original, before!, copies.revised, 'html')
         : planProgramMemberMerge(path, initial, before ?? '', revised)
-      comparisons.push({ path, before, plan, changedSnapshot: !!copies?.changedSnapshot, selected: !!prior,
+      comparisons.push({ path, initial: prior ? initial : undefined, before, plan, changedSnapshot: !!copies?.changedSnapshot, selected: !!prior,
         rebindings: copies?.rebindings })
     } catch (error) {
       if (single) throw error
