@@ -46,9 +46,23 @@
   font-weight: 600;
   box-shadow: inset 2px 0 var(--accent);
 }
-.program-directory__place mark {
+.program-directory mark {
   background: var(--accent-soft);
   color: var(--green-deep);
   font-weight: 600;
   text-decoration: underline;
 }
+
+.program-directory__copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 7px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.program-directory__copy small { color: var(--text-muted); font-size: 11px; }
+.program-directory__copy textarea { min-height: 7em; width: 100%; resize: vertical; font: inherit; }
+.program-directory__copy button { justify-self: start; color: var(--green-deep); background: var(--accent-soft); padding: 4px 7px; border: 0; border-radius: 4px; cursor: pointer; }
+.program-directory__copy button + button { margin-left: 4px; }

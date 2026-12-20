@@ -3,6 +3,11 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from '@dnd-kit/utilities'
 import { Bookmark, Calculator, GitBranch, GripVertical, List, Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { prepareWebAuthoringRecordEdits } from '../../components/web/authoringRecords'
+import { componentIsLocked } from '../../shared/contracts/component-platform/project'
+import type { ComponentAuthorRecord } from '../../shared/contracts/component-platform/runtime'
+import type { CourseV10ViewState } from '../documents/CourseV10DocumentBridge'
+import { captureProgramTarget, pageLocationPrograms } from '../course/currentPageProgram'
 import { useProgramLocations, type ProgramPlace } from '../course/programLocations'
 import { reorderProgramChapter } from '../course/programRouteChapters'
 import { useEditorStore } from '../store/editorStore'
@@ -46,6 +51,56 @@ function highlight(text: string, query: string, shorten = true) {
     <mark>{line.slice(start, end)}</mark>{line.slice(end)}</>
 }
 
+// Records can share a DOM address across program states. Search the saved edits
+// independently of live destinations, without replaying the steps that led there.
+type CopyDraft = { instanceId: string; authorKey: string; original: ComponentAuthorRecord; view: CourseV10ViewState; text: string }
+function LocalCopy({ instanceId, authorKey, record, query, editable, draft, setDraft }: {
+  draft?: CopyDraft; setDraft: (next?: CopyDraft) => void
+  instanceId: string; authorKey: string; record: ComponentAuthorRecord; query: string; editable: boolean
+}) {
+  const finish = async () => {
+    if (!draft || !editable) return
+    const { original, text, view: before } = draft
+    if (text === original.overrides.text) return setDraft(undefined)
+    const state = useEditorStore.getState()
+    const saved = await state.navigateCourseView(async documentId => {
+      const live = useEditorStore.getState()
+      const view = live.courseBridge.read()
+      const target = captureProgramTarget(live.courseBridge, documentId, instanceId)
+      const project = target.editingProject
+      if (documentId !== before.activeDocumentId || view.snapshot?.epoch !== before.snapshot?.epoch ||
+        view.rootInstanceId !== before.rootInstanceId || view.surfaceId !== before.surfaceId || view.activeStateId !== before.activeStateId ||
+        live.canvasMode !== 'edit' || live.editingScope === 'global' || view.snapshot?.humanEditingBlocked ||
+        !view.rootInstanceId || !pageLocationPrograms(project, view.surfaceId ?? view.rootInstanceId).includes(instanceId) ||
+        componentIsLocked(project, instanceId) || !project.instances[instanceId].authoring?.records?.[authorKey])
+        throw new Error('当前无法编辑这条文字，请重新选择。')
+      const edits = prepareWebAuthoringRecordEdits(project, {
+        instanceId, authorKey, kind: 'text', scope: original.scope, binding: original.binding,
+        initialValue: original.overrides.text!, bindingStatus: 'unmounted'
+      }, { text })
+      await live.courseBridge.editCaptured(live.courseBridge.capture(edits, target))
+    })
+    if (saved) setDraft(undefined)
+  }
+  return <div className="program-directory__copy">
+    <small>原文{record.binding.context?.map(c => c.value).filter(Boolean).map((text, i) => <span key={i}> · {text}</span>)}</small>
+    <small>{highlight(record.binding.baseline, query, false)}</small>
+    {draft ? <>
+      <textarea aria-label="局部显示文字" autoFocus value={draft.text} disabled={!editable}
+        onChange={event => setDraft({ ...draft, text: event.currentTarget.value })}
+        onKeyDown={event => {
+          event.stopPropagation()
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) setDraft(undefined)
+        }} />
+      <div><button type="button" disabled={!editable} onClick={finish}>完成编辑</button>
+        <button type="button" onClick={() => setDraft(undefined)}>取消</button></div>
+    </> : <>
+      <span>{highlight(record.overrides.text!, query, false)}</span>
+      {editable && <button type="button" onClick={() => setDraft({ instanceId, authorKey, original: record, view: useEditorStore.getState().courseView, text: record.overrides.text! })}>修改这条文字</button>}
+    </>}
+  </div>
+}
+
 function ChapterRow({ place, children }: { place: ProgramPlace; children: ReactNode }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: place.id })
   return <div ref={setNodeRef} className="course-page-tree__row"
@@ -63,7 +118,8 @@ export function ProgramDirectory({ documentId, rootInstanceId, name, otherPageId
   const { activePanel } = useProEditorRailState()
   const running = useEditorStore(state => state.canvasMode === 'run')
   const blocked = useEditorStore(state => state.courseView.snapshot?.humanEditingBlocked ||
-    state.courseView.editingProject?.instances[rootInstanceId]?.locked)
+    state.editingScope === 'global' || !state.courseView.editingProject ||
+    componentIsLocked(state.courseView.editingProject, rootInstanceId))
   const drag = useRef<((event: DragEndEvent) => void) | undefined>(undefined)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
   const [input, setInput] = useState('')
@@ -77,7 +133,18 @@ export function ProgramDirectory({ documentId, rootInstanceId, name, otherPageId
   }, [currentId, activePanel])
   const query = input.trim().replace(/\s+/g, ' ').toLowerCase()
   const rows = useMemo(() => directoryRows(places, query), [places, query])
-  if (!places.length) return busy ? <small className="program-directory__status" role="status">正在读取目录…</small> : null
+  const records = useEditorStore(state => state.courseView.activeDocumentId === documentId
+    ? state.courseView.editingProject?.instances[rootInstanceId]?.authoring?.records : undefined)
+  const copies = useMemo(() => Object.entries(records ?? {}).filter(([, record]) =>
+    record.kind === 'text' && record.overrides.text !== undefined && !record.scope?.['document:path']), [records])
+  // A concurrent edit can remove the search match. Keep the user's draft
+  // on its original record until the write succeeds or they cancel.
+  const [pending, setDraft] = useState<CopyDraft>()
+  const draft = pending?.instanceId === rootInstanceId && pending.view.activeDocumentId === documentId ? pending : undefined
+  const found = draft ? [[draft.authorKey, draft.original] as const] : query ? copies.filter(([key, record]) =>
+    !rows.some(row => row.place.id === 'field:' + key) &&
+    [record.binding.baseline, record.overrides.text!].some(text => text.replace(/\s+/g, ' ').toLowerCase().includes(query))) : []
+  if (!places.length && !copies.length && !draft) return busy ? <small className="program-directory__status" role="status">正在读取目录…</small> : null
   const open = (id: string) => { if (!busy && !running) void activate(id, input.trim() || undefined) }
   const chapters = otherPageId || running || blocked || query ? [] : places.filter(place => place.chapter)
   const start = () => {
@@ -100,7 +167,7 @@ export function ProgramDirectory({ documentId, rootInstanceId, name, otherPageId
           if (event.key === 'Enter' && query && rows.length) open(rows[0].place.id)
         }} />
     </label>
-    {rows.length === 0 && <small className="program-directory__status" role="status">此程序中没有匹配的内容</small>}
+    {query && !rows.length && !found.length && <small className="program-directory__status" role="status">此程序中没有匹配的内容</small>}
     {chapters.length > 0 && <small className="program-directory__status">拖动同级章节改变阅读顺序。重载后试填内容可能重置。</small>}
     {running ? <small className="program-directory__status">切回编辑可查看其他位置，不影响试运行进度。</small>
       : rows.some(row => row.place.kind === 'scene') && <small className="program-directory__status">场景仅供编辑查看，试运行会接着原来的进度。</small>}
@@ -130,5 +197,8 @@ export function ProgramDirectory({ documentId, rootInstanceId, name, otherPageId
     })}
     </SortableContext>
     </DndContext>
+    {found.length > 0 && <small className="program-directory__status">手改文字 · 请到对应画面核对效果</small>}
+    {found.map(([key, record]) => <LocalCopy key={JSON.stringify([documentId, rootInstanceId, key])}
+      instanceId={rootInstanceId} authorKey={key} record={record} draft={draft} setDraft={setDraft} query={query} editable={!blocked && !running && !otherPageId} />)}
   </section>
 }
