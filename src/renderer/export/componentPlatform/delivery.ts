@@ -164,10 +164,17 @@ export async function buildComponentDelivery(snapshot: CourseDeliverySnapshot, f
 }): Promise<BuiltComponentDelivery> {
   const { project } = snapshot, items: ComponentDeliveryFinding[] = [], artifacts: ComponentDeliveryArtifact[] = []
   const check = () => { options.signal?.throwIfAborted(); options.onProgress?.() }
+  let programNames: Map<string, string> | undefined
   const note = (values: readonly { code: string; message: string; severity?: ComponentDeliveryFinding['severity']; surfaceId?: string; instanceId?: string; path?: readonly (string | number)[] }[]) => {
     items.push(...values.map(value => {
       const route = resolveCourseProjectDeliveryFindingRoute(project, value)
-      return { ...value, ...(route.available && route.surfaceId ? { surfaceId: route.surfaceId } : {}),
+      let message = value.message
+      if (value.code === 'network-dependency' && route.available && route.instanceId) {
+        programNames ??= new Map(componentDeliveryPrograms(project).map(program => [program.id, program.name]))
+        const name = programNames.get(route.instanceId)
+        if (name) message = name + '　' + message
+      }
+      return { ...value, message, ...(route.available && route.surfaceId ? { surfaceId: route.surfaceId } : {}),
         ...(route.available && route.instanceId ? { instanceId: route.instanceId } : {}), severity: value.severity ?? 'warning' }
     }))
   }

@@ -79,6 +79,28 @@ function webDelivery() {
   return { project, snapshot }
 }
 
+it('names the owning page of each ambiguous web dependency without changing the export or location', async () => {
+  const { project, snapshot } = webDelivery()
+  for (const id of ['trial', 'vote']) {
+    const instance = project.instances[id]
+    instance.name = '现场说明'
+    instance.data = { html: '<main></main><script>document.querySelector("main").innerHTML = window.copy</script>' }
+    delete instance.authoring
+    instance.definitionId = HTML_PROGRAM_DEFINITION.id
+  }
+  const { report, artifacts } = await buildComponentDelivery(courseDeliverySnapshot(snapshot)!, 'single-html', { compile })
+  expect(artifacts[0].html).toContain('window.copy')
+  expect(report.summary.canExport).toBe(true)
+  const issues = report.items.filter(item => item.code === 'network-dependency')
+  expect(issues).toHaveLength(2)
+  for (const [id, page, label] of [['trial', 'b', '第 2 页 · b'], ['vote', 'd', '第 4 页 · 路线投票']]) {
+    const item = issues.find(row => row.instanceId === id)
+    expect(item).toMatchObject({ surfaceId: page, severity: 'warning' })
+    expect(item?.message).toContain(label + ' · 现场说明')
+    expect(item?.message).toContain('动态 HTML')
+  }
+})
+
 function documentProgram(script = '') {
   const { project, snapshot } = sample()
   project.definitions = { app: { id: 'app', role: 'mixed', implementation: { kind: 'builtin', key: 'guoling.html-program' } } }
