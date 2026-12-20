@@ -2,7 +2,7 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, pointerWithin
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { FileText, Globe2, GripVertical, Layers3, Plus, Trash2 } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { courseObjectDescendants, courseObjectMoveEdits } from '../../core/course/courseObjectEdits'
 import { componentSurface, componentSurfaces, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { CapturedComponentOperation, CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
@@ -31,6 +31,10 @@ export interface CourseTreeNode {
   rootInstanceId?: string
   sectionGroup?: string
   children: CourseTreeNode[]
+}
+
+function acceptsFirstChapter(node: CourseTreeNode) {
+  return node.kind === 'flow-page' && !node.children.some(child => child.kind === 'flow-section')
 }
 
 export function buildCourseTreeView(project: CourseProjectV10): { pages: CourseTreeNode[] } {
@@ -76,7 +80,7 @@ export function buildCourseTreeView(project: CourseProjectV10): { pages: CourseT
       label: surface.title, surfaceId: surface.id, children }]
   })
   const sections = pages.flatMap(page => page.children.filter(child => child.sectionGroup))
-  if (sections.length === 1) delete sections[0].sectionGroup
+  if (sections.length === 1 && !pages.some(acceptsFirstChapter)) delete sections[0].sectionGroup
   return { pages }
 }
 
@@ -90,6 +94,11 @@ export function planCourseTreeReorder(project: CourseProjectV10, pages: readonly
   const sections = pages.flatMap(page => page.children.filter(child => child.sectionGroup))
   const start = sections.findIndex(child => child.id === activeId), end = sections.findIndex(child => child.id === overId)
   const source = sections[start]?.sectionGroup, destination = sections[end]?.sectionGroup
+  if (source && to >= 0 && acceptsFirstChapter(pages[to])) {
+    // Without an existing chapter to anchor the drop, append after the page's own content.
+    const root = pages[to].surfaceId
+    return { kind: 'chapter-move', source, destination: root, index: project.instances[root].childIds?.length ?? 0 }
+  }
   if (source && destination) {
     if (source === destination) {
       const before = sections.filter(child => child.sectionGroup === source).map(child => child.id)
@@ -112,10 +121,12 @@ export function planCourseTreeReorder(project: CourseProjectV10, pages: readonly
 
 function SortableCourseTreeNode({ node, depth, row, nested }: { node: CourseTreeNode; depth: number; row: ReactNode; nested: ReactNode }) {
   const blocked = useEditorStore(state => state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked === true)
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: node.id, disabled: blocked, data: { sectionGroup: node.sectionGroup } })
+  const rowRef = useRef<HTMLDivElement>(null)
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: node.id, disabled: blocked,
+    data: { sectionGroup: node.sectionGroup, firstChapterRow: acceptsFirstChapter(node) ? rowRef : undefined } })
   return <div ref={setNodeRef} className="course-page-tree__node" data-kind={node.kind} data-testid={'course-page-node-' + node.id}
     style={{ marginLeft: depth * 14, transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? .55 : 1 }}>
-    <div className="course-page-tree__row"><button type="button" disabled={blocked} className="drag-handle" title="拖动调整顺序" aria-label={'拖动“' + node.label + '”'} {...attributes} {...listeners}><GripVertical size={15} /></button>{row}</div>{nested}
+    <div ref={rowRef} className="course-page-tree__row"><button type="button" disabled={blocked} className="drag-handle" title="拖动调整顺序" aria-label={'拖动“' + node.label + '”'} {...attributes} {...listeners}><GripVertical size={15} /></button>{row}</div>{nested}
   </div>
 }
 
@@ -289,9 +300,18 @@ export function ScenePanel() {
     <div className="course-page-tree" data-testid="course-page-tree"><DndContext sensors={sensors}
       collisionDetection={args => {
         const chapter = Boolean(args.active.data.current?.sectionGroup)
-        const detect = chapter && args.pointerCoordinates ? pointerWithin : closestCenter
-        return detect({ ...args, droppableContainers: args.droppableContainers.filter(container =>
-          Boolean(container.data.current?.sectionGroup) === chapter) })
+        const droppableContainers = args.droppableContainers.filter(container =>
+          chapter ? container.data.current?.sectionGroup || container.data.current?.firstChapterRow?.current
+            : !container.data.current?.sectionGroup)
+        const point = args.pointerCoordinates
+        if (!chapter || !point) return closestCenter({ ...args, droppableContainers })
+        return pointerWithin({ ...args, droppableContainers }).filter(hit => {
+          // Page sorting includes the subtree. A first chapter can land only on the page row itself.
+          const row: HTMLDivElement | undefined = hit.data?.droppableContainer.data.current?.firstChapterRow?.current
+          if (!row) return true
+          const { left, right, top, bottom } = row.getBoundingClientRect()
+          return point.x >= left && point.x < right && point.y >= top && point.y < bottom
+        })
       }} onDragEnd={onDragEnd}>
       <SortableContext items={treeView.pages.map(page => page.id)} strategy={verticalListSortingStrategy}><div className="course-page-tree__list">
         {treeView.pages.map(page => <CourseTreeNodeRow key={page.id} node={page} depth={0} activeSurfaceId={view.rootInstanceId ?? view.surfaceId} selectedInstanceId={view.selectedInstanceId}

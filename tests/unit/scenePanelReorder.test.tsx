@@ -8,6 +8,7 @@ import { createV10StoreHost } from '../helpers/courseV10StoreHost'
 import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
 import { DOCUMENT_BLOCK_DEFINITION } from '../../src/components/document-block'
 import { createTextComponentData } from '../../src/components/text/data'
+import { courseObjectMoveEdits } from '../../src/core/course/courseObjectEdits'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 function course(snapshot: DocumentSnapshot) { if (snapshot.model.kind !== 'course-v10') throw new Error('Expected V10'); return snapshot.model.project }
 
@@ -36,6 +37,42 @@ it('targets the sole chapter in another parent and counts non-chapter siblings f
   expect(plan('note', 'after')).toBeNull()
   expect(plan('intro', 'note')).toBeNull()
   expect(plan('note', 'next')).toMatchObject({ kind: 'chapters', sectionIds: ['next', 'note'] })
+})
+
+it('lets the sole chapter move to an unsectioned flow page and back through the directory', async () => {
+  const definitionId = DOCUMENT_BLOCK_DEFINITION.id
+  const project = createTestProjectFromLegacy({ schemaVersion: 10, id: 'visit', revision: 0, title: '参观',
+    definitions: { [definitionId]: DOCUMENT_BLOCK_DEFINITION }, global: { underlay: [], overlay: [] }, assets: {},
+    surfaces: [{ id: 'first', kind: 'flow', title: '准备', childIds: ['notice'] },
+      { id: 'second', kind: 'flow', title: '到达', childIds: ['intro'] },
+      { id: 'other', kind: 'slide', title: '现场', childIds: [] }],
+    instances: {
+      notice: { id: 'notice', definitionId, childIds: [], data: { type: 'section',
+        title: { inlines: [{ type: 'text', text: '安全说明' }] }, collapsedByDefault: false } },
+      intro: { id: 'intro', definitionId, data: { type: 'heading', level: 2, content: { inlines: [{ type: 'text', text: '集合' }] } } },
+    } })
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  render(<ScenePanel />)
+  const plan = (over: string) => {
+    const current = store().courseView.project!
+    return planCourseTreeReorder(current, buildCourseTreeView(current).pages, 'notice', over)
+  }
+  expect(screen.getByLabelText('拖动“安全说明”')).toBeEnabled()
+  for (const id of ['first', 'intro', 'other']) expect(plan(id)).toBeNull()
+  const move = async (source: string, destination: string, index: number) => {
+    const drop = plan(destination)
+    expect(drop).toEqual({ kind: 'chapter-move', source, destination, index })
+    if (drop?.kind !== 'chapter-move') throw new Error('Missing chapter destination')
+    await act(async () => { await store().courseBridge.edit(courseObjectMoveEdits(store().courseView.project!, 'notice',
+      { kind: 'instance', instanceId: drop.destination }, drop.index)) })
+  }
+  await move('first', 'second', 1)
+  expect(store().courseView.project!.instances.second.childIds).toEqual(['intro', 'notice'])
+  expect(screen.getByLabelText('拖动“安全说明”')).toBeEnabled()
+  await move('second', 'first', 0)
+  expect(store().courseView.project!.instances.first.childIds).toEqual(['notice'])
+  expect(store().courseView.project!.instances.second.childIds).toEqual(['intro'])
 })
 
 async function fixture() {
