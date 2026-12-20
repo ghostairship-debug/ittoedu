@@ -177,11 +177,46 @@ it('does not carry an older selection through a changed sheet id or an uncertain
   expect(result.current.read(result.current.sources[0].id).rows[1][1]).toBe('25.0%')
 })
 
-it('reconnects a saved HTML table only on explicit choice, even when its displayed values do not change', async () => {
+function enableDialog() {
   if (!HTMLDialogElement.prototype.showModal) {
     HTMLDialogElement.prototype.showModal = function () { this.open = true }
     onTestFinished(() => { Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal') })
   }
+}
+
+it('offers a page range for one graduated scale but never chooses between a grid and a ruler', () => {
+  enableDialog()
+  const ruler = `<script>
+    const topValue = 40
+    bar.style.width = 22 / topValue * 100 + '%'
+    line.style.left = 30 / topValue * 100 + '%'
+    for (let k = 0; k <= topValue; k += 10) {
+      const tick = document.createElement('i')
+      tick.textContent = k
+      ticks.append(tick)
+    }
+  </script>`
+  const grid = `<style>#slots::after{width:calc(100% / var(--n))}</style>
+    <div id="slots"><b id="a"></b><b id="b"></b></div><script>
+    document.querySelector('#slots').style.setProperty('--n', capacity)
+    document.querySelector('#a').style.width = percent(a / capacity)
+    document.querySelector('#b').style.width = percent(b / capacity)
+  </script>`
+  for (const source of [ruler, ruler + grid, ruler + ruler.replaceAll('topValue', 'otherLimit')]) {
+    const { unmount } = render(<HtmlTableChart analysis={new HtmlSourceAnalysis(source)}
+      committed={{ documentId: 'doc', epoch: 'epoch', revision: 1, model: { kind: 'text', source, resources: { assets: {}, components: {} } },
+        binding: { kind: 'file', path: 'C:/example.html', bindingVersion: 1, version: '1' }, saving: false, dirty: false,
+        undoDepth: 0, redoDepth: 0, recoverable: true }} />)
+    fireEvent.click(screen.getByRole('button', { name: '表格作图' }))
+    const range = screen.queryByRole('textbox', { name: '数值轴最大值' })
+    if (source === ruler) expect(range).toHaveValue('40')
+    else expect(range).toBeNull()
+    unmount()
+  }
+})
+
+it('reconnects a saved HTML table only on explicit choice, even when its displayed values do not change', async () => {
+  enableDialog()
   const page: LessonFileTab = { id: 'tab', documentId: 'doc', path: 'C:/课程/简报.html', name: '简报.html',
     kind: 'document', dirty: false, lesson: null }
   const links = renderHook((tabs: LessonFileTab[]) => useTableLinks<ExcelTableSource>(tabs), { initialProps: [page] })

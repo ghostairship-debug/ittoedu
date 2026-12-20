@@ -15,6 +15,7 @@ import { chartSeriesColors } from '../../../components/chart/contentOperations'
 import { parseTsv } from '../../documentFiles/office/xlsxGridModel'
 import type { ChartCanvasTextPort } from '../../authoring/chartCanvasTextBridge'
 import { ColorInput } from '../ColorInput'
+import { valueAxisMaximumInput } from './valueAxisMaximum'
 import { NativeColorInput, NativeColorPreviewContext } from './NativeColorPreview'
 import { isCourseComponentInputFailure, settleCourseComponentInput } from '../../documents/CourseV10DocumentBridge'
 import {
@@ -930,11 +931,8 @@ export function ValueAxisMaximum({ value, onChange, whole, divisions }: {
   divisions?: number
 }) {
   return <BufferedInput
-    label={divisions ? '数值轴最大值' : '数值轴最大值（留空自动）'}
+    {...valueAxisMaximumInput(whole, divisions)}
     value={value ?? ''}
-    allowEmpty={!divisions}
-    validate={raw => !divisions && !raw.trim() || (whole ? Number.isSafeInteger(Number(raw)) && Number(raw) > 0 : Number.isFinite(Number(raw)))
-      ? null : divisions ? '请输入正整数。' : whole ? '请输入正整数，或留空使用自动范围。' : '请输入完整的有效数值，或留空使用自动范围。'}
     onCommit={raw => {
       const next = raw.trim() ? Number(raw) : undefined
       if (next !== value && (next === undefined || Number.isFinite(next))) return onChange(next)

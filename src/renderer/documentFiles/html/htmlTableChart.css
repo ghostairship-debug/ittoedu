@@ -14,7 +14,7 @@
 .html-table-chart :is(header, footer, .html-table-chart__header) { display: flex; align-items: center; gap: 8px; }
 .html-table-chart header { justify-content: space-between; font-size: 16px; }
 .html-table-chart label { display: grid; gap: 6px; min-width: 0; }
-.html-table-chart :is(select, textarea, button:not(.icon-button)) { border: 1px solid var(--border, #d7e1db); background: var(--panel-bg-elevated, white); color: inherit; font: inherit; border-radius: 7px; padding: 8px; min-width: 0; }
+.html-table-chart :is(select, textarea, input[type=text], button:not(.icon-button)) { border: 1px solid var(--border, #d7e1db); background: var(--panel-bg-elevated, white); color: inherit; font: inherit; border-radius: 7px; padding: 8px; min-width: 0; }
 .html-table-chart__refresh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
 .html-table-chart__refresh span { width: 100%; }
 .html-table-chart__refresh button { flex: none; }

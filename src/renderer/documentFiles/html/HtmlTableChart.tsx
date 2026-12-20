@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
+import { workbookScale } from '../../../core/course/workbookScale'
+import { valueAxisMaximumInput } from '../../ui/properties/valueAxisMaximum'
 import { commitHtmlSource } from './commitHtmlSource'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { parseTsv } from '../office/xlsxGridModel'
@@ -34,6 +36,24 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  // Only the single equally divided ruler has a division count. A CSS
+  // grid (including one beside a ruler) cannot identify this control.
+  const [axis] = useState(() => {
+    const scale = workbookScale(analysis.source)
+    if (scale?.divisions) return { scale, entry: committed, input: valueAxisMaximumInput(true, scale.divisions) }
+  })
+  const [maximum, setMaximum] = useState(String(axis?.scale.maximum ?? ''))
+  async function changeRange() {
+    if (!axis || busy || Number(maximum) === axis.scale.maximum) return
+    const issue = axis.input.validate(maximum)
+    if (issue) { setError(issue); return }
+    setBusy(true)
+    try {
+      await commitHtmlSource(axis.entry, axis.scale.change(Number(maximum)), documents)
+      close()
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setBusy(false) }
+  }
   const [enableTrial, setEnableTrial] = useState(false)
   const [takeaway, setTakeaway] = useState(false)
   const [trialCell, setTrialCell] = useState('')
@@ -103,6 +123,18 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
     onCancel={event => { event.preventDefault(); if (!busy) close() }}>
     <form onChange={() => { setError(''); setNotice('') }} onSubmit={event => { event.preventDefault(); void insert() }}>
       <header><strong>表格作图</strong><button type="button" disabled={busy} className="icon-button" aria-label="关闭作图" onClick={close}><X size={16} /></button></header>
+      {axis && <div className="html-table-chart__refresh">
+        <span>本页已有图表 · 从 0 起，保留 {axis.scale.divisions} 个等距区间</span>
+        <label>{axis.input.label}<input type="text" inputMode="numeric" disabled={busy} value={maximum}
+          onChange={event => setMaximum(event.target.value)}
+          onKeyDown={event => {
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            void changeRange()
+          }} /></label>
+        <button type="button" disabled={busy || Number(maximum) === axis.scale.maximum}
+          onClick={() => void changeRange()}>修改范围</button>
+      </div>}
       <label>数据来源<select value={selection} disabled={busy} onChange={event => {
         setEnableTrial(false); setTrialCell(''); setTakeaway(false)
         select(event.target.value); setReading(undefined); setAsHeader(undefined); setCategory(0); setValue(1)
