@@ -937,9 +937,14 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const onPointerMove = (event: PointerLocation) => {
     if (!editMode || !visible) return
     const document = isNode(event.target) ? event.target.ownerDocument : null
-    const target = pickTarget(event)
-    const handle = target ? handles.get(isText(target) ? paragraphTextRun(target)?.fragments[0] ?? target : target) ?? null : null
-    if (document) setCursor(document, target && handle !== editingHandle && authoring.geometry(target) ? 'move' : handle === editingHandle ? 'text' : 'default')
+    // Hit testing and the cursor describe the same instant. Release the
+    // shared lookup before touching the page or handling another move.
+    const { handle, movable } = readAuthoring(() => {
+      const target = pickTarget(event)
+      const handle = target ? handles.get(isText(target) ? paragraphTextRun(target)?.fragments[0] ?? target : target) ?? null : null
+      return { handle, movable: document && target && handle !== editingHandle && !!authoring.geometry(target) }
+    })
+    if (document) setCursor(document, movable ? 'move' : handle === editingHandle ? 'text' : 'default')
     const next = handle && confirmed.has(handle) ? handle : null
     if (hovered !== next) { hovered = next; drawMarkers() }
   }
