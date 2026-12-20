@@ -198,18 +198,25 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     !!win.SVGGeometryElement && node instanceof win.SVGGeometryElement && node.localName !== 'line'
   const graphic = (node: Node): node is Drawing =>
     node instanceof win.HTMLCanvasElement || node instanceof win.SVGSVGElement && !node.ownerSVGElement || symbolInstance(node) || shape(node)
+  const pathOf = (use: SVGUseElement) => {
+    const ref = use.href.baseVal
+    if (!ref.startsWith('#')) return
+    const source = (use.getRootNode() as Document | ShadowRoot).getElementById(ref.slice(1))
+    if (source instanceof win.SVGPathElement && source.ownerSVGElement === use.ownerSVGElement) return source
+  }
   const movableDrawing = (node: Node): node is Drawing => {
     if (!options.inlineGraphics || !graphic(node) || node.closest('button,a[href],[contenteditable]')
       || node.parentElement?.closest('[role="button"],[role="link"]')) return false
     // The page editor moves a drawing by its outer frame. Its element
     // inspector still owns individual paths and drawing internals.
     if (options.inlineGraphics === 'frame' && (shape(node) || symbolInstance(node))) return false
-    if (!shape(node)) return !node.closest('[aria-hidden="true"]')
+    if (!shape(node) && !(symbolInstance(node) && pathOf(node))) return !node.closest('[aria-hidden="true"]')
     // Decorative does not mean invisible. Keep control icons, reusable definitions
     // and professional chart ink with the objects that already own their edits.
     if (node.closest('defs,symbol,clipPath,mask,pattern,marker,[data-cw-move-anchor],figure[data-trial-table]')) return false
     const style = win.getComputedStyle(node)
-    return style.fill.startsWith('rgb(') && Number(style.fillOpacity) > 0 && style.pointerEvents !== 'none'
+    return style.pointerEvents !== 'none' && (style.fill.startsWith('rgb(') && Number(style.fillOpacity) > 0
+      || (node.localName === 'path' || symbolInstance(node)) && style.stroke !== 'none' && Number(style.strokeOpacity) > 0 && parseFloat(style.strokeWidth) > 0)
   }
   const valueOf = (node: Target) => node.nodeType === 3 ? imageLayout?.textRun(node as Text)?.text ?? node.nodeValue ?? '' : graphic(node) ? '' : (node as HTMLImageElement).getAttribute('src') ?? ''
   const setText = (node: Text, value: string | null) => {
@@ -393,7 +400,9 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     }
     if (element.matches('text[data-chart-value-tick="true"]') && element.closest('figure[data-trial-table][data-id] #trial-chart'))
       attributes['data-chart-value-tick'] = 'true'
-    if (!element.id && shape(element)) for (const name of shapeKeys(element.localName) ?? []) {
+    if (element.localName === 'path' && element.hasAttribute('data-cw-author-key'))
+      attributes['data-cw-author-key'] = element.getAttribute('data-cw-author-key')!
+    if (!element.id && (shape(element) || symbolInstance(element))) for (const name of shapeKeys(element.localName) ?? []) {
       const value = element.getAttribute(name)
       if (value) attributes[name] = value
     }
@@ -432,6 +441,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     return path
   }
   const matches = (element: Element, step: Path[number]) => element.localName === step.tag
+    && !(step.tag === 'path' && step.attributes?.d && !step.attributes['data-cw-author-key'] && element.hasAttribute('data-cw-author-key'))
     && Object.entries(step.attributes ?? {}).every(([name, value]) => name === 'class'
       ? authorClasses(step.tag, value).every(token => element.classList.contains(token)) : element.getAttribute(name) === value)
   const elementsFrom = (start: Container | DocumentFragment, path: Path): Container[] => {
@@ -544,16 +554,17 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     }
     // Controls already expose a submission value, destination or ARIA
     // relationship in ordinary HTML. Do not require an additional data-id.
-    const control = !legacy && path.some(({ attributes: a }) => a?.value || a?.href || a?.['aria-controls'] || a?.['aria-labelledby'])
+    // A use href names reusable ink. Only an anchor href identifies an action.
+    const control = !legacy && path.some(({ tag, attributes: a }) => a?.value || tag === 'a' && a?.href || a?.['aria-controls'] || a?.['aria-labelledby'])
     // ARIA relationships can be shared by many distinct actions, e.g. next
     // and previous buttons controlling one panel. Use them to narrow the
     // candidates, without requiring every reference to a panel to be unique.
-    if (control && path.some(({ attributes: a }) => a?.value || a?.href)) keyed = true
+    if (control && path.some(({ tag, attributes: a }) => a?.value || tag === 'a' && a?.href)) keyed = true
     if (!keyed && !control && !path.some(step => step.attributes?.id)) return
     const identity = path.flatMap(({ tag, attributes }, index) => {
       const depth = path.length - 1 - index, local = facts.get(depth)
       const { id, role, name, 'aria-label': label } = attributes ?? {}
-      const values = control && attributes && [attributes.value, attributes.href, attributes['aria-controls'], attributes['aria-labelledby']]
+      const values = control && attributes && [attributes.value, tag === 'a' ? attributes.href : undefined, attributes['aria-controls'], attributes['aria-labelledby']]
       const action = values && values.some(Boolean) ? values : undefined
       if (depth && !local && !id && !role && !name && !label && !action && (tag === 'div' || tag === 'span')) return []
       // Earlier projects may have captured an action while it was visited.
@@ -609,6 +620,11 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     if (!values) {
       const identity = fieldIdentity(record.binding.path, record.scope)
       let fields = identity && keyedFields(scan).get(identity.address)
+      const drawing = record.binding.path.at(-1)
+      // Old use records only knew the surrounding scope. Narrow by drawing
+      // attributes when present, never by occurrence number.
+      if (fields && drawing && shapeKeys(drawing.tag) && !drawing.attributes?.id)
+        fields = fields.filter(field => matches(field, drawing))
       // A scene key narrows the region, not the button. Apply the same
       // control facts before checking for repeated fields inside that region.
       const button = fields && record.binding.path.find(step => step.tag === 'button')
@@ -1117,7 +1133,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   return { playback, input, get disposed() { return disposed },
     doc, win, withLookup, descriptions, observedNodes, active, previews, parentOf, shadowOf, within, elementOf,
     sourceNodes, nodesWithin, displayOnly, containerOf, ordered, scopeOf, pathFor, eligible, authorValueOf, resolve,
-    graphic, shape, symbolInstance, movableDrawing, controlOf, controlSelector, textBlockOf, figureOf, figureLabel,
+    graphic, shape, symbolInstance, pathOf, movableDrawing, controlOf, controlSelector, textBlockOf, figureOf, figureLabel,
     svgLabelOf, flowSpace, currentImageStep, blockAddress, cssAxes, imageLayout }
 }
 
@@ -1127,7 +1143,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
   const { playback, input,
     doc, win, withLookup, descriptions, observedNodes, active, previews, parentOf, shadowOf, within, elementOf,
     sourceNodes, nodesWithin, displayOnly, containerOf, ordered, scopeOf, pathFor, eligible, authorValueOf, resolve,
-    graphic, shape, symbolInstance, movableDrawing, controlOf, controlSelector, textBlockOf, figureOf, figureLabel,
+    graphic, shape, symbolInstance, pathOf, movableDrawing, controlOf, controlSelector, textBlockOf, figureOf, figureLabel,
     svgLabelOf, flowSpace, currentImageStep, blockAddress, cssAxes, imageLayout } = session
   const { refresh } = playback
   type PaintScope = NonNullable<Parameters<typeof componentPaintStack>[5]>
@@ -1142,6 +1158,51 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
   }
   const previewOwners = new Map<string, string>()
   const contentSiblings = (element: Element) => sourceNodes(element).filter(child => child.nodeType === 1 || child.textContent?.trim())
+  // CSS and animation can override d, even when today's value happens
+  // to match the attribute. Computed path strings normalize relative commands.
+  type PathRules = Map<Document | ShadowRoot, { styles: CSSStyleRule[]; animated: Set<Element> }>
+  const pathGeometry = (path: SVGPathElement, use: SVGUseElement | undefined, cache?: PathRules) => {
+    const d = path.getAttribute('d')
+    if (!d || path.style.getPropertyValue('d')) return
+    const style = win.getComputedStyle(path)
+    if (use && [style.transform, style.translate, style.rotate, style.scale].some(value => value && value !== 'none')) return
+    if (path.getAnimations().some(animation => animation.effect instanceof win.KeyframeEffect
+      && animation.effect.getKeyframes().some(key => Object.hasOwn(key, 'd')))) return
+    const tree = path.getRootNode() as Document | ShadowRoot
+    let candidates = cache?.get(tree)
+    if (!candidates) {
+      const relevant: CSSStyleRule[] = []
+      const collect = (list: CSSRuleList) => {
+        for (const rule of list) {
+          if (rule instanceof win.CSSStyleRule && (rule.style.getPropertyValue('d') || rule.selectorText.includes('#'))) relevant.push(rule)
+          if ('cssRules' in rule) collect((rule as CSSGroupingRule).cssRules)
+        }
+      }
+      for (const sheet of [...tree.styleSheets, ...tree.adoptedStyleSheets]) {
+        try { collect(sheet.cssRules) } catch { /* Cross-origin rules are not inspectable. */ }
+      }
+      // SMIL may point to the path by href, and is absent from getAnimations().
+      const animated = new Set<Element>()
+      for (const node of tree.querySelectorAll('[attributeName="d"]')) {
+        if (node instanceof win.SVGAnimationElement && node.targetElement) animated.add(node.targetElement)
+      }
+      candidates = { styles: relevant, animated }
+      cache?.set(tree, candidates)
+    }
+    if (candidates.animated.has(path)) return
+    let styled = false
+    const id = use && '#' + win.CSS.escape(path.id)
+    for (const rule of candidates.styles) {
+      const override = !!rule.style.getPropertyValue('d')
+      if (!override && (!id || !rule.selectorText.includes(id))) continue
+      if (path.matches(rule.selectorText)) {
+        if (override) return
+        styled = true
+      }
+    }
+    const { x, y } = path.getBBox()
+    return { d, x, y, ...(use && { href: use.href.baseVal }), ...(styled ? { styled: true } : {}) }
+  }
   const visibleBounds = (node: Node) => {
     if (node.nodeType !== 1 && node.nodeType !== 3) return null
     const element = elementOf(node as Target), style = win.getComputedStyle(element)
@@ -1395,7 +1456,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     }
     return linear
   }
-  const geometry = (node: Node): ComponentAuthorGeometryObservation | undefined => {
+  const geometry = (node: Node, rules?: PathRules): ComponentAuthorGeometryObservation | undefined => {
     if (!eligible(node) || !within(node) || !win.DOMMatrix) return undefined
     const field = elementOf(node), owner = node.nodeType === 3 ? controlOf(field) : undefined
     const label = owner && labelOf(owner)
@@ -1454,7 +1515,10 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
         // Remove any earlier gesture before computing the pivot compensation.
         const source = new win.DOMMatrix().translate(author.translateX, author.translateY).rotate(author.rotation)
           .scale(author.scaleX, author.scaleY).inverse().multiply(new win.DOMMatrix(transform))
-        return { frame: { width, height, transform }, parentToInstance: multiply(toInstance, matrix(parent)), author,
+        const use = symbolInstance(label) ? label : undefined
+        const path = use ? pathOf(use) : label instanceof win.SVGPathElement ? label : undefined
+        const svgPath = path && pathGeometry(path, use, rules)
+        return { frame: { width, height, transform }, parentToInstance: multiply(toInstance, matrix(parent)), author, svgPath,
           resizeMode: 'scale', boxInsets: { width: 0, height: 0 },
           sourceOffset: { current: { x: source.e, y: source.f }, widthDelta: { x: 0, y: 0 }, heightDelta: { x: 0, y: 0 } } }
       }
@@ -1651,7 +1715,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       refresh()
     },
     textStyle,
-    scan(): DomAuthorObservation[] { refresh(); return withLookup(() => targets().filter(visible).flatMap(node => {
+    scan(): DomAuthorObservation[] { refresh(); const rules: PathRules = new Map(); return withLookup(() => targets().filter(visible).flatMap(node => {
       const value = describe(node)
       if (!value) return []
       const style = textStyle(node)
@@ -1659,7 +1723,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       // Only expose a second path when the live layer order actually changed.
       const path = pathFor(containerOf(node)), original = value.record.binding.path
       const changed = original.length !== path.length || path.some((step, i) => step.index !== original[i]?.index || step.tag !== original[i]?.tag)
-      return [{ ...value, ...(changed ? { layerPath: path } : {}), geometry: geometry(node), ...(style ? { textStyle: style } : {}) }]
+      return [{ ...value, ...(changed ? { layerPath: path } : {}), geometry: geometry(node, rules), ...(style ? { textStyle: style } : {}) }]
     })) },
     hit(x: number, y: number): DomAuthorObservation | undefined {
       return withReadScope(() => {

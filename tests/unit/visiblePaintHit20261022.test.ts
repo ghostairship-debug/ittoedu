@@ -426,3 +426,19 @@ it('recolors one painted SVG shape, preserving adjacent paths, controls and the 
   await page.mouse.click(275, 50)
   expect(await page.locator('output').textContent()).toBe('ok')
 })
+
+it('offers path handles only where the path attribute controls the visible curve', async () => {
+  await html(`<svg width="300" height="120" stroke="black" fill="none">
+    <path id="loop" d="M0 0Q10 20 30 0"/>
+    <animate href="#loop" attributeName="d" values="M0 0Q10 60 30 0;M0 0Q10 60 30 0" dur="2s" repeatCount="indefinite"/>
+    <path d="M50 0Q60 20 80 0"><set attributeName="d" to="M50 0Q60 60 80 0"/></path>
+    <path d="M100 0q10 20 30 0"/>
+  </svg>`)
+  const paths = await page.evaluate(() => {
+    const author = (window as any).HitLab.createDomAuthoring(document.documentElement, { records: () => ({}), inlineGraphics: true })
+    const result = [...document.querySelectorAll('path')].map(path => author.geometry(path)?.svgPath?.d ?? null)
+    author.dispose()
+    return result
+  })
+  expect(paths).toEqual([null, null, 'M100 0q10 20 30 0'])
+})

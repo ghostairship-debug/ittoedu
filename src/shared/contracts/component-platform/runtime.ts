@@ -154,6 +154,8 @@ export interface ComponentAuthorGeometryObservation {
   imageStep?: { path: ComponentAuthorBindingStep[]; value: string }
   /** SVG lettering scales as artwork, without an HTML content box to reflow. */
   resizeMode?: 'scale'
+  /** Path coordinates relative to the measured frame, before its transform. */
+  svgPath?: { d: string; x: number; y: number; href?: string; styled?: boolean }
   control?: { width?: number; height?: number }
   /** Geometry binds once per block. The selected run keeps its own content address. */
   textBlock?: { authorKey: string; binding: ComponentAuthorBinding; scope?: ComponentAuthorScope; runIndex?: number; width?: number; height?: number }

@@ -28,6 +28,8 @@ import { nativeInlineAuthorTarget } from '../../authoring/nativeInlineAuthoring'
 import { snapLinePoint, collectLineSnapAxes } from '../../authoring/slideLineAuthoring'
 import type { NativeLineGeometry } from '../../../shared/contracts/native-v1/types'
 import { shapeDataSchema } from '../../../components/shape'
+import { programPathHtml } from '../../course/programSvgPath'
+import { SvgPathHandles } from './SvgPathHandles'
 import { SlideLayerSelectionOverlay, selectionHandleGesture, spatialSelectionBounds, spatialSelectionClip } from './SlideLayerSelectionOverlay'
 import { useSlideNativeTextEditor } from './useSlideNativeTextEditor'
 import { useEmbeddedOfficeEditor } from './EmbeddedOfficeEditor'
@@ -177,7 +179,7 @@ function SlideInstance({ id, project, surfaceId, preview, ports, renderRoots, cl
   </div>
 }
 const emptyPreview = (): SlideWorkspaceAuthoringResult => ({ preview: {}, guides: [], marquee: null })
-const controls = '.canvas-mode-switch,.canvas-view-bar,.command-menu,.selection-quick-bar,.text-edit-overlay,.text-edit-toolbar,[data-component-professional-editor],[data-inline-flow],.document-block-handle'
+const controls = '[data-svg-path-editor],.canvas-mode-switch,.canvas-view-bar,.command-menu,.selection-quick-bar,.text-edit-overlay,.text-edit-toolbar,[data-component-professional-editor],[data-inline-flow],.document-block-handle'
 const outsideStage = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest(controls))
 
 /** Keep the hit plane for first-drag selection. Only the content directly
@@ -1567,6 +1569,20 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       <SlideLayerSelectionOverlay clipPath={clipPath} targets={[{ ...selectedInternal.target, frame: internalPreview ?? selectedInternal.transformFrame,
         parentToSurface: [1, 0, 0, 1, 0, 0], ancestors: [], preserveAspectRatio: selectedInternal.spot.kind === 'image' }]} scale={scale} surfaceToPointer={chromeMatrix} movable={canTransformField} resizable={canTransformField} rotatable={canTransformField} />
     </div>}
+    {snapshot.canvasMode === 'edit' && canTransformField && selectedInternal?.spot.geometry?.svgPath && !internalPreview && !hand && !snapshot.drawTool &&
+      <SvgPathHandles key={spotKey(selectedInternal.spot) + ':' + project.revision} spot={selectedInternal.spot}
+        html={programPathHtml(project.instances[selectedInternal.spot.instanceId]) ?? ''} clipPath={clipPath}
+        matrix={multiplyMatrices(chromeMatrix, selectedInternal.transformFrame.transform)} report={ports.report}
+        start={() => {
+          const pending = captureInputIntent(), captured = captureGestureTarget()
+          const spot = selectedInternal.spot
+          return () => {
+            const now = currentSpot(spot)
+            if (!sameInputContext(pending) || !now || now.geometry?.svgPath?.d !== spot.geometry?.svgPath?.d
+              || now.geometry?.svgPath?.href !== spot.geometry?.svgPath?.href) throw new Error('路径已变化，请重新点选。')
+            return captured
+          }
+        }} />}
     {snapshot.canvasMode === 'edit' && unframedSelection && <div data-selection-only="true" style={{ position: 'fixed', pointerEvents: 'none', border: '1px solid #2563eb', left: unframedSelection.left, top: unframedSelection.top, width: unframedSelection.width, height: unframedSelection.height }} />}
     {canvasMenu.element}
   </main>

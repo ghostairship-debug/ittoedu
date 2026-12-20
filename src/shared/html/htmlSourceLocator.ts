@@ -47,7 +47,7 @@ function renderedSourceTree(
       && lexical.full.start === location.startOffset && lexical.full.end === location.endOffset
     const node: RenderedElement = {
       name: element.tagName.toLowerCase(), sourceIndex: proven ? at! : null, children: [], parent,
-      attributes: Object.fromEntries(element.attrs.map(attribute => [attribute.name, attribute.value])),
+      attributes: Object.fromEntries(element.attrs.map(attribute => [attribute.prefix ? attribute.prefix + ':' + attribute.name : attribute.name, attribute.value])),
     }
     // template.content is a separate DocumentFragment, not Element.children.
     for (const child of element.childNodes) if ('tagName' in child) node.children.push(build(child, node))
@@ -219,6 +219,7 @@ function pathAttributes(tag: string, raw: Record<string, string>) {
 }
 
 function matchesAttributes(node: RenderedElement, attributes: Record<string, string> = {}) {
+  if (node.name === 'path' && attributes.d && !attributes['data-cw-author-key'] && node.attributes['data-cw-author-key']) return false
   return Object.entries(attributes).every(([name, value]) => name === 'class'
     ? htmlAuthorClasses(node.name, value).every(token => (node.attributes.class ?? '').split(/\s+/).includes(token))
     : node.attributes[name] === value)
@@ -239,7 +240,8 @@ function matchesBindingPath(node: RenderedElement | null, record: ComponentAutho
 function scopedAddress(record: ComponentAuthorRecord) {
   const path = record.binding.path
   const facts = Object.entries(record.scope ?? {}).filter(([name]) => name.startsWith('dom:'))
-  if (!facts.length && !hasHtmlItemAddress(record) && !path.some(step => Object.entries(step.attributes ?? {}).some(([name, value]) =>
+  const svgPath = record.kind === 'image' && ['path', 'use'].includes(path.at(-1)?.tag ?? '')
+  if (!svgPath && !facts.length && !hasHtmlItemAddress(record) && !path.some(step => Object.entries(step.attributes ?? {}).some(([name, value]) =>
     controlIdentity(step.tag, name, value)))) return
   const steps = path.map(({ tag, attributes }) => ({ tag, attributes: { ...attributes } })).reverse()
   if (!['body', 'head'].includes(path[0]?.tag ?? '')) steps.push({ tag: 'body', attributes: {} })

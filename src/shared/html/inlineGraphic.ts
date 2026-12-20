@@ -5,6 +5,7 @@ import type { ComponentAuthorField } from '../contracts/component-platform/runti
 export function svgShapeKeys(tag: string): string[] | undefined {
   switch (tag) {
     case 'path': return ['d']
+    case 'use': return ['href', 'xlink:href', 'x', 'y', 'transform', 'stroke-width']
     case 'polygon': case 'polyline': return ['points']
     case 'rect': return ['x', 'y', 'width', 'height', 'rx', 'ry']
     case 'circle': return ['cx', 'cy', 'r']
