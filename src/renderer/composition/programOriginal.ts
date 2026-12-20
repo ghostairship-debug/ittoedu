@@ -84,7 +84,7 @@ function unpackClassicScripts(html: string, files: Record<string, Uint8Array>) {
 /** Export a derived directory. Keep the retained source and the GLX history
  * intact. Use ordinary HTML where there is an exact field, and the existing
  * portable HTML consumer where a change depends on layout or program state. */
-async function programFilesWithCanvas(target: ProgramTarget, id: string, single = false, compile?: CompileWebProgram) {
+export async function programFilesWithCanvas(target: ProgramTarget, id: string, single = false, compile?: CompileWebProgram) {
   const item = target.project.instances[id]
   const instance = item && resolveProgramOriginal(target.project, item)
   if (!instance || !instance.authoring?.programOriginal && !isLinkableProgram(target.project, instance))

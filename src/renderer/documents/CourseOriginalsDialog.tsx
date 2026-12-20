@@ -18,7 +18,7 @@ import { EmbeddedOfficeSource } from '../ui/properties/EmbeddedWorkbookPropertie
 import { OfficeSession, originalWordTarget, originalWorkbookTarget, type OriginalOfficeTarget } from '../ui/workspaces/EmbeddedOfficeEditor'
 import { checkLinkTarget } from '../composition/workspaceLinkTarget'
 import { extractExistingOriginal, placeExistingOriginal } from '../composition/placeExistingOriginal'
-import { expandProgramOriginal, packProgramOriginal, packProgramWithCanvas, standaloneProgramHtml } from '../composition/programOriginal'
+import { expandProgramOriginal, packProgramOriginal, packProgramWithCanvas, programFilesWithCanvas, standaloneProgramHtml } from '../composition/programOriginal'
 import { commitEmbeddedEdits, editEmbeddedOffice, inspectEmbeddedOffice, mergePresentationCopy, readEmbeddedOffice } from '../composition/embeddedOffice'
 import { mergeWorkbookCopy } from '../composition/embeddedWorkbook'
 import { ProgramFilesDialog } from './ProgramFilesDialog'
@@ -219,6 +219,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       return text
     }
     return { kernel, target, folder, read, records: instance.authoring?.records,
+      projected: async (single: boolean) => (await programFilesWithCanvas(target, id, single)).files,
       origin: () => programCopyOrigin(target, id, useEditorStore.getState().courseView.snapshot) }
   }
 

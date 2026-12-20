@@ -166,7 +166,7 @@ export async function rememberProgramCopy(target: CapturedCourseTarget, id: stri
 export async function programCopyBase(origin: ProgramCopyOrigin, returned: Map<string, Uint8Array>, protectedPath?: string) {
   const copy = !failedCopies.has(JSON.stringify(origin.key)) && await localCopy(origin).catch(() => undefined)
   if (!copy || copy.epoch !== origin.epoch && (!origin.saved || origin.saved !== copy.saved) && copy.source !== origin.source)
-    throw new Error('未找到对应的本机取出稿，请补选取出时的文件。')
+    return
   const ambiguous = [...returned.keys()].some(path =>
     copy.files.get(path) === null && path.toLowerCase() !== protectedPath?.toLowerCase())
   if (ambiguous) return { files: copy.files, editions: copy.editions ?? [] }

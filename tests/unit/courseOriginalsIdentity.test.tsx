@@ -87,6 +87,30 @@ it.each(['HTML', 'ZIP'])('merges a returned entry against its original %s and un
   expect(host.model().project.instances.a.data).toMatchObject({ html: '<p>a</p>' })
 })
 
+it('compares just the returned HTML in a fresh profile and leaves the choice to the author', async () => {
+  const { host, open } = await setup()
+  open()
+  const row = (await screen.findByText('网页程序（1）')).closest('details')!
+  fireEvent.click(row.querySelector('summary')!)
+  fireEvent.click(within(row).getByText('合回独立网页改动'))
+  const file = new File([], 'index.html')
+  Object.assign(file, { arrayBuffer: async () => strToU8('<p>回件</p>').buffer })
+  fireEvent.change(within(row).getByLabelText('外部改后的 HTML'), { target: { files: [file] } })
+  fireEvent.submit(within(row).getByText('对比改动').closest('form')!)
+  const remote = await within(row).findByRole('button', { name: /采用外部/ })
+  expect(within(row).queryByText('应用到工程并重载网页')).toBeNull()
+  fireEvent.click(within(row).getByRole('button', { name: /保留工程/ }))
+  expect(within(row).queryByText('应用到工程并重载网页')).toBeNull()
+  fireEvent.click(remote)
+  expect(host.first.read().undoDepth).toBe(0)
+  fireEvent.click(within(row).getByText('应用到工程并重载网页'))
+  await screen.findByText(/已合回网页改动/)
+  expect(host.model().project.instances.a.data).toMatchObject({ html: '<p>回件</p>' })
+  expect(host.first.read().undoDepth).toBe(1)
+  await act(async () => { await useEditorStore.getState().courseBridge.undo() })
+  expect(host.model().project.instances.a.data).toMatchObject({ html: '<p>a</p>' })
+})
+
 it('imports a selected snapshot into both displays without linking or changing an independent copy', async () => {
   const { host, open } = await setup()
   open()

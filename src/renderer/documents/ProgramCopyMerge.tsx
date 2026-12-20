@@ -21,7 +21,8 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
   entry: string
   members?: string[]
   protectedPath?: string
-  current(): { read(path: string): string; records?: ComponentAuthoring['records']; origin(): ProgramCopyOrigin }
+  current(): { read(path: string): string; records?: ComponentAuthoring['records']; origin(): ProgramCopyOrigin
+    projected(single: boolean): Promise<Record<string, Uint8Array>> }
   apply(edits: CopyEdit[]): Promise<void>
   disabled: boolean
 }) {
@@ -73,9 +74,9 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
     <label>合回文件<select aria-label="合回文件" value={path} onChange={event => {
       setPath(event.target.value); setPreview(undefined); setIssue('')
     }}>{[entry, ...members ?? []].map(file => <option key={file} value={file}>{file}</option>)}<option value="">{members ? '多个文件（ZIP）' : '源码包（ZIP）'}</option></select></label>
-    <p>选择外部改后的文件。本机会查找这份工程的取出稿。若改自其他版本，请同时选择当时取出的文件。
+    <p>选择外部改后的文件。本机会查找这份工程的取出稿。若改自其他版本，可选择当时取出的文件。
       {!batch && '可直接选择取出时的 ZIP，无需解压。'}
-      {batch && (members ? '已勾选能从代码导入路径确定的新增依赖，其他新增文件可手动勾选。改名时勾选新文件，并选择移除旧文件。回件缺少的文件默认保留，二进制资源不变。' : '单页工程只合回入口 ' + entry + '。')}</p>
+      {batch && (members ? '有取出稿时，自动勾选能从代码导入路径确定的新增依赖，其他新增文件可手动勾选。改名时勾选新文件，并选择移除旧文件。回件缺少的文件默认保留，二进制资源不变。' : '单页工程只合回入口 ' + entry + '。')}</p>
     <form ref={form} key={path} onSubmit={event => {
       event.preventDefault()
       const inputs = event.currentTarget.elements
@@ -85,12 +86,15 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
         const base = selected('base'), incoming = selected('incoming')
         if (!incoming) throw new Error('请选择外部改后的文件。')
         const returned = programCopyFiles(entry, path, new Uint8Array(await incoming.arrayBuffer()))
-        const { read, records, origin } = current()
+        const { read, records, origin, projected } = current()
         const original = base ? { files: await exportedBase(entry, path, base), revision: undefined, editions: undefined }
           : await programCopyBase(origin(), returned, protectedPath)
-        const { editions, revision } = original
+        const { editions, revision } = original ?? {}
+        // A portable view of today's entry filters software-generated differences.
+        // It is never evidence of what the other author received.
+        const display = !original && returned.has(entry) ? (await projected(html))[entry] : undefined
         const compare = (selected: string) => compareProgramCopies(entry, members, path,
-          selected && editions ? editions[Number(selected)].files : original.files, returned, read, protectedPath, records)
+          selected && editions ? editions[Number(selected)].files : original?.files, returned, read, protectedPath, records, display)
         setPreview({ ...compare(''), revision, editions, compare, selected: '', choices: new Map() })
       })
     }}>

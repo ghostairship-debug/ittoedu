@@ -229,6 +229,49 @@ const canvasTitle = () => ({
     baseline: '夏季展览' }, overrides: { text: '画布手改标题' } },
 } satisfies ComponentAuthoring['records'])
 
+it('keeps a returned ZIP with no known base local until each differing span is chosen', () => {
+  const image = '<img src="cw-resource:local">'
+  const local = ['<p>未存手改</p>', image, 'const fee = 12;', '<footer>手改尾注</footer>'].join('\n')
+  const show = (html: string, number: number, title: string) => strToU8(patchHtmlAuthoringRecords(
+    '<script data-guoling-workbook-snapshot>' + number + '</script>' + html.replace('cw-resource:local', 'data:image/png;base64,AAAA'),
+    { ...canvasTitle(), title: { ...canvasTitle().title, overrides: { text: title } } }))
+  const returned = zipSync({ [entry]: show(local.replace('未存手改', '旧稿').replace('12', '14'), 18, '旧标题'),
+    'workbook.json': strToU8('{}'), 'new.js': strToU8('run()') })
+  const { comparisons, notices } = compareProgramCopies(entry, ['keep.js'], '', undefined, returned, () => local,
+    'workbook.json', canvasTitle(), show(local, 21, '手改标题'))
+  expect(notices.join('')).toContain('本地手改')
+  expect(comparisons.map(c => c.path)).toEqual([entry, 'new.js'])
+  expect(comparisons[1]?.selected).toBe(false)
+  const page = comparisons[0]!
+  expect(page.changedSnapshot).toBe(true)
+  expect(resolvedCopyEdits(comparisons)).toEqual([])
+  expect(page.plan.conflicts.map(c => c.remote)).toEqual(['<p>旧稿</p>\n', 'const fee = 14;\n'])
+  for (const c of page.plan.conflicts) c.resolution = c.remote.includes('fee') ? c.remote : c.local
+  expect(resolvedCopyEdits(comparisons)).toEqual([{ path: entry, before: local, next: local.replace('12', '14') }])
+})
+
+it.each([true, false])('does not rebind a retained entry through an unrelated selected file, base present %s', known => {
+  const title = '夏季展览', next = '秋季展览'
+  const source = (text: string) => '<main></main><script>document.querySelector("main").textContent="' + text + '"</script>'
+  const records = (text: string) => ({ label: { kind: 'text' as const,
+    binding: { kind: 'dom' as const, path: [{ tag: 'main', index: 0 }], baseline: text }, overrides: { text: '手改标题' } } })
+  const files = (text: string) => ({ [entry]: patchHtmlAuthoringRecords(source(text), records(text)),
+    'archive.json': JSON.stringify({ past: text }) })
+  const { comparisons } = compareProgramCopies(entry, ['archive.json'], '', known ? pack(files(title)) : undefined,
+    pack(files(next)), path => path === entry ? source(title) : files(title)['archive.json'],
+    undefined, records(title), known ? undefined : strToU8(files(title)[entry]))
+  const [page, data] = comparisons
+  for (const c of data!.plan.conflicts) c.resolution = c.remote
+  const json = { path: 'archive.json', before: files(title)['archive.json'], next: files(next)['archive.json'] }
+  page!.selected = false
+  expect(resolvedCopyEdits(comparisons)).toEqual([json])
+  if (!known) {
+    page!.selected = true
+    for (const c of page!.plan.conflicts) c.resolution = c.local
+    expect(resolvedCopyEdits(comparisons)).toEqual([json])
+  }
+})
+
 it('follows only accepted TSX changes for a canvas title edited after handoff', () => {
   const page = 'src/Page.tsx', footer = 'src/Footer.tsx'
   const original = { [entry]: '<div id="root"></div>',
