@@ -41,7 +41,7 @@ import { isLinkableProgram } from '../embeddedProgram'
 import { imageSourceAssetId, openEmbeddedSvg } from '../embeddedImage'
 import { readGlxTrialFigure, editGlxTrialFigure, refreshGlxTrialFigure } from '../../documentFiles/html/glxTrialFigure'
 import { workbookScale } from '../../../core/course/workbookScale'
-import { matchingWorkbookCells, workbookCellContext } from '../../course/programCellReadings'
+import { linkedWorkbookCells, matchingWorkbookCells, workbookCellContext } from '../../course/programCellReadings'
 import { webTextChoice } from './webTextChoice'
 import { editTrialText } from '../../../core/course/trialFigureText'
 import { readTrialDataSource, refreshTrialDataSource } from '../../../core/course/trialDataSource'
@@ -231,18 +231,27 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     if (!instance) throw new Error('所选组件已不存在。')
     return submit(componentPropertiesEdits(instance, target.project.definitions[instance.definitionId], value), target)
   })
+  const bookContext = async (assetId: string, version: string) => {
+    const snapshot = await inspectFieldWorkbook(liveTarget(), assetId)
+    if (snapshot.binding.fileVersion === version) return workbookCellContext(snapshot.inspection.sheets)
+  }
   // The selected child and its whole program share a single editable source and history.
   const trialContext = (): SlideNativePropertiesContext['trialFigure'] => {
     if (scale && scaleOwner && read.project && !read.error && !componentIsLocked(read.project, scaleOwner.id)) {
-      return { onStale: () => report(STALE), scale: {
-        maximum: scale.maximum, divisions: scale.divisions,
-        change: maximum => commit(() => {
-          const target = liveTarget(), instanceId = scaleOwner.id
-          if (programHtml(editingInstance(target, instanceId)) !== scaleHtml || componentIsLocked(target.editingProject, instanceId))
-            throw new Error(STALE)
-          return submit([{ type: 'data.set', instanceId, path: ['html'], value: scale.change(maximum) }], target)
-        }),
-      } }
+      return { onStale: () => report(STALE),
+        workbook: !read.selectedField && read.documentId ? {
+          documentId: read.documentId, cells: linkedWorkbookCells(read.project, scaleOwner), context: bookContext,
+        } : undefined,
+        scale: {
+          maximum: scale.maximum, divisions: scale.divisions,
+          change: maximum => commit(() => {
+            const target = liveTarget(), instanceId = scaleOwner.id
+            if (programHtml(editingInstance(target, instanceId)) !== scaleHtml || componentIsLocked(target.editingProject, instanceId))
+              throw new Error(STALE)
+            return submit([{ type: 'data.set', instanceId, path: ['html'], value: scale.change(maximum) }], target)
+          }),
+        },
+      }
     }
     const source = figure ?? dataSource
     if (!source || !trialOwner || !read.project || read.error || componentIsLocked(read.project, trialOwner.id)) return
@@ -397,10 +406,7 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
         } : undefined,
         workbook: documentId && instance?.authoring?.workbookProgram && project ? {
           documentId, selection: selected, find: text => matchingWorkbookCells(project, instance, text),
-          context: async (assetId, version) => {
-            const snapshot = await inspectFieldWorkbook(liveTarget(), assetId)
-            if (snapshot.binding.fileVersion === version) return workbookCellContext(snapshot.inspection.sheets)
-          },
+          context: bookContext,
         } : undefined,
         change: (html, path) => commit(() => {
           const target = liveTarget(), instanceId = selected.instanceId

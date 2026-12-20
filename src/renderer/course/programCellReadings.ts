@@ -49,13 +49,18 @@ export function selectedProgramCell(cells: ProgramReading[], ref?: ProgramCell) 
   return ref && cells.find(({ reading }) => reading.sheet === ref.sheet && reading.cell === ref.cell)
 }
 
-/** A rendered value can occur in several sheets. These are navigation hints,
- * never bindings. Snapshots have no editable original. */
+/** Only expose readings with a current, editable address. The same program
+ * can also carry detached snapshots, which must not open an unrelated book. */
+export function linkedWorkbookCells(project: CourseProjectV10, instance: ComponentInstance) {
+  return programCellReadings(project, instance).flatMap(({ address, assetId, current, value }) =>
+    assetId && current ? [{ assetId, current, address, value, version: project.assets[assetId]?.workbookVersion }] : [])
+}
+
+/** A matching number suggests where to look, never where to write. */
 export function matchingWorkbookCells(project: CourseProjectV10, instance: ComponentInstance, caption: string) {
   const numbers = new Set(caption.match(/[+-]?\d+(?:\.\d+)?/g)?.map(Number))
-  return programCellReadings(project, instance).flatMap(({ address, assetId, current, value }) =>
-    assetId && current && (typeof value === 'number' ? numbers.has(value) : String(value) === caption.trim())
-      ? [{ assetId, current, address, value, version: project.assets[assetId]?.workbookVersion }] : [])
+  return linkedWorkbookCells(project, instance).filter(({ value }) =>
+    typeof value === 'number' ? numbers.has(value) : String(value) === caption.trim())
 }
 
 /** Only the local inspector sees this context. A column or row can be identified

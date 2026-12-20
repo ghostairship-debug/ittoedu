@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { trialTextFields, type TrialReading, type TrialTextEdit } from '../../../core/course/trialFigureText'
 import { readGlxTrialOriginLink, type GlxTrialFigure, type GlxTrialFigurePatch } from '../../documentFiles/html/glxTrialFigure'
+import { ProgramWorkbookCells, type ProgramWorkbookLookup } from './ProgramWorkbookCells'
 import { ColorInput } from '../ColorInput'
 import { ChartProperties, ValueAxisMaximum } from './ChartProperties'
 import { createChartPropertiesCommands } from './chartPropertiesCommands'
@@ -27,6 +28,7 @@ interface EditableTrial extends GlxTrialFigure, TrialSourceContext {
 }
 
 export type TrialFigureContext = {
+  workbook?: ProgramWorkbookLookup
   scale: { maximum?: number; divisions?: number; change(value?: number): Promise<void> }
   onStale(): void
 } | EditableTrial | (TrialSourceContext & { dataOnly: true })
@@ -188,6 +190,7 @@ export function TrialFigureProperties({ trial }: { trial: TrialFigureContext }) 
     <p className="property-hint">{trial.scale.divisions
       ? '原图保留 ' + trial.scale.divisions + ' 个等距区间。实际范围向上取整，容纳全部数据。原表和报名判定保持不变。'
       : '仅调整图形和刻度。上限低于原表容量时按容量显示，原表和判定保持不变。'}</p>
+    {trial.workbook && <ProgramWorkbookCells {...trial.workbook} />}
   </section>
   if ('dataOnly' in trial) return <section className="property-section" data-testid="glx-trial-properties">
     <h3 className="property-title">Excel 试算数据</h3>

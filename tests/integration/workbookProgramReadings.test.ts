@@ -8,7 +8,7 @@ import { planEmbeddedWorkbookEdit, planProgramWorkbook, planWorkbookBinding, pla
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
-import { matchingWorkbookCells, workbookCellContext } from '../../src/renderer/course/programCellReadings'
+import { linkedWorkbookCells, matchingWorkbookCells, workbookCellContext } from '../../src/renderer/course/programCellReadings'
 import { selectedWorkbookSource } from '../../src/core/projectFiles/componentPlatform/projection'
 import { projectEmbeddedWorkbook as run } from '../../src/main/workbench/office/embeddedWorkbookProjection'
 import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
@@ -134,6 +134,8 @@ it('keeps two visible sheets of one workbook separate across a rename, row inser
   const reopened = driver.load(driver.serialize(apply(linked, shifted.edits))) as Course
   const link = reopened.project.instances.reader!.authoring!.workbookProgram!
   expect(link.read).toEqual(['B2', '展厅!B3'])
+  const sources = linkedWorkbookCells(reopened.project, reopened.project.instances.reader)
+  expect(sources.map(cell => [cell.address, cell.value])).toEqual([['活动!B2', 53], ['展厅!B3', 108]])
   const hits = (text: string) => matchingWorkbookCells(reopened.project, reopened.project.instances.reader, text)
   expect(hits('合计 108 人').map(item => item.current)).toEqual([{ sheet: '展厅', cell: 'B3' }])
   expect(hits('合计 1080 人，53.5 人')).toEqual([])
