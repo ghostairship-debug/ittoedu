@@ -1,13 +1,19 @@
-import type { ProgramCamera } from '../../shared/contracts/component-platform/project'
+import type { ProgramBookmark, ProgramCamera } from '../../shared/contracts/component-platform/project'
 
 /** Runs in both the live program document and the compiled reader. The host
  * serializes this function into the iframe. Keep its dependencies explicit. */
 export function mountProgramCamera(root: HTMLElement, read: () => readonly ProgramCamera[] | undefined,
-  boundTarget: (key: string) => Node | undefined, playing: () => boolean = () => true) {
+  boundTarget: (key: string) => Node | undefined, playing: () => boolean = () => true,
+  readMarks?: () => readonly ProgramBookmark[] | undefined) {
   const doc = root.ownerDocument, win = doc.defaultView!
   let host: HTMLElement | undefined, select: HTMLSelectElement, message: HTMLElement
   let previous: HTMLButtonElement, next: HTMLButtonElement
-  let active = '', frames: readonly ProgramCamera[] = []
+  // Camera IDs are unique. A talk may visit the same heading several times.
+  let active: string | number = ''
+  const empty: never[] = []
+  let frames: readonly ProgramCamera[] = empty, marks: readonly ProgramBookmark[] = empty
+  const scroll = new Map<Element, ScrollToOptions>()
+  let marked: Element | undefined
   let animation: Animation | undefined, crop: Animation | undefined, pending = 0
   let resize: ResizeObserver | undefined, changes: MutationObserver | undefined
   let placeControls: (() => void) | undefined
@@ -19,15 +25,52 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     animation = undefined
     crop = undefined
   }
-  const show = () => {
+  const restoreScroll = () => {
+    for (const [el, position] of scroll) el.scrollTo(position)
+    scroll.clear()
+  }
+  const point = (mark: ProgramBookmark, reveal: boolean) => {
+    // A bookmark title is editable. Only its saved destination can identify
+    // an existing heading or element. Never replay a button, scene or form.
+    const byId = mark.id.startsWith('id:')
+    const candidates = root.querySelectorAll(byId ? '[id]' : 'h1,h2,h3,h4,h5,h6,[role="heading"]')
+    const matches = Array.from(candidates).filter(el => byId ? 'id:' + el.id === mark.id
+      : 'heading:' + el.textContent?.replace(/\s+/g, ' ').trim() === mark.id)
+    const node = matches[0]
+    if (matches.length !== 1 || !node?.getClientRects().length || win.getComputedStyle(node).visibility !== 'visible'
+      || node.closest('[hidden],[aria-hidden="true"]')) {
+      message.textContent = '当前画面找不到唯一的讲解位置'
+      return
+    }
+    if (reveal) {
+      for (let el = node.parentElement; el; el = el.parentElement) {
+        if (!scroll.has(el) && (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight))
+          scroll.set(el, { left: el.scrollLeft, top: el.scrollTop, behavior: 'instant' })
+      }
+      node.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+    }
+    marked = node
+    const ring = { outline: '3px solid #ffcf53', outlineOffset: '2px', boxShadow: '0 0 0 6px #14332c' }
+    animation = node.animate([ring, ring], { duration: 0, fill: 'forwards' })
+  }
+  const show = (reveal = false) => {
     reset()
     if (!host) return
+    marked = undefined
+    message.textContent = ''
+    if (typeof active === 'number') {
+      select.selectedIndex = frames.length + active
+      previous.disabled = active <= 1
+      next.disabled = active === marks.length
+      point(marks[active - 1]!, reveal)
+      return
+    }
+    restoreScroll()
     const index = frames.findIndex(frame => frame.id === active)
     const frame = frames[index]
     select.value = frame?.id ?? ''
     previous.disabled = index <= 0
-    next.disabled = index === frames.length - 1
-    message.textContent = ''
+    next.disabled = index === frames.length - 1 && !!frames.length
     if (!frame || frame.kind === 'overview') return
     const width = viewport.clientWidth, height = viewport.clientHeight
     if (!width || !height) return
@@ -79,6 +122,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
   const onScroll = () => { if (!animation) schedule() }
   const hide = () => {
     reset()
+    restoreScroll()
     if (pending) win.cancelAnimationFrame(pending)
     pending = 0
     resize?.disconnect()
@@ -87,13 +131,14 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     placeControls = undefined
     host?.remove()
     host = undefined
-    frames = []
+    marked = undefined
   }
   const dispose = () => {
     hide()
     active = ''
   }
   const mount = () => {
+    const name = frames.length ? '镜头' : '讲解'
     host = doc.createElement('div')
     host.dataset.programCamera = ''
     host.style.cssText = 'all:initial;position:' + (fullWindow ? 'fixed' : 'absolute') +
@@ -103,7 +148,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     style.textContent = 'div{display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:#17382fee;box-shadow:0 2px 8px #0003;font:13px system-ui;color:white}button,select{padding:5px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}select{min-width:0;max-width:12em}option{color:#18382f;background:white}button:disabled{opacity:.4;cursor:default}button:enabled:hover,select:hover{background:#ffffff22}button[aria-expanded=false]~*{display:none}small{max-width:11em;line-height:1.5}small:empty{display:none}'
     const controls = doc.createElement('div')
     controls.setAttribute('role', 'group')
-    controls.setAttribute('aria-label', '讲解镜头')
+    controls.setAttribute('aria-label', frames.length ? '讲解镜头' : '讲解路线')
     // Only measure lines under the right-hand strip. A paragraph's block
     // can span the whole frame even where its last line leaves room.
     placeControls = () => {
@@ -113,7 +158,9 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
       if (!box.height || !area.height) return
       const compact = controls.offsetWidth + 8 > viewport.clientWidth / 4
       const end = area.height - box.height
-      const preferred = compact ? Math.min(8, end) : end / 2
+      // Lecture stops often point to diagrams. A gap between labels near
+      // the middle can still be occupied by the diagram itself.
+      const preferred = compact || marks.length ? Math.min(8, end) : end / 2
       const tree = viewport.getRootNode() as Document | ShadowRoot
       const range = doc.createRange()
       const lines: DOMRect[] = [], targets: DOMRect[] = []
@@ -162,24 +209,30 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
       controls.append(item)
       return item
     }
-    const toggle = button('展开或收起镜头', '镜头', () => {
+    const toggle = button('展开或收起' + name, name, () => {
       const open = toggle.getAttribute('aria-expanded') !== 'true'
       toggle.setAttribute('aria-expanded', String(open))
-      toggle.textContent = open ? '›' : '镜头'
+      toggle.textContent = open ? '›' : name
     })
     toggle.setAttribute('aria-expanded', 'false')
-    const choose = (id: string) => { active = id; show(); placeControls?.() }
+    const choose = (id: string | number) => { active = id; show(true); placeControls?.() }
     const step = (delta: number) => {
+      if (!frames.length || typeof active === 'number') {
+        const ordinal = (typeof active === 'number' ? active : 0) + delta
+        if (marks[ordinal - 1]) choose(ordinal)
+        return
+      }
       const frame = frames[frames.findIndex(item => item.id === active) + delta]
       if (frame) choose(frame.id)
     }
-    previous = button('上一个镜头', '←', () => step(-1))
+    const position = marks.length ? '讲解位置' : '镜头'
+    previous = button('上一个' + position, '←', () => step(-1))
     select = doc.createElement('select')
-    select.setAttribute('aria-label', '选择镜头')
-    select.onchange = () => choose(select.value)
+    select.setAttribute('aria-label', '选择' + position)
+    select.onchange = () => choose(select.selectedIndex > frames.length ? select.selectedIndex - frames.length : select.value)
     controls.append(select)
-    next = button('下一个镜头', '→', () => step(1))
-    button('退出镜头', '×', () => { active = ''; show(); toggle.click() })
+    next = button('下一个' + position, '→', () => step(1))
+    button('退出' + name, '×', () => { active = ''; show(); toggle.click() })
     message = doc.createElement('small')
     message.setAttribute('role', 'status')
     controls.append(message)
@@ -189,24 +242,37 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     resize = new win.ResizeObserver(schedule)
     resize.observe(viewport)
     resize.observe(controls)
-    changes = new win.MutationObserver(() => {
-      if (!animation || frames.some(frame => frame.id === active && frame.kind === 'follow')) schedule()
+    changes = new win.MutationObserver(records => {
+      const target = marked
+      if (!animation || target && (!target.isConnected || records.some(r =>
+        target.contains(r.target) || r.type === 'attributes' && r.target.contains(target)))
+        || frames.some(frame => frame.id === active && frame.kind === 'follow')) schedule()
     })
     doc.addEventListener('scroll', onScroll, true)
     changes.observe(root, { childList: true, attributes: true, characterData: true, subtree: true })
   }
   const refresh = () => {
-    const current = read()
+    const current = read() ?? empty, route = readMarks?.() ?? empty
     // Edit on the original canvas. Resume this instance's chosen shot only
     // while its definition still exists, even if it changed during the pause.
-    if (active && current !== frames && !current?.some(frame => frame.id === active)) active = ''
-    if (!current?.length || !playing()) { if (host) hide(); return }
-    if (frames === current) { schedule(); return }
-    if (!host) mount()
+    if (typeof active === 'number') {
+      if (marks[active - 1]?.id !== route[active - 1]?.id) active = ''
+    } else if (active && current !== frames && !current.some(frame => frame.id === active)) active = ''
+    if (!(current.length || route.length) || !playing()) { if (host) hide(); return }
+    if (host && frames === current && marks === route) { schedule(); return }
+    if (host && (!!current.length !== !!frames.length || !!route.length !== !!marks.length)) hide()
     frames = current
+    marks = route
+    if (!host) mount()
     select.replaceChildren(new win.Option('原画面', ''), ...frames.map((frame, index) =>
       new win.Option((index + 1) + ' · ' + frame.title, frame.id)))
-    show()
+    if (marks.length) {
+      const group = doc.createElement('optgroup')
+      group.label = '讲解路线'
+      group.append(...marks.map((mark, index) => new win.Option((index + 1) + ' · ' + mark.title, mark.id)))
+      select.append(group)
+    }
+    show(true)
   }
   refresh()
   return { refresh, dispose }

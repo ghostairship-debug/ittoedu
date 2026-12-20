@@ -188,7 +188,8 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
    matchesResource:(reference,liveUrl)=>assetLease.matches(reference,liveUrl,bindings()),
    resourceReference:url=>assetLease.reverse(url,bindings())??Object.entries(bindings()).find(([,id])=>world.resourceUrls()[id]===url)?.[0]??Object.entries(world.resourceUrls()).find(([,value])=>value===url)?.[0],
    report:(authorKey,status)=>{if(status==='unresolved')report(`${read().id} 内部作者对象 ${authorKey} 当前无法唯一重绑定；原内容与作者修改已保留，尚未应用`)}})
-  const camera=web&&read().authoring?.programCameras?.length?mountProgramCamera(root,()=>read().authoring?.programCameras,author.boundTarget):undefined
+  const camera=web&&(read().authoring?.programCameras?.length||read().authoring?.programBookmarks?.length)
+   ?mountProgramCamera(root,()=>read().authoring?.programCameras,author.boundTarget,undefined,()=>read().authoring?.programBookmarks):undefined
   const refresh=()=>{
    pageText?.setRules((read().data as unknown as WebRuntimeData).textOverrides??[])
    refreshWebResourceReferences(resourceRoot,urls(),bindings());author.refresh();camera?.refresh()

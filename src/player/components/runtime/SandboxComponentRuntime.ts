@@ -980,7 +980,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { sourceOrder?: typeof o
           cleanups.add(() => { contentAuthoring?.dispose(); contentAuthoring = undefined })
           if (webContent) {
             programCamera = fragmentBox.programCamera(root, () => instance.authoring?.programCameras,
-              key => contentAuthoring?.boundTarget(key), () => activity?.playing === true)
+              key => contentAuthoring?.boundTarget(key), () => activity?.playing === true, () => instance.authoring?.programBookmarks)
             cleanups.add(() => { programCamera?.dispose(); programCamera = undefined })
           }
         }

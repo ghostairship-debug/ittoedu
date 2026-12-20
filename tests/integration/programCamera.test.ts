@@ -10,6 +10,66 @@ import { programCameraEdits, programCameraOrder } from '../../src/renderer/cours
 import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
 import { createV10StoreHost } from '../helpers/courseV10StoreHost'
 
+it('visits repeated talk stops by saved destination, keeps manual input and restores the original scroll', async () => {
+  const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || (existsSync(chrome) ? chrome : undefined) })
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent('<!doctype html><h1>开场</h1><input><div style="height:1400px"></div>' +
+      '<div style="height:100px;overflow:hidden"><aside><h2 id="b">选场</h2></aside></div>' +
+      '<h2>同名</h2><h2>同名</h2><button onclick="document.body.remove()">开场</button>')
+    await page.locator('input').fill('3')
+    const controls = await page.evaluateHandle(source => {
+      const mount: typeof mountProgramCamera = (0, eval)('(' + source + ')')
+      let cameras = false
+      const session = mount(document.body, () => cameras ? [{ kind: 'overview', title: '全景', zoom: 1, id: 'wide' }] : undefined, () => undefined, undefined, () => [
+        { id: 'heading:开场', title: '开场' }, { id: 'id:b', title: '开场' },
+        { id: 'heading:开场', title: '回到开场' }, { id: 'heading:同名', title: '选场' },
+      ])
+      window.scrollTo(0, 400)
+      return { addCamera() { cameras = true; session.refresh() } }
+    }, mountProgramCamera.toString())
+    const next = page.getByRole('button', { name: '下一个讲解位置' })
+    const choice = page.getByLabel('选择讲解位置')
+    const active = () => page.locator('h1,h2').evaluateAll(nodes => nodes.filter(n => getComputedStyle(n).outlineStyle === 'solid').map(n => n.textContent))
+    await page.getByRole('button', { name: '展开或收起讲解' }).click()
+    await next.click()
+    await expect.poll(active).toEqual(['开场'])
+    await next.click()
+    await expect.poll(active).toEqual(['选场'])
+    expect(await page.evaluate(() => scrollY)).toBeGreaterThan(400)
+    // An enclosing branch can disappear without resizing the document or touching its heading.
+    const branch = page.locator('aside')
+    const hint = page.locator('[data-program-camera] [role="status"]')
+    await branch.evaluate(el => { el.setAttribute('hidden', ''); el.style.display = 'none' })
+    await expect.poll(active).toEqual([])
+    expect(await hint.textContent()).toContain('找不到唯一')
+    expect(await choice.inputValue()).toBe('id:b')
+    await branch.evaluate(el => { el.removeAttribute('hidden'); el.style.removeProperty('display') })
+    await expect.poll(active).toEqual(['选场'])
+    expect(await hint.textContent()).toBe('')
+    expect(await choice.inputValue()).toBe('id:b')
+    await next.click()
+    await expect.poll(active).toEqual(['开场'])
+    expect(await choice.evaluate(el => (el as HTMLSelectElement).selectedIndex)).toBe(3)
+    await next.click()
+    await page.getByText('当前画面找不到唯一的讲解位置').waitFor()
+    expect(await active()).toEqual([])
+    await page.getByRole('button', { name: '退出讲解' }).click()
+    expect(await page.evaluate(() => scrollY)).toBe(400)
+    expect(await page.locator('input').inputValue()).toBe('3')
+    await controls.evaluate(owner => owner.addCamera())
+    await page.getByRole('button', { name: '展开或收起镜头' }).click()
+    expect(await page.locator('[data-program-camera]').count()).toBe(1)
+    await choice.selectOption('wide')
+    expect(await choice.inputValue()).toBe('wide')
+    await choice.selectOption('id:b')
+    await expect.poll(active).toEqual(['选场'])
+    await next.click()
+    await expect.poll(active).toEqual(['开场'])
+  } finally { await browser.close() }
+}, 15000)
+
 it('keeps phone controls reachable after scrolling and resumes a paused shot only in the same program', async () => {
   const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || (existsSync(chrome) ? chrome : undefined) })
