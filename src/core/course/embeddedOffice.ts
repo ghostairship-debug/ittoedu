@@ -261,6 +261,34 @@ export async function planOfficeLink(model: Model, address: EmbeddedSourceAddres
   return planDirectRevision(model, { ...asset, workspaceLink: adopted.link }, snapshot, render, view => ranges.get(view)!, run, notice)
 }
 
+// An independent return belongs to the selected original. Reconcile its
+// delivered bytes without adopting a workspace path or a new link version.
+export async function planPresentationCopy(model: Model, id: string, base: Uint8Array, incoming: Uint8Array,
+  run: OfficeRunner, render: OfficeRenderer) {
+  const { format, name, version, bytes } = embeddedOfficeSource(model, { assetId: id })
+  if (format !== 'pptx') throw new Error('请选择原来的演示文稿。')
+  const asset = model.project.assets[id]
+  const sent = await run({ id, format, name, bytes: base })
+  const before = sent.binding.fileVersion === version ? sent : await run({ id, format, name, bytes, expectedVersion: version })
+  const merged = await run({ id, format, name, bytes, expectedVersion: version,
+    mergeOffice: { base, version: sent.binding.fileVersion, incoming } })
+  if (merged.binding.fileVersion === version) return []
+  const result = merged.inspection
+  if (result.format !== 'pptx' || before.inspection.format !== 'pptx') throw new Error('需要 PPT 演示文稿。')
+  // The three-way merge protects edited objects. Check the GLX references
+  // that the external editor cannot see, including every placed slide below.
+  for (const key of Object.keys(asset.officeCells ?? {})) {
+    if (!merged.fieldInfo?.fields.some(field => field.id === key && !field.source && !field.duplicateId))
+      throw new Error('回件无法保留原有数据关联，已保留工程稿。')
+  }
+  const review = new Set<string>()
+  return planOfficeRevision(model, asset, merged, render, view => {
+    const range = externalRange(view, before.inspection, result, true, review)
+    if (review.size) throw new Error('无法确认原展示页，已保留工程稿。')
+    return officeView(id, merged, range)
+  })
+}
+
 export async function planEmbeddedOfficeEdit(model: Model, address: EmbeddedSourceAddress, snapshot: EmbeddedOfficeSnapshot,
   render: OfficeRenderer, expectedVersion: string, content?: OfficeEditContent,
   officeCells?: ComponentAsset['officeCells'], run?: OfficeRunner, notice?: (message: string) => void): Promise<ComponentEdit[]> {

@@ -3,7 +3,7 @@ import { planOfficeField, readFieldWord, readFieldWorkbook, type OfficeFieldChan
 import type { EmbeddedSourceAddress } from '../../core/course/embeddedSourceLink'
 import type { WorkbookRunner } from '../../core/course/embeddedWorkbook'
 import {
-  embeddedOfficeAsset, embeddedOfficeSource, planEmbeddedOfficeEdit, planOfficeInsertion, planOfficeLink, planOfficeView,
+  embeddedOfficeAsset, embeddedOfficeSource, planEmbeddedOfficeEdit, planOfficeInsertion, planOfficeLink, planOfficeView, planPresentationCopy,
   type OfficeInsertOptions, type OfficeLinkInput, type OfficeRenderer,
 } from '../../core/course/embeddedOffice'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
@@ -155,6 +155,15 @@ export function commitEmbeddedOffice(kernel: EditorStoreKernel, address: Embedde
   return update(kernel, address, binding, { replacement: bytes }, owner)
 }
 
+export async function mergePresentationCopy(kernel: EditorStoreKernel, target: CapturedCourseTarget, id: string,
+  base: Uint8Array, incoming: Uint8Array) {
+  const { render, commit } = change(kernel, { ...target, activeStateId: null })
+  const edits = await planPresentationCopy(target, id, base, incoming, run, render)
+  if (!edits.length) return false
+  await commit(edits, [['assets', id]])
+  return true
+}
+
 export async function changeOfficeLink(kernel: EditorStoreKernel, target: CapturedCourseTarget, address: EmbeddedSourceAddress,
   input: OfficeLinkInput, applicable: () => boolean, historyGroup?: string) {
   const id = typeof address === 'string' ? embeddedOfficeSource(target, address).id : address.assetId
@@ -190,10 +199,11 @@ export async function extractOfficeAsset(target: CapturedCourseTarget, assetId: 
   const bytes = target.project.assets[assetId].officeCells
     ? (await run({ ...source, expectedVersion: version, fieldEdit: { type: 'extract' } })).bytes : source.bytes
   const saved = await window.desktopAPI.extractOffice({ name: source.name, format: source.format, bytes })
-  if (saved && source.format === 'docx' && snapshot?.epoch === target.epoch) {
+  if (saved && snapshot?.epoch === target.epoch) {
     const remembered = await rememberOfficeCopy(officeCopyOrigin(target, assetId, snapshot), bytes)
     if (!remembered && capturedCourseViewIsCurrent(kernel.readView(), target))
-      kernel.setFeedback({ statusMessage: '请保留这份 Word 文件，合回正文时需补选本次取出稿。' })
+      kernel.setFeedback({ statusMessage: source.format === 'pptx' ? '请保留这份 PPT 文件，合回时需补选本次取出稿。'
+        : '请保留这份 Word 文件，合回正文时需补选本次取出稿。' })
   }
   return saved
 }

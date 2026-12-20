@@ -19,7 +19,7 @@ import { OfficeSession, originalWordTarget, originalWorkbookTarget, type Origina
 import { checkLinkTarget } from '../composition/workspaceLinkTarget'
 import { extractExistingOriginal, placeExistingOriginal } from '../composition/placeExistingOriginal'
 import { expandProgramOriginal, packProgramOriginal, packProgramWithCanvas, standaloneProgramHtml } from '../composition/programOriginal'
-import { commitEmbeddedEdits, editEmbeddedOffice, inspectEmbeddedOffice, readEmbeddedOffice } from '../composition/embeddedOffice'
+import { commitEmbeddedEdits, editEmbeddedOffice, inspectEmbeddedOffice, mergePresentationCopy, readEmbeddedOffice } from '../composition/embeddedOffice'
 import { mergeWorkbookCopy } from '../composition/embeddedWorkbook'
 import { ProgramFilesDialog } from './ProgramFilesDialog'
 import { ProgramCopyMerge } from './ProgramCopyMerge'
@@ -222,9 +222,10 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       origin: () => programCopyOrigin(target, id, useEditorStore.getState().courseView.snapshot) }
   }
 
-  async function mergeOfficeCopy(id: string, file: File, workbook: boolean) {
+  async function mergeOfficeCopy(id: string, file: File, format: 'docx' | 'xlsx' | 'pptx') {
     if (pending || stale) return
-    setIssue(''); setNotice(''); setPending(workbook ? '正在合回 Excel 单元格改动…' : '正在合回 Word 正文…')
+    const name = format === 'xlsx' ? 'Excel' : format === 'pptx' ? 'PPT' : 'Word'
+    setIssue(''); setNotice(''); setPending('正在合回 ' + name + ' 改动…')
     try {
       const { kernel, target } = capture()
       const waiting = officeReturn?.id === id ? officeReturn.file : undefined
@@ -232,12 +233,21 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         : await officeCopyBase(officeCopyOrigin(target, id, useEditorStore.getState().courseView.snapshot))
       if (!base) {
         setOfficeReturn({ id, file })
-        setIssue('未找到唯一的本机取出稿。请补选交给对方时的 ' + (workbook ? 'Excel' : 'Word') + ' 文件。')
+        setIssue('未找到唯一的本机取出稿。请补选交给对方时的 ' + name + ' 文件。')
         return
       }
       const owner = { documentId, epoch, assetId: id }, address = { assetId: id }
       const incoming = new Uint8Array(await (waiting ?? file).arrayBuffer())
-      if (workbook) {
+      if (format === 'pptx') {
+        const applied = await mergePresentationCopy(kernel, target, id, base, incoming)
+        setOfficeReturn(undefined)
+        if (applied) {
+          setNotice('已合回 PPT 改动。可在画布一次撤销。')
+          setInventory(await inspect(documentId, epoch))
+        } else setNotice('当前演示文稿无需更新。')
+        return
+      }
+      if (format === 'xlsx') {
         const { count, notices } = await mergeWorkbookCopy(kernel, target, id, base, incoming)
         setOfficeReturn(undefined)
         if (count) {
@@ -405,6 +415,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
 
   function actions(source: WorkspaceEmbeddedSource) {
     const original = source.format !== 'html' && source.format !== 'image'
+    const office = source.format === 'xlsx' || source.format === 'pptx' || source.format === 'docx' ? source.format : undefined
     const program = source.format === 'html' && project?.instances[source.id]
     const shared = program && program.authoring?.programView
     const folder = shared ? project?.assets[shared.assetId]?.programDirectory : program && program.authoring?.programOriginal
@@ -430,19 +441,21 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         {place && <button type="button" disabled={disabled} title={source.format === 'pptx' ? '从第一页开始，可在属性中切换' : '新视图共用这一份原件'}
           onClick={() => void act(source, 'place')}>放到当前页</button>}
         <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出原件</button>
-        {used?.has(source.id) && (source.format === 'xlsx' ? window.desktopAPI?.embeddedWorkbook :
-          source.format === 'docx' && !source.origin && window.desktopAPI?.embeddedOffice) &&
+        {office && used?.has(source.id) && (office === 'xlsx' ? window.desktopAPI?.embeddedWorkbook :
+          !source.origin && window.desktopAPI?.embeddedOffice) &&
           <span>
-            <button type="button" disabled={disabled} title={source.format === 'xlsx'
+            <button type="button" disabled={disabled} title={office === 'xlsx'
               ? '选择改后的 XLSX，按首列行名和首行标题合回直接填写的值，保留工程公式、格式与关联。'
+              : office === 'pptx' ? '选择改后的 PPTX，按原幻灯片和对象合回改动，保留工程内的其他修改。'
               : '选择改后的 DOCX，只合回可定位的正文，保留工程内的格式与原件关联。'}
               onClick={event => (event.currentTarget.nextElementSibling as HTMLInputElement).click()}>
-              {officeReturn?.id === source.id ? '补选取出稿' : source.format === 'xlsx' ? '合回独立 Excel 单元格改动' : '合回独立 Word 正文改动'}
+              {officeReturn?.id === source.id ? '补选取出稿' : office === 'xlsx' ? '合回独立 Excel 单元格改动'
+                : office === 'pptx' ? '合回独立 PPT 改动' : '合回独立 Word 正文改动'}
             </button>
-            <input type="file" accept={source.format === 'xlsx' ? '.xlsx' : '.docx'} hidden onChange={event => {
+            <input type="file" accept={'.' + office} hidden onChange={event => {
               const file = event.currentTarget.files?.[0]
               event.currentTarget.value = ''
-              if (file) void mergeOfficeCopy(source.id, file, source.format === 'xlsx')
+              if (file) void mergeOfficeCopy(source.id, file, office)
             }} />
             {officeReturn?.id === source.id && <button type="button" disabled={disabled}
               onClick={() => { setOfficeReturn(undefined); setIssue('') }}>取消合回</button>}

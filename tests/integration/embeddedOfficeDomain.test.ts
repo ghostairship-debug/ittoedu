@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { embeddedOfficeSource, planEmbeddedOfficeEdit, planOfficeInsertion, planOfficeLink, planOfficeView, type OfficeRenderer } from '../../src/core/course/embeddedOffice'
+import { embeddedOfficeSource, planEmbeddedOfficeEdit, planOfficeInsertion, planOfficeLink, planOfficeView, planPresentationCopy, type OfficeRenderer } from '../../src/core/course/embeddedOffice'
 import { SourceLinkConflict, WorkspaceViewConflict } from '../../src/core/course/embeddedSourceLink'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
@@ -250,6 +250,75 @@ it('keeps a placed slide and its own unsaved notes when PowerPoint reassigns bot
   ids[0].setAttribute('id', a.slideId!)
   received.write(received.main())
   await expect(refresh(received.save(), bytes)).rejects.toThrow('无法确定回件')
+})
+
+it('returns an independent presentation to both views without linking it or overriding a competing note', async () => {
+  let model = blank()
+  const run = projectEmbeddedOffice, page = model.project.rootIds[0]
+  const create = async (slides: { title: string; notes: string }[]) =>
+    (await applyOfficeContent(undefined, { format: 'pptx', operation: 'create', slides })).bytes
+  const first = { title: '讨论', notes: '先看图' }, last = { title: '答疑', notes: '读问题' }
+  const base = await create([first, last])
+  const sent = await run({ id: 'deck', format: 'pptx', bytes: base })
+  if (sent.inspection.format !== 'pptx') throw new Error('需要 PPTX')
+  const [a, b] = sent.inspection.slides
+  const main = await planOfficeInsertion(model, page, {}, sent, render)
+  model = apply(model, main.edits)
+  const source = embeddedOfficeSource(model, main.instanceId)
+  const extra = await planOfficeInsertion(model, page,
+    { assetId: source.id, range: { format: 'pptx', slidePart: b.part } }, sent, render)
+  model = apply(model, extra.edits)
+  const local = await run({ ...source, content: { format: 'pptx', edits: [{ type: 'notes', slide: 0,
+    part: a.part, partVersion: a.partVersion, notesPart: a.notesPart!, notesVersion: a.notesVersion!, text: '先算数' }] } })
+  model = apply(model, await planEmbeddedOfficeEdit(model, main.instanceId, local, render, source.version))
+  const receive = async (notes: string) => {
+    const pkg = new OfficePackage(await create([last, { title: '小组讨论', notes }]))
+    const ids = descendants(pkg.xml(pkg.main()), NS.slide, 'sldId')
+    ids[0].setAttribute('id', b.slideId!)
+    ids[1].setAttribute('id', a.slideId!)
+    pkg.write(pkg.main())
+    return planPresentationCopy(model, source.id, base, pkg.save(), run, render)
+  }
+  await expect(receive('先提问')).rejects.toThrow('修改冲突')
+  expect(embeddedOfficeSource(model, main.instanceId).version).toBe(local.binding.fileVersion)
+  const updated = apply(model, await receive(first.notes))
+  expect(updated.project.assets[source.id].workspaceLink).toBeUndefined()
+  expect(updated.project.instances[main.instanceId].authoring?.officeView).toMatchObject({ slidePart: b.part })
+  expect(updated.project.instances[extra.instanceId].authoring?.officeView).toMatchObject({ slidePart: a.part })
+  expect(updated.project.instances[main.instanceId].data).toMatchObject({ html: expect.stringContaining('小组讨论') })
+  expect(inspectOfficeContent(embeddedOfficeSource(updated, main.instanceId).bytes, 'pptx')).toMatchObject({
+    slides: [{ slideId: b.slideId, notes: last.notes }, { slideId: a.slideId, notes: '先算数' }],
+  })
+})
+
+it('keeps a local note on its page when a rebuilt return recycles sequential slide IDs', async () => {
+  let model = blank()
+  const run = projectEmbeddedOffice
+  const create = async (...titles: string[]) => (await applyOfficeContent(undefined, {
+    format: 'pptx', operation: 'create', slides: titles.map(title => ({ title, notes: '开场' })),
+  })).bytes
+  const base = await create('分组', '投票')
+  const sent = await run({ id: 'deck', format: 'pptx', bytes: base })
+  if (sent.inspection.format !== 'pptx') throw new Error('需要 PPTX')
+  const a = sent.inspection.slides[0]
+  const first = await planOfficeInsertion(model, model.project.rootIds[0], {}, sent, render)
+  model = apply(model, first.edits)
+  const source = embeddedOfficeSource(model, first.instanceId)
+  const local = await run({ ...source, content: { format: 'pptx', edits: [{ type: 'notes', slide: 0,
+    part: a.part, partVersion: a.partVersion, notesPart: a.notesPart!, notesVersion: a.notesVersion!, text: '红队去东门' }] } })
+  model = apply(model, await planEmbeddedOfficeEdit(model, first.instanceId, local, render, source.version))
+  const receive = (incoming: Uint8Array) => planPresentationCopy(model, source.id, base, incoming, run, render)
+  await expect(receive(await create('投票', '分组'))).rejects.toThrow('原页编号矛盾')
+  await expect(receive(await create('投票'))).rejects.toThrow('原页编号矛盾')
+  expect(embeddedOfficeSource(model, first.instanceId).version).toBe(local.binding.fileVersion)
+  for (const titles of [['分组讨论', '投票'], ['分组讨论'], ['分组讨论', '投票', '休息']]) {
+    const updated = apply(model, await receive(await create(...titles)))
+    expect(updated.project.instances[first.instanceId].data).toMatchObject({ html: expect.stringContaining('分组讨论') })
+    const deck = inspectOfficeContent(embeddedOfficeSource(updated, first.instanceId).bytes, 'pptx')
+    if (deck.format !== 'pptx') throw new Error('需要 PPTX')
+    expect(deck.slides).toHaveLength(titles.length)
+    expect(deck.slides[0].notes).toBe('红队去东门')
+  }
 })
 
 it('refreshes a PPT placement by slide identity and avoids guessing after a slide replacement or removal', async () => {

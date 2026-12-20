@@ -75,13 +75,14 @@ export function recordCopy(origin: ProgramCopyOrigin, prior: Copy | undefined, f
   return copy
 }
 
-// A delivered workbook can differ from its workspace link, and an independent
-// Word file lacks GLX field markers. Remember the actual file that was saved.
+// The delivered file can differ from the linked source or omit GLX field
+// markers. Keep the actual file saved by the author.
 export function officeCopyOrigin(target: CapturedCourseTarget, id: string, snapshot: DocumentSnapshot | null | undefined) {
   const asset = target.project.assets[id]
   const source = asset?.workbookVersion ?? asset?.officeVersion
   if (!source) throw new Error('请选择原来的 Office 原件。')
-  return { ...copyOrigin(target, snapshot, id, '', source), file: asset.workbookVersion ? 'workbook.xlsx' : 'document.docx' }
+  const file = asset.workbookVersion ? 'workbook.xlsx' : /\.pptx$/i.test(asset.path) ? 'presentation.pptx' : 'document.docx'
+  return { ...copyOrigin(target, snapshot, id, '', source), file }
 }
 
 export async function rememberOfficeCopy(origin: ReturnType<typeof officeCopyOrigin>, bytes: Uint8Array) {

@@ -434,14 +434,20 @@ class XmlMerge {
 
 // The receiver may have renumbered slides, notes and chart dependencies on
 // save. Only the linked presentation and unique native owners identify parts.
-function presentationParts(pkg: OfficePackage) {
+type Slides = ReturnType<typeof inspectPptx>['slides']
+function uniqueSlides(pkg: OfficePackage) {
   const slides = inspectPptx(pkg).slides
+  const count = new Map<string, number>()
+  for (const { slideId } of slides) if (slideId) count.set(slideId, (count.get(slideId) ?? 0) + 1)
+  return slides.filter(slide => slide.slideId && count.get(slide.slideId) === 1)
+}
+
+function presentationParts(slides: Slides) {
   const parts = new Map<string, string[]>()
   const add = (part: string | undefined, owner: unknown[]) => {
     if (part) parts.set(part, [...parts.get(part) ?? [], JSON.stringify(owner)])
   }
   for (const { slideId, part, notesPart, shapes } of slides) {
-    if (!slideId || slides.filter(s => s.slideId === slideId).length !== 1) continue
     add(part, [slideId, 'slide'])
     add(notesPart, [slideId, 'notes'])
     for (const { chart, shapeId, groupPath } of shapes) if (chart && shapeId) {
@@ -452,9 +458,28 @@ function presentationParts(pkg: OfficePackage) {
   return parts
 }
 
+// A regenerated file can reuse sequential slide IDs for different pages.
+// A unique, unchanged page under a different surviving ID contradicts that
+// assignment. Do not use matching content to assign an edit to a new owner.
+function uniquePages(slides: Slides) {
+  const pages = new Map<string, string | undefined>()
+  for (const slide of slides) {
+    const content = JSON.stringify([slide.shapes, slide.notes, slide.animations])
+    pages.set(content, pages.has(content) ? undefined : slide.slideId)
+  }
+  return pages
+}
+
 export function mergeReturnedPptx(sent: Uint8Array, local: Uint8Array, incoming: Uint8Array) {
   const base = new OfficePackage(sent), proposed = new OfficePackage(local), latest = new OfficePackage(incoming)
-  const original = presentationParts(base), edited = presentationParts(proposed), returned = presentationParts(latest)
+  const before = uniqueSlides(base), after = uniqueSlides(latest)
+  const originals = uniquePages(before)
+  for (const [content, id] of uniquePages(after)) {
+    const old = originals.get(content)
+    if (id && old && old !== id && before.some(s => s.slideId === id))
+      conflict(latest.main(), '回件中的幻灯片内容与原页编号矛盾，无法确认改动所属页')
+  }
+  const original = presentationParts(before), edited = presentationParts(uniqueSlides(proposed)), returned = presentationParts(after)
   const merged = mergeParts(base, proposed, latest, false, part => {
     const owners = original.get(part)
     if (owners?.length !== 1 || edited.get(part)?.length !== 1 || edited.get(part)?.[0] !== owners[0])
