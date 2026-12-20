@@ -6,6 +6,8 @@
 
 **执行用户已批准的[架构收敛目标](AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture)。** [先后次序](NEXT_EXECUTION.md)已调整。原主负责同稿共编、原生映射与完整交件。原生子智能体按需分工，独验与监督分开。外部 LangGraph 研发停派。普通聊天正文已退出写入路径，旧的按片段自动写回结论撤销。[轻量建议和困难回执](../../output/ai-native-ultra/ordinary-boundary/创作建议与交接回执.md)已接入。自主整理、接手收益与完整交件仍待验证。
 
+- [外接 Agent 集成](../../output/ai-native-ultra/acp-current/integration/本机集成.md)与[本机 Codex 独验](../../output/ai-native-ultra/acp-current/accept/外接独验.md)已分项核对。当前证据只支持外接 Codex 的一次真实网页续改。Claude、OpenCode、旧端、真实委派和断线恢复不能据此签收。
+- [展厅同稿续改](../../output/ai-native-ultra/current-edit/展厅同稿续改.md)用实交作品、断模手编和本地固定应答验一笔多处修改、撤销及离线再交。另有[旧稿章节跨父移动](../../output/ai-native-ultra/jump-next/chapters/跨父移动.md)与[原表同值提示](../../output/ai-native-ultra/jump-next/同值来源提示.md)。行列提示仍需人辨认。[打开网页后局改](../../output/ai-native-ultra/late-review/a3-current/复验.md)已恢复改后正文，[首个查找分歧及观察成本](../../output/ai-native-ultra/late-review/a3-current/整项边界.md)另计。
 - [整篇写回与未存手改](../../output/ai-native-ultra/ordinary-boundary/打开后手改.md)与[中断续接](../../output/ai-native-ultra/ordinary-boundary/续接已交文件.md)有本地复验。版本号或部分回读不足以更新全篇合并依据。未据此折算真实模型节省。
 - [电台主持稿](../../output/ai-native-ultra/ordinary-boundary/电台工程接手.md)首稿 39,234 B，手改后 GLX 第四版[常规整件导出](../../output/ai-native-ultra/native-radio-review/README.md)从 2,432,723 B 降到 39,269 B，离线实点七幕。多页与学习进度仍带所需播放器。[出航首拖](../../output/ai-native-ultra/ordinary-main/GLX同稿.md#L30)原件 581 B，历史保存 216,345 B。本轮[修前 223,171 B，修后 2,456 B](../../output/ai-native-ultra/ordinary-boundary/首拖与再交件.md)，冷开续拖、撤销与再交均已验。
 - [动态文字再交](../../output/ai-native-ultra/current-edit/动态文字再交.md)从 246,826 B 降至 165,272 B。本页仍有 140,556 B 适配脚本。[照相亭旧稿](../../output/ai-native-ultra/current-edit/独收/照相亭/观察.md)的双侧绕排、位置与试算保持。人只改角色卡时仍是局部差异，[改源数据](../../output/ai-native-ultra/current-edit/续改时的正文.md)后舞台和无障碍名才同步。续改用本地固定应答，原路线遮挡仍在。
@@ -42,12 +44,15 @@
 
 | 实际委托 | 已有证据与限制 |
 |---|---|
+| [外接 Codex 两次独立操作](../../output/ai-native-ultra/acp-current/integration/核账.md) | 首次在审批时由验收脚本中止，未写 tide.html，原生与果铃核实取消，27,461 tokens。后一次单次允许修改 pine.html，0.170.0、codex-acp 2.16.1、ACP v2、GPT-6.3 Astra，改后接回及独立实点通过，54,893 tokens。含缓存的输入栏后续仅离线核对 |
 | [J01 小满缝补社](../../output/ai-native-ultra/firstwork/独验记录.md) | 本地观察器首败在联网前。唯一一次 GPT-6 Luna Max 已完整回执，输入 336、输出 13,969（推理 7,177），零工具，254.813 秒收到正文，255.253 秒出现工作稿。保留首败与交件。[续作](../../output/ai-native-ultra/poster-autonomous/usage.jsonl)一次 sending 后 response.failed，用量和结果未知，自动重试已拦。暂停该请求及依赖它的第二次通知 |
 | [小队选区续改](../../output/ai-native-ultra/caption-accept/README.md) | 一次 GPT-6 Luna Max，零工具，422 输入、357 输出，完整收齐，禁止重发。原答声称改名，未交付。撤回旧版根据声明覆盖选区及根据片段前后措辞写入的通过结论。[原回放](../../output/ai-native-ultra/ordinary-main/选区写回复核.md)保留 |
 | [I15 装箱](../../output/ai-native-ultra/i15-live/README.md) | 首败保留。后一次 32 次请求均收齐，1,194,372 tokens。模型最终改对规则，独验者保存导出。[投影对照](../../output/ai-native-ultra/i15-projection/projection.json)仅验证固定前缀的传输变化 |
 | [J02 同名场次](../../output/ai-native-ultra/j02-live/README.md) | 4 次请求收齐。改对东门并保留两处手改，提交后选区曾丢失。另有同稿试玩隔离和[并发冲突](../../output/ai-native-ultra/file-compare-delta/review.md)局部证据 |
 | [书店换料](../../output/ai-native-ultra/book-live/README.md) | 18 次请求收齐。模型沿原脚本更新排期，验收者另存，依赖有人工准备。不同于上述内嵌表回填的冷开验收 |
 | [G16 电台双件](../../output/ai-native-ultra/g16-entry/README.md) | 旧专项 Luna Max 已停，124 发全部收齐，12,344,345 tokens，含缓存输入 10,216,340。两件落盘，交班矛盾仍在，首次合格时间未知。保留[作者规则错误](../../output/ai-native-ultra/g16-cost/交班复核.md)与[点击误投修复](../../output/ai-native-ultra/g16-input/离线复核.md)的区别。此题不重发 |
+
+[R5 展厅和仓单](../../output/ai-native-ultra/independent-compare-r5/README.md)双方首创及两次续改均已结，果铃 81 发 81 回，外部 3 轮完成。果铃首个合格双件 738.891 秒，未达十分钟。三轮终版落盘累计晚 21.927 秒，正式答复早 10.891 秒。果铃模拟接手少一次技术求助，换人改仓位又多改一处。前两次验收取件有额外人工。G16 已核本次多件交接，未证整体速度、费用或协作净收益。
 
 [J06 首组独立对照](../../output/ai-native-ultra/independent-compare-r2/README.md)已完成同一委托的首创与两次改编。双方均可独立接手，果铃两次改编需人工从回复取件。客户端累计仅快约 18 秒，计入取件间隔后先后翻转。外部自主浏览器受限，缓存占比不同，费用未知。未证明整件净收益。后续回放不改首次结果。按[现行授权](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)继续未证事项。[布巷](../../output/glx-recursive-1218/audit/现版累计独算.md)仅为内部比较，另保留[单件网页体积代价](../../output/playwright/independent-1219/README.md)。
 
