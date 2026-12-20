@@ -18,3 +18,22 @@ it('uses the published addresses of moved readings without assigning a shared pr
   ])
   expect(plan.skipped).toEqual([expect.stringContaining('试算'), expect.stringContaining('公式'), expect.stringContaining('F2')])
 })
+
+it('separates retained readings from a sole returned file after a local change and a row move', () => {
+  const name = '活动'
+  const sent = JSON.stringify({ name, cells: { B2: 12, C3: 5, D3: 3 } })
+  const changed = JSON.stringify({ name, cells: { B2: 12, C3: 6, D3: 99, F2: 4 } })
+  const live = JSON.stringify({ name, cells: { B2: 11, C3: 5, D3: 3 } })
+  const compare = (base?: string) => compareWorkbookData({
+    sheet: name, assetId: 'book', read: ['B3', 'C2', 'D2'], aliases: { B3: 'B2', C2: 'C3', D2: 'D3' }, values: live,
+  }, [{ name, cells: [
+    { cell: 'B3', value: 11 }, { cell: 'C2', value: 5 }, { cell: 'D2', value: 3, formula: '8-C2' },
+  ] }], base, changed)
+  expect(compare(sent).changes).toMatchObject([{ cell: 'C2', base: 5, current: 5, value: 6, conflict: false }])
+  const unknown = compare()
+  expect(unknown.changes).toMatchObject([
+    { cell: 'B3', base: undefined, current: 11, value: 12, conflict: true },
+    { cell: 'C2', base: undefined, current: 5, value: 6, conflict: true },
+  ])
+  expect(unknown.skipped).toEqual([expect.stringContaining('公式'), expect.stringContaining('F2')])
+})

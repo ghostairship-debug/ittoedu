@@ -85,6 +85,14 @@ export function officeCopyOrigin(target: CapturedCourseTarget, id: string, snaps
   return { ...copyOrigin(target, snapshot, id, '', source), file }
 }
 
+// A webpage exposes its own aliases and subset, independently of other
+// webpages reading the very same embedded file.
+export function workbookDataOrigin(target: CapturedCourseTarget, id: string, assetId: string, snapshot: DocumentSnapshot | null) {
+  const version = target.project.assets[assetId]?.workbookVersion
+  if (!version) throw new Error('工作簿已移除，请重新选择。')
+  return { ...copyOrigin(target, snapshot, id, 'workbook:' + assetId, version), file: 'workbook.json' }
+}
+
 export function designCopyOrigin(target: CapturedCourseTarget, id: string, snapshot: DocumentSnapshot | null | undefined) {
   const source = target.project.assets[id]?.designVersion
   if (!source) throw new Error('当前画板已经移除。')

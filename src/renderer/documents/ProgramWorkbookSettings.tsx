@@ -4,6 +4,8 @@ import { planProgramWorkbook, planWorkbookUnbinding } from '../../core/course/em
 import { componentIsLocked, programWorkbooks, type ComponentInstance, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import { splitWorkbookAddress, workbookProjectionPath, workbookReadings } from '../../shared/workbench/workbookRuntime'
+import { useEditorStore } from '../store/editorStore'
+import { workbookDataOrigin } from './programCopyHistory'
 import { WorkbookDataCopy } from './WorkbookDataCopy'
 import { editEmbeddedWorkbook } from '../composition/embeddedWorkbook'
 import { embeddedEditorBlockReason } from '../ui/workspaces/EmbeddedOfficeEditor'
@@ -103,6 +105,7 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
       {book && <>
         {binding && assetId === binding.assetId && <WorkbookDataCopy key={assetId + book.file.fileVersion}
           readings={workbookReadings(instance.authoring)!} binding={binding} sheets={book.sheets} name={book.name}
+          origin={() => workbookDataOrigin(capture().target, instance.id, assetId, useEditorStore.getState().courseView.snapshot)}
           apply={async changes => {
             const { kernel, target } = capture()
             const blocked = embeddedEditorBlockReason(assetId)

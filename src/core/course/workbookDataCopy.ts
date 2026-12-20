@@ -27,8 +27,10 @@ export type WorkbookCopyCell = {
 
 /** Resolve only declared reads. An exported address belongs to the program,
  * not necessarily to the current row or sheet in the author's workbook. */
-export function compareWorkbookData(link: WorkbookProgram, sheets: Worksheet[], base: string, incoming: string) {
-  const previous = unpack(base), revised = unpack(incoming)
+export function compareWorkbookData(link: WorkbookProgram, sheets: Worksheet[], base: string | undefined, incoming: string) {
+  // Without a delivered baseline, current readings only identify differences.
+  // No returned value is preselected, even when it has a single destination.
+  const previous = unpack(base ?? link.values), revised = unpack(incoming)
   const changes: WorkbookCopyCell[] = [], skipped: string[] = []
   const sources = new Map<string, Map<string, { sheet: string; cell: string }>>()
   for (const ref of link.read) {
@@ -57,7 +59,7 @@ export function compareWorkbookData(link: WorkbookProgram, sheets: Worksheet[], 
       if (current === value.data) continue
       // A cell can be shared by several records. Its neighbours don't tell us who uses it.
       changes.push({ ...source, label: '网页 ' + label + ' → 原表 ' + source.sheet + '!' + source.cell,
-        base: cells[key], current, value: value.data, conflict: current !== cells[key] })
+        base: base === undefined ? undefined : cells[key], current, value: value.data, conflict: base === undefined || current !== cells[key] })
     }
   }
   return { changes, skipped }
