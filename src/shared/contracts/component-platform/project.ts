@@ -62,7 +62,8 @@ export interface BehaviorAttachment {
 }
 
 /** A place in the owning program, resolved from its current source on each visit. */
-export type ProgramBookmark = { id: string; title: string }
+/** Local to the route's program unless it points to another program on this page. */
+export type ProgramBookmark = { id: string; title: string; instanceId?: string }
 
 /** Program positions are fractions of the viewport. A tracked stop resolves
  * the same object record as a manual drag. It never replays a program action. */

@@ -194,9 +194,16 @@ export function authoringAssetIds(authoring: ComponentInstance['authoring']): st
   return ids
 }
 
+/** Local stops follow their owner. Only a copied peer gets a new destination. */
+export function rebindProgramBookmarks(authoring: NonNullable<ComponentInstance['authoring']>, ids: ReadonlyMap<string, string>) {
+  if (!authoring.programBookmarks?.some(mark => mark.instanceId && ids.has(mark.instanceId))) return authoring
+  return { ...authoring, programBookmarks: authoring.programBookmarks.map(mark =>
+    mark.instanceId ? { ...mark, instanceId: ids.get(mark.instanceId) ?? mark.instanceId } : mark) }
+}
+
 export function rebindAuthoringAssets(authoring: ComponentInstance['authoring'], identities: LibraryIdentityMap): ComponentInstance['authoring'] {
   if (!authoring) return authoring
-  const result = { ...authoring }
+  const result = { ...rebindProgramBookmarks(authoring, identities.instances) }
   if (authoring.resourceBindings) result.resourceBindings = Object.fromEntries(Object.entries(authoring.resourceBindings)
     .map(([token, id]) => [token, identities.assets.get(id) ?? id]))
   const rebind = <T extends { assetId: string }>(link: T) => ({ ...link, assetId: identities.assets.get(link.assetId) ?? link.assetId })

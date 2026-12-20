@@ -150,7 +150,21 @@ function activeProgram(view: CourseV10ViewState, id: string) {
   return !!view.editingProject && !!view.rootInstanceId && pageLocationPrograms(view.editingProject, view.surfaceId ?? view.rootInstanceId).includes(id)
 }
 
-export function useProgramLocations(documentId: string | null, rootInstanceId: string | null, otherPageId?: string) {
+function indexedPlaces(item: ComponentInstance | undefined, cache: ReturnType<ReturnType<typeof directory>['get']>) {
+  return !item || sourceOf(item) !== cache.html ? [] : [...cache.sections, ...projectLocations(cache.scenes, item)]
+}
+
+export function siblingProgramLocation(documentId: string | null, instanceId: string, id: string) {
+  const v = useEditorStore.getState().courseView
+  const entry = directories.get(JSON.stringify([documentId, instanceId]))
+  if (!entry || v.activeDocumentId !== documentId || !activeProgram(v, instanceId)) return
+  const item = v.editingProject?.instances[instanceId]
+  const place = indexedPlaces(item, entry.get()).find(p => p.id === id && p.stable !== false)
+  if (place && item) return { entry, item, place }
+}
+
+export function useProgramLocations(documentId: string | null, rootInstanceId: string | null, otherPageId?: string,
+  routeOwner = rootInstanceId) {
   const root = rootInstanceId ?? ''
   const item = useEditorStore(s => {
     const v = s.courseView
@@ -168,8 +182,7 @@ export function useProgramLocations(documentId: string | null, rootInstanceId: s
       if (!entry.hasReaders() && directories.get(key) === entry) { entry.dispose(); directories.delete(key) }
     })
   }, [entry, html, key, otherPageId])
-  const indexed = useMemo<Target[]>(() => !item || html !== cache.html ? [] :
-    [...cache.sections, ...projectLocations(cache.scenes, item)], [item, html, cache.sections, cache.scenes, cache.html])
+  const indexed = useMemo(() => indexedPlaces(item, cache), [item, cache.sections, cache.scenes, cache.html])
   const places = useMemo(() => {
     if (!editing || !item || html !== cache.html || cache.busy || cache.scenes.length) return indexed
     const edits = visibleProgramEdits(item, live)
@@ -184,20 +197,27 @@ export function useProgramLocations(documentId: string | null, rootInstanceId: s
     return !!owner && !!v.editingProject && currentPageProgram(v.editingProject, owner, v.selectedInstanceId) === root
   })
   const currentId = !focused ? null : current?.kind === 'scene' || !current ? observed?.id ?? current?.id ?? null : current.id
-  const marks = item ? readProgramBookmarks(item) : []
+  const owner = routeOwner ?? root
+  const routeItem = useEditorStore(s => owner === root ? item : s.courseView.editingProject?.instances[owner])
+  const marks = routeItem ? readProgramBookmarks(routeItem) : []
   const setMarks = async (next: readonly ProgramBookmark[]) => {
     const state = useEditorStore.getState()
     await state.navigateCourseView(async doc => {
-      const v = state.courseBridge.read(), instance = v.editingProject?.instances[root]
-      if (doc !== documentId || !activeProgram(v, root) || !instance || !item ||
+      const v = state.courseBridge.read(), instance = v.editingProject?.instances[owner]
+      if (doc !== documentId || !activeProgram(v, root) || !activeProgram(v, owner) || !instance || !item ||
         JSON.stringify(readProgramBookmarks(instance)) !== JSON.stringify(marks)) throw new Error('讲解路线已变化，请重新打开。')
-      const target = captureProgramTarget(state.courseBridge, doc, root)
+      const target = captureProgramTarget(state.courseBridge, doc, owner)
       await state.courseBridge.editCaptured(state.courseBridge.capture([programBookmarkEdit(instance, next)], target))
     })
   }
-  const activate = async (id: string, query?: string) => {
-    const place = places.find(p => p.id === id)
-    if (!place || !item || !documentId || cache.busy) return
+  const activate = async (id: string, query?: string, instanceId = root) => {
+    const target = instanceId === root ? { entry, item, place: places.find(p => p.id === id) } :
+      siblingProgramLocation(documentId, instanceId, id)
+    if (!target?.place || !target.item || !documentId || target.entry.get().busy) return
+    return reveal(instanceId, target.item, target.entry, target.place, query)
+  }
+  const reveal = async (root: string, item: ComponentInstance, entry: ReturnType<typeof directory>, place: Target, query?: string) => {
+    const html = sourceOf(item), id = place.id
     const state = useEditorStore.getState()
     const initial = state.courseBridge.read()
     await state.navigateCourseView(async doc => {

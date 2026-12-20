@@ -70,6 +70,50 @@ it('visits repeated talk stops by saved destination, keeps manual input and rest
   } finally { await browser.close() }
 }, 15000)
 
+it('hands off a talk to a peer without falling back to a same-id local heading or changing the trial', async () => {
+  const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || (existsSync(chrome) ? chrome : undefined) })
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent('<main><section><h1 id="start">开始</h1></section></main>' +
+      '<aside><article><div><h2 id="start">开始</h2></div><input value="4"></article></aside>')
+    const bridge = await page.evaluateHandle(source => {
+      const mount: typeof mountProgramCamera = (0, eval)('(' + source + ')')
+      const mark = { id: 'id:start', title: '开始' }
+      let peer: ReturnType<typeof mount> | undefined
+      const owner = mount(document.querySelector('section')!, () => [], () => undefined, undefined,
+        () => [mark, { ...mark, instanceId: 'peer' }, mark], index => {
+          if (index === null) peer?.follow(null)
+          else if (!peer) owner.result(index, false)
+          else peer.follow(mark.id, visible => owner.result(index, visible))
+        })
+      return { connect() { peer = mount(document.querySelector('article')!, () => [], () => undefined) } }
+    }, mountProgramCamera.toString())
+    const active = () => page.locator('h1,h2').evaluateAll(nodes => nodes.filter(n => getComputedStyle(n).outlineStyle === 'solid').map(n => n.tagName))
+    const next = page.getByRole('button', { name: '下一个讲解位置' })
+    const hint = page.locator('[data-program-camera] [role="status"]')
+    await page.getByRole('button', { name: '展开或收起讲解' }).click()
+    await next.click()
+    await expect.poll(active).toEqual(['H1'])
+    await next.click()
+    await expect.poll(active).toEqual([])
+    expect(await hint.textContent()).toContain('无法定位')
+    await next.click()
+    await bridge.evaluate(b => b.connect())
+    await page.getByRole('button', { name: '上一个讲解位置' }).click()
+    await expect.poll(active).toEqual(['H2'])
+    const branch = page.locator('article div')
+    await branch.evaluate(el => el.setAttribute('hidden', ''))
+    await expect.poll(() => hint.textContent()).toContain('无法定位')
+    await branch.evaluate(el => el.removeAttribute('hidden'))
+    await expect.poll(() => hint.textContent()).toBe('')
+    await expect.poll(active).toEqual(['H2'])
+    await next.click()
+    await expect.poll(active).toEqual(['H1'])
+    expect(await page.locator('input').inputValue()).toBe('4')
+  } finally { await browser.close() }
+}, 15000)
+
 it('keeps phone controls reachable after scrolling and resumes a paused shot only in the same program', async () => {
   const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || (existsSync(chrome) ? chrome : undefined) })

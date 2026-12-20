@@ -1,4 +1,5 @@
 import {navigationControlOwnedBy} from '../behaviors/navigation/navigationControls'
+import type { ComponentRuntimeContext, ComponentRuntimeScope, ProgramTalkTarget } from '../../shared/contracts/component-platform/runtime'
 import { createNavigationControlBinder } from '../behaviors/navigation/bindNavigationControl'
 import { hasWebContentData } from '../../components/web/sourcePreparation'
 import { ComponentRuntimeHost, type PreparedComponentRuntime, type ComponentRuntimeHandle, type ComponentRuntimeNavigationPort, type ComponentRuntimePorts } from './runtime/ComponentRuntimeHost'
@@ -136,6 +137,7 @@ export class ComponentRuntimeWorld {
   private readonly targetSnapshotCache = new Map<RuntimeTargetProfile, TargetSnapshotTransport>()
   private readonly serializeTargetResourcePool = createResourcePoolSerializer()
   private readonly activities = new Map<string, ComponentRuntimeActivity>()
+  private readonly talkTargets = new Map<string, ProgramTalkTarget>()
   private readonly observed = new Map<string, HTMLElement>()
   private readonly diagnosticViews = new Map<string, HTMLDetailsElement>()
   private readonly visibilityIds = new WeakMap<Element, string>()
@@ -342,6 +344,7 @@ export class ComponentRuntimeWorld {
         const connectNavigation = async (prepared: PreparedComponentRuntime | Promise<PreparedComponentRuntime>): Promise<PreparedComponentRuntime> => {
           const loaded = await prepared
           return { ...loaded, implementation: { ...loaded.implementation, mount: context => loaded.implementation.mount({ ...context, teacherController: controllerForScope(context.scope,context.root),
+            programTalk: this.programTalk(context.scope),
             resources: { url: name => {
               const binding = this.project?.instances[context.instance.id]?.authoring?.resourceBindings?.[name]
               return binding ? this.contentAssetUrl(binding) : context.resources?.url(name)
@@ -923,6 +926,34 @@ export class ComponentRuntimeWorld {
     const project = this.project
     if (!project) return undefined
     return instanceWorkRootId(project, id)
+  }
+  /** A program can present only the destinations recorded in its own route.
+   * Siblings may live in different sandboxes, even in the same reader. */
+  private programTalk(scope: ComponentRuntimeScope): NonNullable<ComponentRuntimeContext['programTalk']> {
+    const owner = scope.instanceId
+    let previous: ProgramTalkTarget | undefined
+    const clear = () => {
+      previous?.(null)
+      previous = undefined
+    }
+    scope.cleanup(clear)
+    return {
+      connect: show => {
+        this.talkTargets.set(owner, show)
+        scope.cleanup(() => { if (this.talkTargets.get(owner) === show) this.talkTargets.delete(owner) })
+      },
+      move: (index, report) => {
+        clear()
+        if (index === null) return
+        const mark = this.project?.instances[owner]?.authoring?.programBookmarks?.[index]
+        const target = mark?.instanceId
+        if (!mark || !target || !scope.isActive() || !this.playing || !this.instanceActive(owner)
+          || !this.instanceActive(target) || this.instanceSurfaceId(owner) !== this.instanceSurfaceId(target)) return report(false)
+        previous = this.talkTargets.get(target)
+        if (!previous) return report(false)
+        previous(mark.id, report)
+      },
+    }
   }
   bindTarget = (instanceId: string, element: HTMLElement | null, expectedDefault?: HTMLElement): void => {
     if (this.retired || element === null && expectedDefault && this.defaultTargetElements.get(instanceId) !== expectedDefault) return

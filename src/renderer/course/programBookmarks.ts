@@ -5,9 +5,10 @@ export function readProgramBookmarks(instance: ComponentInstance): readonly Prog
   return instance.authoring?.programBookmarks ?? []
 }
 
-/** The same place can recur in a talk. Keep only its local identity and the
- * author's label, even when a caller passes an entire discovered place. */
+/** Repeated stops retain their position in the list. Omit the owner for local
+ * stops so existing single-program talks keep their original representation. */
 export function programBookmarkEdit(instance: ComponentInstance, marks: readonly ProgramBookmark[]): ComponentEdit {
   return { type: 'authoring.set', instanceId: instance.id, path: ['programBookmarks'],
-    value: marks.map(({ id, title }) => ({ id, title })) }
+    value: marks.map(({ id, title, instanceId }) => ({ id, title,
+      ...(instanceId && instanceId !== instance.id ? { instanceId } : {}) })) }
 }

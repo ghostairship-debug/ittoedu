@@ -4,12 +4,15 @@ import type { ProgramBookmark, ProgramCamera } from '../../shared/contracts/comp
  * serializes this function into the iframe. Keep its dependencies explicit. */
 export function mountProgramCamera(root: HTMLElement, read: () => readonly ProgramCamera[] | undefined,
   boundTarget: (key: string) => Node | undefined, playing: () => boolean = () => true,
-  readMarks?: () => readonly ProgramBookmark[] | undefined) {
+  readMarks?: () => readonly ProgramBookmark[] | undefined, present?: (index: number | null) => void,
+  controlsChanged?: () => void) {
   const doc = root.ownerDocument, win = doc.defaultView!
   let host: HTMLElement | undefined, select: HTMLSelectElement, message: HTMLElement
   let previous: HTMLButtonElement, next: HTMLButtonElement
   // Camera IDs are unique. A talk may visit the same heading several times.
   let active: string | number = ''
+  let remoteIndex: number | null = null
+  let incoming: { id: string; report?: (visible: boolean) => void; visible?: boolean } | undefined
   const empty: never[] = []
   let frames: readonly ProgramCamera[] = empty, marks: readonly ProgramBookmark[] = empty
   const scroll = new Map<Element, ScrollToOptions>()
@@ -29,17 +32,17 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     for (const [el, position] of scroll) el.scrollTo(position)
     scroll.clear()
   }
-  const point = (mark: ProgramBookmark, reveal: boolean) => {
+  const point = (id: string, reveal: boolean) => {
     // A bookmark title is editable. Only its saved destination can identify
     // an existing heading or element. Never replay a button, scene or form.
-    const byId = mark.id.startsWith('id:')
+    const byId = id.startsWith('id:')
     const candidates = root.querySelectorAll(byId ? '[id]' : 'h1,h2,h3,h4,h5,h6,[role="heading"]')
-    const matches = Array.from(candidates).filter(el => byId ? 'id:' + el.id === mark.id
-      : 'heading:' + el.textContent?.replace(/\s+/g, ' ').trim() === mark.id)
+    const matches = Array.from(candidates).filter(el => byId ? 'id:' + el.id === id
+      : 'heading:' + el.textContent?.replace(/\s+/g, ' ').trim() === id)
     const node = matches[0]
     if (matches.length !== 1 || !node?.getClientRects().length || win.getComputedStyle(node).visibility !== 'visible'
       || node.closest('[hidden],[aria-hidden="true"]')) {
-      message.textContent = '当前画面找不到唯一的讲解位置'
+      if (host) message.textContent = '当前画面找不到唯一的讲解位置'
       return
     }
     if (reveal) {
@@ -53,16 +56,40 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     const ring = { outline: '3px solid #ffcf53', outlineOffset: '2px', boxShadow: '0 0 0 6px #14332c' }
     animation = node.animate([ring, ring], { duration: 0, fill: 'forwards' })
   }
+  const releaseRemote = () => {
+    if (remoteIndex !== null) present?.(null)
+    remoteIndex = null
+  }
+  const result = (index: number, reached: boolean) => {
+    if (host && remoteIndex === index) message.textContent = reached ? '' : '当前画面无法定位该程序的讲解位置'
+  }
   const show = (reveal = false) => {
     reset()
-    if (!host) return
     marked = undefined
-    message.textContent = ''
+    if (incoming) {
+      point(incoming.id, reveal)
+      if (incoming.visible !== !!marked) {
+        incoming.visible = !!marked
+        incoming.report?.(incoming.visible)
+      }
+      return
+    }
+    if (!host) return
+    const mark = typeof active === 'number' ? marks[active - 1] : undefined
+    if (!mark?.instanceId) releaseRemote()
+    if (remoteIndex === null || reveal) message.textContent = ''
     if (typeof active === 'number') {
       select.selectedIndex = frames.length + active
       previous.disabled = active <= 1
       next.disabled = active === marks.length
-      point(marks[active - 1]!, reveal)
+      if (mark?.instanceId) {
+        if (reveal) {
+          restoreScroll()
+          remoteIndex = active - 1
+          if (present) present(remoteIndex)
+          else result(remoteIndex, false)
+        }
+      } else if (mark) point(mark.id, reveal)
       return
     }
     restoreScroll()
@@ -115,12 +142,14 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
   const schedule = () => {
     if (!pending) pending = win.requestAnimationFrame(() => {
       pending = 0
-      if (active) show()
+      if (active || incoming) show()
       placeControls?.()
     })
   }
   const onScroll = () => { if (!animation) schedule() }
   const hide = () => {
+    releaseRemote()
+    incoming = undefined
     reset()
     restoreScroll()
     if (pending) win.cancelAnimationFrame(pending)
@@ -129,8 +158,11 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     changes?.disconnect()
     doc.removeEventListener('scroll', onScroll, true)
     placeControls = undefined
-    host?.remove()
-    host = undefined
+    if (host) {
+      host.remove()
+      host = undefined
+      controlsChanged?.()
+    }
     marked = undefined
   }
   const dispose = () => {
@@ -198,6 +230,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
         if (top === below) below = Math.max(...blocked.map(r => r.bottom)) - area.top + 1
       }
       host.style.top = Math.max(0, fallback ?? preferred) / area.height * 100 + '%'
+      controlsChanged?.()
     }
     const button = (title: string, label: string, click: () => void) => {
       const item = doc.createElement('button')
@@ -242,6 +275,10 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     resize = new win.ResizeObserver(schedule)
     resize.observe(viewport)
     resize.observe(controls)
+    watch()
+  }
+  const watch = () => {
+    changes?.disconnect()
     changes = new win.MutationObserver(records => {
       const target = marked
       if (!animation || target && (!target.isConnected || records.some(r =>
@@ -251,14 +288,28 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     doc.addEventListener('scroll', onScroll, true)
     changes.observe(root, { childList: true, attributes: true, characterData: true, subtree: true })
   }
+  const follow = (id: string | null, report?: (visible: boolean) => void) => {
+    if (!id || !playing()) {
+      incoming = undefined
+      if (!host) hide()
+      else show()
+      if (id) report?.(false)
+      return
+    }
+    incoming = { id, report }
+    if (!host) watch()
+    show(true)
+  }
   const refresh = () => {
     const current = read() ?? empty, route = readMarks?.() ?? empty
     // Edit on the original canvas. Resume this instance's chosen shot only
     // while its definition still exists, even if it changed during the pause.
     if (typeof active === 'number') {
-      if (marks[active - 1]?.id !== route[active - 1]?.id) active = ''
+      if (marks[active - 1]?.id !== route[active - 1]?.id ||
+        marks[active - 1]?.instanceId !== route[active - 1]?.instanceId) active = ''
     } else if (active && current !== frames && !current.some(frame => frame.id === active)) active = ''
-    if (!(current.length || route.length) || !playing()) { if (host) hide(); return }
+    if (!playing()) { if (host || incoming) hide(); return }
+    if (!(current.length || route.length)) { if (host) hide(); return }
     if (host && frames === current && marks === route) { schedule(); return }
     if (host && (!!current.length !== !!frames.length || !!route.length !== !!marks.length)) hide()
     frames = current
@@ -273,7 +324,9 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
       select.append(group)
     }
     show(true)
+    // Place the first hit area before the initial resize notification.
+    placeControls?.()
   }
   refresh()
-  return { refresh, dispose }
+  return { refresh, dispose, follow, result, controlsRect: () => host?.getBoundingClientRect() }
 }

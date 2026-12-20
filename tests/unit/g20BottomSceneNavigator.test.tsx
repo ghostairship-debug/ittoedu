@@ -6,11 +6,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, expect, it, vi } from 'vitest'
 import { useEditorStore } from '../../src/renderer/store/editorStore'
 import * as locations from '../../src/renderer/course/programLocations'
+import { registerRuntimeLightEditDocument } from '../../src/renderer/composition/runtime/runtimeLightEditCommands'
 import { registerFlowWorkspaceDrain } from '../../src/renderer/document/flowWorkspaceRegistry'
 import { BottomSceneNavigator, CourseBottomNavigation, buildBottomSceneCards } from '../../src/renderer/ui/BottomSceneNavigator'
 import { createCourseDocumentHost } from '../helpers/courseDocumentHost'
 import { createV10StoreHost } from '../helpers/courseV10StoreHost'
 import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
+import { duplicateCourseLocationEdits } from '../../src/core/course/courseSurfaceStructure'
 vi.mock('../../src/renderer/ui/SceneThumbnail', () => ({ SceneThumbnail: () => <span aria-hidden="true">缩略图</span> }))
 const store = () => useEditorStore.getState()
 afterEach(() => { cleanup(); store().cancelTextEdit(); store().courseBridge.dispose() })
@@ -274,7 +276,7 @@ it('opens program destinations on demand and follows the shared route without tu
   const hook = vi.spyOn(locations, 'useProgramLocations').mockReturnValue(shared)
   try {
     const view = render(<BottomSceneNavigator documentId={documentId} />)
-    expect(hook).toHaveBeenCalledWith(documentId, project.rootIds[0])
+    expect(hook).toHaveBeenCalledWith(documentId, project.rootIds[0], undefined, project.rootIds[0])
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
     expect(screen.queryByText(/灯下的回信/)).toBeNull()
     const picker = screen.getByRole('button', { name: '展开程序位置' })
@@ -296,6 +298,47 @@ it('opens program destinations on demand and follows the shared route without tu
     expect(picker).not.toBeInTheDocument()
     expect(host.first.read()).toEqual(before)
   } finally { hook.mockRestore() }
+})
+
+it('keeps A–B–A as three visits even when both programs have the same heading and anchor', async () => {
+  const project = createBlankProgramProject('导览'), id = project.rootIds[0], root = project.instances[id]
+  root.data = { html: '<h1 id="intro">说明</h1>' }
+  project.instances.card = { ...root, id: 'card', frame: { width: 400, height: 280, transform: [1,0,0,1,100,80] } }
+  root.childIds = ['card']
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  const doc = host.first.documentId
+  const reveal = vi.fn(async () => true)
+  const release = registerRuntimeLightEditDocument(doc, {
+    revealAuthorLocation: reveal, authorSpots: () => [], subscribeAuthorSpots: () => () => {},
+  } as unknown as Parameters<typeof registerRuntimeLightEditDocument>[1], store().courseBridge)
+  try {
+    render(<BottomSceneNavigator documentId={doc} />)
+    const open = () => screen.getAllByLabelText('展开程序位置')
+    for (const i of [0,1,0]) {
+      fireEvent.click(open()[i])
+      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: '说明' })) })
+      fireEvent.click(open()[i])
+      await act(async () => {
+        fireEvent.click(screen.getByRole('menuitem', { name: '加入讲解路线' }))
+        await store().courseBridge.drain()
+      })
+    }
+    const mark = { id: 'id:intro', title: '说明' }
+    const instances = host.model().project.instances
+    expect(instances[id].authoring?.programBookmarks).toEqual([mark, { ...mark, instanceId: 'card' }, mark])
+    expect(instances.card.authoring?.programBookmarks).toBeUndefined()
+    const copy = duplicateCourseLocationEdits(host.model().project, id)
+    const insertion = copy.edits.find(edit => edit.type === 'instance.insert')
+    expect(insertion?.instances.find(item => item.id === copy.ids.get(id))?.authoring?.programBookmarks)
+      .toEqual([mark, { ...mark, instanceId: copy.ids.get('card') }, mark])
+    for (const [step, dest, cursor] of [['上', 'card', '2/3'], ['上', id, '1/3'], ['下', 'card', '2/3'], ['下', id, '3/3']]) {
+      await act(async () => { fireEvent.click(screen.getByLabelText(step + '一个讲解位置')) })
+      expect(reveal).toHaveBeenLastCalledWith(dest, expect.objectContaining({ elementId: 'intro' }))
+      expect(screen.getByLabelText('展开讲解路线')).toHaveTextContent(cursor)
+    }
+    expect(host.first.read().undoDepth).toBe(3)
+  } finally { release() }
 })
 
 it.each(['program', 'slide'])('edits one occurrence of a repeated talk destination on a %s and never rebinds a missing one by title', async kind => {

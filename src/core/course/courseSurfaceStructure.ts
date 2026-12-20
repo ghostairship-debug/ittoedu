@@ -1,6 +1,6 @@
 import { componentContainerForInstance, componentContainers, componentRootInstance, componentSurface, componentSurfaces, containerChildIds, owningContainer } from '../../shared/contracts/component-platform/project'
 import { createProfessionalDocumentIdentityCopy } from '../components/library/professionalCopy'
-import { rebindCopiedFrameLink } from '../components/library/references'
+import { rebindCopiedFrameLink, rebindProgramBookmarks } from '../components/library/references'
 import { remapDesignLayerJumps } from './designLayerJumps'
 import type { ComponentInstance, ComponentSurface, CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
@@ -144,11 +144,13 @@ export function duplicateCourseLocationEdits(project: CourseProjectV10, surfaceI
   const instances: ComponentInstance[] = [...ids].map(([id, copiedId]) => {
     const copy = remapDesignLayerJumps(structuredClone(project.instances[id]!), scene => copiedSurfaces.get(scene) ?? scene)
     rebindCopiedFrameLink(copy, ids)
+    if (copy.authoring) copy.authoring = rebindProgramBookmarks(copy.authoring, ids)
     professionalCopy.rebindTableLink(copy)
     if (external.has(id)) copy.data = { rules: familyRules(id) } as unknown as ComponentInstance['data']
     return { ...copy, id: copiedId, data: professionalCopy(rebindData(copy), professionalKey(copy), copy.id),
       ...(copy.container ? { container: rebindCourseContainerCopy(copy.container, ids, (id, data) => project.instances[id]
-        ? professionalCopy(rebindData({ ...project.instances[id], data }), professionalKey(project.instances[id]), id) : structuredClone(data)) } : {}),
+        ? professionalCopy(rebindData({ ...project.instances[id], data }), professionalKey(project.instances[id]), id) : structuredClone(data),
+        undefined, authoring => rebindProgramBookmarks(authoring, ids)) } : {}),
       ...(copy.stateBindings ? { stateBindings: Object.fromEntries(Object.entries(copy.stateBindings).map(([alias, key]) => [alias, stateKeys.get(key) ?? key])) } : {}),
       ...(copy.visibility ? { visibility: { ...copy.visibility,
         surfaceIds: copy.visibility.surfaceIds.map(id => copiedSurfaces.get(id) ?? id) } } : {}),
@@ -171,6 +173,7 @@ export function duplicateCourseLocationEdits(project: CourseProjectV10, surfaceI
     ...(surface.presentation.thumbnailStateId ? { thumbnailStateId: stateId(surface.presentation.thumbnailStateId) } : {}),
     states: surface.presentation.states.map((state, stateIndex) => ({ ...state, id: states.get(state.id)!,
       overrides: Object.fromEntries(Object.entries(state.overrides).map(([id, override]) => [ids.get(id) ?? id, { ...override,
+        ...(override.authoring ? { authoring: rebindProgramBookmarks(override.authoring, ids) } : {}),
         ...(override.data !== undefined ? { data: external.has(id)
           ? external.get(id)!.target.kind === 'project'
             ? JSON.parse(JSON.stringify({ rules: [...interactionRules({ ...project.instances[id], data: override.data }), ...interactionRules({ ...project.instances[id], data: rebindData({ ...project.instances[id], data: { rules: familyRules(id, stateIndex) } as unknown as ComponentInstance['data'] }) })] })) as ComponentInstance['data']

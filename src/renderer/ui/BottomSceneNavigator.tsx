@@ -3,10 +3,10 @@ import { lessonOrder } from '../../components/web/lessonPages'
 import { componentSurface } from '../../shared/contracts/component-platform/project'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Globe2, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import type { ComponentSurface, CourseProjectV10 } from '../../shared/contracts/component-platform/project'
+import type { ComponentSurface, CourseProjectV10, ProgramBookmark } from '../../shared/contracts/component-platform/project'
 import type { CapturedComponentOperation, CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
-import { useProgramLocations } from '../course/programLocations'
-import { pageLocationEntries } from '../course/currentPageProgram'
+import { siblingProgramLocation, useProgramLocations } from '../course/programLocations'
+import { currentPageProgram, pageLocationEntries } from '../course/currentPageProgram'
 import { ContextMenu, useContextMenu, type MenuCommand, type MenuPoint } from '../editing/commands/CommandMenu'
 import { pageCardCommands, type NewPageKind } from '../editing/commands/pageCommands'
 import { AddCourseContentMenu } from './AddCourseContentMenu'
@@ -40,21 +40,51 @@ export function buildBottomSceneCards(project: CourseProjectV10): NavigatorCard[
 export { BottomSceneNavigator as CourseBottomNavigation }
 const PAGE_DRAG_TYPE = 'application/x-guoling-page-card'
 
-function ProgramLocationButtons({ documentId, rootId, name }: { name?: string; documentId: string; rootId: string }) {
-  const { places, currentId, busy, activate, marks, setMarks } = useProgramLocations(documentId, rootId)
+function PageProgramLocations({ project, documentId, page, selected }: {
+  project: CourseProjectV10; documentId: string; page: string; selected: string | null
+}) {
+  const programs = pageLocationEntries(project, page)
+  const owners = programs.filter(({ id }) => project.instances[id].authoring?.programBookmarks?.length)
+  // One ordered list lives on the program which began the talk. Multiple
+  // pre-existing routes have no recorded relative order and remain separate.
+  const ownerOf = (id: string) => {
+    if (owners.length === 1) return owners[0].id
+    if (owners.some(owner => owner.id === id)) return id
+    const referring = owners.filter(owner => project.instances[owner.id].authoring?.programBookmarks?.some(mark => mark.instanceId === id))
+    return referring.length === 1 ? referring[0].id : id
+  }
+  const focused = currentPageProgram(project, page, selected)
+  const activeOwner = focused && ownerOf(focused)
+  const [cursor, setCursor] = useState<Record<string, number>>({})
+  return programs.map(({ id, name }) => {
+    const owner = ownerOf(id)
+    return <ProgramLocationButtons key={id} documentId={documentId} rootId={id} owner={owner}
+      name={programs.length > 1 ? name : undefined} showRoute={id === (owner === activeOwner ? focused : owner)}
+      occurrence={cursor[owner] ?? -1} setOccurrence={index => setCursor(old => ({ ...old, [owner]: index }))}
+      programName={dest => programs.find(p => p.id === dest)?.name} />
+  })
+}
+
+function ProgramLocationButtons({ documentId, rootId, name, owner, showRoute, occurrence, setOccurrence, programName }: {
+  name?: string; documentId: string; rootId: string; owner: string; showRoute: boolean; occurrence: number
+  setOccurrence(index: number): void; programName(id: string): string | undefined
+}) {
+  const { places, currentId, busy, activate, marks, setMarks } = useProgramLocations(documentId, rootId, undefined, owner)
   const [picker, setPicker] = useState<{ label: '程序位置' | '讲解路线'; at: MenuPoint } | null>(null)
   // One destination can occur several times in a talk, each with its own name and order.
-  const [occurrence, setOccurrence] = useState(-1)
   const [renaming, setRenaming] = useState<number | null>(null)
   const current = useRef<HTMLButtonElement>(null)
   const rows = useMemo(() => directoryRows(places), [places])
   const selected = rows.find(row => row.place.id === currentId)
   const path = selected ? [...selected.path, selected.place] : []
   useEffect(() => { current.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }, [currentId, path.length, renaming, marks.length])
-  if (!rows.length && !marks.length) return null
+  if (!rows.length && (!marks.length || !showRoute)) return null
   const title = path.map(place => place.title).join(' → ')
   const target = selected && selected.place.stable !== false ? selected.place : null
-  const index = !target ? -1 : marks[occurrence]?.id === target.id ? occurrence : marks.findIndex(mark => mark.id === target.id)
+  const matches = (mark?: ProgramBookmark) => !!mark && (mark.instanceId ?? owner) === rootId && mark.id === target?.id
+  const index = !target ? -1 : matches(marks[occurrence]) ? occurrence : marks.findIndex(matches)
+  const mixed = marks.some(mark => mark.instanceId)
+  const labelOf = (mark: ProgramBookmark) => mixed ? (programName(mark.instanceId ?? owner) ?? '缺失程序') + ' / ' + mark.title : mark.title
   const placeCommands = (): MenuCommand[] => [
     ...rows.map(({ place, path }) => ({
       id: place.id,
@@ -66,24 +96,28 @@ function ProgramLocationButtons({ documentId, rootId, name }: { name?: string; d
       run: () => {
         if (!target) return
         setOccurrence(marks.length)
-        void setMarks([...marks, { id: target.id, title: target.title }])
+        void setMarks([...marks, { id: target.id, title: target.title, ...(owner !== rootId ? { instanceId: rootId } : {}) }])
       } },
   ]
-  const reachable = new Set(rows.filter(row => row.place.stable !== false).map(row => row.place.id))
+  const reachable = (mark: ProgramBookmark) => (mark.instanceId ?? owner) === rootId
+    ? rows.some(row => row.place.id === mark.id && row.place.stable !== false)
+    : !!siblingProgramLocation(documentId, mark.instanceId ?? owner, mark.id)
   function jump(i: number) {
     const mark = marks[i]
-    if (!mark || !reachable.has(mark.id)) return
+    if (!mark || !reachable(mark)) return
     setOccurrence(i)
-    void activate(mark.id)
+    const dest = mark.instanceId ?? owner
+    if (dest === rootId) void activate(mark.id)
+    else void activate(mark.id, undefined, dest)
   }
   function routeStep(delta: -1 | 1) {
     const i = index + delta
     const mark = marks[i]
     const label = delta < 0 ? '上一个讲解位置' : '下一个讲解位置'
-    const available = mark && reachable.has(mark.id)
+    const available = mark && reachable(mark)
     const Icon = delta < 0 ? ChevronLeft : ChevronRight
     return <button className="bottom-scene-card__tool" type="button" aria-label={label} disabled={busy || !available}
-      title={mark ? available ? label + ' · ' + mark.title : '原位置已无法定位' : label}
+      title={mark ? available ? label + ' · ' + labelOf(mark) : '原位置已无法定位' : label}
       onClick={() => jump(i)}><Icon size={14} aria-hidden="true" /></button>
   }
   const routeCommands = (): MenuCommand[] => {
@@ -96,8 +130,8 @@ function ProgramLocationButtons({ documentId, rootId, name }: { name?: string; d
       void setMarks(arrayMove([...marks], index, to))
     }
     const items: MenuCommand[] = marks.map((mark, i) => ({
-      id: 'route.jump.' + i, label: (i + 1) + ' · ' + mark.title + (i === index ? '（当前）' : ''),
-      disabledReason: reachable.has(mark.id) ? null : '原位置已无法定位',
+      id: 'route.jump.' + i, label: (i + 1) + ' · ' + labelOf(mark) + (i === index ? '（当前）' : ''),
+      disabledReason: reachable(mark) ? null : '原位置已无法定位',
       run: () => jump(i),
     }))
     if (index >= 0) items.push(
@@ -107,7 +141,7 @@ function ProgramLocationButtons({ documentId, rootId, name }: { name?: string; d
       { id: 'route.remove', label: '移出讲解路线', group: 'remove', run: () => remove(index) },
     )
     marks.forEach((mark, i) => {
-      if (!reachable.has(mark.id)) items.push({ id: 'route.remove.' + i, label: '移除失效位置 ' + (i + 1) + ' · ' + mark.title, group: 'remove', run: () => remove(i) })
+      if (!reachable(mark)) items.push({ id: 'route.remove.' + i, label: '移除失效位置 ' + (i + 1) + ' · ' + labelOf(mark), group: 'remove', run: () => remove(i) })
     })
     return items
   }
@@ -117,7 +151,7 @@ function ProgramLocationButtons({ documentId, rootId, name }: { name?: string; d
       onClick={event => {
         const rect = event.currentTarget.getBoundingClientRect()
         setPicker({ label, at: { x: rect.left, y: rect.top - 4, above: true } })
-      }}>{name && name + ' · '}{text}<ChevronUp size={12} aria-hidden="true" /></button>
+      }}>{name && (label === '程序位置' || !mixed) && name + ' · '}{text}<ChevronUp size={12} aria-hidden="true" /></button>
   return <div className="bottom-scene-card__locations" role="group" aria-label={name || "程序内部位置"} data-instance-id={rootId} aria-busy={busy}
     onClick={event => event.stopPropagation()} onContextMenu={event => { event.preventDefault(); event.stopPropagation() }}>
     {rows.length > 0 && trigger('程序位置', '位置 ' + rows.length, title || '查看程序位置')}
@@ -133,9 +167,9 @@ function ProgramLocationButtons({ documentId, rootId, name }: { name?: string; d
           title={place.detail || place.title} disabled={busy} onClick={() => void activate(place.id)}>{place.title}</button>
       </Fragment>)}
     </div>}
-    {marks.length > 1 && routeStep(-1)}
-    {marks.length > 0 && trigger('讲解路线', '路线 ' + (index < 0 ? '' : (index + 1) + '/') + marks.length, marks[index]?.title || '查看讲解路线')}
-    {marks.length > 1 && routeStep(1)}
+    {showRoute && marks.length > 1 && routeStep(-1)}
+    {showRoute && marks.length > 0 && trigger('讲解路线', '路线 ' + (index < 0 ? '' : (index + 1) + '/') + marks.length, marks[index]?.title || '查看讲解路线')}
+    {showRoute && marks.length > 1 && routeStep(1)}
     {picker && !busy && <ContextMenu at={picker.at} label={picker.label} onClose={() => setPicker(null)}
       items={picker.label === '程序位置' ? placeCommands() : routeCommands()} />}
   </div>
@@ -291,9 +325,8 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
     {cards.map(card => {
       const active = (view.rootInstanceId ?? view.surfaceId) === card.key && editingScope !== 'global'
       const localActive = view.surfaceId === card.key && editingScope !== 'global'
-      const programs = active && canvasMode !== 'run' ? pageLocationEntries(project, view.surfaceId ?? card.key) : []
-      const locations = programs.map(({ id, name }) => <ProgramLocationButtons key={JSON.stringify([documentId, id])} documentId={documentId} rootId={id}
-        name={programs.length > 1 ? name : undefined} />)
+      const locations = active && canvasMode !== 'run' && <PageProgramLocations key={JSON.stringify([documentId, card.key])}
+        project={project} documentId={documentId} page={view.surfaceId ?? card.key} selected={view.selectedInstanceId} />
       const renamingCard = renaming === card.key
       const draggable = !authorBlocked && !renamingCard
       const children = card.kind === 'flow' || card.kind === 'program' ? card.page.children : card.page.children.flatMap(group => group.children)

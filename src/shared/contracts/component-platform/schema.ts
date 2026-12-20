@@ -58,7 +58,7 @@ export const componentAuthoringSchema = z.object({ records: componentAuthorRecor
   ]).optional(),
   workbookProgram: z.union([trialProgram.extend({ others: otherPrograms }), workbookProgram.extend({ others: otherPrograms })]).optional(),
   workbookSnapshot: z.string().optional(),
-  programBookmarks: z.array(z.object({ id, title: z.string() }).strict()).optional(),
+  programBookmarks: z.array(z.object({ id, title: z.string(), instanceId: id.optional() }).strict()).optional(),
   programCameras: z.array(z.discriminatedUnion('kind', [
     z.strictObject({ ...programCamera, kind: z.literal('overview'), zoom: z.literal(1) }),
     z.strictObject({ ...programCamera, kind: z.literal('fixed'), x: finite, y: finite }),

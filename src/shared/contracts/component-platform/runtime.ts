@@ -268,7 +268,13 @@ export interface ComponentLayoutPort {
   reportSize(report: ComponentLayoutSizeReport): void
 }
 
+export type ProgramTalkTarget = (id: string | null, report?: (visible: boolean) => void) => void
 export interface ComponentRuntimeContext<Data = JsonValue> {
+  /** The host resolves a saved stop in this world. No user events are dispatched. */
+  readonly programTalk?: {
+    connect(show: ProgramTalkTarget): void
+    move(index: number | null, report: (visible: boolean) => void): void
+  }
   /** Host mounts a referenced owned child in its authored inline position. */
   inline?: { mount(instanceId: string, root: HTMLElement): () => void }
   readonly instance: ComponentInstance<Data>

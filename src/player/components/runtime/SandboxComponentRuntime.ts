@@ -894,6 +894,10 @@ function contentRealmBridge(nonce: string, fragmentBox: { sourceOrder?: typeof o
                 || ['Top', 'Right', 'Bottom', 'Left'].some(side => Number.parseFloat(css.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && css.getPropertyValue(`border-${side.toLowerCase()}-style`) !== 'none')
               if (painted) for (const rect of element.getClientRects()) if (rect.width > 0 && rect.height > 0) rects.push(rect)
             }
+            // The talk controls paint in a shadow root, not in the transparent
+            // carrier's own text or background. Include only their real bounds.
+            const toolbar = !coversViewport && programCamera?.controlsRect()
+            if (toolbar && toolbar.width && toolbar.height) rects.push(toolbar)
             const bounds = rects.length ? { left: Math.min(...rects.map(rect => rect.left)), top: Math.min(...rects.map(rect => rect.top)), right: Math.max(...rects.map(rect => rect.right)), bottom: Math.max(...rects.map(rect => rect.bottom)) } : null
             const paintedRects = ownsNativeSlots ? rects.map(rect => ({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom })) : undefined
             const signature = JSON.stringify(paintedRects ?? bounds)
@@ -980,7 +984,8 @@ function contentRealmBridge(nonce: string, fragmentBox: { sourceOrder?: typeof o
           cleanups.add(() => { contentAuthoring?.dispose(); contentAuthoring = undefined })
           if (webContent) {
             programCamera = fragmentBox.programCamera(root, () => instance.authoring?.programCameras,
-              key => contentAuthoring?.boundTarget(key), () => activity?.playing === true, () => instance.authoring?.programBookmarks)
+              key => contentAuthoring?.boundTarget(key), () => activity?.playing === true, () => instance.authoring?.programBookmarks,
+              index => send({ type: 'talk.move', index }), () => refreshSourcePaint?.())
             cleanups.add(() => { programCamera?.dispose(); programCamera = undefined })
           }
         }
@@ -1212,6 +1217,14 @@ function contentRealmBridge(nonce: string, fragmentBox: { sourceOrder?: typeof o
           collectHtml()
         }
         reply(message.id, undefined, { revealed }); return
+      } else if (message.type === 'talk.follow') {
+        const report = (reached: boolean) => send({ type: 'talk.status', id: message.id, reached })
+        if (programCamera) programCamera.follow(typeof message.destination === 'string' ? message.destination : null, report)
+        else report(false)
+        return
+      } else if (message.type === 'talk.result') {
+        programCamera?.result(message.index as number, message.reached === true)
+        return
       } else if (message.type === 'authoring.hit-test') {
         // A marquee asks once, on release. Do not sample the whole page's
         // paint stack on every DOM change, scroll or pointer move.
@@ -1564,6 +1577,8 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
     }) } }
   }
   let lease: ComponentBootstrapLease | undefined, htmlUrl: string | undefined
+  let programTalk: ComponentRuntimeContext['programTalk']
+  let talkStatus: { id: number; report: (visible: boolean) => void } | undefined
   const channel = new MessageChannel(), port = channel.port1
   let scope: ComponentRuntimeScope | undefined, authoring: ComponentRuntimeContext['authoring'], layoutPort: ComponentLayoutPort | undefined, disposed = false, sequence = 0
   let activity: { active: boolean; visible: boolean; playing: boolean } | undefined
@@ -1786,6 +1801,18 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
       return
     }
     if (!scope?.isActive() || message?.generation !== scope.generation) return
+    if (message.type === 'talk.status') {
+      if (talkStatus && talkStatus.id === message.id) talkStatus.report(message.reached === true)
+      return
+    }
+    if (message.type === 'talk.move') {
+      const index = message.index
+      if (index !== null && !Number.isInteger(index)) return
+      programTalk?.move(index, reached => {
+        if (index !== null && scope?.isActive() && !disposed) port.postMessage({ type: 'talk.result', index, reached })
+      })
+      return
+    }
     if (message.type === 'reader.png' || message.type === 'reader.json') {
       const currentScope = scope
       const current = () => !disposed && currentScope.isActive() && scope === currentScope
@@ -2428,6 +2455,13 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
         }
         await mount
         if (!scope.isActive()) throw new Error('组件挂载已取消')
+        programTalk = context.programTalk
+        if (sourceWebDocument || ['guoling.web', 'guoling.html-program'].includes(runtimeBuiltinKey ?? ''))
+          programTalk?.connect((destination, report) => {
+            if (disposed) { report?.(false); return }
+            talkStatus = report ? { id: ++sequence, report } : undefined
+            port.postMessage({ type: 'talk.follow', id: talkStatus?.id, destination })
+          })
         if (lessonPages && runtimeTeacherController?.attachLesson) {
           subscriptions.set('lesson', runtimeTeacherController.attachLesson({
             beforeSelect: async destination => (await request('lesson.select', { destination }))?.accepted === true,

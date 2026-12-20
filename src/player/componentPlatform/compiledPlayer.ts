@@ -176,7 +176,7 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
   nativeProjectionCache.set(instance.id,{data:instance.data,authoring:instance.authoring,nativeData:data,resources:preparedAssets,projected:projected.data})
   return projected
  }
- const authorContent=(root:HTMLElement,read:()=>ComponentInstance,web=false,resourceRoot:HTMLElement=root,authorRoot:HTMLElement=root,sourceHtml?:string)=>{
+ const authorContent=(talk:import('../../shared/contracts/component-platform').ComponentRuntimeContext['programTalk'],root:HTMLElement,read:()=>ComponentInstance,web=false,resourceRoot:HTMLElement=root,authorRoot:HTMLElement=root,sourceHtml?:string)=>{
   const pageText=web?new DomTextOverrides([root],(read().data as unknown as WebRuntimeData).textOverrides??[]):undefined
   const bindings=()=>web?webBindings(read()):read().authoring?.resourceBindings??{}
   // Copy addresses without invoking the lease's per-resource lazy getters.
@@ -188,8 +188,9 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
    matchesResource:(reference,liveUrl)=>assetLease.matches(reference,liveUrl,bindings()),
    resourceReference:url=>assetLease.reverse(url,bindings())??Object.entries(bindings()).find(([,id])=>world.resourceUrls()[id]===url)?.[0]??Object.entries(world.resourceUrls()).find(([,value])=>value===url)?.[0],
    report:(authorKey,status)=>{if(status==='unresolved')report(`${read().id} 内部作者对象 ${authorKey} 当前无法唯一重绑定；原内容与作者修改已保留，尚未应用`)}})
-  const camera=web&&(read().authoring?.programCameras?.length||read().authoring?.programBookmarks?.length)
-   ?mountProgramCamera(root,()=>read().authoring?.programCameras,author.boundTarget,undefined,()=>read().authoring?.programBookmarks):undefined
+  const camera=web?mountProgramCamera(root,()=>read().authoring?.programCameras,author.boundTarget,undefined,()=>read().authoring?.programBookmarks,
+    index=>talk?.move(index,ok=>{if(index!==null)camera?.result(index,ok)})):undefined
+  if(camera)talk?.connect(camera.follow)
   const refresh=()=>{
    pageText?.setRules((read().data as unknown as WebRuntimeData).textOverrides??[])
    refreshWebResourceReferences(resourceRoot,urls(),bindings());author.refresh();camera?.refresh()
@@ -228,7 +229,7 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
      if(!mounted||typeof mounted.update!=='function'||typeof mounted.dispose!=='function')return mounted as MountedComponent
      if(webDocument&&context.root)connectFragments(context,env.root)
      let current=context.instance
-     const author=context.root?authorContent(env.root,()=>current,sourceAuthorHtml(current)!==undefined,env.root.parentElement??env.root):undefined
+     const author=context.root?authorContent(context.programTalk,env.root,()=>current,sourceAuthorHtml(current)!==undefined,env.root.parentElement??env.root):undefined
      if(author){context.scope.cleanup(author.dispose);context.scope.cleanup(context.scope.events.subscribe('__runtime.resources',author.refresh))}
      return{update:async next=>{current=next;await mounted.update(next);author?.refresh()},
       updatePlacement:mounted.updatePlacement?frame=>mounted.updatePlacement!(frame):undefined,
@@ -257,7 +258,7 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
    // Match the authoring sandbox: document bindings start at html (path includes body),
    // fragment bindings at the content container. Text rules still apply to body only.
    const html=env.root.parentElement??env.root
-   const author=authorContent(env.root,()=>current,true,html,entry.program.fragment?env.root:html,projected.html);context.scope.cleanup(author.dispose)
+   const author=authorContent(context.programTalk,env.root,()=>current,true,html,entry.program.fragment?env.root:html,projected.html);context.scope.cleanup(author.dispose)
    connectFragments(context,env.root)
    const offResources=context.scope.events.subscribe('__runtime.resources',author.refresh)
    return{update(next){current=next;author.refresh()},dispose(){offResources();author.dispose();env.dispose()}}
