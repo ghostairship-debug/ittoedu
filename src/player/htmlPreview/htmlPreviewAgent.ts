@@ -8,13 +8,13 @@ import { HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema } from '../../sh
 import { patchPlacedImage } from './patchPlacedImage'
 import { paragraphTextRun } from '../../shared/html/htmlInlineImageStyle'
 import type { z } from 'zod'
-import type { HtmlAnimationCommand, HtmlEntryStylePatch, HtmlPointProbeRequest, PlacedImagePatch } from '../../shared/workbench/htmlPreview'
+import type { HtmlAnimationCommand, HtmlPreviewStylePatch, HtmlPointProbeRequest, PlacedImagePatch } from '../../shared/workbench/htmlPreview'
 import { createElementPreview, inlineMarkupWrites, probeHtmlElements } from './probeHtmlElements'
 import { authoringMutationRoots, createDomAuthoring } from '../../components/web/authoringDom'
 import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDom'
 import { installHtmlFrameAuthoring } from '../../shared/html/htmlFrameAuthoring'
 import type { ComponentAuthorRecord, ComponentAuthorGeometry } from '../../shared/contracts/component-platform/runtime'
-import { componentAuthorRecordsSchema } from '../../shared/contracts/component-platform/schema'
+import { componentAuthorRecordSchema, componentAuthorRecordsSchema } from '../../shared/contracts/component-platform/schema'
 import { installAuthoringInputArbitration, authoringCaretOffset } from '../../components/web/ownedDocumentAuthoring'
 import { createAuthoringFrameGeometry } from '../../components/web/authoringFrame'
 
@@ -76,12 +76,13 @@ type ConfirmTargets = { type: 'html-preview.confirm-targets'; loadId: string; sc
 type RefreshTargets = { type: 'html-preview.refresh-targets'; loadId: string }
 type Selection = { type: 'html-preview.selection'; loadId: string; handle: string | null; editable: boolean; editing?: boolean }
 type AuthoringRecords = { type: 'html-preview.authoring-records'; loadId: string; records: Record<string, ComponentAuthorRecord> }
+const previewGeometrySchema = componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap()
 type AuthoringPreview = { type: 'html-preview.authoring-preview'; loadId: string; authorKey: string; geometry: ComponentAuthorGeometry | null }
 type CardTargets = { type: 'html-preview.card-targets'; loadId: string; authorKeys: string[] }
 type SelectAuthor = { type: 'html-preview.select-author'; loadId: string; authorKey: string }
 type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPath: HtmlPreviewTargetReport['domPath']; kind: 'text' | 'image' | null; expectedText?: string }
 type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: PlacedImagePatch }
-type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlEntryStylePatch[] }
+type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlPreviewStylePatch[] }
 type Command = Init | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles
 
 interface RuntimeNodeTracking {
@@ -1104,7 +1105,16 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         if (matches.length !== 1) return reject()
         updates.set(matches[0]!, style.css)
       }
-      for (const { expected, css } of message.inline ?? []) {
+      const elements = new Map<Element, string | null>()
+      for (const patch of message.inline ?? []) {
+        if ('domPath' in patch) {
+          const node = sourceElement(patch.domPath, true)
+          if (!node || tracking.isRuntimeNode(node) || node.getAttribute('style') !== (patch.attributes.style ?? null)
+            || Object.entries(patch.attributes).some(([name, value]) => node.getAttribute(name) !== value)) return reject()
+          elements.set(node, patch.style)
+          continue
+        }
+        const { expected, css } = patch
         const matches = sheets.filter(node => !node.hasAttribute('data-vite-dev-id') && node.textContent === expected)
         const node = matches[0]
         if (matches.length !== 1 || !node?.sheet || node.sheet.disabled || tracking.isRuntimeNode(node)
@@ -1117,7 +1127,13 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
           || Array.from(rules).some((rule, i) => rule.cssText !== original.cssRules[i]?.cssText)) return reject()
         updates.set(node, css)
       }
-      tracking.withoutTracking(() => { for (const [node, css] of updates) node.textContent = css })
+      tracking.withoutTracking(() => {
+        for (const [node, css] of updates) node.textContent = css
+        for (const [node, style] of elements) {
+          if (style === null) node.removeAttribute('style')
+          else node.setAttribute('style', style)
+        }
+      })
       event.ports[0]?.postMessage(true)
       return
     }
@@ -1178,8 +1194,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (message.type === 'html-preview.authoring-preview') {
-      if (typeof message.authorKey !== 'string' || message.geometry !== null && (!message.geometry || typeof message.geometry !== 'object'
-        || Object.values(message.geometry).some(value => typeof value !== 'number' || !Number.isFinite(value)))) return
+      if (typeof message.authorKey !== 'string' || message.geometry !== null && !previewGeometrySchema.safeParse(message.geometry).success) return
       if (elementPreview.preview(message.authorKey, message.geometry)) return
       tracking.withoutTracking(() => authoring.previewGeometry(message.authorKey, message.geometry))
       frameBridge.previewGeometry(message.authorKey, message.geometry)

@@ -232,6 +232,8 @@ export type HtmlPreviewResolvedTarget =
   | { handle: string; status: 'not-editable'; reason: 'script-created' | 'not-unique' | 'source-changed' | 'unsupported-target' }
 
 export type HtmlEntryStylePatch = { expected: string; css: string }
+export type HtmlPreviewStylePatch = HtmlEntryStylePatch
+  | { domPath: z.infer<typeof htmlPreviewTargetReportSchema>['domPath']; attributes: Record<string, string>; style: string | null }
 
 export interface HtmlDevelopmentStatus {
   /** A status check can discover a project after its entry was opened. It never starts the script. */

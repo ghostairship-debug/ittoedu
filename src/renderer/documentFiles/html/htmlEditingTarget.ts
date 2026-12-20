@@ -86,3 +86,23 @@ export function sourceTextChange(before: HtmlSourceAnalysis, after: HtmlSourceAn
   return { kind: 'text' as const, domPath, attributes: previous.attributes,
     expected: previous.children[0]!.value!, value: next.children[0]!.value! }
 }
+
+/** Keep a live document for an isolated style attribute edit, including undo.
+ * Compare the original opening tag and its parsed attributes, never a selector. */
+export function sourceElementStyleChange(before: HtmlSourceAnalysis, after: HtmlSourceAnalysis) {
+  const change = documentSourceReplacement(before.source, after.source)
+  if (!change) return
+  const tag = before.scan.tokens.find(t => t.kind === 'start-tag' && t.span.start < change.from && change.to < t.span.end)
+  if (!tag) return
+  const nextTag = after.scan.tokens.find(t => t.span.start === tag.span.start)
+  if (nextTag?.kind !== 'start-tag' || nextTag.name !== tag.name || nextTag.selfClosing !== tag.selfClosing
+      || nextTag.span.end !== tag.span.end + after.source.length - before.source.length) return
+  const element = (analysis: HtmlSourceAnalysis) => analysis.nodes.find(n => n.kind === 'element' && n.address?.from === tag.span.start)
+  const previous = element(before), next = element(after)
+  if (!previous || !next || previous.attributes.style === next.attributes.style) return
+  const unchanged = (name: string) => name === 'style' || previous.attributes[name] === next.attributes[name]
+  if (!Object.keys(previous.attributes).every(unchanged) || !Object.keys(next.attributes).every(unchanged)) return
+  const domPath = htmlNodePath(before.structure.roots, previous.key)
+  if (!domPath?.some(step => step.name === 'body')) return
+  return { domPath, attributes: previous.attributes, style: next.attributes.style ?? null }
+}

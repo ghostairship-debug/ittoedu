@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
-import type { HtmlDevelopmentStatus, HtmlEntryStylePatch, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
+import type { HtmlDevelopmentStatus, HtmlPreviewStylePatch, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import { workbenchSelection } from '../../workbench/SelectionContextController'
 
 export async function applyStyles(frame: HTMLIFrameElement, loadId: string, styles: NonNullable<HtmlDevelopmentStatus['styles']>,
-  inline: HtmlEntryStylePatch[]) {
+  inline: HtmlPreviewStylePatch[]) {
   const channel = new MessageChannel()
   const applied = await new Promise<boolean>(resolve => {
     const timeout = setTimeout(() => resolve(false), 3000)

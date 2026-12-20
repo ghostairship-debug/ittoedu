@@ -25,7 +25,7 @@ import type { ComponentFrame } from '../../../shared/contracts/component-platfor
 import type { ComponentAuthorGeometry } from '../../../shared/contracts/component-platform/runtime'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import { htmlFieldAddress } from './HtmlTargetAiButton'
-import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, sourceTextChange, type HtmlEditingTarget } from './htmlEditingTarget'
+import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, sourceElementStyleChange, sourceTextChange, type HtmlEditingTarget } from './htmlEditingTarget'
 import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
 import { HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSelectionToolbar'
 import { Hand, Smartphone } from 'lucide-react'
@@ -622,7 +622,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         } else if (!lease.development?.currentDraft) {
           // Keep the program running across a stylesheet edit, undo or redo.
           // The frame checks the original live rules before applying the change.
-          const inline = frameReady && !lease.development?.running && prior.scan.tokens.some(t => t.name === 'style')
+          const canPatch = frameReady && !lease.development?.running
+          const element = canPatch && sourceElementStyleChange(prior, analysis)
+          const inline = element ? [element] : canPatch && prior.scan.tokens.some(t => t.name === 'style')
             ? entryStyleChanges(previous, source, prior.scan, analysis.scan) : null
           const field = locatingPartialText ? undefined : instance.fieldForReload()
           const reload = () => {
