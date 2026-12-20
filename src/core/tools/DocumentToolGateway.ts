@@ -4466,14 +4466,18 @@ export class DocumentToolGateway implements ToolGateway {
       if (isSourceDocumentModel(model) && mutation.name === 'text.replace' && target.kind === 'html-author-field') {
         if (mutation.input.format === 'html') throw new ToolError('invalid-content', 'HTML 作者字段接受正文，不接受 HTML 标记')
         const beforeSource = model.source
-        const { source, splices } = prepareHtmlAuthorFieldEdit(model, target, mutation.input.content)
-        model = await applyPlanned({ type: 'markdown.replace', source })
+        const { source, resources, splices, acknowledged } = prepareHtmlAuthorFieldEdit(model, target, mutation.input.content, owner => {
+          if (owner.kind === 'source-asset' && snapshot.binding.kind !== 'untitled')
+            throw new ToolError('invalid-target', `这处文字来自独立脚本 ${owner.path}，请在该文件的当前稿中修改。`)
+          if (!this.canWrite(run, snapshot, owner)) throw new ToolError('not-authorized', '这处文字的程序数据超出当前写入范围。')
+        })
+        model = await applyPlanned({ type: 'markdown.replace', source, resources })
         sourceSplices.push(...splices)
         for (let j = 0; j < finalTargets.length; j++) {
           const previous = finalTargets[j]
           if (sourceField(previous)) finalTargets[j] = mapAcknowledgedSourceTarget(previous, splices, beforeSource, source)
         }
-        finalTargets.push(recoverEditableTargetAfterReplacement(model, target, mutation.input.content) ?? target)
+        finalTargets.push(acknowledged ?? recoverEditableTargetAfterReplacement(model, target, mutation.input.content) ?? target)
         continue
       }
       if (isSourceDocumentModel(model) && mutation.name === 'text.format' && target.kind === 'html-author-field')
@@ -4574,7 +4578,8 @@ export class DocumentToolGateway implements ToolGateway {
     else throw new ToolError('unsupported-document', '当前文档格式不受支持')
     const acknowledgedTargets = new Map<string, ToolTarget>()
     const aggregateMappings: NonNullable<import('../../shared/workbench/document').DocumentTextChanges['aggregateMappings']> = []
-    for (const group of groups) if (group.target.kind === 'course-instance' && group.target.authorField
+    for (const group of groups) if ((group.target.kind === 'course-instance' && group.target.authorField
+      || group.target.kind === 'html-author-field' && !group.target.source)
       && (mutations[group.start]?.name === 'text.replace' || mutations[group.start]?.name === 'media.apply'))
       acknowledgedTargets.set(documentDigest(group.target), finalTargets[group.start])
     for (const group of groups) if (group.target.kind === 'text-selection') {

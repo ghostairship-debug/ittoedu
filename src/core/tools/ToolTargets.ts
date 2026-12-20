@@ -4,13 +4,16 @@ import type { ToolTarget, TextFragmentTarget } from '../../shared/workbench/tool
 import type { DocumentSelection, DocumentSlot } from '../../shared/document/ports'
 import type { ExecutionContentOutput } from '../../shared/workbench/execution'
 import { documentDigest } from '../documents/documentDigest'
-import { programTextOrigin } from '../course/programTextSource'
+import { authorTextHit, programTextOrigin, replaceProgramText } from '../course/programTextSource'
+import { programTextLookup } from '../../shared/html/programTextBindings'
+import { pageSources, replacePageSource, type PageSource } from '../../shared/html/pageSources'
+import { htmlAuthorRead, rawPageRange } from './htmlAuthorRead'
 import { componentDefinitionBuiltinKey, componentIsLocked, owningContainer, resolveComponentPresentation, type ComponentSurface, type CourseProjectV10, type JsonValue } from '../../shared/contracts/component-platform/project'
 import { tableCellTextField, tableCellRichTextEdit } from '../../components/table/data'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
 import { componentFieldIdentityPaths, componentValueAt } from '../drivers/courseV10Operations'
 import { equalComponentValue } from '../../shared/componentValue'
-import { HTML_AUTHORING_CONSUMER_ID, HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
+import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { decodeHtmlEntities, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { escapeHtmlAttribute, escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 import { createHtmlSourceLocator, hasHtmlItemAddress, locateHtmlAuthorRecordSource } from '../../shared/html/htmlSourceLocator'
@@ -295,7 +298,25 @@ export function mapHtmlAuthorFieldTarget(before: string, after: string, target: 
 export function prepareHtmlAuthorFieldSource(model: DocumentModel, target: HtmlAuthorFieldTarget, content: string): string {
   return prepareHtmlAuthorFieldEdit(model, target, content).source
 }
-export function prepareHtmlAuthorFieldEdit(model: DocumentModel, target: HtmlAuthorFieldTarget, content: string) {
+/** A reused DOM node can display a different record on every click. Resolve the
+ * actual writer against this revision, as for an edit on the canvas. */
+export function htmlProgramTextOrigin(source: string, files: readonly PageSource[], target: ToolTarget) {
+  if (target.kind !== 'html-author-field' || target.source || target.field !== 'text') return
+  const { binding, scope, overrides } = target.record
+  if (overrides.text !== undefined
+    || binding.textSlot || (binding.textIndex ?? 0) !== 0 || scope?.['document:path'] || scope?.['html:frame']) return
+  return programTextLookup(source, files.filter(file => file.script))(authorTextHit(binding))
+}
+
+function htmlProgramText(model: DocumentModel, target: HtmlAuthorFieldTarget, record: HtmlAuthorFieldTarget['record']) {
+  if (model.kind !== 'text' || target.field !== 'text') return
+  const view = htmlAuthorRead(model.source)
+  const origin = htmlProgramTextOrigin(view.source, pageSources(view.source, model.resources).files, { ...target, record })
+  return origin === undefined ? undefined : { origin, view }
+}
+
+export function prepareHtmlAuthorFieldEdit(model: DocumentModel, target: HtmlAuthorFieldTarget, content: string,
+  authorizeSource?: (owner: ToolTarget) => void) {
   const { records, record } = readHtmlAuthorField(model, target)
   if (!isSourceDocumentModel(model)) throw new Error('HTML 作者字段需要源文档')
   const changedSpan = (before: string, after: string) => {
@@ -317,6 +338,29 @@ export function prepareHtmlAuthorFieldEdit(model: DocumentModel, target: HtmlAut
     const updated = patchHtmlAuthoringRecords(source, records)
     return { source: updated, splices: [...splices, ...changedSpan(source, updated)] }
   }
+  const program = authorizeSource && htmlProgramText(model, target, record)
+  if (program && authorizeSource) {
+    const { origin, view } = program
+    if (!origin?.range) throw new Error('无法唯一定位这处动态文字的程序数据，保留原稿。')
+    const { path, text } = origin.file
+    const owner = path ? { kind: 'source-asset' as const, path } : { kind: 'markdown-range' as const, ...rawPageRange(view, origin.range) }
+    authorizeSource(owner)
+    const next = content === origin.value ? text : replaceProgramText(origin, content)
+    if (next === undefined) throw new Error(typeof origin.literal === 'number' ? '这处文字来自程序数字，请输入数字。' : '程序数据已变化，请重新点选要修改的文字。')
+    let { source, resources } = model
+    if (owner.kind === 'source-asset') resources = replacePageSource(resources, owner.path, next)
+    else {
+      const value = next.slice(origin.range.from, origin.range.to + next.length - text.length)
+      source = source.slice(0, owner.from) + value + source.slice(owner.to)
+    }
+    const splices = changedSpan(model.source, source)
+    const updated = { ...record, binding: { ...record.binding, baseline: content } }
+    if (records[target.authorKey]) {
+      records[target.authorKey] = updated
+      source = patchHtmlAuthoringRecords(source, records, {}, splices)
+    }
+    return { source, resources, splices, acknowledged: { ...target, record: updated } }
+  }
   records[target.authorKey] = { ...structuredClone(record), overrides: { ...record.overrides, [target.field]: content } }
   const source = patchHtmlAuthoringRecords(model.source, records)
   return { source, splices: changedSpan(model.source, source) }
@@ -333,7 +377,9 @@ function htmlAuthorFieldSourceIdentity(source: string, target: HtmlAuthorFieldTa
     if (child === undefined) throw new Error('原子文档已不存在，请重新选择文字。')
     source = child
   }
-  const document = parse(source), scripts: unknown[] = []
+  // A first drag installs the frame bridge alongside the author records.
+  // None of the software regions is a change to the author's program.
+  const document = parse(analyzeHtmlAuthoringRecords(source).source), scripts: unknown[] = []
   type Element = DefaultTreeAdapterTypes.Element
   const children = (node: DefaultTreeAdapterTypes.ParentNode) => node.childNodes.filter((child): child is Element => 'tagName' in child)
   const attributes = (element: Element) => Object.fromEntries(element.attrs.filter(attribute => attribute.name !== 'style').map(attribute => [attribute.name, attribute.value]))
@@ -342,7 +388,7 @@ function htmlAuthorFieldSourceIdentity(source: string, target: HtmlAuthorFieldTa
   const visit = (node: DefaultTreeAdapterTypes.ParentNode) => {
     for (const element of children(node)) {
       const attrs = attributes(element)
-      if (element.tagName === 'script' && ![HTML_AUTHORING_DATA_ID, HTML_AUTHORING_CONSUMER_ID].includes(attrs.id)) scripts.push({ attributes: attrs, content: content(element) })
+      if (element.tagName === 'script') scripts.push({ attributes: attrs, content: content(element) })
       visit(element)
     }
   }
@@ -940,8 +986,10 @@ export function targetFootprint(model: DocumentModel, target: ToolTarget): strin
   if (target.kind === 'text-selection') return documentDigest(target.fragments.map(fragment => ({ separator: fragment.separatorBefore ?? '', footprint: targetFootprint(model, fragment.target) })))
   if (target.kind === 'course-instance' && target.dataPath) target = courseInstanceTextTarget(model, target)
   if (target.kind === 'html-author-field' && isSourceDocumentModel(model)) {
-    const { value, identity } = readHtmlAuthorField(model, target)
+    const { value, identity, record } = readHtmlAuthorField(model, target)
     if (target.source) return documentDigest({ kind: identity.kind, scope: identity.scope, value })
+    const origin = htmlProgramText(model, target, record)?.origin
+    if (origin) return documentDigest({ identity, value, source: origin.identity ?? origin.file })
     // Program/binding changes may redirect a dynamic object. Unrelated static text,
     // image fields and author records do not change this field's identity or value.
     return documentDigest({ identity, value, source: htmlAuthorFieldSourceIdentity(model.source, target) })
