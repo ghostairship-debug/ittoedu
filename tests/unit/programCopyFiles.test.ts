@@ -117,6 +117,7 @@ it.each([
     expect(comparisons[0].plan.conflicts).toEqual([])
     const [edit] = resolvedCopyEdits(comparisons)
     expect(edit.before).toBe(local)
+    if (edit.next === null) throw Error('Expected the edited script')
     const script = edit.next.replace(/^<script>|<\/script>$/g, '')
     expect(Function(script + ';return [pick("A"),pick("B")]')()).toEqual([9, 1])
     expect(edit.next).toBe(remote.replace('amount:1}]', 'amount:9}]'))
@@ -150,12 +151,36 @@ it('selects new dependencies used by the merged modules without selecting other 
   expect(picked()).toEqual(['src/panel.tsx', 'src/start.ts'])
 })
 
+it('offers a missing member only as an explicit removal alongside a renamed file', () => {
+  const html = '<main></main>'
+  const old = 'list/morning.json', next = 'list/evening.json', local = '{"start":10}'
+  const original = pack({ [entry]: html, [old]: '{"start":8}', 'list/empty.txt': '', 'table.json': '{}' })
+  const returned = pack({ [entry]: html, [next]: '{"start":18}' })
+  const rows = compareProgramCopies(entry, [old, 'list/empty.txt', 'table.json'], '', original, returned,
+    path => path === old ? local : '', 'table.json').comparisons
+  expect(resolvedCopyEdits(rows)).toEqual([])
+  const removed = rows.find(row => row.path === old)
+  expect(removed).toMatchObject({ selected: false, remove: true, initial: '{"start":8}', before: local })
+  expect(rows.some(row => row.path === 'table.json' || row.path === entry)).toBe(false)
+  const added = rows.find(row => row.path === next)!
+  added.selected = true
+  expect(resolvedCopyEdits(rows)).toEqual([{ path: next, next: '{"start":18}' }])
+  removed!.selected = true
+  expect(resolvedCopyEdits(rows)).toContainEqual({ path: old, before: local, next: null })
+  const empty = rows.find(row => row.path === 'list/empty.txt')!
+  empty.selected = true
+  expect(resolvedCopyEdits(rows)).toContainEqual({ path: empty.path, before: '', next: null })
+  const partial = compareProgramCopies(entry, [old], '', original, pack({ [next]: '{}' }), () => local)
+  expect(partial.comparisons.map(row => row.path)).toEqual([next])
+})
+
 it('matches a rewrapped project, preserving local changes and leaving new text for explicit selection', () => {
   const original = { [entry]: '<h1>讲座</h1>', 'src/a.ts': 'export const max = 3',
     'src/b.ts': 'export const max = 3', 'workbook.json': '{"value":4}' }
   const updated = pack({ '回件/index.html': original[entry], '回件/src/a.ts': 'export const max = 1',
     '回件/src/new.json': '{"max":2}', '回件/workbook.json': '{"value":9}' })
   const result = compareProgramCopies(entry, ['src/a.ts', 'src/b.ts'], '', pack(original), updated, path => {
+    if (path === 'src/b.ts') return original['src/b.ts']
     expect(path).toBe('src/a.ts')
     return original['src/a.ts'] + '\n// 人工注释'
   }, 'workbook.json')

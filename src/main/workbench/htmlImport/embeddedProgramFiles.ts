@@ -57,7 +57,10 @@ export const prepareEmbeddedProgramFiles: EmbeddedProgramRunner = async ({ insta
   const priorEntry = stored.get(original.entry)
   const priorManifest = stored.get('package.json')
   for (const [name, text] of Object.entries(changes)) {
-    stored.set(name, new TextEncoder().encode(text))
+    if (text === null) {
+      if (name === original.entry) throw new Error('不能移除网页入口。')
+      stored.delete(name)
+    } else stored.set(name, new TextEncoder().encode(text))
   }
   const [originalAdopted, next] = await Promise.all([
     recoverProgramBaseline(instance, priorFiles),

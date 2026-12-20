@@ -277,9 +277,9 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
 
   async function mergeCopy(id: string, edits: CopyEdit[]) {
     const { kernel, target, folder, read } = copyTarget(id)
-    const changes: Record<string, string> = Object.create(null), additions: Record<string, string> = Object.create(null)
+    const changes: Record<string, string | null> = Object.create(null), additions: Record<string, string> = Object.create(null)
     for (const { path, before, next } of edits) {
-      if (before === undefined) additions[path] = next
+      if (before === undefined && next !== null) additions[path] = next
       else {
         if (before !== read(path)) throw new Error('「' + path + '」已更新，请重新对比改动。')
         changes[path] = next

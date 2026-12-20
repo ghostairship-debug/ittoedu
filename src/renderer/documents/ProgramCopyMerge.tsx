@@ -75,7 +75,7 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
     }}>{[entry, ...members ?? []].map(file => <option key={file} value={file}>{file}</option>)}<option value="">{members ? '多个文件（ZIP）' : '源码包（ZIP）'}</option></select></label>
     <p>选择外部改后的文件。本机会查找这份工程的取出稿。若改自其他版本，请同时选择当时取出的文件。
       {!batch && '可直接选择取出时的 ZIP，无需解压。'}
-      {batch && (members ? '已勾选能从代码导入路径确定的新增依赖，其他新增文件可手动勾选。不删除缺失文件，不更换二进制资源。' : '单页工程只合回入口 ' + entry + '。')}</p>
+      {batch && (members ? '已勾选能从代码导入路径确定的新增依赖，其他新增文件可手动勾选。改名时勾选新文件，并选择移除旧文件。回件缺少的文件默认保留，二进制资源不变。' : '单页工程只合回入口 ' + entry + '。')}</p>
     <form ref={form} key={path} onSubmit={event => {
       event.preventDefault()
       const inputs = event.currentTarget.elements
@@ -118,7 +118,8 @@ export function ProgramCopyMerge({ entry, members, protectedPath, current, apply
       {[...preview.notices, ...notices].map((message, i) => <p key={i} role="alert">{message}</p>)}
       {rows.map((row, index) => <div key={row.path}>
         {batch && <label><input type="checkbox" checked={row.selected} onChange={e => update(index, { selected: e.target.checked })} />
-          {row.path}{row.before === undefined && '（新增）'}</label>}
+          {row.remove && '移除 '}{row.path}{row.before === undefined && '（新增）'}</label>}
+        {row.remove && row.before !== row.initial && <p role="alert">工程中的「{row.path}」在取出后有改动。勾选移除会连同这些改动一起移除。</p>}
         {row.changedSnapshot && <p role="alert">外部改过工作簿快照脚本。合回会保留工程读数，跳过这段脚本。如需调整数据，请编辑工程内的工作簿。</p>}
         {edits.find(edit => edit.path === row.path)?.rebindings?.map(({ key, from, to }) =>
           <p key={key}>原文「{from}」改为「{to}」，保留画布上的手改。</p>)}

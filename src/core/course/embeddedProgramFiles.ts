@@ -317,7 +317,7 @@ function reapplyViewFields(base: string, local: string, incoming: string) {
 type ProgramFilesTarget = { project: CourseProjectV10; resources: DocumentResources }
 
 export async function planProgramMemberEdit(target: ProgramFilesTarget, instanceId: string,
-  changes: Record<string, string>, run: EmbeddedProgramRunner, newFiles?: Record<string, string>,
+  changes: Record<string, string | null>, run: EmbeddedProgramRunner, newFiles?: Record<string, string>,
   adoptedTextKeys?: readonly string[]) {
   const plan = await planProgramRevision(target, instanceId, changes, run, newFiles)
   if (!adoptedTextKeys?.length || !plan.edits.length) return plan
@@ -354,7 +354,7 @@ export function planSharedProgramImport(target: ProgramFilesTarget, instanceId: 
 
 /** One program revision supplies both the editable folder and the running page. */
 async function planProgramRevision(target: ProgramFilesTarget,
-  instanceId: string, changes: Record<string, string> | null, run: EmbeddedProgramRunner, newFiles?: Record<string, string>):
+  instanceId: string, changes: Record<string, string | null> | null, run: EmbeddedProgramRunner, newFiles?: Record<string, string>):
   Promise<{ edits: ComponentEdit[]; readPaths: string[][]; notices: string[]
     diagnostics?: Awaited<ReturnType<EmbeddedProgramRunner>>['diagnostics'] }> {
   const { project, resources } = target
@@ -374,7 +374,7 @@ async function planProgramRevision(target: ProgramFilesTarget,
     if (!bytes || !project.assets[assetId]?.programFileVersion) throw new Error(`网页原稿缺少「${path}」，已保留当前稿。`)
     priorFiles[assetId] = bytes
   }
-  const updates: Record<string, string> = Object.create(null)
+  const updates: Record<string, string | null> = Object.create(null)
   const canvas = shared ? undefined : programCanvasEntry(instance, resources.assets, 'materialize')
   for (const [path, text] of Object.entries(newFiles ?? {})) {
     const issue = newProgramMemberIssue(path, [...files.keys(), ...Object.keys(updates)])
@@ -386,14 +386,21 @@ async function planProgramRevision(target: ProgramFilesTarget,
     if (!assetId) throw new Error(`网页原稿中没有「${path}」，只能编辑已有文件。`)
     const bytes = priorFiles[assetId], before = canvas?.changed.get(path) ?? programMemberText(path, bytes)
     if (before === undefined) throw new Error(`「${path}」不能按 UTF-8 文本编辑，可取出网页原稿后处理。`)
+    if (text === null) {
+      if (path === original.entry) throw new Error('不能移除网页入口。')
+      updates[path] = null
+      continue
+    }
     if (text === before || text === programMemberWithBom(bytes, before)) continue
     updates[path] = programMemberWithBom(bytes, text)
   }
   for (const [path, text] of Object.entries(updates)) {
+    if (text === null) continue
     if (text.includes('\0') || /[\uD800-\uDFFF]/u.test(text)) throw new Error(`「${path}」需要有效的 UTF-8 文本。`)
   }
   if (changes && !Object.keys(updates).length) return { edits: [], readPaths: [], notices: [] }
-  for (const [path, text] of canvas?.changed ?? []) updates[path] ??= programMemberWithBom(priorFiles[files.get(path)!], text)
+  for (const [path, text] of canvas?.changed ?? []) if (!(path in updates))
+    updates[path] = programMemberWithBom(priorFiles[files.get(path)!], text)
   const assetVersions = boundAssets(instance, resources.assets)
   const baseline = shared ? new TextDecoder().decode(resources.assets[shared]) : undefined
   const input = baseline === undefined ? instance : { ...instance, data: { ...instance.data as WebData, html: baseline } }

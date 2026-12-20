@@ -62,6 +62,19 @@ async function sample(markup = html, extra: Record<string, string> = {}) {
     paths: read.paths, original: captureProgramOriginal(entry, read.entryBytes, read.siblingFiles) } }))
 }
 
+it('moves a script and its reference in one embedded edit without leaving a second original', async () => {
+  const model = await sample(), moved = '活动/score.js'
+  const plan = await planProgramMemberEdit(model, 'card', { [entry]: html.replace('vote.js', 'score.js'), [code]: null },
+    prepareEmbeddedProgramFiles, { [moved]: vote(7) })
+  const revised = apply(model, plan)
+  const names = (doc: Course) => card(doc).authoring!.programOriginal!.files.map(file => file.path)
+  expect(names(revised)).not.toContain(code)
+  expect(names(revised)).toEqual(expect.arrayContaining([moved, entry, map]))
+  expect(new TextDecoder().decode(raw(revised, moved))).toBe(vote(7))
+  expect(names(model)).toContain(code)
+  await expect(planProgramMemberEdit(model, 'card', { [entry]: null }, prepareEmbeddedProgramFiles)).rejects.toThrow('入口')
+})
+
 it('follows a rebuilt JSX source field but never a same-valued export behind the same alias', async () => {
   const model = await sample()
   const view = async (origin: string, limit = 2) => apply(model, await planProgramMemberEdit(model, 'card',

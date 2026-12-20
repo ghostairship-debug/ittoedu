@@ -8,16 +8,16 @@ import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID } from '../../share
 import { equalComponentValue } from '../../shared/componentValue'
 import { workbookMergeCopies } from '../../shared/workbench/workbookRuntime'
 import { planProgramScriptMerge } from '../../shared/html/programScriptMerge'
-import { mergedDocumentSource, type DocumentSourceMerge } from '../../shared/document/sourceMerge'
+import { mergedDocumentSource, planDocumentSourceMerge, type DocumentSourceMerge } from '../../shared/document/sourceMerge'
 import { planProgramMemberMerge } from './programMemberMerge'
 import { canvasCaptions, programJsxLabels } from '../../core/course/programJsxText'
 import type { ComponentAuthoring } from '../../shared/contracts/component-platform'
 
 type TextRebinding = { key: string; from: string; to: string }
-export type CopyEdit = { path: string; before?: string; next: string; rebindings?: TextRebinding[]
+export type CopyEdit = { path: string; before?: string; next: string | null; rebindings?: TextRebinding[]
   unplaced?: { key: string; from: string }[] }
 export type CopyComparison = {
-  path: string; initial?: string; before?: string; plan: DocumentSourceMerge; changedSnapshot: boolean; selected: boolean
+  path: string; initial?: string; before?: string; remove?: true; plan: DocumentSourceMerge; changedSnapshot: boolean; selected: boolean
   rebindings?: TextRebinding[]
   jsx?: { captions: ReturnType<typeof canvasCaptions>; labels: ReturnType<typeof programJsxLabels> }
 }
@@ -143,6 +143,19 @@ export function compareProgramCopies(entry: string, members: string[] | undefine
       notices.push(path + ' 已跳过。' + (error instanceof Error ? error.message : String(error)))
     }
   }
+  // A ZIP may be partial. Missing files are choices, never implied deletions.
+  // Only offer them for a project with its entry and a known exported member.
+  if (!single && members && returned.has(entry)) for (const path of members) {
+    const prior = original.get(path)
+    if (!prior || returned.has(path) || path === entry || path.toLowerCase() === protectedPath?.toLowerCase()) continue
+    try {
+      const initial = decode(path, prior, false), before = current(path)
+      comparisons.push({ path, initial, before, remove: true, selected: false, changedSnapshot: false,
+        plan: planDocumentSourceMerge(before, before, '') })
+    } catch (error) {
+      notices.push(path + ' 已保留。' + (error instanceof Error ? error.message : String(error)))
+    }
+  }
   // The author may have edited only the component. The portable entry does
   // not know about labels changed on the canvas after the project was sent.
   const captions = canvasCaptions(records)
@@ -156,13 +169,13 @@ export function compareProgramCopies(entry: string, members: string[] | undefine
 }
 
 export function resolvedCopyEdits(rows: CopyComparison[], notices: string[] = []): CopyEdit[] {
-  const edits: CopyEdit[] = rows.filter(row => row.selected).map(({ path, before, plan }) =>
-    ({ path, before, next: mergedDocumentSource(plan) })).filter(row => row.before !== row.next)
+  const edits: CopyEdit[] = rows.filter(row => row.selected).map(({ path, before, plan, remove }) =>
+    ({ path, before, next: remove ? null : mergedDocumentSource(plan) })).filter(row => row.before !== row.next)
   const jsx = rows.find(row => row.jsx)?.jsx
   const handled = new Set<string>()
   if (jsx) {
     const after = [...jsx.labels.filter(label => !edits.some(edit => edit.path === label.path)),
-      ...programJsxLabels(edits.map(edit => ({ path: edit.path, source: edit.next })))]
+      ...programJsxLabels(edits.flatMap(edit => edit.next === null ? [] : [{ path: edit.path, source: edit.next }]))]
     for (const { key, tag, baseline: from, text } of jsx.captions) {
       const old = jsx.labels.filter(label => label.tag === tag && label.text === from)
       if (!old.length) continue
@@ -193,7 +206,7 @@ export function resolvedCopyEdits(rows: CopyComparison[], notices: string[] = []
   for (const change of rows.flatMap(row => row.rebindings ?? [])) {
     if (handled.has(change.key)) continue
     const { from, to } = change
-    const replacement = edits.find(edit => edit.before?.includes(from) && !edit.next.includes(from)
+    const replacement = edits.find(edit => edit.next !== null && edit.before?.includes(from) && !edit.next.includes(from)
       && edit.next.includes(to) && !edit.before.includes(to))
     if (replacement) (replacement.rebindings ??= []).push(change)
   }

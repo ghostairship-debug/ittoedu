@@ -9,7 +9,8 @@ export const embeddedProgramFilesSchema = z.strictObject({
   instance: componentInstanceSchema,
   assetVersions: z.record(z.string(), z.string()),
   priorFiles: z.record(z.string(), z.custom<Uint8Array>(value => value instanceof Uint8Array)),
-  changes: z.record(documentRelativePathSchema, z.string()),
+  // Only an explicit removal has a null value. Omission leaves the file alone.
+  changes: z.record(documentRelativePathSchema, z.string().nullable()),
 })
 export type EmbeddedProgramRequest = z.infer<typeof embeddedProgramFilesSchema>
 export const embeddedProgramInputSchema = z.union([embeddedProgramFilesSchema, z.strictObject({
