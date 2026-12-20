@@ -54,10 +54,46 @@ function highlight(text: string, query: string, shorten = true) {
 // Records can share a DOM address across program states. Search the saved edits
 // independently of live destinations, without replaying the steps that led there.
 type CopyDraft = { instanceId: string; authorKey: string; original: ComponentAuthorRecord; view: CourseV10ViewState; text: string }
+// A saved path can describe the same dialog in several different states.
+// Lay out just this record. Never enter a route, submit the form, or use the
+// running page's other values to fill the missing parts of another state.
+function dialogTextLayout(html: string, record: ComponentAuthorRecord, text: string) {
+  const path = record.binding.path
+  const start = path.findIndex(step => step.tag === 'dialog')
+  if (start < 0) return
+  const template = document.createElement('template')
+  template.innerHTML = html
+  const css = Array.from(template.content.querySelectorAll('style'), el =>
+    el.media ? '@media ' + el.media + '{' + el.textContent + '}' : el.textContent).join('\n')
+  const dialog = document.createElement('dialog')
+  dialog.open = true
+  let parent: HTMLElement = dialog
+  for (const [i, step] of path.slice(start).entries()) {
+    if (i) {
+      const tag = /^(div|section|article|header|footer|main|p|span|small|label|strong|em|b|i|h[1-6]|ul|ol|li|blockquote)$/.test(step.tag) ? step.tag : 'div'
+      parent = parent.appendChild(document.createElement(tag))
+    }
+    const attrs = step.attributes
+    if (attrs?.id) parent.id = attrs.id
+    if (attrs?.class) parent.className = attrs.class
+  }
+  parent.textContent = text
+  for (const [key, value] of Object.entries(record.overrides.style ?? {})) parent.style.setProperty(key, value)
+  return '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">' +
+    '<style>' + css.replace(/<\/style/gi, '<\\/style') + '</style>' +
+    '<style>html,body{display:block!important;margin:0!important;padding:0!important;overflow:auto!important}dialog[open]{position:relative!important;inset:auto!important;margin:16px auto!important}</style>' +
+    dialog.outerHTML
+}
+
 function LocalCopy({ instanceId, authorKey, record, query, editable, draft, setDraft }: {
   draft?: CopyDraft; setDraft: (next?: CopyDraft) => void
   instanceId: string; authorKey: string; record: ComponentAuthorRecord; query: string; editable: boolean
 }) {
+  const [layout, setLayout] = useState<string>()
+  const html = useEditorStore(state => {
+    const data = state.courseView.editingProject?.instances[instanceId]?.data
+    return data && typeof data === 'object' && !Array.isArray(data) && typeof data.html === 'string' ? data.html : ''
+  })
   const finish = async () => {
     if (!draft || !editable) return
     const { original, text, view: before } = draft
@@ -98,6 +134,16 @@ function LocalCopy({ instanceId, authorKey, record, query, editable, draft, setD
       <span>{highlight(record.overrides.text!, query, false)}</span>
       {editable && <button type="button" onClick={() => setDraft({ instanceId, authorKey, original: record, view: useEditorStore.getState().courseView, text: record.overrides.text! })}>修改这条文字</button>}
     </>}
+    {html && record.binding.path.some(step => step.tag === 'dialog') &&
+      <button type="button" onClick={() => setLayout(dialogTextLayout(html, record, draft?.text ?? record.overrides.text!))}>查看弹窗文字</button>}
+    {layout && <dialog className="program-directory__layout" ref={el => { if (el && !el.open) el.showModal() }}
+      aria-label="弹窗文字" onClose={() => setLayout(undefined)} onKeyDown={event => event.stopPropagation()}>
+      <div><strong>{draft ? '弹窗文字 · 未保存' : '弹窗文字'}</strong>
+        <button type="button" aria-label="关闭文字预览" onClick={event => event.currentTarget.closest('dialog')?.close()}>关闭</button>
+      </div>
+      <p>只显示这段文字和页内样式。未提交表单，完整内容请在试运行中核对。</p>
+      <iframe title="弹窗文字排版" sandbox="" srcDoc={layout} />
+    </dialog>}
   </div>
 }
 

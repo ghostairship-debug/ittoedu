@@ -62,3 +62,24 @@ it('keeps a newer edit to the same record and the unfinished draft when saving f
   expect((screen.getByLabelText('局部显示文字') as HTMLTextAreaElement).value).toBe('未交改文')
   expect(host.first.read().undoDepth).toBe(1)
 })
+
+it('isolates one dialog draft from the program, treating pasted markup as text', async () => {
+  const { host, read, search } = await openDirectory()
+  const before = structuredClone(read())
+  fireEvent.change(search, { target: { value: '北楼' } })
+  fireEvent.click(screen.getByRole('button', { name: '修改这条文字' }))
+  const text = '北楼 <button>确认</button>'
+  fireEvent.change(screen.getByLabelText('局部显示文字'), { target: { value: text } })
+  const show = HTMLDialogElement.prototype.showModal
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  try {
+    fireEvent.click(screen.getByRole('button', { name: '查看弹窗文字' }))
+    const frame = screen.getByTitle('弹窗文字排版')
+    expect(frame).toHaveAttribute('sandbox', '')
+    const doc = new DOMParser().parseFromString(frame.getAttribute('srcdoc')!, 'text/html')
+    expect(doc.querySelector('dialog p')?.textContent).toBe(text)
+    expect(doc.querySelector('button,form,script')).toBeNull()
+    expect(read()).toEqual(before)
+    expect(host.first.read().undoDepth).toBe(0)
+  } finally { HTMLDialogElement.prototype.showModal = show }
+})
