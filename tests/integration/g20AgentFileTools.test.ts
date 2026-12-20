@@ -8,6 +8,7 @@ import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseP
 import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
 import type { WorkspaceFilesDependencies } from '../../src/main/workbench/WorkspaceFiles'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { AgentFileMissingParent, AgentFileOutcomeUnknown, type AgentFileContext, type AgentFileService as AgentFilePort } from '../../src/core/tools/AgentFileTools'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
@@ -731,6 +732,52 @@ it('M27 grep resumes inside a file and across folders, with explicit exclusions'
   await writeFile(path.join(folder, 'new.txt'), 'needle')
   await expect(h.files.execute(h.context, 'file.grep', { path: folder, query: 'needle', limit: 1,
     cursor: first.nextCursor }, 'grep-stale-second')).rejects.toThrow('目录内容已改变')
+})
+
+it('searches the same open HTML revision as file.read, distinguishes hand edits and patches a later occurrence', async () => {
+  const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'coast.html')
+  const source = '<!doctype html><html><body>\n<a id="label">Rural Harbour</a>\n'
+    + '<script>document.querySelector("a").addEventListener("click",()=>alert(3))</script>\n</body></html>'
+  const disk = patchHtmlAuthoringRecords(source, {
+    label: { kind: 'text', binding: { kind: 'dom', textIndex: 0, baseline: 'Rural Harbour',
+      path: [{ tag: 'body', index: 0 }, { tag: 'a', index: 0, attributes: { id: 'label' } }] },
+    overrides: { text: 'Green Quay', style: { color: 'red' }, geometry: { translateX: 11 } } },
+  })
+  await writeFile(filename, disk)
+  const { documentId, epoch } = await h.host.open(filename)
+  const context = { ...h.context, preferHtmlAuthorSource: 'opened' as const }
+  await h.host.tools.beginRun({ runId: context.runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  const grep = async (query: string, input: object = {}) =>
+    (await h.files.execute(context, 'file.grep', { path: filename, query, ...input }, randomUUID())).data as any
+  const read = async () => (await h.files.execute(context, 'file.read', { path: filename }, randomUUID())).data as any
+  const opened = await read()
+  expect(opened.text).toBe(source)
+  expect((await grep('addEventListener')).matches).toMatchObject([{ view: 'author', offset: source.indexOf('addEventListener'), version: opened.version }])
+  expect((await grep('Rural Harbour')).matches).toHaveLength(1)
+  expect(await grep('Green Quay')).toMatchObject({ matches: [], handEdits: [{ key: 'label', text: 'Green Quay' }] })
+  const raw = await grep('Rural Harbour', { view: 'raw', limit: 1 })
+  expect((await grep('Rural Harbour', { cursor: raw.nextCursor })).matches).toMatchObject([{ view: 'raw', offset: disk.lastIndexOf('Rural Harbour') }])
+  const live = disk.replace('</body>', '<footer>Rural Harbour</footer></body>')
+  expect(await h.host.internalAPI.dispatch({ documentId, epoch, baseRevision: 0, actor: 'human', operationId: 'footer',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: live } } })).toMatchObject({ status: 'applied' })
+  const current = await read()
+  const first = await grep('Rural Harbour', { limit: 1 })
+  await expect(grep('Rural Harbour', { cursor: first.nextCursor, view: 'raw' })).rejects.toThrow('游标')
+  const [last] = (await grep('Rural Harbour', { cursor: first.nextCursor })).matches
+  expect(last).toMatchObject({ offset: current.text.lastIndexOf('Rural Harbour'), version: current.version,
+    range: { from: live.lastIndexOf('Rural Harbour'), to: live.lastIndexOf('Rural Harbour') + 'Rural Harbour'.length } })
+  expect(last.range.from).toBeGreaterThan(last.offset)
+  const change = await h.files.execute(context, 'file.patch', { path: filename, expectedVersion: last.version,
+    oldText: 'Rural Harbour', newText: 'Market Pier', range: last.range }, 'targeted')
+  expect(change.data).toMatchObject({ status: 'applied', saved: false })
+  await expect(grep('Rural Harbour', { cursor: first.nextCursor })).rejects.toThrow('版本')
+  expect((await read()).text).toBe(source.replace('</body>', '<footer>Market Pier</footer></body>'))
+  const snapshot = await h.host.internalAPI.read(documentId)
+  expect(snapshot.undoDepth).toBe(2)
+  expect(await h.host.internalAPI.dispatch({ documentId, epoch, baseRevision: snapshot.revision, actor: 'human',
+    operationId: 'undo', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
+  expect(await read()).toMatchObject({ dirty: true, text: current.text, authoring: current.authoring })
+  expect(await readFile(filename, 'utf8')).toBe(disk)
 })
 
 it('M27 grep cursor keeps exact line positions inside one long file', async () => {

@@ -785,14 +785,10 @@ export class AgentFileService implements AgentFilePort {
       if (stat.isFile()) await this.filename(context, resolved)
       else if (stat.isDirectory()) await this.directory(context, resolved)
       else throw new Error('搜索目标不是文件或目录')
-      return { data: { path: resolved, query: input.query, ...await this.grepPages.search({ runId: context.runId, root: resolved,
+      return { data: { path: resolved, query: input.query, ...await this.grepPages.search({ runId: context.runId, root: resolved, view: input.view,
         kind: stat.isFile() ? 'file' : 'directory', query: input.query, limit: input.limit ?? 50, cursor: input.cursor,
         verifyDirectory: async directory => (await this.directory(context, directory)).directory,
-        readFile: async filename => {
-          const permitted = await this.filename(context, filename)
-          const file = await this.text.searchable(permitted)
-          return { source: file.source, version: file.version }
-        } }) } }
+        readFile: async (filename, view) => this.text.searchable(await this.filename(context, filename), context, view) }) } }
     }
     if (name === 'file.write') {
       const input = agentFileSchemas[name].parse(raw)

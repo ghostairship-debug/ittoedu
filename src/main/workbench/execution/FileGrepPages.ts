@@ -2,12 +2,15 @@ import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { literalTextMatches } from '../../../core/tools/literalTextSearch'
+import { rawPageRange, type htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
 
+type View = 'author' | 'raw'
+type SearchFile = { source: string; version: string; view?: View; author?: ReturnType<typeof htmlAuthorRead> }
 type Entry = { name: string; kind: 'folder' | 'file' | 'unsupported' }
 type DirectoryPosition = { directory: string; offset: number; digest?: string }
-type FilePosition = { filename: string; offset: number; line: number; lineStart: number; version?: string }
+type FilePosition = { filename: string; offset: number; line: number; lineStart: number; version?: string; edit?: number }
 interface Cursor {
-  runId: string; root: string; query: string; queue: DirectoryPosition[]; file?: FilePosition
+  runId: string; root: string; query: string; view?: View; queue: DirectoryPosition[]; file?: FilePosition
   observed: Record<string, string>; scannedFiles: number; excludedCount: number; failedCount: number; createdAt: number
 }
 const ignoredDirectories = new Set(['.git', 'node_modules', 'dist', 'output', '.next', '.cache'])
@@ -18,12 +21,12 @@ const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLo
 export class FileGrepPages {
   private readonly cursors = new Map<string, Cursor>()
   releaseRun(runId: string): void { for (const [id, value] of this.cursors) if (value.runId === runId) this.cursors.delete(id) }
-  private begin(runId: string, root: string, query: string, kind: 'file' | 'directory', cursor?: string): Cursor {
-    if (!cursor) return { runId, root, query, queue: kind === 'directory' ? [{ directory: root, offset: 0 }] : [],
+  private begin(runId: string, root: string, query: string, kind: 'file' | 'directory', cursor?: string, view?: View): Cursor {
+    if (!cursor) return { runId, root, query, view, queue: kind === 'directory' ? [{ directory: root, offset: 0 }] : [],
       ...(kind === 'file' ? { file: { filename: root, offset: 0, line: 1, lineStart: 0 } } : {}), observed: {}, scannedFiles: 0,
       excludedCount: 0, failedCount: 0, createdAt: Date.now() }
     const saved = this.cursors.get(cursor)
-    if (!saved || saved.runId !== runId || !samePath(saved.root, root) || saved.query !== query)
+    if (!saved || saved.runId !== runId || !samePath(saved.root, root) || saved.query !== query || view && view !== saved.view)
       throw new Error('正文搜索游标已失效或不属于本次查询，请重新搜索')
     return structuredClone(saved)
   }
@@ -37,11 +40,15 @@ export class FileGrepPages {
       kind: (item.isSymbolicLink() ? 'unsupported' : item.isDirectory() ? 'folder' : item.isFile() ? 'file' : 'unsupported') as Entry['kind'] }))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.name.localeCompare(b.name))
   }
-  async search(input: { runId: string; root: string; kind: 'file' | 'directory'; query: string; limit: number; cursor?: string;
+  async search(input: { runId: string; root: string; kind: 'file' | 'directory'; query: string; limit: number; cursor?: string; view?: View;
     verifyDirectory: (directory: string) => Promise<string>;
-    readFile: (filename: string) => Promise<{ source: string; version: string }> }) {
-    const state = this.begin(input.runId, input.root, input.query, input.kind, input.cursor)
-    const matches: Array<{ path: string; line: number; column: number; offset: number; matchLength: number; offsetUnit: 'utf-16-code-unit'; excerptOffset: number; excerpt: string; version: string }> = []
+    readFile: (filename: string, view?: View) => Promise<SearchFile> }) {
+    const state = this.begin(input.runId, input.root, input.query, input.kind, input.cursor, input.view)
+    const matches: Array<ReturnType<typeof literalTextMatches>['matches'][number] & {
+      path: string; version: string; view?: View; range?: { from: number; to: number }
+    }> = []
+    const handEdits: Array<{ path: string; version: string; key: string; text?: string; alt?: string }> = []
+    const remaining = () => input.limit - matches.length - handEdits.length
     const excluded: Array<{ path: string; reason: string }> = [], failed: Array<{ path: string; reason: string }> = []
     // A resumed page must not silently join a different directory snapshot.
     for (const [directory, previous] of Object.entries(state.observed)) {
@@ -50,11 +57,11 @@ export class FileGrepPages {
         throw new Error('搜索目录内容已改变，请从首页重新搜索')
     }
     let filesThisCall = 0, entriesThisCall = 0
-    while (matches.length < input.limit && filesThisCall < 100 && entriesThisCall < 2_000 && (state.file || state.queue.length)) {
+    while (remaining() > 0 && filesThisCall < 100 && entriesThisCall < 2_000 && (state.file || state.queue.length)) {
       if (state.file) {
         const position = state.file
-        let file: { source: string; version: string }
-        try { file = await input.readFile(position.filename) }
+        let file: SearchFile
+        try { file = await input.readFile(position.filename, state.view) }
         catch (error) {
           const reason = error instanceof Error ? error.message : String(error)
           if (/二进制|UTF-8|相应的文档|果铃工程|超过 16 MiB/.test(reason)) {
@@ -68,10 +75,24 @@ export class FileGrepPages {
         }
         if (position.version && position.version !== file.version) throw new Error('搜索中的文件版本已改变，请重新搜索')
         position.version = file.version
-        const found = literalTextMatches(file.source, input.query, { ...position, limit: input.limit - matches.length })
-        matches.push(...found.matches.map(match => ({ path: position.filename, ...match, version: file.version })))
+        const found = literalTextMatches(file.source, input.query, { ...position, limit: remaining() })
+        for (const match of found.matches) {
+          const range = file.author && rawPageRange(file.author, { from: match.offset, to: match.offset + match.matchLength })
+          matches.push({ path: position.filename, ...match, version: file.version, ...(file.view && { view: file.view }),
+            ...(range && range.to - range.from === match.matchLength && { range }) })
+        }
         position.offset = found.offset; position.line = found.line; position.lineStart = found.lineStart
-        if (matches.length >= input.limit) break
+        if (!remaining()) break
+        // Display overrides are searchable, but are not writable offsets into the author's code.
+        const edits = file.author?.authoring?.edits ?? []
+        for (let i = position.edit ?? 0; i < edits.length && remaining(); i++) {
+          const { key, text, inlineImage } = edits[i]!
+          const alt = inlineImage?.alt
+          if (text?.includes(input.query) || alt?.includes(input.query))
+            handEdits.push({ path: position.filename, version: file.version, key, text, alt })
+          position.edit = i + 1
+        }
+        if (position.edit && position.edit < edits.length) break
         state.file = undefined; state.scannedFiles++; filesThisCall++
         continue
       }
@@ -99,7 +120,7 @@ export class FileGrepPages {
       else state.file = { filename, offset: 0, line: 1, lineStart: 0 }
     }
     const truncated = !!state.file || state.queue.length > 0
-    return { matches, scannedFiles: state.scannedFiles, excludedCount: state.excludedCount, failedCount: state.failedCount,
+    return { matches, ...(handEdits.length && { handEdits }), scannedFiles: state.scannedFiles, excludedCount: state.excludedCount, failedCount: state.failedCount,
       excluded, failed, truncated, ...(truncated ? { nextCursor: this.remember(state) } : {}) }
   }
 }

@@ -11,6 +11,7 @@ import { toolRegistrationFor } from './ToolRegistration'
 
 export const fileReadDescription = '读取工作空间 UTF-8 当前稿，含未保存修改。正文在 data.text，整份可给 limit=64000。HTML 的 view 可用 author 读创作源码与手改，raw 读完整原文。nextCursor 传给 cursor 续页。工程内虚拟路径用 project.read。'
 const path = z.string().min(1).max(32767)
+const htmlView = z.enum(['author', 'raw']).optional()
 const version = z.string().min(1)
 const content = z.string()
 const paths = z.array(path).min(1)
@@ -27,8 +28,8 @@ export const agentFileSchemas = {
     destination: documentRelativePathSchema.regex(/\.zip$/i) }).strict(),
   'file.reconcile': z.object({ path, choice: z.enum(['disk', 'local']), expectedVersion: version.nullable().optional() }).strict(),
   'file.create': z.union([sourceDraft, namedFile]),
-  'file.read': z.object({ path, cursor: z.string().min(1).optional(), limit: z.number().int().min(1).optional(), view: z.enum(['author', 'raw']).optional() }).strict(),
-  'file.grep': z.object({ path: path.optional(), query: z.string().min(1), cursor: z.string().uuid().optional(), limit: z.number().int().min(1).optional() }).strict(),
+  'file.read': z.object({ path, cursor: z.string().min(1).optional(), limit: z.number().int().min(1).optional(), view: htmlView }).strict(),
+  'file.grep': z.object({ view: htmlView, path: path.optional(), query: z.string().min(1), cursor: z.string().uuid().optional(), limit: z.number().int().min(1).optional() }).strict(),
   'file.write': z.discriminatedUnion('mode', [
     z.object({ mode: z.literal('create'), path, content, from: sourceDraft.shape.from }).strict(),
     z.object({ mode: z.literal('replace'), path, content, expectedVersion: version.optional() }).strict(),
@@ -62,7 +63,7 @@ const fileDescriptors = (Object.keys(agentFileSchemas) as AgentFileToolName[]).m
     'file.read': fileReadDescription,
     'file.versions': '按工作空间相对路径查这份文件保存过的本地版本。按版本名称和实际日期核对，无法唯一确认请用户选择。路径用 / 分隔。',
     'file.archive': '仅将选定的本地历史版本文件打包为 ZIP。commit 和 paths 取自 file.versions，仅收录用户要交付的完整文件，destination 用工作空间相对路径。保留当前文件，不对外发送。',
-    'file.grep': '按字面量搜索文件或目录内的 UTF-8 正文，返回行、列、上下文及实际扫描/排除/失败范围；截断时用 cursor 续读。',
+    'file.grep': '在文件或目录按字面量搜索 UTF-8 正文。HTML 视图同 file.read，author 下手改另列 handEdits，range 是供 file.patch 使用的原文范围。可用 raw 查完整原文。截断用 cursor 续读。',
     'file.write': '直接写入完整普通 UTF-8 内容（含 Markdown、HTML 和代码）。mode=create 新建并保存文件，工作空间内自动补齐父目录，已有文件不覆盖，无需先 file.create。mode=replace 覆盖文件当前内容，无需先 file.read；如携带 expectedVersion 则校验版本一致后再写入，不一致时报版本冲突。替换已打开文件只提交文档事务，不自动保存。以返回的 saved 确认落盘。',
     'file.patch': '按唯一 oldText 或明确 range 局部修改 UTF-8 文件，expectedVersion 可省略；提供时仍校验版本。原文不存在、匹配不唯一或版本冲突时，先读当前内容修正，勿重复旧补丁。已打开文件只提交文档事务。',
     'file.mkdir': '在工作空间或已明确授权的位置新建文件夹，目标已存在时失败。path 指定父文件夹，name 只填写单独的文件夹名称；path 省略时放在工作空间根目录。',

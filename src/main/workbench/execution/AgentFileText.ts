@@ -23,6 +23,11 @@ const hash = (bytes: Uint8Array) => `sha256:${createHash('sha256').update(bytes)
 const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 const textDriver = new TextDriver()
 
+function defaultView(context: AgentFileContext, opened: boolean) {
+  const prefer = context.preferHtmlAuthorSource
+  if (prefer === true || prefer === 'opened' && opened) return 'author' as const
+}
+
 function liveSource(snapshot: DocumentSnapshot): Source {
   if (!isSourceDocumentModel(snapshot.model)) throw new Error('当前文档不是普通源文件')
   return { source: snapshot.model.source, version: sourceDocumentVersion(snapshot),
@@ -84,8 +89,7 @@ export class AgentFileText {
     view ??= position?.view
     const offset = position?.offset ?? 0
     const opened = await this.host.readOpenedSource(filename)
-    const preferAuthor = context.preferHtmlAuthorSource
-    if (!position && !view && html && (preferAuthor === true || preferAuthor === 'opened' && opened)) view = 'author'
+    if (!position && !view && html) view = defaultView(context, !!opened)
     if (!opened && view !== 'author') {
       const current = await readUtf8File(filename, { from: offset, limit: limit + 1 })
       if (position && position.version !== current.version) throw new Error('文件版本已改变，请从当前版本重新读取')
@@ -121,7 +125,13 @@ export class AgentFileText {
     return { data }
   }
 
-  async searchable(filename: string): Promise<Source> { return this.source(filename) }
+  async searchable(filename: string, context?: AgentFileContext, requested?: Page['view']) {
+    const file = await this.source(filename)
+    if (!context || !/\.html?$/i.test(filename)) return file
+    const view = requested ?? defaultView(context, !!file.snapshot) ?? 'raw'
+    const author = view === 'author' ? htmlAuthorRead(file.source) : undefined
+    return { ...file, source: author?.source ?? file.source, view, author }
+  }
 
   async write(context: AgentFileContext, filename: string, content: string, mode: 'create' | 'replace', expectedVersion: string | undefined,
     operationId: string, prepareParent = false): Promise<AgentFileOutcome> {
