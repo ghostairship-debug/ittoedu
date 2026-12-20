@@ -4,7 +4,12 @@
 
 ## 接手现场
 
-**现行目标见[执行入口](NEXT_EXECUTION.md)。** 主窗口亲自贯通普通聊天中由 AI 自选答复与操作、软件按真实交付自动映射、同稿再编辑。迁移尚待产品验证。下列原答回放保留为历史与映射证据，不再授权从普通聊天正文写稿。子智能体并行处理局部问题，独验分开，外部 LangGraph 研发停派。
+**现行目标见[执行入口](NEXT_EXECUTION.md)。** 主窗口亲自贯通普通聊天中由 AI 自选答复与操作、软件按真实交付自动映射、同稿再编辑。普通聊天正文已退出写入路径。旧的片段自动写回结论撤销，既往回放仅保留为历史与映射证据。子智能体并行处理局部问题，独验分开，外部 LangGraph 研发停派。
+
+- [现版接稿与同稿验证](../../output/ai-native-ultra/ordinary-boundary/真实接入与同稿.md)覆盖空稿、已选内容、未存手改和工程。工具完成后的说明和中断恢复均不能凭正文补写。小队原答只留在聊天，真实操作改到 pg07。缝补社由本地替身提交首作源码，断模手改、续改、撤销、冷开与重出有记录。海报自主续改仍暂停。
+- [照相亭独验](../../output/ai-native-ultra/independent-compare-r2/fresh-same-work/README.md)在普通聊天实际创作、讨论、修改并解释，换会话接续未存手改，交出网页与说明。19 发 19 回，合计 287,711 tokens。首次撤销曾让标价与计算不一致，修后仅在同稿离线复演通过。独收者要滚动一次才能换客。[材料与观察图](../../output/ai-native-ultra/ordinary-boundary/材料与概览.md)已修同批读取 TXT 与网页的失败，并保留原图回读，未据此折算实发节省。
+
+### 早期实测与原件
 
 - [小满缝补社同稿](../../output/ai-native-ultra/ordinary-main/海报同稿.md)已贯通普通首答、落盘文件、断网手改、图层、窄宽切换、冷开、局部段落接续和再交付。原先衣身首拖未动，旧拾取下拖压字，印章缩宽压店名，收到无 ID 段落也没写回。已逐处复现与回验。首创由独验实发，续改为本地模拟。试选状态在撤销时重置。图下说明避让只覆盖正常排版中的相邻段落。[再交独收](../../output/ai-native-ultra/poster-second/独收.md)窄屏操作仍需回滚看结果。[导出提示](../../output/ai-native-ultra/notice/export-layout/README.md)已移出发送按钮区域。
 - [随消息交入的文件](../../output/ai-native-ultra/ordinary-main/附件依赖.md)按普通网页的实际引用收齐样式、入口和嵌套脚本，区分当前、旧稿和历史同名原件。手改标题后单价续改生效，另存四件冷开与单 HTML 盲收均可点出 36 元。续改请求里相同依赖仍有重复。
@@ -38,7 +43,7 @@
 
 交接时 `goal-audit` 通过，`productComplete=false`。未完 11 项，沿[检查点](EXECUTION_CHECKPOINT.json)原定义继续。
 
-- G02 历史候选及同质总成本，G09、G14 [原生中文候选](../../output/ai-native-ultra/ime-current/README.md)和同稿共编，G15 旧稿与创作质量投入，G16 复杂多成果质量与效率。缺原件、环境或授权时保留原条件，能做的继续。
+- G02 [校园稿后续交付](../../output/ai-native-ultra/prior-cost-check/雨水与海绵校园/验收.md)及[离线独收](../../output/ai-native-ultra/prior-cost-check/离线独收/README.md)有脚本辅助，历史候选及同质总成本未结。G09、G14 [原生中文候选](../../output/ai-native-ultra/ime-current/README.md)和同稿共编，G15 旧稿与创作质量投入，G16 复杂多成果质量与效率。缺原件、环境或授权时保留原条件，能做的继续。
 - G22–G27 依次覆盖首创接手、未存续改、专业原件联动、工程回接、跨题持续生产及独立外部收益。28 包、J01–J06 逐项保留，不把局部实物当成已签收。
 
 [G11 独审](../../output/ai-native-ultra/runtime-review/README.md)已按原条件完成。修正目录包生产依赖后，从空用户目录真实自动下载、校验、展开，首次分页、同缓存离线冷开、取消与失败清理均有[记录](../../output/ai-native-ultra/runtime-check/README.md)。目录包内模拟 Word 不可用并隔离系统 LibreOffice，离线限 Electron 默认会话。整窗截图超时，保留实际分页画布。修改后的重试提示另有源码和单测证据。

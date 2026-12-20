@@ -6,12 +6,12 @@
 
 **当前 Goal 由主窗口亲自贯通。** 同一聊天入口，从空稿开始创作，在同稿中讨论、改动并解释，断开模型直接编辑，再换作者保留手改续作和独立交付。以 [A1 的写入边界](ai-native/02-authoring.md#a1) 和 [V2 的同稿验收](ai-native/08-acceptance.md#v2) 为准。普通聊天的语义判断归 AI。软件提供可用材料和操作，接收真实成果，负责原生化与人机共编。
 
-1. **先让 AI 真能动手。** 在普通聊天的实际请求中核对可写的空稿、未存选区和工程。恢复可用的创建、定点修改和文件操作，保留纯答与多轮能力。让 AI 自选，无需用户切模式、模型查内部编号或先搜索工具。
-2. **同时移除从正文自动写稿的路径。** 一并覆盖普通收尾、工具后收尾和中断恢复。保留已绑定输出、实际文件、主动导入和已应用回执。先在同一稿上证明建议不写、实际操作会写、同一成果不重复写。原来要求仅凭聊天片段替换的用例，分成文本无副作用与用户要求修改时真交付两项。
-3. **沿原稿走完。** 核对断模点选、拖改、未存手改、再次续作、撤销、冷开与配套文件独收。以整件能继续生产判断，禁止用改测试、手工从回答抄文件或关闭自动接入过关。保留[首败与未决回执](CURRENT_STATUS.md#接手现场)。
+1. **从[已交回的同稿](../../output/ai-native-ultra/ordinary-boundary/真实接入与同稿.md)续做。** 普通正文不写入，真实操作、明确绑定和实交文件自动接入。保留讨论、创作、续改与解释的同一入口，不加预览确认，不让用户自行抄件。空稿、选区、工程、工具后收尾和恢复已走过，按新失败定位。
+2. **让手改跟随实际对象。** 保留未存移动和改字，核对原位续写、另作新件、同处冲突及无关改动。回到源文、状态切换和实际热区看画面，核对撤销、另开与独收结果。照相亭首轮撤销失败与修后离线证据分列。
+3. **顺着真实交付减负。** 沿[同批材料与观察图](../../output/ai-native-ultra/ordinary-boundary/材料与概览.md)查首次创作、后续查找与文件交付的实际开销，分别计模型、等待和人工。有用的通用操作照常提供，工具次数仅作诊断。
 
 - **局部问题并行解决。** 子智能体分别处理局部错写、专业编辑与独验，主窗口负责必要的接口和集成。程序调序、灯社、书店改表和普通段落图文回验沿用[已有回执](CURRENT_STATUS.md#接手现场)。不重复已验动作，不重发旧委托。
-- **独立对照。** 首组三轮已完成，记录见[当前状态](CURRENT_STATUS.md)。两次人工取件不得抹去。后续先以已知稿核对真实交付和再编辑，再由独验按[第五节](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)推进未证的独立比较。保护封存题，不重发已结或未知请求。
+- **独立对照。** 首组三轮已完成，记录见[当前状态](CURRENT_STATUS.md)。两次人工取件不得抹去。新同稿已实交。异类对照由独验按[第五节](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)推进未证的独立比较。保护封存题，不重发已结或未知请求。
 
 ## 需要从产品中退出的设计
 
@@ -19,7 +19,7 @@
 
 | 当前责任处 | 清理与替代 | 最小可见结果 |
 |---|---|---|
-| [执行循环](../../src/main/workbench/execution/ExecutionEngine.ts)、[回复处理](../../src/main/workbench/execution/ordinaryReply.ts)与[文本替换](../../src/main/workbench/execution/reportedTextChange.ts) | 移除从正文、箭头、句子、文件名或代码块生成建稿、替换和配套文档的判断。实际编辑、绑定返回和工作副本增量复用现有事务。核查 [附件处理](../../src/main/workbench/execution/directHtml.ts) 与恢复消费者 | 同样内容只贴在聊天里不动稿，真实编辑一次生效，回贴不重复。失败不误报成功 |
+| [执行循环](../../src/main/workbench/execution/ExecutionEngine.ts)、[回复处理](../../src/main/workbench/execution/ordinaryReply.ts)与[文件回执](../../src/main/workbench/execution/AgentFileService.ts) | 已移除从正文、箭头、句子、文件名或代码块生成建稿、替换和配套文档的判断。实际编辑、绑定返回和工作副本增量复用现有事务。核查 [附件处理](../../src/main/workbench/execution/directHtml.ts) 与恢复消费者 | 同样内容只贴在聊天里不动稿，真实编辑一次生效，回贴不重复。失败不误报成功 |
 | [工具目录](../../src/core/tools/ToolCatalog.ts)、[资料披露](../../src/core/tools/DocumentToolGateway.ts)与[文件操作](../../src/main/workbench/execution/AgentFileText.ts) | 不凭提到了哪个文件或像不像问题清空工具、引导工作流。直接提供已有操作和材料，复用 Agent 环境，不强制专用交稿、策划或双份输出 | 在同一权限和目标下，讨论与修改都有可用操作。可直接创建和改动，不必先发现工具，未存稿不丢 |
 | [上下文](../../src/main/workbench/execution/ExecutionContextProjection.ts)、[回读](../../src/main/workbench/execution/ContextReadTool.ts)与[原稿](../../src/main/workbench/execution/AgentFileText.ts) | 退出按调用顺序猜资料失效。区分作者源码、手改和软件外壳。按来源、表示、版本及区间给稿，正文续读沿同一坐标。保留传输上限、历史和旧游标保护 | 给足已知工作内容，跨观察与查表仍能接回同版。原图不以缩略图冒充。勿仅为节省字节重发 I15 |
 | [讲演](../../tests/integration/inlineSlideReveals.test.ts)、[页面](../../src/shared/html/independentHtmlSlides.ts)、[试算](../../src/shared/workbench/xlsxTrialDecision.ts) | 自动映射已有结构、运行行为和公式。退出根据措辞新增显隐、凭类名强拆页面、把 IF 真解释成达标 | 双栏保真，原有分步仍生效，ALARM 保留原义，无需模型标注 |
