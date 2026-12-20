@@ -454,6 +454,26 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     for (const step of path) {
       // Navigation markers intentionally store only a short id/href/label path.
       const view = marker ? undefined : dialogView(step.tag, step.attributes?.role, step.attributes?.class)
+      if (!marker && step.tag === 'button' && step.attributes) {
+        // Keep the original ancestors. Only pass through new layout wrappers
+        // on the way to a control addressed by the program's own selector.
+        // Resolve the action before its label: the font or caption of a copy
+        // must not decide which of two identical actions gets a saved move.
+        const selectors = Object.entries(step.attributes).filter(([name]) => name.startsWith('data-') && buttonSelector(name))
+        if (selectors.length) {
+          candidates = candidates.flatMap(parent => {
+            const buttons: Element[] = [], children = [...sourceChildren(parent)]
+            for (const child of children) {
+              if (child.localName === 'button' && selectors.every(([name, value]) => child.getAttribute(name) === value))
+                buttons.push(child)
+              else if ((child.localName === 'div' || child.localName === 'span')
+                && !child.matches('[id],[role],[aria-label],[aria-labelledby],[name]')) children.push(...sourceChildren(child))
+            }
+            return buttons.length === 1 && matches(buttons[0]!, step) ? buttons : []
+          })
+          continue
+        }
+      }
       candidates = step.tag === '#shadow-root'
         ? candidates.flatMap(parent => parent.nodeType === 1 ? shadowOf(parent as Element) ?? [] : [])
         : candidates.flatMap(parent => [...sourceChildren(parent)].filter(child => matches(child, step)

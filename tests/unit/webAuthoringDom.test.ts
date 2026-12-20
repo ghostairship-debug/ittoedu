@@ -322,6 +322,61 @@ describe('persistent local DOM authoring', () => {
     live.refresh()
     expect(point.style.translate).toBe('')
   })
+  it('keeps a script-selected button through a new layout parent without adopting another action', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    root.innerHTML = `<script>const choice = value => document.querySelector('[data-route="' + value + '"]')</script>
+      <section aria-label="Departures"></section>`
+    const area = root.querySelector('section')!
+    const stop = (id: string) => `<button data-route="${id}"><strong>Express</strong><small>Next</small></button>`
+    area.innerHTML = stop('short') + stop('long')
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const live = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => live.dispose())
+    const label = live.describe(area.querySelectorAll('strong')[1]!.firstChild!)!
+    records[label.authorKey] = { ...label.record, overrides: { geometry: { textBlock: true, translateX: 17 } } }
+    const offsets = () => {
+      live.refresh()
+      return [...area.querySelectorAll('button')].map(control => control.style.translate.includes('17px'))
+    }
+    expect(offsets()).toEqual([false, true])
+    area.innerHTML = `<div class="row">${stop('long')}${stop('short')}</div>`
+    expect(offsets()).toEqual([true, false])
+    expect(live.describe(area.querySelector('strong')!.firstChild!)?.authorKey).toBe(label.authorKey)
+    area.insertAdjacentHTML('beforeend', `<div>${stop('long')}</div>`)
+    expect(offsets()).toEqual([false, false, false])
+    area.lastChild!.remove()
+    // Even a copy at the original depth cannot claim the placement.
+    area.insertAdjacentHTML('beforeend', stop('long'))
+    expect(offsets()).toEqual([false, false, false])
+    area.lastChild!.remove()
+    area.setAttribute('aria-label', 'Arrivals')
+    expect(offsets()).toEqual([false, false])
+    area.setAttribute('aria-label', 'Departures')
+    expect(offsets()).toEqual([true, false])
+  })
+  it('does not transfer moves between regions using the same action or to a duplicate with the old label markup', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const item = (tag = 'strong') => `<button data-trip="ferry"><${tag}>Express</${tag}><small>Next</small></button>`
+    root.innerHTML = `<script>document.querySelector('.outbound [data-trip="ferry"]')</script>
+      <section class="outbound">${item()}</section><section class="inbound">${item()}</section>`
+    const area = root.querySelector('section')!
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const live = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => live.dispose())
+    const hit = live.describe(area.querySelector('strong')!.firstChild!)!
+    expect(hit.bindingStatus).toBe('bound')
+    records[hit.authorKey] = { ...hit.record, overrides: { text: 'Special', geometry: { textBlock: true, translateX: 17 } } }
+    const changes = () => {
+      live.refresh()
+      return [...root.querySelectorAll('button')].map(x => [x.firstElementChild!.textContent, x.style.translate.includes('17px')])
+    }
+    const original = ['Express', false]
+    expect(changes()).toEqual([['Special', true], original])
+    area.innerHTML = `<div class="row">${item('b')}${item()}</div>`
+    expect(changes()).toEqual([original, original, original])
+    area.remove()
+    expect(changes()).toEqual([original])
+  })
   it('keeps the selected action in a keyed scene through a reorder and status swap, dropping ambiguous matches', () => {
     const root = document.createElement('div'); document.body.append(root)
     root.innerHTML = `<script>function choose(stop) {return document.querySelector('[data-stop="' + stop + '"]')}</script>
