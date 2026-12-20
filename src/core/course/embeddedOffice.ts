@@ -14,7 +14,7 @@ import { adoptSource, insertedSourceLink, planSourceLink, requireUsedOriginal, u
 
 type Model = { project: CourseProjectV10; resources: DocumentResources }
 export type OfficeRenderer = (snapshot: OfficeDocumentSnapshot, view: OfficeView) => Promise<string>
-export type OfficeLinkInput = SourceLinkInput & { docxBase?: Uint8Array }
+export type OfficeLinkInput = SourceLinkInput & { officeBase?: Uint8Array }
 export type OfficeRunner = (request: EmbeddedOfficeRequest) => Promise<EmbeddedOfficeSnapshot>
 export type OfficeInsertOptions = Pick<CourseInsertionOptions, 'x' | 'y' | 'width' | 'height' | 'center' | 'container' | 'destination'> & {
   name?: string; range?: OfficeViewRange; assetId?: string; copyOf?: string
@@ -175,11 +175,15 @@ function externalRange(view: OfficeView, before: Inspection, after: Inspection, 
   }
   if (view.format === 'pptx' && before.format === 'pptx' && after.format === 'pptx') {
     const previous = before.slides.find(slide => slide.part === view.slidePart)
+    // PowerPoint can renumber every slide part on save. Match the page in
+    // this presentation before looking at whoever now owns the old path.
+    if (sameFile && previous?.slideId && before.slides.filter(s => s.slideId === previous.slideId).length === 1) {
+      const matches = after.slides.filter(s => s.slideId === previous.slideId)
+      if (matches.length === 1) return { format: 'pptx', slidePart: matches[0].part }
+    }
     const next = after.slides.find(slide => slide.part === view.slidePart)
     if (!previous || !next) throw new Error('来源缺少原来展示的幻灯片，请先调整展示页。')
-    if (previous.partVersion === next.partVersion) return view
-    if (sameFile && next.slideId && previous.slideId === next.slideId &&
-      [before, after].every(deck => deck.slides.filter(item => item.slideId === next.slideId).length === 1)) return view
+    if (!sameFile && previous.partVersion === next.partVersion) return view
     review.add(slideLabel(previous) + ' → ' + slideLabel(next))
   }
   return view
@@ -198,11 +202,11 @@ export async function planOfficeLink(model: Model, address: EmbeddedSourceAddres
   // the rendered and saved copy different. Never merge an explicit replacement.
   const incoming = snapshot.binding.fileVersion, baseline = asset.workspaceLink?.version
   let merged = false
-  if (format === 'docx' && input.action === 'refresh' && !change.overwrite && baseline && baseline !== version) {
+  if (input.action === 'refresh' && !change.overwrite && baseline && baseline !== version) {
     if (incoming === baseline) return []
-    if (incoming !== version && input.docxBase) {
+    if (incoming !== version && input.officeBase) {
       snapshot = await run({ id, format, name, bytes, expectedVersion: version,
-        mergeDocx: { base: input.docxBase, version: baseline, incoming: snapshot.bytes } })
+        mergeOffice: { base: input.officeBase, version: baseline, incoming: snapshot.bytes } })
       merged = true
     }
   }

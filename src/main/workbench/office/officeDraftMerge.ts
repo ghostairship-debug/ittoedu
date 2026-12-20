@@ -3,6 +3,7 @@ import { XMLSerializer } from '@xmldom/xmldom'
 import { strToU8 } from 'fflate'
 import { descendants, NS, OfficePackage, replaceTextRange, textOf } from './officePackage'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
+import { inspectPptx } from './pptxContent'
 import { applyDocxRunStyle } from './docxDirectFormatting'
 import { inspectPartRelationships, validateOfficePackageChanges } from './officeNativeDependencies'
 import { address, recalculateXlsx, sheets, updateDimension } from './xlsxContent'
@@ -431,9 +432,49 @@ class XmlMerge {
   }
 }
 
-/** Merge only the OPC parts the proposed edit actually changed. */
+// The receiver may have renumbered slides, notes and chart dependencies on
+// save. Only the linked presentation and unique native owners identify parts.
+function presentationParts(pkg: OfficePackage) {
+  const slides = inspectPptx(pkg).slides
+  const parts = new Map<string, string[]>()
+  const add = (part: string | undefined, owner: unknown[]) => {
+    if (part) parts.set(part, [...parts.get(part) ?? [], JSON.stringify(owner)])
+  }
+  for (const { slideId, part, notesPart, shapes } of slides) {
+    if (!slideId || slides.filter(s => s.slideId === slideId).length !== 1) continue
+    add(part, [slideId, 'slide'])
+    add(notesPart, [slideId, 'notes'])
+    for (const { chart, shapeId, groupPath } of shapes) if (chart && shapeId) {
+      add(chart.part, [slideId, 'chart', groupPath, shapeId])
+      add(chart.embeddedWorkbook, [slideId, 'data', groupPath, shapeId])
+    }
+  }
+  return parts
+}
+
+export function mergeReturnedPptx(sent: Uint8Array, local: Uint8Array, incoming: Uint8Array) {
+  const base = new OfficePackage(sent), proposed = new OfficePackage(local), latest = new OfficePackage(incoming)
+  const original = presentationParts(base), edited = presentationParts(proposed), returned = presentationParts(latest)
+  const merged = mergeParts(base, proposed, latest, false, part => {
+    const owners = original.get(part)
+    if (owners?.length !== 1 || edited.get(part)?.length !== 1 || edited.get(part)?.[0] !== owners[0])
+      return conflict(part, '无法确定工程内修改所属的幻灯片或对象')
+    const matches = [...returned].filter(([, ids]) => ids.includes(owners[0]))
+    if (matches.length !== 1 || matches[0][1].length !== 1)
+      return conflict(part, '无法确定回件中对应的幻灯片或对象')
+    return matches[0][0]
+  })
+  validateOfficePackageChanges(incoming, merged.bytes, merged.changedParts)
+  return merged.bytes
+}
+
 export function mergeOfficeDraft(baseBytes: Uint8Array, proposedBytes: Uint8Array, latestBytes: Uint8Array, recalculate = false) {
-  const base = new OfficePackage(baseBytes), proposed = new OfficePackage(proposedBytes), latest = new OfficePackage(latestBytes)
+  return mergeParts(new OfficePackage(baseBytes), new OfficePackage(proposedBytes), new OfficePackage(latestBytes), recalculate)
+}
+
+/** Merge only the OPC parts the proposed edit actually changed. */
+function mergeParts(base: OfficePackage, proposed: OfficePackage, latest: OfficePackage, recalculate: boolean,
+  destination: (part: string) => string = part => part) {
   const changed = [...new Set([...Object.keys(base.parts), ...Object.keys(proposed.parts)])]
     .filter(part => !equalBytes(base.parts[part], proposed.parts[part]))
   // Use the current graph before introducing any proposed part.
@@ -445,8 +486,9 @@ export function mergeOfficeDraft(baseBytes: Uint8Array, proposedBytes: Uint8Arra
     if (!equalBytes(base.parts[part], latest.parts[part]) && !equalBytes(proposed.parts[part], latest.parts[part]))
       assertNewRelationshipInputs(base, latest, proposed, part)
   }
-  for (const part of changed) {
-    const before = base.parts[part], edited = proposed.parts[part], current = latest.parts[part]
+  for (const source of changed) {
+    const part = destination(source)
+    const before = base.parts[source], edited = proposed.parts[source], current = latest.parts[part]
     if (equalBytes(edited, current)) continue
     if (equalBytes(before, current)) {
       if (edited) latest.setBinary(part, edited)
@@ -456,7 +498,7 @@ export function mergeOfficeDraft(baseBytes: Uint8Array, proposedBytes: Uint8Arra
     if (!before || !edited || !current || !/\.(xml|rels)$/i.test(part))
       conflict(part, '同一文件部件被同时替换、增加或删除')
     const xml = latest.xml(part)
-    const root = new XmlMerge(recalculate).root(base.xml(part).documentElement, proposed.xml(part).documentElement, xml.documentElement, xml, part)
+    const root = new XmlMerge(recalculate).root(base.xml(source).documentElement, proposed.xml(source).documentElement, xml.documentElement, xml, part)
     if (!root) conflict(part, '合入后缺少 XML 根节点')
     xml.replaceChild(root!, xml.documentElement)
     const bytes = strToU8(new XMLSerializer().serializeToString(xml))

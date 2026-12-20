@@ -43,7 +43,7 @@ it('shares the GLX source controls across Word and PPT, including protected edit
       const { path } = req.request, bytes = saved.get(path)!
       return { path, name: path.split('/').pop()!, bytes, version: resourceContentSha256(bytes) }
     }
-    if (req.type === 'workspace-versions' && req.request.action === 'docx-base') {
+    if (req.type === 'workspace-versions' && req.request.action === 'office-base') {
       expect(req.request).toMatchObject({ path: moved, version: resourceContentSha256(nextWord) })
       return findBase()
     }
@@ -128,6 +128,15 @@ it('shares the GLX source controls across Word and PPT, including protected edit
     paragraphs: [{ text: '更新后的通知' }, { text: '六年级组 陈老师' }],
   })
   findBase.mockReturnValue(nextWord)
+  await click('刷新文档')
+  expect(asset(doc).workspaceLink?.version).toBe(resourceContentSha256(east))
+  expect((await readEmbeddedOffice(kernel, doc)).inspection).toMatchObject({
+    paragraphs: [{ text: '东门集合' }, { text: '六年级组 陈老师' }],
+  })
+  // Undo restores the previous link version but not its bytes in the
+  // embedded copy, which still has the local edit. Refresh, without redo.
+  await act(async () => { await state().courseBridge.undo() })
+  expect(asset(doc).workspaceLink?.version).toBe(resourceContentSha256(nextWord))
   await click('刷新文档')
   expect(asset(doc).workspaceLink?.version).toBe(resourceContentSha256(east))
   expect((await readEmbeddedOffice(kernel, doc)).inspection).toMatchObject({

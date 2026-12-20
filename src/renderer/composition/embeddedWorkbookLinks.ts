@@ -54,6 +54,7 @@ export type WorkbookSourcePanel = WorkspaceSourcePanel
 
 const sourceKey = (documentId: string, epoch: string, assetId: string) => JSON.stringify([documentId, epoch, assetId])
 const sourceAddress = ({ path, embedded }: SourceSelection) => JSON.stringify([path, embedded?.projectId, embedded?.assetId])
+const officeDocument = (format: SourceFormat) => format === 'docx' || format === 'pptx'
 const matchesSource = (path: string, format: SourceFormat, embedded?: EmbeddedWorkbookOrigin) =>
   embedded ? format === 'xlsx' && /\.glx$/i.test(path) : workspaceFormatMatches(path, format)
 const ownProject = (directory: string | null | undefined, filename: string | undefined, path: string) =>
@@ -141,9 +142,7 @@ export function useEmbeddedWorkbookLinks() {
     active: true, checks: new Map<string, symbol>(),
     mismatch: null as { key: string; statusMessage: string } | null,
     trusted: new Map<string, { address: string; version: string; moves?: WorkbookStructureEdit[] }>(),
-    // One accepted DOCX per open document, epoch and asset. Never infer an
-    // ancestor from the path or from a locally edited copy after reopening.
-    wordBases: new Map<string, Uint8Array>(),
+    officeBases: new Map<string, Map<string, Uint8Array>>(),
     observed: new Map<string, string>(),
     moved: new Map<string, WorkspaceSourceMove>(),
     missing: new Map<string, string[]>(),
@@ -160,6 +159,14 @@ export function useEmbeddedWorkbookLinks() {
   // against the parent while the owning directory is still being resolved.
   const linked = useMemo(() => candidates.linked.filter(item =>
     !item.filename || restored.get(item.filename) === null), [candidates, restored])
+  // Undo restores the earlier link revision alongside a locally edited asset.
+  // Keep both actual inputs to the last merge, not a growing copy of history.
+  function rememberOffice(key: string, version: string, bytes: Uint8Array, priorVersion?: string, prior?: Uint8Array) {
+    if (!prior && session.officeBases.get(key)?.has(version)) return
+    const bases = new Map([[version, bytes]])
+    if (priorVersion && prior) bases.set(priorVersion, prior)
+    session.officeBases.set(key, bases)
+  }
   function canFollow(documentId: string, epoch: string, origin?: SourceSelection) {
     return kernel.readView().documents.some(doc => doc.documentId === documentId && doc.epoch === epoch &&
       !doc.humanEditingBlocked && inWorkspace(doc.binding, directory) &&
@@ -264,7 +271,7 @@ export function useEmbeddedWorkbookLinks() {
         const moves = embedded && 'bytes' in source ? source.workbookMoves : undefined
         const asset = target.project.assets[id]
         if (source.version === version && (!embedded || asset.workbookVersion !== version || sameWorkbookMoves(link.workbookBase?.moves, moves))) {
-          if (format === 'docx' && 'bytes' in source) session.wordBases.set(key, source.bytes)
+          if (officeDocument(format) && 'bytes' in source) rememberOffice(key, version, source.bytes)
           session.trusted.set(key, { address, version, moves })
           notice(key, '')
           return
@@ -288,6 +295,7 @@ export function useEmbeddedWorkbookLinks() {
         }
         const applicable = () => current() && !editing.current.has(key) &&
           !useEditorStore.getState().courseInputs.isSuspended(documentId) && canFollow(documentId, epoch, item)
+        const officeBase = session.officeBases.get(key)?.get(version)
         let applied: boolean, report = ''
         if (format === 'html') {
           if (!page || !files || !workspaceId) return
@@ -300,7 +308,7 @@ export function useEmbeddedWorkbookLinks() {
           report = prepared.notices.join(' ')
         } else if ('bytes' in source) {
           const input = { action: 'refresh' as const, bytes: source.bytes, version: source.version,
-            ...(format === 'docx' && { docxBase: session.wordBases.get(key) }),
+            ...(officeBase && { officeBase }),
             workbookChanges: source.workbookChanges, workbookMoves: source.workbookMoves }
           // A program can read several workbooks. Its instance alone cannot
           // identify the original whose external source just changed.
@@ -314,7 +322,7 @@ export function useEmbeddedWorkbookLinks() {
           }
         } else return
         if (applied && session.active) {
-          if (format === 'docx' && 'bytes' in source) session.wordBases.set(key, source.bytes)
+          if (officeDocument(format) && 'bytes' in source) rememberOffice(key, source.version, source.bytes, version, officeBase)
           session.trusted.set(key, { address, version: source.version, moves })
           notice(key, '')
           kernel.setFeedback({ statusMessage: path + ' 已更新到工程，可撤销。' + report })
@@ -342,7 +350,7 @@ export function useEmbeddedWorkbookLinks() {
     for (const [key] of session.observed) {
       if (linked.some(item => item.key === key)) continue
       session.trusted.delete(key)
-      session.wordBases.delete(key)
+      session.officeBases.delete(key)
       session.moved.delete(key)
       session.missing.delete(key)
       session.checks.delete(key)
@@ -354,10 +362,10 @@ export function useEmbeddedWorkbookLinks() {
       if (session.moved.get(key)?.from !== path) session.moved.delete(key)
       const identity = JSON.stringify([sourceAddress(item), mode, version, item.format === 'xlsx' && item.workbookMoves])
       if (session.observed.get(key) === identity) continue
-      if (item.format === 'docx') {
+      if (officeDocument(item.format)) {
         const doc = kernel.readView().documents.find(d => d.documentId === item.documentId && d.epoch === item.epoch)
         if (doc?.model.kind === 'course-v10' && doc.model.project.assets[item.id]?.officeVersion === version)
-          session.wordBases.set(key, doc.model.resources.assets[item.id])
+          rememberOffice(key, version, doc.model.resources.assets[item.id])
       }
       session.observed.set(key, identity)
       paths.add(path)
@@ -530,7 +538,7 @@ export function useEmbeddedWorkbookLinks() {
           return changed
         }
         const assetId = currentAsset(target, expected !== undefined)
-        let input: WorkbookLinkInput & { docxBase?: Uint8Array }
+        let input: WorkbookLinkInput & { officeBase?: Uint8Array }
         let origin: SourceSelection | undefined
         if (choice.action === 'unlink') input = { action: 'unlink' }
         else if (choice.action === 'pause') input = { action: 'mode', mode: 'manual' }
@@ -548,13 +556,13 @@ export function useEmbeddedWorkbookLinks() {
           const { bytes, version, workbookChanges, workbookMoves } = await readFile(origin)
           if (expected !== undefined) checkComparedSource(expected, comparedVersion(version ?? await resourceContentSha256Async(bytes), workbookMoves))
           input = { ...choice, bytes, version, workbookChanges, workbookMoves }
-          if (format === 'docx' && choice.action === 'refresh' && !choice.overwrite && link &&
+          if (officeDocument(format) && choice.action === 'refresh' && !choice.overwrite && link &&
             link.version !== asset?.officeVersion && link.version !== version) {
             // Only an explicit refresh searches local history. A missing
             // ancestor keeps the normal whole-document conflict.
             const { files, workspaceId } = workspace()
-            input.docxBase = session.wordBases.get(key) ?? await files({ type: 'workspace-versions', workspaceId,
-              request: { action: 'docx-base', path: link.path, version: link.version } }) ?? undefined
+            input.officeBase = session.officeBases.get(key)?.get(link.version) ?? await files({ type: 'workspace-versions', workspaceId,
+              request: { action: 'office-base', path: link.path, version: link.version } }) ?? undefined
           }
         }
         try {
@@ -563,7 +571,8 @@ export function useEmbeddedWorkbookLinks() {
             ? await changeSource(format)(kernel, target, instanceId, input, applicable)
             : await (format === 'xlsx' ? changeWorkbookLink : changeOfficeLink)(kernel, target, { assetId }, input, applicable)
           if (session.active && choice.action !== 'pause') {
-            if (format === 'docx' && applied && 'bytes' in input) session.wordBases.set(key, input.bytes)
+            if (officeDocument(format) && applied && 'bytes' in input && input.version)
+              rememberOffice(key, input.version, input.bytes, link?.version, input.officeBase)
             session.moved.delete(key)
             notice(key, '')
           }

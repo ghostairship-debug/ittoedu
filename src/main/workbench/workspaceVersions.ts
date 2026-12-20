@@ -494,7 +494,7 @@ export async function operateWorkspaceVersions(files: WorkspaceFiles, input: Wor
     return saveVersion(repo, files, root, request, storageRoot)
   }
   const versions = exists ? await history(repo) : []
-  if (request.action === 'docx-base') {
+  if (request.action === 'office-base') {
     // Git blob ids deduplicate snapshots. Only the linked content revision
     // identifies the common ancestor, never a path or a commit date alone.
     const seen = new Set<string>()

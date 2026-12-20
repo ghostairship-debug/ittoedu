@@ -8,7 +8,7 @@ import { inspectPptx } from './pptxContent'
 import { validateOfficeCandidate } from './officeCandidate'
 import { OfficePackage } from './officePackage'
 import { projectEmbeddedFields } from './workspaceFields'
-import { mergeOfficeContent } from './officeDraftMerge'
+import { mergeOfficeContent, mergeReturnedPptx } from './officeDraftMerge'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 
 /** A pure projection of an adopted asset. FileArtifactBinding here is an editor
@@ -29,15 +29,17 @@ export async function projectEmbeddedOffice(input: EmbeddedOfficeRequest): Promi
   const prepared = content ? await applyOfficeContent(bytes, { ...content, operation: 'edit' }, paragraphOrders)
     : bytes === undefined ? await applyOfficeContent(undefined, blankOfficeContent(format)) : undefined
   let current = prepared?.bytes ?? replacement ?? bytes!
-  if (input.mergeDocx) {
-    const { base, version, incoming } = input.mergeDocx
-    if (format !== 'docx' || !bytes || content || replacement || fieldEdit || resourceContentSha256(base) !== version)
-      throw new Error('无法确认 Word 共同基稿，已保留工程内修改。')
+  if (input.mergeOffice) {
+    const { base, version, incoming } = input.mergeOffice
+    const name = format === 'pptx' ? 'PPT' : 'Word'
+    if (!bytes || content || replacement || fieldEdit || resourceContentSha256(base) !== version)
+      throw new Error('无法确认 ' + name + ' 共同基稿，已保留工程内修改。')
     try {
-      current = (await mergeOfficeContent(base, { format, bytes: incoming, changedParts: [], diagnostics: [] }, bytes)).bytes
+      current = format === 'pptx' ? mergeReturnedPptx(base, bytes, incoming)
+        : (await mergeOfficeContent(base, { format, bytes: incoming, changedParts: [], diagnostics: [] }, bytes)).bytes
     } catch (error) {
       if (!(error instanceof OfficeDraftMergeConflict)) throw error
-      throw new UserFacingError('文档未合并', 'Word 修改冲突：' + error.reason + '。', '已保留工程稿，请查看来源差异。')
+      throw new UserFacingError('文档未合并', name + ' 修改冲突：' + error.reason + '。', '已保留工程稿，请查看来源差异。')
     }
   }
   const pkg = new OfficePackage(current)

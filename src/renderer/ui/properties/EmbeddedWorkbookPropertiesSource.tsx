@@ -162,8 +162,8 @@ export function EmbeddedOfficeSource({ source, name }: { source: WorkspaceSource
     : review?.version.startsWith('rows:') ? '跟随名称更新引用'
     : review ? (design ? '采用来源设计并更新关联' : format === 'docx' ? '按原段落编号更新' : '按原页码更新')
     : same ? '刷新' + object : link ? '更换关联' : '采用并关联'
-  const mergeWord = same && !pinned && format === 'docx'
-  const disabled = busy || loading || !path || !pause && (!!missing || locallyEdited && !overwrite && !mergeWord)
+  const mergeOffice = same && !pinned && (format === 'docx' || format === 'pptx')
+  const disabled = busy || loading || !path || !pause && (!!missing || locallyEdited && !overwrite && !mergeOffice)
   const adopt = (byAddress = false) => {
     const options = { overwrite, confirmView: byAddress ? 'address:' + review?.version : review?.version, ...(expectedSourceVersion && { expectedSourceVersion }) }
     void apply(pause ? { action: 'pause' } : same ? { action: 'refresh', ...options }
