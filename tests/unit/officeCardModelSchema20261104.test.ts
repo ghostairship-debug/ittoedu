@@ -16,7 +16,7 @@ for (const format of ['docx', 'xlsx', 'pptx'] as const) it(`describes every exis
     const [ordinary, links] = edit.properties.content.anyOf
     expect(ordinary).toEqual(expectedRegular)
     expect(links.properties.format.const).toBe(format)
-    expect(links.properties.field.properties.action.enum).toEqual(['bind', 'relink', 'refresh', 'unlink'])
+    expect(links.properties.field.properties.action.enum).toEqual(['bind', 'bindRange', 'relink', 'refresh', 'unlink'])
   }
   const matching = officeAgentObjectEditSchema.options.filter(branch => branch.shape.format.safeParse(format).success)
   expect(deep.properties.content.anyOf).toHaveLength(matching.length)

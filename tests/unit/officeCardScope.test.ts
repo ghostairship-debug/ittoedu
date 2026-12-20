@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { bindOfficeCardEdit, officeCardProposal, validateOfficeCardPath } from '../../src/main/workbench/execution/officeCardScope'
+import { bindOfficeCardEdit, expandOfficeCardMatrix, officeCardProposal, validateOfficeCardPath } from '../../src/main/workbench/execution/officeCardScope'
+import { officeCardMutationSchema, officeContentSchemas } from '../../src/core/tools/OfficeContentTools'
 import type { OfficeCardTarget } from '../../src/shared/workbench/fileContext'
 
 const bind = (selection: NonNullable<OfficeCardTarget['selection']>) => ({
@@ -10,6 +11,37 @@ const bind = (selection: NonNullable<OfficeCardTarget['selection']>) => ({
 })
 
 describe('Office AI card write scope', () => {
+  it('offers rectangular data only for a single Excel selection and resolves native values in row order', () => {
+    const target = bind({ format: 'xlsx', sheet: 'Data', range: '$Z$8:$AB$9' })
+    const multi = bind({ format: 'xlsx', sheet: 'Data', ranges: ['Z8:AB8', 'Z9:AB9'] })
+    const definition = (card?: OfficeCardTarget) => officeCardMutationSchema('office.edit', 'xlsx', card?.selection)
+    const ordinary = definition()
+    expect(definition(target)).toHaveProperty('properties.content.anyOf.1.properties.edits.items.type', 'array')
+    expect(definition(multi)).toEqual(ordinary)
+    expect(definition()).toEqual(ordinary)
+    const data = [['0012', true, null], [7, { formula: 'Z9+1' }, { time: '12:20' }]]
+    const call = { name: 'office.edit', input: { path: target.path, preview: true, content: { format: 'xlsx', edits: data } } }
+    expect(officeContentSchemas['office.edit'].safeParse(call.input).success).toBe(false)
+    expect(() => expandOfficeCardMatrix(multi, call)).toThrow('矩形')
+    const input = expandOfficeCardMatrix(target, call)!
+    expect(input.preview).toBe(true)
+    expect(input.content.edits).toEqual(['Z8', 'AA8', 'AB8', 'Z9', 'AA9', 'AB9'].map((cell, index) =>
+      ({ sheet: 'Data', cell, value: data.flat()[index] })))
+    const explicit = { ...call, input }
+    expect(expandOfficeCardMatrix(target, explicit)).toBeUndefined()
+    expect(bindOfficeCardEdit(target, explicit)).toBe(explicit)
+    expect(officeCardProposal(target, explicit)).toContain('Data!AA9 → Z9+1')
+  })
+  it('never pads, truncates or redirects a matrix to a second location', () => {
+    const target = bind({ format: 'xlsx', sheet: 'Current', ranges: ['B2:C3'] })
+    const expand = (edits: unknown, more = {}) => expandOfficeCardMatrix(target, { name: 'office.edit',
+      input: { path: target.path, content: { format: 'xlsx', edits, ...more } } })
+    expect(() => expand([[1, 2]])).toThrow('2 行 2 列')
+    expect(() => expand([[1, 2], [3]])).toThrow('2 行 2 列')
+    expect(() => expand([[1, 2], [3, 4, 5]])).toThrow('2 行 2 列')
+    expect(() => expand([[1, 2], [3, 4]], { sheet: 'Other' })).toThrow()
+    expect(expand([[1, 2], [3, 4]])?.content.edits.at(-1)).toEqual({ sheet: 'Current', cell: 'C3', value: 4 })
+  })
   it('checks every destination cell of a range copy and both written areas of a cut', () => {
     const target = bind({ format: 'xlsx', sheet: 'Data', range: 'C3:E6' })
     const edit = (mode: 'copy' | 'cut', sheet: string, range: string, targetCell: string, targetSheet = 'Data') => ({ name: 'office.edit', input: { path: target.path,

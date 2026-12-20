@@ -1,9 +1,10 @@
 import path from 'node:path'
-import { officeContentSchemas } from '../../../core/tools/OfficeContentTools'
+import { officeContentSchemas, xlsxCardMatrixSchema, xlsxCardRectangle } from '../../../core/tools/OfficeContentTools'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
 import { toolRegistration } from '../../../core/tools/ToolCatalog'
 import { xlsxRangeTransferBounds } from '../../../shared/workbench/xlsxRangeTransfer'
+import { cellName } from '../../../shared/workbench/xlsxCoordinates'
 import { xlsxSelectionContains, xlsxSelectionCovers, xlsxSelectionRectangles } from '../../../shared/workbench/xlsxSelection'
 
 /** Auxiliary tools use the main run's grants; a strict selection cannot use another writer. */
@@ -21,6 +22,24 @@ export function validateOfficeCardPath(target: OfficeCardTarget, filename: strin
   const expected = path.resolve(target.path), actual = path.resolve(filename)
   if (process.platform === 'win32' ? expected.toLowerCase() !== actual.toLowerCase() : expected !== actual)
     throw new Error('此编辑卡仅能操作打开时选中的文件。')
+}
+
+/** Expand one actual edit operation before the normal cell scope, version,
+ * approval and write checks. Never infer an operation from the reply. */
+export function expandOfficeCardMatrix(target: OfficeCardTarget, call: ModelToolCall) {
+  const edits = (call.input as { content?: { edits?: unknown[] } } | null)?.content?.edits
+  if (call.name !== 'office.edit' || !Array.isArray(edits?.[0])) return
+  const area = xlsxCardRectangle(target.selection)
+  if (!area) throw new Error('二维数据需要一个明确的 Excel 矩形选区。')
+  const input = xlsxCardMatrixSchema.parse(call.input)
+  const { first, last, sheet } = area
+  const rows = last.row - first.row + 1, columns = last.column - first.column + 1
+  const values = input.content.edits
+  if (values.length !== rows || values.some(row => row.length !== columns))
+    throw new Error(`二维数据须与选区一致，共 ${rows} 行 ${columns} 列。未修改任何单元格。`)
+  return { ...input, content: { format: input.content.format, edits: values.flatMap((row, r) => row.map((value, c) => ({
+    sheet, cell: cellName({ row: first.row + r, column: first.column + c }), value,
+  }))) } }
 }
 
 export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall, resolved = false): ModelToolCall {

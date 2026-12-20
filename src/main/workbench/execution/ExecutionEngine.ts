@@ -97,7 +97,7 @@ import { programmaticTools } from '../../../core/tools/ProgrammaticTools'
 import type { NativeCollaborationPeer, NativeDelegationMessage, NativeRunIdentity } from '../../../shared/workbench/delegation'
 import { hostWorkFactSignature } from './hostWorkFacts'
 import { ExecutionModelImageProjection } from './ExecutionModelImageProjection'
-import { bindOfficeCardEdit, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
+import { bindOfficeCardEdit, expandOfficeCardMatrix, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
 import { discloseProducedJobTools } from './jobToolDiscovery'
 import { creationExperienceFlowFacts, creationExperienceObservations, mergeExperienceFlowDecisions, rebindExperienceFlowDecisions } from './creationExperienceFlow'
 import { existingDeliveryStart, existingDeliveryTool, inlineProgramStart, workflowTool, workflowInputSchema, workflowAdvancedInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
@@ -2283,7 +2283,7 @@ export class ExecutionEngine {
     const hostVisible = (name: string) => initialHostToolVisible(name, profile) || hostLoaded(name)
     const cardFormat = officeCard ? path.extname(officeCard.path).slice(1).toLowerCase() : undefined
     return [...definitions.map(tool => ({ name: tool.name, description: tool.description,
-      inputSchema: officeCardMutationSchema(tool.name, cardFormat) ?? tool.schema as ModelJsonObject })),
+      inputSchema: officeCardMutationSchema(tool.name, cardFormat, officeCard?.selection) ?? tool.schema as ModelJsonObject })),
       ...programmaticTools.filter(tool => hostVisible(tool.name)),
       ...(hostVisible(workflowTool.name) || this.active.get(runId)?.record.workflow ? [structuredClone(workflowTool)] : []),
       ...this.workspaceFileTools(permission, workspaceRoot).filter(tool => hostVisible(tool.name)),
@@ -4990,10 +4990,12 @@ export class ExecutionEngine {
         (prior.call.input as { onlySelection?: boolean } | null)?.onlySelection === true)
       if (alreadyRestricted && !officeCardAuxiliaryAllowed(tool.call.name)) throw new Error('仅修改选区任务不能通过其他文件或文档写入工具绕过范围限制。')
       if (tool.call.name === 'office.edit' || tool.call.name === 'office.deepEdit' || tool.call.name === 'office.acceptCandidate') {
+        const matrix = expandOfficeCardMatrix(officeCard, tool.call)
+        if (matrix) tool.call.input = matrix
         const input = officeContentSchemas[tool.call.name].parse(tool.call.input)
         const previousEdits = priorOfficeEdits
         const restricted = alreadyRestricted || input.onlySelection
-        if (restricted) {
+        if (restricted || matrix) {
           bindOfficeCardEdit(officeCard, tool.call)
           const selection = officeCard.selection
           const lastScoped = previousEdits.findLast(prior => (prior.call.input as { onlySelection?: boolean } | null)?.onlySelection === true
@@ -5002,14 +5004,14 @@ export class ExecutionEngine {
           const stable = selection?.format === 'xlsx' || selection?.format === 'pptx' && !selection.text
           const previousVersion = stable && lastScoped?.result?.kind === 'read'
             ? (lastScoped.result.data as { binding?: { fileVersion?: string } }).binding?.fileVersion : undefined
-          // A newly observed revision may have inserted a row before the selected PPTX cells.
+          // A newly observed revision may have inserted a row before the selected cells.
           // Only our own confined edit can advance their captured coordinates.
-          const tableCells = selection?.format === 'pptx' && selection.tableCells
+          const tableCells = matrix || selection?.format === 'pptx' && selection.tableCells
           const expectedVersion = (tableCells ? previousVersion : stable ? input.expectedVersion ?? previousVersion : undefined) ?? officeCard.fileVersion
           if (tableCells && input.expectedVersion && input.expectedVersion !== expectedVersion)
             throw new Error('表格选区版本已变化。请重新选中要修改的单元格。')
           if (input.expectedVersion && input.expectedVersion !== expectedVersion) throw new Error('精确文字选区已变化。请核对原文字范围，避免覆盖其他输入。')
-          tool.call = { ...tool.call, input: { ...input, onlySelection: true, expectedVersion } }
+          tool.call = { ...tool.call, input: { ...input, ...(restricted && { onlySelection: true }), expectedVersion } }
         }
       }
     } catch (error) { filePreflightError = error instanceof Error ? error.message : String(error) }

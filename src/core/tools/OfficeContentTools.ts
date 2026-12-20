@@ -4,6 +4,9 @@ import { officeAgentObjectEditSchema, officeObjectSourceTargetSchema } from '../
 import { officeCandidateContentSchema } from '../../shared/workbench/officeCandidate'
 import { officeTableTargetSchema } from '../../shared/workbench/officeFields'
 import { xlsxFindSchema } from '../../shared/workbench/xlsxProductivity'
+import { cellValue } from '../../shared/workbench/xlsxCreation'
+import { xlsxSelectionRectangles } from '../../shared/workbench/xlsxSelection'
+import type { OfficeCardTarget } from '../../shared/workbench/fileContext'
 import type { ModelJsonObject } from '../../shared/workbench/modelProvider'
 
 const path = z.string().min(1).max(32767)
@@ -52,16 +55,32 @@ export type OfficeContentToolName = keyof typeof officeContentSchemas
 export const isOfficeContentTool = (name: string): name is OfficeContentToolName => Object.hasOwn(officeContentSchemas, name)
 const cardMutationSchemas = new Map<string, ModelJsonObject>()
 
+// This shorthand has no destination of its own. It is only offered and
+// resolved on a card whose captured selection supplies exactly one rectangle.
+export function xlsxCardRectangle(selection: OfficeCardTarget['selection']) {
+  if (selection?.format !== 'xlsx') return
+  const areas = xlsxSelectionRectangles(selection)
+  if (areas.length === 1) return { sheet: selection.sheet, ...areas[0] }
+}
+const selectedCells = z.strictObject({
+  format: z.literal('xlsx'),
+  edits: z.array(z.array(cellValue).min(1)).min(1)
+    .describe('替换当前单一矩形选区时可直接给出同样行列数的二维数据，从左上角逐行填入。null 清空该格。'),
+})
+export const xlsxCardMatrixSchema = officeContentSchemas['office.edit'].extend({ content: selectedCells })
+
 /** A bound card can edit one existing file. Omit other formats' parameter
  * branches without changing tool availability, authorizations or execution schemas. */
-export function officeCardMutationSchema(name: string, format?: string): ModelJsonObject | undefined {
+export function officeCardMutationSchema(name: string, format?: string, selection?: OfficeCardTarget['selection']): ModelJsonObject | undefined {
   if ((name !== 'office.edit' && name !== 'office.deepEdit') || !['docx', 'xlsx', 'pptx'].includes(format ?? '')) return
-  const key = `${name}:${format}`
+  const matrix = name === 'office.edit' && format === 'xlsx' && !!xlsxCardRectangle(selection)
+  const key = `${name}:${format}:${matrix}`
   let schema = cardMutationSchemas.get(key)
   if (!schema) {
     const ordinary = officeAgentEditContentSchema.options.find(branch => branch.shape.format.safeParse(format).success)!
     const content = name === 'office.edit'
-      ? format === 'xlsx' ? ordinary : z.union([ordinary, fieldEdit.extend({ format: z.literal(format!) })])
+      ? matrix ? z.union([ordinary, selectedCells])
+        : format === 'xlsx' ? ordinary : z.union([ordinary, fieldEdit.extend({ format: z.literal(format!) })])
       : z.union(officeAgentObjectEditSchema.options.filter(branch => branch.shape.format.safeParse(format).success)
         .map(branch => branch.extend({ format: z.literal(format!) })))
     schema = { ...(z.toJSONSchema(officeContentSchemas[name].extend({ content })) as ModelJsonObject), type: 'object' }
