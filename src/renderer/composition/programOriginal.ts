@@ -1,5 +1,6 @@
 import { zip } from 'fflate'
 import type { WebData } from '../../components/web/data'
+import { portablePrograms, type CompileWebProgram } from '../../components/web/portablePrograms'
 import { capturedClassicScript } from '../../components/web/authoredDocumentBootstrap'
 import { localModulePath } from '../../components/web/moduleGraph'
 import { resolveWebJavaScriptResources, resolveWebResourceBindings } from '../../components/web/resources'
@@ -83,13 +84,15 @@ function unpackClassicScripts(html: string, files: Record<string, Uint8Array>) {
 /** Export a derived directory. Keep the retained source and the GLX history
  * intact. Use ordinary HTML where there is an exact field, and the existing
  * portable HTML consumer where a change depends on layout or program state. */
-async function programFilesWithCanvas(target: ProgramTarget, id: string, single = false) {
+async function programFilesWithCanvas(target: ProgramTarget, id: string, single = false, compile?: CompileWebProgram) {
   const item = target.project.instances[id]
   const instance = item && resolveProgramOriginal(target.project, item)
   if (!instance || !instance.authoring?.programOriginal && !isLinkableProgram(target.project, instance))
     throw new Error('请从当前工程选择网页程序。')
   const data = instance.data as WebData, encoder = new TextEncoder()
-  const original = instance.authoring?.programOriginal && await readProgramOriginal(target, id)
+  // A built project runs its current HTML and JS, not the JSX sources retained
+  // for editing. Apply the same canvas records to that projection at export.
+  const original = !compile && instance.authoring?.programOriginal ? await readProgramOriginal(target, id) : undefined
   const canvas = original && programCanvasEntry(instance, target.resources.assets, 'materialize')
   if (original && !canvas) throw new Error('无法把当前程序的修改对应到网页原稿。可以单独取出采用时源码，或交付当前 GLX。')
   const files: Record<string, Uint8Array> = original?.files ?? Object.create(null)
@@ -119,18 +122,21 @@ async function programFilesWithCanvas(target: ProgramTarget, id: string, single 
   // Programs created directly in a GLX have current author HTML but no
   // imported folder. Resolve only this instance's actual source references.
   let html = canvas?.text ?? data.html
+  const scripts: Record<string, string> = Object.create(null)
   if (!original) {
     const projected = resolveWebResourceBindings(instance, assetUrl, message => notices.push(message), undefined, 'portable-source')
     html = (projected.data as WebData).html
+    if (compile) html = html.replace(/^\uFEFF/, '')
     for (const [key, source] of Object.entries(data.modules ?? {})) {
       const path = localModulePath(key.split(/[?#]/, 1)[0], entry, true)
       if (!path || path === entry || !documentRelativePathSchema.safeParse(path).success || Object.hasOwn(files, path))
         throw new Error('无法为「' + key + '」确定唯一的网页模块路径。请核对当前程序。')
       const module = /\.css$/i.test(path) ? source.replace(/cw-resource:[a-zA-Z0-9_.-]+/g, reference => resourceUrl(reference))
         : resolveWebJavaScriptResources(source, reference => resourceUrl(reference), true)
-      files[path] = encoder.encode(module)
+      if (compile) scripts[key] = module
+      else files[path] = encoder.encode(module)
     }
-    if (data.modules && Object.keys(data.modules).length) notices.push('网页含模块，请从本地网页服务打开 index.html。')
+    if (!compile && data.modules && Object.keys(data.modules).length) notices.push('网页含模块，请从本地网页服务打开 index.html。')
   }
   // Translation is an increment on top of computed CSS, not a replacement
   // for a pre-existing translate declaration or a percentage anchor.
@@ -226,7 +232,8 @@ async function programFilesWithCanvas(target: ProgramTarget, id: string, single 
     notices.push('页面文字替换规则保留在入口文件末尾，脚本生成文字后仍会应用。')
   }
   for (const [path, text] of canvas?.changed ?? []) if (path !== entry) files[path] = encoder.encode(programMemberWithBom(files[path], text))
-  files[entry] = original ? encoder.encode(programMemberWithBom(files[entry], html)) : encodePortableHtml(unpackClassicScripts(html, files))
+  if (compile) files[entry] = encodePortableHtml(await portablePrograms(id, html, scripts, compile))
+  else files[entry] = original ? encoder.encode(programMemberWithBom(files[entry], html)) : encodePortableHtml(unpackClassicScripts(html, files))
   return { name, entry, files, notices }
 }
 
@@ -236,8 +243,8 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
 }
 
 /** Keep the page's own viewport and media queries without the slide player. */
-export async function standaloneProgramHtml(target: ProgramTarget, id: string) {
-  const { entry, files, notices } = await programFilesWithCanvas(target, id, true)
+export async function standaloneProgramHtml(target: ProgramTarget, id: string, compile?: CompileWebProgram) {
+  const { entry, files, notices } = await programFilesWithCanvas(target, id, true, compile)
   if (Object.keys(files).length !== 1)
     throw new Error('此网页还需要其他文件。请使用「取出含画布修改的源码」保留完整目录。')
   const html = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(files[entry])

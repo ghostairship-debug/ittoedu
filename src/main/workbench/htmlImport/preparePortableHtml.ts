@@ -1,5 +1,4 @@
-import { authoredDocumentBootstrap, authoredDocumentProgramsSource } from '../../../components/web/authoredDocumentBootstrap'
-import { webModuleCompilationInput, type WebRuntimeData } from '../../../components/web/moduleGraph'
+import { portablePrograms } from '../../../components/web/portablePrograms'
 import type { InMemoryComponentCompilation } from '../../../core/components/compilation/InMemoryComponentCompilation'
 import type { ComponentProjectFileInput } from '../../../core/projectFiles/componentPlatform'
 import { ToolError } from '../../../core/tools/ToolError'
@@ -52,19 +51,7 @@ export async function preparePortableHtml(group: ComponentProjectFileInput | Off
     if (handled.size) htmlSource = patchHtmlAuthoringRecords(htmlSource, records)
     else if (offline) htmlSource = refreshHtmlAuthoringConsumer(htmlSource)
   }
-  const document: WebRuntimeData = { html: embed(htmlSource) }
-  if (closure.modules) {
-    document.modules = Object.fromEntries(Object.entries(closure.modules).map(([key, code]) => [key, embed(code)]))
-    const prepared = webModuleCompilationInput(document)
-    if (!prepared) throw unavailable('未找到本地 ES 模块的执行入口。')
-    const result = await compilation.compile(prepared.input)
-    if (result.status !== 'ready') throw unavailable(result.diagnostics.map(item => item.message).join('；'))
-    if (!result.artifact.modules) throw unavailable('缺少本地 ES 模块编译结果。')
-    document.moduleGraph = { modules: result.artifact.modules, entries: prepared.entries }
-  }
-  const html = document.moduleGraph || /data-cw-(?:defer|async)|data-guoling-classic-source/i.test(document.html)
-    ? authoredDocumentBootstrap(document, { instanceId: group.filename, nonce: 'standalone', resources: {},
-      programsOnly: true, bridge: authoredDocumentProgramsSource })
-    : document.html
-  return encodePortableHtml(html)
+  const modules = closure.modules && Object.fromEntries(Object.entries(closure.modules).map(([key, code]) => [key, embed(code)]))
+  return encodePortableHtml(await portablePrograms(group.filename, embed(htmlSource), modules,
+    input => compilation.compile(input), unavailable))
 }

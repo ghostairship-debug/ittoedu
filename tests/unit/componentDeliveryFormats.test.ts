@@ -105,6 +105,40 @@ it('exports the whole native document with its viewport and current edits from t
   }
 })
 
+it('delivers a single full-page program in its own viewport but keeps an authored slide placement', async () => {
+  const { project, snapshot } = documentProgram()
+  setRootContainers(project, [{ id: 'screen', kind: 'slide', title: '整页', childIds: ['app'], designSize: { width: 720, height: 540 } }])
+  const app = project.instances.app!
+  app.frame = { width: 720, height: 540, transform: [1, 0, 0, 1, 0, 0] }
+  const html = async () => (await buildComponentDelivery(courseDeliverySnapshot(snapshot)!, 'single-html', { compile })).artifacts[0].html!
+  expect(await html()).not.toContain('id="course-data"')
+  app.frame.transform[4] = 12
+  expect(playback(await html()).course.entry?.rootInstanceId).toBe('screen')
+  app.frame.transform[4] = 0
+  project.instances.screen!.container!.background = { color: '#cbaabc' }
+  expect(playback(await html()).course.entry?.rootInstanceId).toBe('screen')
+})
+
+it('packs the loaded module and hand edit into one normal offline page without asking for a web server', async () => {
+  const { project, snapshot } = documentProgram()
+  const app = project.instances.app!
+  app.data = { html: '\uFEFF<!doctype html><html><head><title>晚场</title></head><body><h1>手改标题</h1>' +
+    '<script type="module" src="./assets/check.js"></script></body></html>',
+    modules: { 'assets/check.js': 'document.title+=" · 已载入"' } }
+  const result = await buildComponentDelivery(courseDeliverySnapshot(snapshot)!, 'single-html', {
+    compile: async source => ({ status: 'ready', source, cacheHit: false, durationMs: 0,
+      artifact: { format: 'esm', code: '', css: '', diagnostics: [], modules: Object.fromEntries(
+        Object.entries(source.files).map(([path, code]) => [path, { code, imports: [] }])) } }),
+  })
+  const reader = new DOMParser().parseFromString(result.artifacts[0].html!.replace(/^\uFEFF/, ''), 'text/html')
+  expect(reader.compatMode).toBe('CSS1Compat')
+  expect(reader.querySelector('h1')?.textContent).toBe('手改标题')
+  expect(reader.getElementById('course-data')).toBeNull()
+  expect(reader.querySelector('script[src]')).toBeNull()
+  expect([...reader.scripts].some(s => s.textContent?.includes('已载入'))).toBe(true)
+  expect(JSON.stringify(result.report)).not.toContain('本地网页服务')
+})
+
 it.each(['camera', 'progress', 'navigation'])('keeps the host of a single program that depends on %s', async feature => {
   const { project, snapshot } = documentProgram(feature === 'camera' ? ''
     : feature === 'progress' ? 'window.courseProgressReady.then(port => port.read())'

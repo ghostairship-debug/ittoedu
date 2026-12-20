@@ -22,7 +22,8 @@ import { base64ToBytes } from '../../../shared/base64'
 import { bytesToDataUrl } from '../base64'
 import { resolveCourseProjectDeliveryFindingRoute } from '../../diagnostics/projectHealthNavigation'
 import { componentDeliveryPages } from './deliveryPages'
-import { componentDefinitionBuiltinKey, componentSurface, componentSurfaces, hasEmbeddedDocumentView,
+import { identityTransform } from '../../../shared/contracts/component-platform/frame'
+import { componentContainerBuiltinKey, componentDefinitionBuiltinKey, componentSurface, componentSurfaces, hasEmbeddedDocumentView,
   type ComponentInstance, type CourseProjectV10 } from '../../../shared/contracts/component-platform/project'
 import { componentStaticRootOmissions } from './presentation'
 
@@ -55,9 +56,29 @@ function requiresCourse(item: ComponentInstance) {
   return !!(item.container || item.childIds?.length || item.attachments?.length || item.stateBindings && Object.keys(item.stateBindings).length)
 }
 
-/** The work itself must be a complete browser document. A lone program on
- * a slide, a custom implementation or a presentation route still needs its host. */
-async function nativeWebDelivery(snapshot: DocumentSnapshot, format: 'single-html' | 'web-package') {
+/** A plain full-bleed slide can carry one self-contained document. Any
+ * layout, authored state or additional page still belongs to the player. */
+function documentRoot(project: CourseProjectV10, root: ComponentInstance) {
+  const page = root.container
+  if (!page) return root
+  const impl = root.implementationOverride ?? project.definitions[root.definitionId]?.implementation
+  if (page.kind !== 'slide' || !page.designSize || page.background || page.presentation
+    || impl?.kind !== 'builtin' || impl.key !== componentContainerBuiltinKey('slide')
+    || root.visible === false || root.playbackInitialVisibility === 'hidden' || root.frame || root.frameLink
+    || root.childIds?.length !== 1 || root.attachments?.length || root.stateBindings || root.authoring
+    || root.style && Object.keys(root.style).length) return
+  const child = project.instances[root.childIds[0]!], frame = child?.frame
+  const identity = identityTransform()
+  if (!frame || child?.frameLink || frame.width !== page.designSize.width || frame.height !== page.designSize.height
+    || !frame.transform.every((value, i) => value === identity[i])) return
+  return child
+}
+
+function needsWebHost(source: string) {
+  return /\b(?:courseProgressReady|courseNavigationReady|__runtime\.activity|__guolingRuntimeActivity)\b/.test(source)
+}
+
+async function nativeWebDelivery(snapshot: DocumentSnapshot, format: 'single-html' | 'web-package', compile: ComponentCompilePort) {
   const model = snapshot.model
   if (model.kind !== 'course-v10') return
   const { project } = model, id = project.entry?.rootInstanceId
@@ -67,7 +88,7 @@ async function nativeWebDelivery(snapshot: DocumentSnapshot, format: 'single-htm
   if (logic?.courseState.length || logic?.navigationGuards.length || logic?.network?.connectOrigins?.length
     || project.media || project.background || playback?.controls === 'canvas'
     || playback?.presenter.additionalBindings.length || playback?.presenter.strategy === 'authored-command') return
-  const item = project.instances[id]
+  const root = project.instances[id], item = root && documentRoot(project, root)
   if (!item || !isLinkableProgram(project, item) || requiresCourse(item)
     || item.visible === false || item.playbackInitialVisibility === 'hidden' || item.tableLink
     || item.authoring?.programCameras?.length || item.authoring?.programBookmarks?.length
@@ -75,16 +96,16 @@ async function nativeWebDelivery(snapshot: DocumentSnapshot, format: 'single-htm
   const implementation = item.implementationOverride ?? project.definitions[item.definitionId]?.implementation
   if (!implementation || implementation.kind === 'source' && !await builtinWebRouteSource(implementation.source)) return
   const data = item.data as WebData
-  if (data.lessonPages || data.authoringRecords || htmlDocumentKind(data.html) !== 'document'
-    || /\b(?:courseProgressReady|courseNavigationReady|__runtime\.activity|__guolingRuntimeActivity)\b/.test(data.html)
+  if (data.lessonPages || data.authoringRecords || htmlDocumentKind(data.html.replace(/^\uFEFF/, '')) !== 'document'
+    || needsWebHost(data.html) || Object.values(data.modules ?? {}).some(needsWebHost)
     || format === 'web-package' && (data.resourceBindings || item.authoring?.resourceBindings)
     || collectBundledFontFamiliesInUse(data).length) return
   try {
-    if (webModuleCompilationInput(data)) return
-    const { html, notices } = await standaloneProgramHtml(model, id)
+    const graph = webModuleCompilationInput(data)
+    const { html, notices } = await standaloneProgramHtml(model, item.id, graph ? compile : undefined)
     return { html, diagnostics: [
-      ...webNetworkDiagnostics(data, ['instances', id, 'data']),
-      ...notices.map(message => ({ code: 'program-source', message, instanceId: id })),
+      ...webNetworkDiagnostics(data, ['instances', item.id, 'data']),
+      ...notices.map(message => ({ code: 'program-source', message, instanceId: item.id })),
     ] }
   } catch {
     // A directory or a resource that cannot be inlined still has the normal
@@ -158,7 +179,7 @@ export async function buildComponentDelivery(snapshot: CourseDeliverySnapshot, f
   const selectedPages = componentDeliveryPages(surfaces, format === 'single-html' || format === 'web-package' ? undefined : choices.pageIds)
   const native = !choices.programId && (format === 'web-package'
     || format === 'single-html' && options.singleHtmlMode !== 'online-lightweight')
-    ? await nativeWebDelivery(webSnapshot, format) : undefined
+    ? await nativeWebDelivery(webSnapshot, format, input => options.compile(input, options.signal, options.onProgress)) : undefined
   if (format === 'single-html') {
     const result = native ?? await buildComponentHtml(webSnapshot, options.compile, options.singleHtmlMode, options.signal, options.onProgress)
     note(result.diagnostics)
