@@ -37,6 +37,8 @@ import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSource
 import { dispatchRevealInExplorer } from '../workbench/revealInExplorer'
 import { proEditorRailController } from '../ui/proEditorRailController'
 import { revealCourseObject } from './revealCourseObject'
+import { storyboardArchiveMime } from '../../shared/document/fileResourceMime'
+import { CourseStoryboardOriginals } from './CourseStoryboardOriginals'
 import { OfficeBundleDialog, type OfficeBundleStart } from './OfficeBundleDialog'
 
 type Inspect = NonNullable<DocumentHostAPI['inspectCourseSources']>
@@ -344,6 +346,8 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
   }
 
   const sources = inventory?.internal ?? []
+  const storyboards = Object.values(project?.assets ?? {}).filter(asset => asset.mimeType === storyboardArchiveMime)
+  const total = sources.length + storyboards.length
   const linkedDocuments = sources.filter(source => (source.format === 'docx' || source.format === 'pptx')
     && Object.keys(project?.assets[source.id]?.officeCells ?? {}).length)
   function openBundle() {
@@ -360,6 +364,8 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     return panel?.movedTo ? '已移动' : panel?.notice ? '待核对' : panel?.locallyEdited ? '工程内已修改' : ''
   }
   const keyword = query.trim().toLowerCase()
+  const matchingStoryboards = filter === 'all' ? storyboards.filter(asset =>
+    ('分镜 ' + asset.filename).toLowerCase().includes(keyword)) : []
   const filtered = sources.filter(item => {
     if (filter === 'linked' && !item.origin || filter === 'review' && !status(item)) return false
     return matchesSource(item, keyword, panels.get(item.id)?.dependencies)
@@ -507,23 +513,28 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       <button type="button" aria-label="关闭工程原件" disabled={!!pending} onClick={close}><X size={17} /></button>
     </header>
     {!offsetTarget && <p>这里按当前稿显示引用关系。展开原件可管理来源或定位使用处。</p>}
-    {!offsetTarget && !!sources.length && <div className="course-originals__filter">
+    {!offsetTarget && total > 0 && <div className="course-originals__filter">
       <input type="search" className="form-input" aria-label="查找工程原件" placeholder="搜索名称、来源路径、页名或单元格"
         value={query} disabled={!!pending} onChange={e => setQuery(e.target.value)} />
       <select className="form-input" aria-label="筛选工程原件" value={filter} disabled={!!pending}
         onChange={e => setFilter(e.target.value)}>
-        <option value="all">全部原件 · {sources.length}</option>
+        <option value="all">全部原件 · {total}</option>
         <option value="linked">已关联来源 · {sources.filter(item => item.origin).length}</option>
         <option value="review">待核对或有手改 · {sources.filter(status).length}</option>
       </select>
     </div>}
+    {inventory && !offsetTarget && <CourseStoryboardOriginals originals={matchingStoryboards}
+      capture={capture} directory={directory}
+      disabled={!!pending || stale} onChange={() => setReload(value => value + 1)} />}
     {inventory && offsetTarget ? <div className="workspace-links__actions">
       {offsetControls(offsetTarget.instanceId, project?.instances[offsetTarget.instanceId]?.name || '当前程序', offsetTarget.recordKey)
         ?? <p>这处内容已没有手动位移。</p>}
-    </div> : inventory?.internal.length ? <EmbeddedSources sources={inventory.internal} actions={actions}
+    </div> : matchingStoryboards.length && !filtered.length ? null
+      : inventory?.internal.length ? <EmbeddedSources sources={inventory.internal} actions={actions}
       filtered={filtered} status={status} selected={project?.id === inventory.projectId ? selected : undefined}
       locate={pending ? undefined : instanceId => { close(); void revealCourseObject({ projectId: inventory.projectId, instanceId }) }} />
-      : inventory ? <p>当前没有内嵌文稿、设计、程序或原图。可从元素面板或工作空间文件树放入。</p>
+      : inventory ? <p>{total ? '没有匹配的原件。可以更换关键词或筛选条件。'
+        : '当前没有内嵌文稿、设计、程序或原图。可从元素面板或工作空间文件树放入。'}</p>
         : !issue && <p role="status">正在读取原件…</p>}
     <footer>
       {issue && <span role="alert">{issue}</span>}

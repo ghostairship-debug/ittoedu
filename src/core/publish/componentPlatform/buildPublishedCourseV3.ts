@@ -1,6 +1,7 @@
 import { componentAssetIds, createComponentReferenceCapture } from '../../components/library/references'
 import { builtinWebRouteSource } from '../../components/source/builtinSources'
 import { componentBackgroundAssetIds } from '../../../shared/componentBackgroundPaint'
+import { storyboardArchiveMime } from '../../../shared/document/fileResourceMime'
 import { componentDefinitionBuiltinKey, resolveComponentPresentation, resolveComponentBackground } from '../../../shared/contracts/component-platform/project'
 import type { ComponentAsset, ComponentImplementation, ComponentInstance, CourseProjectV10, JsonObject } from '../../../shared/contracts/component-platform/project'
 import type { PublishedCourseV4, PublishedDefinition, PublishedImplementation, PublishedInstance } from '../../../shared/contracts/component-platform/published'
@@ -298,7 +299,7 @@ export async function buildPublishedCourseV4(
     code: 'network-dependency', message: `课程声明网络地址 ${origin}；导出保留网络行为，相应功能在离线时需要网络。`, path: ['logic', 'network', 'connectOrigins'],
   })
   for (const [id, original] of Object.entries(project.assets)) {
-    if (original.workbookVersion || original.officeVersion || original.designVersion ||
+    if (original.workbookVersion || original.officeVersion || original.designVersion || original.mimeType === storyboardArchiveMime ||
       original.programDirectory || original.programFileVersion || isProjectPythonScript(original.path)) continue
     if(!assetIds.has(id))continue
     check()

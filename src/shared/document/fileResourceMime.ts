@@ -1,5 +1,8 @@
 export const originalImageExtensions = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'] as const
 
+/** A Studio project with its original footage and captions, never a playback asset. */
+export const storyboardArchiveMime = 'application/vnd.guoling.storyboard+zip'
+
 export function originalImageExtension(name: string, mime?: string) {
   const suffix = name.split('.').pop()?.toLowerCase()
   return originalImageExtensions.find(type => type === suffix && (!mime || fileResourceMime(name) === mime))

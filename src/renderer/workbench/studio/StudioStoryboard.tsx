@@ -12,11 +12,17 @@ import { readStoryDraft, saveStoryDraft, type StoryDraft } from './storyboardSto
 import { inspectShot, playStory, preparePreview, webmSupported } from './storyboardMedia'
 import { StudioObjectAi } from './StudioObjectAi'
 import { applyTimeline, resolveClip, resolveTimeline, timelineHint, timelineItem, timelineSummary } from './storyboardAi'
+import './studio.css'
 import './studioStoryboard.css'
 
 interface Props {
   workspaceId: string
-  onInsert(text: string): void
+  onInsert?(text: string): void
+  embedded?: {
+    initial: StoryProject
+    update(project: StoryProject): Promise<void>
+    close(): void
+  }
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : '无法完成分镜操作。'
@@ -48,7 +54,7 @@ function ShotPanel({ workspaceId, busy, shot, index, count, splitAt, crowded, on
   return <aside className="story-inspector">
     <div className="studio-row story-inspector-title">
       <strong>镜头 {index + 1}</strong><span>{storyTime(shotSeconds(shot))}</span>
-      <StudioObjectAi tool="storyboard" scope={'storyboard:' + workspaceId} label="当前镜头" disabled={busy}
+      {workspaceId && <StudioObjectAi tool="storyboard" scope={'storyboard:' + workspaceId} label="当前镜头" disabled={busy}
         items={[{ id: shot.id, label: (isVideo ? '视频镜头 ' : '静帧镜头 ') + (index + 1),
           values: isVideo ? { ...values, start: shot.start, rate, muted: shot.muted } : values }]}
         hint={'caption 为字幕，最多 300 字。fit 用 contain 完整显示或 cover 裁切铺满。指定片长可用 intent.seconds，软件根据入点计算出点。' +
@@ -58,7 +64,7 @@ function ShotPanel({ workspaceId, busy, shot, index, count, splitAt, crowded, on
         apply={([{ patch }]) => {
           const error = onPatch(patch)
           if (error) throw new Error(error)
-        }}/>
+        }}/>}
     </div>
     <p title={shot.name}>{shot.name}</p>
     <div className="story-fields">
@@ -117,9 +123,10 @@ export function StudioStoryboard(props: Props) {
   return <WorkspaceStoryboard key={props.workspaceId} {...props} />
 }
 
-function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
+function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
   const surface = useWorkbenchSurface()
-  const inspectorHost = surface?.storyboardInspectorHost
+  const inspectorHost = embedded ? null : surface?.storyboardInspectorHost
+  const initial = embedded?.initial
   const [project, setProject] = useState<StoryProject>(emptyStory)
   const [posters, setPosters] = useState<Record<string, string>>({})
   const [cursor, setCursor] = useState(0)
@@ -154,7 +161,8 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
 
   useEffect(() => {
     const controller = new AbortController(), signal = controller.signal
-    void readStoryDraft(workspaceId).then(async data => {
+    const source = initial ? Promise.resolve({ ...initial, revision: null }) : readStoryDraft(workspaceId)
+    void source.then(async data => {
       if (signal.aborted) return
       draft.current = data
       setProject(data)
@@ -166,7 +174,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
       }
     }).catch(e => { if (!signal.aborted) setError(message(e)) })
     return () => { controller.abort(); operation.current?.abort() }
-  }, [workspaceId])
+  }, [workspaceId, initial])
 
   const previewAt = current ? Math.max(shot.start, Math.min(shot.end - .001, sourceAt(shot, cursor - current.start))) : 0
   const previewSource = shot && media.get(shot.asset)
@@ -215,6 +223,8 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
       setError('')
       setStatus('')
       setCursor(time)
+      // Only an explicit update commits the local editor draft to the GLX document.
+      if (embedded) return
       void saveStoryDraft(workspaceId, before, changed).then(() => {
         if (draft.current === changed) setSaved(true)
       }).catch(e => setStorageError(previous => previous || message(e)))
@@ -350,13 +360,20 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
     </details>}
   </fieldset> : null
   const progress = job === '正在合成' ? '正在合成，请保持窗口可见' : job || status ||
-    (storageError ? '本机未保存' : saved ? '已保存在本机' : ready ? '保存中…' : '正在读取')
+    (embedded ? saved ? '工程原件' : '未更新本稿' :
+      storageError ? '本机未保存' : saved ? '已保存在本机' : ready ? '保存中…' : '正在读取')
   const summary = progress + ' · ' + rows.length + ' 个镜头'
   return <section className="storyboard" aria-label="视频分镜" onBlur={() => { history.current.editing = undefined }}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }}
     onDrop={e => {
       if (e.dataTransfer.files.length) { e.preventDefault(); if (!busy) importFiles(Array.from(e.dataTransfer.files)) }
     }}>
+    {embedded && <div className="studio-row embedded-story-actions">
+      <strong>工程内分镜</strong>
+      <button type="button" disabled={!!job} onClick={embedded.close}>{saved ? '关闭分镜' : '放弃本次修改'}</button>
+      <button type="button" className="studio-run" disabled={busy || saved || !rows.length}
+        onClick={() => void run('正在打包', () => embedded.update(draft.current))}>更新本稿</button>
+    </div>}
     <input ref={add} hidden multiple aria-label="添加本机素材" type="file" accept={storyboardTypes.join(',')}
       onChange={e => { importFiles(Array.from(e.target.files ?? [])); e.target.value = '' }}/>
     <input ref={subtitles} hidden aria-label="选择 WebVTT 字幕" type="file" accept=".vtt,text/vtt"
@@ -374,8 +391,8 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
         <button type="button" title="重做分镜编辑" aria-label="重做分镜编辑" onClick={() => undo(true)} disabled={busy || !history.current.redo.length}><Redo2 size={16}/></button>
       </> },
       { id: 'media', priority: 6, content: <button type="button" disabled={busy} onClick={() => add.current?.click()}><ImagePlus size={16}/>添加素材</button> },
-      { id: 'design', priority: 3, content: <button type="button" disabled={busy} onClick={() => importFiles('design')}
-        title="将该工作区当前设计的已保存画面作为新镜头，后续修改互不影响">加入当前设计</button> },
+      ...(workspaceId ? [{ id: 'design', priority: 3, content: <button type="button" disabled={busy} onClick={() => importFiles('design')}
+        title="将该工作区当前设计的已保存画面作为新镜头，后续修改互不影响">加入当前设计</button> }] : []),
       { id: 'ratio', priority: 2, content: <select aria-label="画幅" title={'画幅 · ' + width + ' × ' + height}
         disabled={busy} value={story.ratio} onChange={e => commit({ story: { ...story, ratio: e.target.value as Story['ratio'] }, media }, cursor)}>
         {Object.keys(frameSizes).map(key => <option key={key}>{key}</option>)}
@@ -439,7 +456,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
         <input type="range" aria-label="播放位置" min={0} max={total} step=".01" value={cursor} disabled={busy}
           onChange={e => setCursor(Number(e.currentTarget.value))}/>
         <time>{storyTime(total)}</time>
-        <StudioObjectAi tool="storyboard" scope={'timeline:' + workspaceId} label="整条分镜" buttonLabel="AI 编排分镜"
+        {workspaceId && <StudioObjectAi tool="storyboard" scope={'timeline:' + workspaceId} label="整条分镜" buttonLabel="AI 编排分镜"
           selectionReference={false} disabled={busy} items={story.shots.map(timelineItem)}
           hint={`当前画幅 ${story.ratio}，总时长 ${round(total)} 秒。${timelineHint}`}
           resolve={(changes, intent) => resolveTimeline(story.shots, changes, intent)}
@@ -448,11 +465,11 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
             const next = applyTimeline(story.shots, changes)
             const reason = setShots(next, next.findIndex(item => item.id === shot.id))
             if (reason) throw new Error(reason)
-          }}/>
-        <button type="button" className="story-to-draft" title="仅将镜头时间、文件名与字幕写入 AI 草稿" aria-label="分镜写入草稿"
+          }}/>}
+        {onInsert && <button type="button" className="story-to-draft" title="仅将镜头时间、文件名与字幕写入 AI 草稿" aria-label="分镜写入草稿"
           disabled={busy} onClick={() => { try { onInsert(storyPrompt(story)) } catch (e) { setError(message(e)) } }}>
           <MessageSquarePlus size={15}/><span>分镜写入草稿</span>
-        </button>
+        </button>}
       </div>
       <div className="story-clips" ref={timeline} role="list" aria-label="镜头序列">
         {rows.map(({ shot: item, start, end }, i) =>

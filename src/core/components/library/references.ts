@@ -6,6 +6,7 @@ import { componentInteractionDataSchema, remapComponentInteractionData } from '.
 import type { LibraryIdentityMap } from './types'
 import { isWebDocumentDeclaration } from '../source/sourceDocumentDeclaration'
 import { componentBackgroundAssetIds } from '../../../shared/componentBackgroundPaint'
+import { storyboardArchiveMime } from '../../../shared/document/fileResourceMime'
 import { feedbackDataSchema, visibilityDataSchema } from '../../../components/input/behaviors'
 import { remapDesignLayerJumps } from '../../course/designLayerJumps'
 
@@ -147,7 +148,7 @@ export function createComponentReferenceCapture(project: CourseProjectV10, resou
         }
       }
       if (dynamic) for (const asset of Object.values(current.assets)) {
-        if (!asset.programFileVersion) ids.add(asset.id)
+        if (!asset.programFileVersion && asset.mimeType !== storyboardArchiveMime) ids.add(asset.id)
       }
       result = { assetIds: [...ids], dynamic }
     }
