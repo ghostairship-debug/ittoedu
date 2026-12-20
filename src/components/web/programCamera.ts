@@ -169,6 +169,15 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     hide()
     active = ''
   }
+  const choose = (id: string | number) => { active = id; show(true); placeControls?.() }
+  // The directory can choose a saved shot just before the normal trial starts.
+  // Keep the edit canvas untouched until refresh sees playback on this mount.
+  const visit = (id: string) => {
+    if (!read()?.some(frame => frame.id === id)) return false
+    if (host) choose(id)
+    else active = id
+    return true
+  }
   const mount = () => {
     const name = frames.length ? '镜头' : '讲解'
     host = doc.createElement('div')
@@ -177,7 +186,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
       ';right:8px;top:50%;z-index:2147483646;max-width:calc(100% - 16px)'
     const shadow = host.attachShadow({ mode: 'open' })
     const style = doc.createElement('style')
-    style.textContent = 'div{display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:#17382fee;box-shadow:0 2px 8px #0003;font:13px system-ui;color:white}button,select{padding:5px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}select{min-width:0;max-width:12em}option{color:#18382f;background:white}button:disabled{opacity:.4;cursor:default}button:enabled:hover,select:hover{background:#ffffff22}button[aria-expanded=false]~*{display:none}small{max-width:11em;line-height:1.5}small:empty{display:none}'
+    style.textContent = 'div{display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:#17382fee;box-shadow:0 2px 8px #0003;font:13px system-ui;color:white}button,select{padding:5px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}select{min-width:0;max-width:12em}option{color:#18382f;background:white}button:disabled{opacity:.4;cursor:default}button:enabled:hover,select:hover{background:#ffffff22}button[aria-expanded=false]~:not(small){display:none}small{max-width:11em;line-height:1.5}small:empty{display:none}'
     const controls = doc.createElement('div')
     controls.setAttribute('role', 'group')
     controls.setAttribute('aria-label', frames.length ? '讲解镜头' : '讲解路线')
@@ -248,7 +257,6 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
       toggle.textContent = open ? '›' : name
     })
     toggle.setAttribute('aria-expanded', 'false')
-    const choose = (id: string | number) => { active = id; show(true); placeControls?.() }
     const step = (delta: number) => {
       if (!frames.length || typeof active === 'number') {
         const ordinal = (typeof active === 'number' ? active : 0) + delta
@@ -328,5 +336,5 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     placeControls?.()
   }
   refresh()
-  return { refresh, dispose, follow, result, controlsRect: () => host?.getBoundingClientRect() }
+  return { refresh, dispose, follow, result, visit, controlsRect: () => host?.getBoundingClientRect() }
 }

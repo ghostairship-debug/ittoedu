@@ -208,6 +208,8 @@ export interface ComponentAuthorRoute {
   expected: { path: number[]; text: string }
 }
 export interface ComponentAuthorLocation {
+  /** An existing shot in this program, for an explicit trial from the directory. */
+  cameraId?: string
   elementId?: string
   authorKey?: string
   tag?: string

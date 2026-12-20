@@ -131,6 +131,7 @@ it('keeps phone controls reachable after scrolling and resumes a paused shot onl
       let session = start()
       return {
         play(value: boolean) { playing = value; session.refresh() },
+        visit(id: string) { return session.visit(id) },
         setShot(value: boolean) { enabled = value; session.refresh() },
         replay() { session.dispose(); session = start() },
       }
@@ -177,6 +178,29 @@ it('keeps phone controls reachable after scrolling and resumes a paused shot onl
     await next.tap()
     await camera.evaluate(owner => owner.replay())
     expect(await choice.inputValue()).toBe('')
+    // An explicit directory trial uses this instance's saved id. It must not
+    // move the editor or choose a similarly named shot from another program.
+    await camera.evaluate(owner => owner.play(false))
+    expect(await camera.evaluate(owner => owner.visit('near'))).toBe(true)
+    expect(await center()).toBeCloseTo(original, 0)
+    await camera.evaluate(owner => owner.play(true))
+    expect(await choice.inputValue()).toBe('near')
+    expect(await camera.evaluate(owner => owner.visit('missing'))).toBe(false)
+    expect(await choice.inputValue()).toBe('near')
+    await expect.poll(center).toBeCloseTo(195, 0)
+    // A shot requested outside the toolbar must explain a missing target
+    // even when the user has not expanded the in-program controls.
+    await target.evaluate(button => { button.setAttribute('hidden', '') })
+    const warning = page.locator('[data-program-camera] [role="status"]')
+    await warning.waitFor({ state: 'visible', timeout: 2200 })
+    expect(await warning.textContent()).toContain('找不到唯一的跟随对象')
+    expect(await toggle.getAttribute('aria-expanded')).toBe('false')
+    await target.evaluate(button => { button.removeAttribute('hidden') })
+    await warning.waitFor({ state: 'hidden', timeout: 2200 })
+    await expect.poll(center).toBeCloseTo(195, 0)
+    await camera.evaluate(owner => owner.play(false))
+    expect(await center()).toBeCloseTo(original, 0)
+    expect(await target.innerText()).toBe('已换摆')
   } finally { await browser.close() }
 }, 15000)
 

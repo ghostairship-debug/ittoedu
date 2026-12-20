@@ -215,7 +215,8 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
     {node.kind === 'flow-page' ? <SortableContext items={node.children.filter(child => child.sectionGroup).map(child => child.id)}
       strategy={verticalListSortingStrategy}>{nested}</SortableContext> : nested}
     {(isPage || isProgram) && active && <ProgramRoutePanel key={'routes:' + documentId} />}
-    {(isPage || isProgram) && active && <ProgramCameraPanel key={'cameras:' + documentId} documentId={documentId} rootInstanceId={owner} />}
+    {programs.length > 0 && <ProgramCameraPanel key={'cameras:' + documentId} documentId={documentId} rootInstanceId={owner}
+      programs={programs} otherPageId={active ? undefined : node.surfaceId} />}
     {programs.map(({ id, name }) => <ProgramDirectory key={JSON.stringify([documentId, id])} documentId={documentId} rootInstanceId={id}
       otherPageId={active ? undefined : node.surfaceId}
       name={programs.length > 1 ? name : undefined} />)}

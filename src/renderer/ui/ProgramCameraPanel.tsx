@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Camera, Crosshair, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Camera, Crosshair, Play, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { componentIsLocked, type ProgramCamera } from '../../shared/contracts/component-platform/project'
 import { equalComponentValue } from '../../shared/componentValue'
@@ -9,25 +9,57 @@ import { programCameraEdits, programCameraOrder } from '../course/programCameras
 import { captureProgramTarget, currentPageProgram } from '../course/currentPageProgram'
 import './programCamera.css'
 
-export function ProgramCameraPanel({ documentId, rootInstanceId }: { documentId: string | null; rootInstanceId: string }) {
+export function ProgramCameraPanel({ documentId, rootInstanceId, programs, otherPageId }: {
+  documentId: string | null; rootInstanceId: string; programs: readonly { id: string; name: string }[]; otherPageId?: string
+}) {
   const view = useEditorStore(state => state.courseView)
-  if (!view.editingProject || !documentId) return null
-  const id = currentPageProgram(view.editingProject, rootInstanceId, view.selectedInstanceId)
-  return id ? <CameraList key={id} documentId={documentId} instanceId={id} /> : null
+  const project = view.editingProject
+  if (!project || !documentId) return null
+  const focused = !otherPageId && currentPageProgram(project, rootInstanceId, view.selectedInstanceId)
+  return programs.map(({ id, name }) => id === focused || project.instances[id]?.authoring?.programCameras?.length
+    ? <CameraList key={id} documentId={documentId} instanceId={id} name={programs.length > 1 ? name : undefined} otherPageId={otherPageId} />
+    : null)
 }
 
-function CameraList({ documentId, instanceId }: { documentId: string; instanceId: string }) {
+function CameraList({ documentId, instanceId, name, otherPageId }: {
+  documentId: string; instanceId: string; name?: string; otherPageId?: string
+}) {
   const view = useEditorStore(state => state.courseView)
   const editing = useEditorStore(state => state.canvasMode === 'edit')
-  const spots = useRuntimeAuthorSpots(documentId, instanceId)
+  const spots = useRuntimeAuthorSpots(otherPageId ? null : documentId, instanceId)
   const [rename, setRename] = useState<{ id: string; title: string; previous: string } | null>(null)
   const project = view.editingProject
   const instance = project?.instances[instanceId]
   if (!project || !instance) return null
   const frames = instance.authoring?.programCameras ?? []
-  const blocked = !editing || view.snapshot?.humanEditingBlocked || componentIsLocked(project, instanceId)
+  const blocked = !!otherPageId || !editing || view.snapshot?.humanEditingBlocked || componentIsLocked(project, instanceId)
   const selected = spots.find(spot => selectionMatchesSpot(view.interactionSelection, spot) && spot.readingState !== 'hidden')
   const canFollow = selected?.authorKey && selected.bindingStatus === 'bound' && !selected.scope?.['document:path']
+  const visit = (frame: ProgramCamera) => {
+    const state = useEditorStore.getState()
+    void state.navigateCourseView(async doc => {
+      if (doc !== documentId || state.courseBridge.read().snapshot?.epoch !== view.snapshot?.epoch) return
+      if (otherPageId) {
+        if (!editing || !state.courseBridge.read().editingProject?.rootIds.includes(otherPageId)) return
+        state.courseBridge.selectSurface(doc, otherPageId)
+        state.setEditingScope('scene')
+        await new Promise<number>(resolve => requestAnimationFrame(resolve))
+      }
+      const world = runtimeAuthorWorld(doc)
+      const current = () => {
+        const v = state.courseBridge.read()
+        return v.activeDocumentId === doc && v.snapshot?.epoch === view.snapshot?.epoch && runtimeAuthorWorld(doc) === world
+          && v.rootInstanceId === (otherPageId ?? view.rootInstanceId) && !v.snapshot?.humanEditingBlocked
+          && useEditorStore.getState().canvasMode === (editing ? 'edit' : 'run')
+      }
+      if (!current()) return
+      const reached = await world?.revealAuthorLocation(instanceId, { cameraId: frame.id })
+      if (!current()) return
+      if (!reached) throw new Error('当前画面无法定位这个镜头。')
+      world?.targetElement(instanceId)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      if (editing) state.setCanvasMode('run')
+    })
+  }
   const commit = (next: ProgramCamera[] | ProgramCamera['kind'], replace?: ProgramCamera) => {
     const state = useEditorStore.getState()
     void state.navigateCourseView(async doc => {
@@ -51,9 +83,9 @@ function CameraList({ documentId, instanceId }: { documentId: string; instanceId
     ordered.splice(from + delta, 0, ...ordered.splice(from, 1))
     commit(ordered)
   }
-  return <details className="program-cameras" data-testid="program-cameras">
-    <summary><Camera size={14} /> 程序镜头{frames.length ? ' · ' + frames.length : ''}</summary>
-    <p>选中文字或图片添加近景。在试运行或离线网页右侧展开「镜头」切换视角。</p>
+  return <details className="program-cameras" data-testid="program-cameras" data-instance-id={instanceId}>
+    <summary><Camera size={14} /> 程序镜头{frames.length ? ' · ' + frames.length : ''}{name && ' · ' + name}</summary>
+    <p>点序号试运行此镜头。选中文字或图片可添加近景。</p>
     <div className="program-cameras__actions">
       <button type="button" disabled={blocked} onClick={() => commit('overview')}>加全景</button>
       <button type="button" disabled={blocked || !selected} title="固定在画面中的这个位置" onClick={() => commit('fixed')}>固定近景</button>
@@ -63,10 +95,12 @@ function CameraList({ documentId, instanceId }: { documentId: string; instanceId
     {frames.map((frame, index) => {
       const title = frame.title
       const ordinal = index + 1
-      const missing = frame.kind === 'follow' && !spots.some(spot => spot.authorKey === frame.authorKey && spot.bindingStatus === 'bound' && spot.readingState !== 'hidden')
+      const missing = !otherPageId && editing && frame.kind === 'follow' && !spots.some(spot => spot.authorKey === frame.authorKey && spot.bindingStatus === 'bound' && spot.readingState !== 'hidden')
       const focus = frame.kind !== 'overview' && (frame.kind === 'fixed' ? Boolean(selected) : Boolean(canFollow))
       return <div key={frame.id} className="program-cameras__row">
-        <span>{ordinal}</span>
+        <button type="button" title="试运行此镜头" aria-label={'试运行此镜头 ' + ordinal + ' · ' + title}
+          disabled={view.snapshot?.humanEditingBlocked || (!!otherPageId && !editing)} onClick={() => visit(frame)}>
+          <Play size={11} />{ordinal}</button>
         {rename?.id === frame.id ? <input autoFocus aria-label="镜头名称" value={rename.title}
           onChange={event => setRename({ ...rename, title: event.target.value })}
           onKeyDown={event => {

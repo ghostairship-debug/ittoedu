@@ -613,7 +613,7 @@ export class ComponentRuntimeWorld {
   }
   private notifySpots(): void { for (const listener of this.spotListeners) listener() }
   revealAuthorLocation = async (instanceId: string, location: ComponentAuthorLocation): Promise<boolean> => {
-    if (!this.authoringEnabled || this.mode !== 'edit' || this.playing || !this.instanceActive(instanceId)) return false
+    if (!this.authoringEnabled || this.mode !== 'edit' || (this.playing && !location.cameraId) || !this.instanceActive(instanceId)) return false
     return this.host.revealAuthorLocation(this.runScopeId, instanceId, location)
   }
   authorSpots(): readonly ComponentAuthorSpot[] { return [...this.spots.values()] }

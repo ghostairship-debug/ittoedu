@@ -1211,10 +1211,13 @@ function contentRealmBridge(nonce: string, fragmentBox: { sourceOrder?: typeof o
       } else if (message.type === 'authoring.reveal') {
         const location = message.location as ComponentAuthorLocation
         let revealed = false
-        if (active && observeHtml && contentAuthoring && generation === message.generation && activity?.active && !activity.playing) {
-          revealed = await fragmentBox.reveal(location, contentAuthoring, authorScene)
-          if (!revealed && !location.route && location.authorKey) revealed = await ownedAuthoring?.reveal(location.authorKey) === location.authorKey
-          collectHtml()
+        if (active && observeHtml && contentAuthoring && generation === message.generation && activity?.active) {
+          if (location.cameraId) revealed = programCamera?.visit(location.cameraId) === true
+          else if (!activity.playing) {
+            revealed = await fragmentBox.reveal(location, contentAuthoring, authorScene)
+            if (!revealed && !location.route && location.authorKey) revealed = await ownedAuthoring?.reveal(location.authorKey) === location.authorKey
+            collectHtml()
+          }
         }
         reply(message.id, undefined, { revealed }); return
       } else if (message.type === 'talk.follow') {
@@ -2506,7 +2509,12 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
             } : undefined,
           async revealAuthorLocation(location) {
             if (location.route && sourceWebDocument && !await snapshots.authorRouteSource?.()) return false
-            if (!scope?.isActive() || !authoring || !snapshots.htmlAuthoring || !activity?.active || activity.playing) return false
+            if (!scope?.isActive() || !authoring || !snapshots.htmlAuthoring || !activity?.active) return false
+            if (location.cameraId) {
+              const result = await request('authoring.reveal', { generation: scope.generation, location: { cameraId: location.cameraId } })
+              return scope.isActive() && result?.revealed === true
+            }
+            if (activity.playing) return false
             const { elementId, authorKey, tag, index, text } = location
             const route = location.route && authorRouteForSource(readAuthorHtml(authorInstance), location.route)
             if (location.route && (!route || !web)) return false
