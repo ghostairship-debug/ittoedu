@@ -11,20 +11,33 @@ const pixels = (id: number) => `data:image/png;base64,${Buffer.from(`purpose-cre
 const picture = (id: number): ModelChatMessage => ({ role: 'user', content: [{ type: 'text', text: `capture ${id}` }, { type: 'image_url', image_url: { url: pixels(id) } }] })
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
-it('keeps a new HTML frame, then archives only its pixels for file delivery with same-source readback', () => {
-  const messages: ModelChatMessage[] = [picture(0), { role: 'assistant', content: '' },
-    { role: 'user', content: [{ type: 'text', text: '工具 html.observe 后的真实画面。toolCallId=one; resourceId=png;' },
-      { type: 'image_url', image_url: { url: pixels(1) } }] }]
-  const fileTurn = () => projectExecutionContext('run', messages, 1, 2, undefined, undefined, undefined, undefined, [], true)
-  expect(fileTurn().imagesArchived).toBe(0)
-  messages.push({ role: 'assistant', content: '' })
-  expect(projectExecutionContext('run', messages, 1).imagesArchived).toBe(0)
-  const delivery = fileTurn()
+it('keeps working pixels available, then references only the archived HTML overview and its original', () => {
+  function round(id: string, name: string, detail = 'overview'): ModelChatMessage[] {
+    return [{ role: 'assistant', content: '历史'.repeat(4500), tool_calls: [{ id, type: 'function',
+      function: { name: modelToolWireName(name), arguments: JSON.stringify({ detail }) } }] },
+    { role: 'tool', tool_call_id: id, content: '{"kind":"read","data":{}}' }]
+  }
+  const frame: ModelChatMessage = { role: 'user', content: [
+    { type: 'text', text: '工具 html.observe 后的真实画面。toolCallId=one; resourceId=png;' },
+    { type: 'image_url', image_url: { url: pixels(1) } }] }
+  const messages: ModelChatMessage[] = [picture(0), ...round('one', 'html.observe'), frame]
+  const current = (tools = [{ name: 'context.read' }]) => projectExecutionContext('run', messages, 1,
+    2, undefined, undefined, undefined, undefined, [], { tools })
+  expect(current().archivedOverviews.size).toBe(0)
+  messages.push(...round('two', 'file.save'))
+  expect(current().archivedOverviews.size).toBe(0)
+  expect(JSON.stringify(current().messages[3])).toContain(pixels(1))
+  messages.push(...round('three', 'file.read'))
+  expect(current([]).archivedOverviews.size).toBe(0)
+  const delivery = current()
   expect(delivery.messages[0]).toEqual(messages[0])
-  expect(JSON.stringify(delivery.messages[2])).not.toContain(pixels(1))
-  expect(JSON.stringify(delivery.messages[2])).toContain('run:run:2')
-  const original = readContextMessage(messages[2]!, contextReadSchema.parse({ sourceId: 'run:run:2', imageIndexes: [0] }))
+  expect([...delivery.archivedOverviews]).toEqual(['run:run:3'])
+  const original = readContextMessage(messages[3]!, contextReadSchema.parse({ sourceId: 'run:run:3', imageIndexes: [0] }))
   expect(JSON.stringify(original.modelMessage)).toContain(pixels(1))
+  messages.splice(1, 2, ...round('one', 'html.observe', 'full'))
+  expect(current().archivedOverviews.size).toBe(0)
+  messages.splice(1, 2, ...round('other', 'html.observe'))
+  expect(current().archivedOverviews.size).toBe(0)
 })
 
 it('keeps a complete source available across unrelated operations until its own commit or context pressure', () => {

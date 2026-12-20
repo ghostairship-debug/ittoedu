@@ -453,6 +453,20 @@ it('M27 filename search preserves its position inside the last directory rather 
   await expect(h.files.execute(h.context, 'file.search', { path: folder, query: 'different', cursor: first.nextCursor }, 'wrong-query')).rejects.toThrow('本次查询')
 })
 
+it('reads a text companion in a page batch without changing pagination or version checks', async () => {
+  const h = await fixture(), filename = path.join(h.workspace, 'lesson', '使用说明.txt')
+  await writeFile(filename, '两张八元，三张十一元。')
+  const read = async (id: string, input: object) => (await h.files.execute(h.context, 'file.read',
+    { path: filename, ...input }, id)).data as { text: string; nextCursor: string }
+  const first = await read('first', { view: 'author', limit: 4 })
+  expect(first.text).toBe('两张八元')
+  expect(first).not.toHaveProperty('view')
+  const next = await read('next', { cursor: first.nextCursor, view: 'raw', limit: 2 })
+  expect(next.text).toBe('，三')
+  await writeFile(filename, '营业时间有变。')
+  await expect(read('stale', { cursor: next.nextCursor, view: 'author' })).rejects.toThrow('版本已改变')
+})
+
 it('M27 file read, versioned replace and unique patch preserve UTF-8 BOM, emoji and CRLF', async () => {
   const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'source.py')
   const original = '\ufefflabel = "😀"\r\nvalue = 1\r\n'

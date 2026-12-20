@@ -4464,13 +4464,8 @@ export class ExecutionEngine {
     const historySources = preparation.historySources
     const historyIndexes = new Set(historySources.keys())
     const hostDataIndexes = new Set(record.hostDataMessageIndexes ?? [])
-    const last = record.tools.at(-1)
-    const archiveHtmlFrames = !!(active.htmlCatalog && last && !record.steering?.length && !record.workflow
-      && active.tools.some(tool => tool.name === 'context.read')
-      && record.tools.every(tool => tool.requestId !== last.requestId
-        || (tool.call.name === 'file.open' || tool.call.name === 'file.save') && tool.result?.kind === 'read'))
     const projection = projectExecutionContext(record.runId, record.messages, record.initialMessageCount, 2, undefined,
-      historyIndexes, hostDataIndexes, preparation.metadata, record.tools, archiveHtmlFrames,
+      historyIndexes, hostDataIndexes, preparation.metadata, record.tools,
       active.workspaceInput || active.htmlCatalog ? { tools, delivered: active.deliveredReplies } : undefined)
     // Keep the sent source across lookups. After a real revision change its
     // old body is still addressable by context.read, never presented as current.
@@ -4494,7 +4489,7 @@ export class ExecutionEngine {
       const submitted = pending?.explicitAttachments.length && userIndex !== undefined ? projection.messages[userIndex] : undefined
       projection.messages = await active.modelImages.project(projection.messages, {
         runId: record.runId, originals: record.messages, signal: active.controller.signal,
-        originalMessages: submitted ? new Set([submitted]) : undefined,
+        originalMessages: submitted ? new Set([submitted]) : undefined, archivedOverviews: projection.archivedOverviews,
       })
     }
     const inputLimit = Math.min(Math.floor(modelContextBudget(record.input.selection).inputTokens * active.contextScale), active.rejectedInputLimit ?? Infinity)

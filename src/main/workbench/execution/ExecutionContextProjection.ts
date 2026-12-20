@@ -448,7 +448,7 @@ function workingProgramReads(messages: readonly ModelChatMessage[], tools: Reado
 
 /** A disposable model working view. Original messages and native tool pairing remain owned by RunStore. */
 export function projectExecutionContext(runId: string, messages: readonly ModelChatMessage[], initialCount: number, retainToolTurns = 2, textLimit?: number, historicalMessageIndexes: ReadonlySet<number> = new Set(), hostMessageIndexes: ReadonlySet<number> = new Set(), metadata?: ContextProjectionMetadata,
-  journal: readonly ProgrammaticJournalEntry[] = [], archiveHtmlFrames = false,
+  journal: readonly ProgrammaticJournalEntry[] = [],
   ordinary?: { tools: readonly { name: string }[]; delivered?: ReadonlyMap<string, string> }) {
   // A newly requested observation batch must reach the next model turn intact.
   // Older working images are cached by individual image, not by a message that may contain six pages.
@@ -458,12 +458,6 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   for (let index = messages.length - 1; index >= 0; index--) {
     const parts = messages[index]!.content
     if (!Array.isArray(parts)) continue
-    // The model has already received these frames and moved to file I/O.
-    // Keep the journal image and the normal context.read link for comparison.
-    const label = parts[0]
-    if (archiveHtmlFrames && index >= initialCount && index < lastAssistant && label && typeof label === 'object'
-      && !Array.isArray(label) && label.type === 'text' && typeof label.text === 'string'
-      && label.text.startsWith('工具 html.observe 后的真实画面。toolCallId=')) continue
     for (let partIndex = parts.length - 1; partIndex >= 0; partIndex--) {
       const part = parts[partIndex]
       if (!imagePart(part)) continue
@@ -615,6 +609,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   // leaves Responses replaying the original source in nativeResponses.output;
   // rewriting individual signed items/arguments would corrupt continuation.
   // Keep indexes stable for context.read and boundedThroughMessage.
+  const archivedOverviews = new Set<string>()
   const archiveIndexes = new Set(hostMessageIndexes)
   for (let index = 0; index < protectedStart; index++) {
     if (index < initialCount && !historicalMessageIndexes.has(index)) continue
@@ -640,6 +635,22 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     }
     if (calls.some(call => !outputs.has(call.id))) continue
     if ([...outputs.keys()].some(id => !calls.some(call => call.id === id))) continue
+    // File I/O alone does not retire a visual. Only the matching archived
+    // observation gets a smaller working copy with its original read address.
+    if (ordinary?.tools.some(tool => tool.name === 'context.read')) for (const call of calls) {
+      const output = outputs.get(call.id)!
+      if (messageTools.get(output) !== 'html.observe') continue
+      try {
+        if (JSON.parse(call.function.arguments)?.detail !== 'overview') continue
+      } catch { continue }
+      for (let i = output + 1; i < through; i++) {
+        const frame = messages[i]!, label = Array.isArray(frame.content) ? frame.content[0] : undefined
+        if (frame.role === 'user' && label && typeof label === 'object' && !Array.isArray(label)
+          && label.type === 'text' && typeof label.text === 'string'
+          && label.text.startsWith('工具 html.observe 后的真实画面。toolCallId=' + call.id + ';'))
+          archivedOverviews.add(contextMessageId(runId, i))
+      }
+    }
     const sourceId = contextMessageId(runId, index)
     const content = projected[index]!.content
     const archived: ModelChatMessage = { role: 'assistant', content: JSON.stringify({ archivedContext: sourceId,
@@ -690,5 +701,5 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
       bounded[index] = { ...message, content }
     }
   }
-  return { messages: bounded, imagesArchived, encodedImageBytesRemoved, toolBytesRemoved, sourceExcerpts }
+  return { messages: bounded, archivedOverviews, imagesArchived, encodedImageBytesRemoved, toolBytesRemoved, sourceExcerpts }
 }

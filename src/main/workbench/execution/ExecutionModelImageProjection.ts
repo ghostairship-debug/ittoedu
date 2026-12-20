@@ -43,6 +43,7 @@ export class ExecutionModelImageProjection {
     signal?: AbortSignal
     /** Explicit first-send attachments and full-detail reads bypass compression this round. */
     originalMessages?: ReadonlySet<ModelChatMessage>
+    archivedOverviews?: ReadonlySet<string>
   }): Promise<ModelChatMessage[]> {
     input.signal?.throwIfAborted()
     if (input.originals !== this.originals || this.indexed > input.originals.length) {
@@ -71,7 +72,9 @@ export class ExecutionModelImageProjection {
         if (!match) { content.push(part as ModelJsonObject); continue }
         // A low-detail preview is for the overall layout. Preserve the original
         // viewport and handles, and keep the full-resolution read address.
-        const edge = part.image_url.detail === 'low' ? 768 : 2048
+        const position = this.positions.get(part.image_url)
+        const overview = position && input.archivedOverviews?.has(position.sourceId)
+        const edge = part.image_url.detail === 'low' || overview ? 768 : 2048
         let cached = this.cache.get(part.image_url)
         if (!cached || cached.url !== part.image_url.url || cached.edge !== edge) {
           const value = (this.options.prepare ?? prepareModelImage)(Buffer.from(match[2]!, 'base64'), match[1]!, input.signal, edge).catch(async error => {
@@ -94,7 +97,6 @@ export class ExecutionModelImageProjection {
         const projected = await cached.value
         input.signal?.throwIfAborted()
         if (!projected) { content.push(part as ModelJsonObject); continue }
-        const position = this.positions.get(part.image_url)
         const represented: ModelJsonObject[] = [{ type: 'text', text: '模型观察图的表示信息（上一回执仍描述原图；不改变捕获身份、元素句柄或权限）：'
           + JSON.stringify({ ...projected.facts, ...(position ? { originalRead: { sourceId: position.sourceId, imageIndexes: [position.imageIndex] } } : {}),
             notice: '需要小字或图示细节时显式回读原图；以下图片对应本表示的尺寸、类型和字节长度。' }) },

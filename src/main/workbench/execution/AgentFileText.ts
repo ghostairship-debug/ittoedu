@@ -47,12 +47,14 @@ export class AgentFileText {
   async read(context: AgentFileContext, filename: string, limit = 8_000, cursor?: string,
     _operationId: string = randomUUID(), view?: Page['view']): Promise<AgentFileOutcome> {
     if (sourceFileKind(filename) === 'course-v10') throw new Error('果铃工程须通过正式文档工具读取')
+    // HTML has two views. Other text sources have just one, including
+    // when the same read options are used for a page and its companion.
+    const html = /\.html?$/i.test(filename)
+    if (!html) view = undefined
     const position = cursor ? this.pages.get(cursor) : undefined
     if (cursor && (!position || position.runId !== context.runId || !samePath(position.filename, filename)
       || view && view !== position.view)) throw new Error('文件分页不属于本次读取')
     view ??= position?.view
-    const html = /\.html?$/i.test(filename)
-    if (view && !html) throw new Error('作者视图只用于 HTML 文件。')
     const offset = position?.offset ?? 0
     const opened = await this.host.readOpenedSource(filename)
     if (!position && !view && html && context.preferHtmlAuthorSource) view = 'author'
