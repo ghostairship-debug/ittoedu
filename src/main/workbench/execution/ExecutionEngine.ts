@@ -559,7 +559,7 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
     quick.add('image.preview')
     quick.add('artifact.save')
   }
-  const computation = active?.record.tools.some(tool => tool.call.name === 'compute.run' && tool.result?.kind === 'read')
+  const computation = active && hasComputation(active.record)
   if (computation) {
     quick.add('artifact.save')
     quick.add('context.read')
@@ -663,11 +663,14 @@ const programPreview = z.union([
   viewObserveInputSchema.options[0].pick({ target: true, detail: true, viewport: true, purpose: true }),
   viewObserveInputSchema.options[1].pick({ path: true, project: true, detail: true, viewport: true, purpose: true }),
 ])
+function hasComputation(run: ExecutionRunRecord) {
+  return run.tools.some(tool => tool.call.name === 'compute.run' && tool.result?.kind === 'read')
+}
 function programEditingTools(tools: ModelToolDefinition[], selection: readonly ToolTarget[], scripts: boolean, active?: ActiveRun,
   base = active?.programEdit, routes = active?.programRoutes, readOnly = active?.permission === 'read-only',
   hasPriorJob = active?.priorProgramJob) {
   const expanded = (name: string) => active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? '')
-  const jobs = hasPriorJob || active?.record.tools.some(tool => tool.call.name === 'compute.run')
+  const jobs = hasPriorJob || active && hasComputation(active.record)
   const preview = active && active.documentNames.size > 1
   const quick = new Set(programActions)
   // Let the author try the new draft without searching for the preview service.
@@ -3364,7 +3367,7 @@ export class ExecutionEngine {
       // A loaded job command is not evidence of a job. Keep the same
       // continuation fact when the author expands individual tools.
       const priorProgramJob = programCatalog && verifiedLineage?.some(run => continuationReads.includes(run.runId)
-        && run.tools.some(tool => tool.call.name === 'compute.run' && tool.result?.kind === 'read'))
+        && hasComputation(run))
       if (programCatalog) {
         tools = programEditingTools(tools, single?.selection ?? [], !!(reference && 'projectScripts' in reference && reference.projectScripts), undefined,
           programEdit, programRoutes, permission === 'read-only', priorProgramJob)
