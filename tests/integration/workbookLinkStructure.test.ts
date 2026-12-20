@@ -138,3 +138,39 @@ it('checks row identity on the other sheet read by a program, keeping the primar
   expect(moved.read).toEqual(['B1', '分场!B2'])
   expect(JSON.parse(moved.values)).toMatchObject({ cells: { B1: 20 }, additional: [{ name: '分场', cells: { B1: 19 } }] })
 })
+
+it('keeps the linked version on a newly ambiguous record unless this exact revision is read by address', async () => {
+  const sheet = '入口', driver = new CourseV10Driver()
+  const book = (rows: (string | number)[][]) => applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
+    sheets: [{ name: sheet, rows }] })
+  const old = await book([['东门', 19], ['西门', 16]])
+  const back = await book([['西门', 16], ['西门', 19]])
+  const changed = await book([['西门', 15], ['西门', 19]])
+  const project = createBlankCourseProjectV10(), page = project.rootIds[0]
+  let model: Course = { kind: 'course-v10', project, resources: { assets: {}, components: {} } }
+  const apply = (edits: ComponentEdit[]) => driver.apply(model, captureComponentOperation(model.project, edits)) as Course
+  const view = await planWorkbookInsertion(model, page, { bytes: old.bytes, range: 'A1:B2',
+    workspaceLink: { path: '日程.xlsx', mode: 'live', version: resourceContentSha256(old.bytes) } }, run)
+  model = apply(view.edits)
+  const refresh = (bytes: Uint8Array, confirmView?: string) => planWorkbookLink(model, view.instanceId,
+    { action: 'refresh', bytes, version: resourceContentSha256(bytes), confirmView }, run)
+  // A plain table is intentionally positional.
+  expect((await refresh(back.bytes)).some(edit => edit.type === 'asset.replace')).toBe(true)
+  model.project.instances.reader = { id: 'reader', definitionId: WEB_DEFINITION.id, data: { html: '<p>东门</p>' } }
+  model.project.instances[page].childIds!.push('reader')
+  model = apply(await planWorkbookBinding(model, view.instanceId, 'reader', { sheet }, ['B1'], run))
+  const capacity = (draft: Course) => JSON.parse(draft.project.instances.reader.authoring!.workbookProgram!.values).cells.B1
+  const renameOnly = await book([['西门', 19], ['西门', 16]])
+  await expect(refresh(renameOnly.bytes)).rejects.toThrow(/东门.*B1.*重名/)
+  model = driver.load(driver.serialize(model)) as Course
+  const renamedMove = await book([['西门', 16], ['东门新址', 19]])
+  await expect(refresh(renamedMove.bytes)).rejects.toThrow(/东门.*B1.*换行/)
+  const review = await refresh(back.bytes).catch((error: unknown) => error)
+  if (!(review instanceof WorkspaceViewConflict)) throw new Error('应当保留原稿并指出重名读数')
+  expect(review.message).toContain('东门')
+  expect(review.message).toContain('B1')
+  expect(review.version).toMatch(/^address:rows:/)
+  expect(capacity(model)).toBe(19)
+  await expect(refresh(changed.bytes, review.version)).rejects.toThrow(WorkspaceViewConflict)
+  expect(capacity(apply(await refresh(back.bytes, review.version)))).toBe(16)
+})

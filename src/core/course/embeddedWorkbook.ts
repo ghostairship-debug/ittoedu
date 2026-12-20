@@ -294,6 +294,12 @@ export function planWorkbookUnbinding(model: Model, address: EmbeddedSourceAddre
   return [{ type: 'authoring.set', instanceId: programId, path: [], value: courseAuthorData({ ...authoring, workbookProgram, workbookSnapshot }) }]
 }
 
+function trialOutputRefs(link: WorkbookProgram) {
+  const current = new Map(Object.entries(link.aliases ?? {}).map(([ref, name]) => [name, ref]))
+  const prior = JSON.parse(link.values)
+  return Object.keys(prior.columns ?? prior.lastTrial?.columns ?? {}).map(key => current.get(key) ?? key)
+}
+
 function shiftProgram(link: WorkbookProgram, content: WorkbookReferenceChange): WorkbookProgram {
   const primary = shiftEmbeddedWorkbookRef({ sheet: link.sheet, range: '' }, content)
   if (!primary) {
@@ -318,9 +324,7 @@ function shiftProgram(link: WorkbookProgram, content: WorkbookReferenceChange): 
     if (!selection) throw new Error('已删除联动的工作表、试算输入或输出范围。')
     next.input = shift(next.input)
     next.range = selection.range
-    const current = new Map(Object.entries(link.aliases ?? {}).map(([ref, name]) => [name, ref]))
-    const prior = JSON.parse(link.values)
-    for (const key of Object.keys(prior.columns ?? prior.lastTrial?.columns ?? {})) shift(current.get(key) ?? key)
+    for (const ref of trialOutputRefs(link)) shift(ref)
   }
   next.sheet = sheet
   if (sheet !== link.sheet) next.sheetAlias = link.sheetAlias ?? link.sheet
@@ -388,16 +392,28 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
   const result = await run({ ...source, bytes: 'bytes' in change ? change.bytes : source.bytes,
     content, expectedVersion: change.version, selection: first })
   const { snapshot } = result, bytes = snapshot.bytes
+  const used = usedOriginalIds(model.project)
   if ('link' in change && !structure?.length && asset.workbookVersion !== snapshot.binding.fileVersion) {
-    const sheets = new Set<string>()
-    for (const { link } of programs) {
-      if (link.input !== undefined) sheets.add(link.sheet)
-      for (const ref of link.read) sheets.add(splitWorkbookAddress(ref, link.sheet).sheet)
+    const readings = new Map<string, Set<string>>()
+    function record(sheet: string, cell: string) {
+      let refs = readings.get(sheet)
+      if (!refs) readings.set(sheet, refs = new Set())
+      refs.add(cell)
     }
-    for (const item of Object.values(model.project.assets))
+    for (const { link } of programs) {
+      if (link.input !== undefined) {
+        record(link.sheet, link.input)
+        for (const ref of trialOutputRefs(link)) record(link.sheet, ref)
+      }
+      for (const ref of link.read) {
+        const { sheet, cell } = splitWorkbookAddress(ref, link.sheet)
+        record(sheet, cell)
+      }
+    }
+    for (const item of Object.values(model.project.assets)) if (used.has(item.id))
       for (const ref of Object.values(item.officeCells ?? {}))
-        if (ref.assetId === source.id && 'sheet' in ref) sheets.add(ref.sheet)
-    const candidates = workbookRowCandidates(snapshot.inspection.sheets, sheets)
+        if (ref.assetId === source.id && 'sheet' in ref) record(ref.sheet, ref.cell)
+    const candidates = workbookRowCandidates(snapshot.inspection.sheets, readings)
     if (candidates.size) {
       const previous = await run(source)
       structure = confirmWorkbookRows(previous.snapshot.inspection.sheets, candidates,
@@ -457,7 +473,6 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
     }
     edits.push(programEdit(id, links))
   }
-  const used = usedOriginalIds(model.project)
   const assets = Object.fromEntries(Object.entries(model.project.assets).filter(([id]) => used.has(id)))
   const readers = { ...model, project: { ...model.project, assets } }
   const [office, designs] = await Promise.all([

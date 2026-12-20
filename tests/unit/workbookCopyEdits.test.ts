@@ -32,8 +32,27 @@ it('still offers the existing refresh choice when a formula mirrors the first ro
   for (const [sheet] of [before, after]) {
     sheet.cells.push({ cell: 'A4', value: sheet.cells.find(c => c.cell === 'A2')!.value, formula: 'A2' })
   }
-  const candidates = workbookRowCandidates(after, new Set(['仓库']))
+  const candidates = workbookRowCandidates(after, new Map([['仓库', new Set(['B2'])]]))
   expect(() => confirmWorkbookRows(before, candidates, ['sent', 'back'])).toThrow('跟随名称')
+})
+
+it('does not treat repeated category labels, unrelated rows or a fixed parameter as broken identities', () => {
+  const refresh = (before: Worksheet[], after: Worksheet[], ...refs: string[]) => confirmWorkbookRows(before,
+    workbookRowCandidates(after, new Map([['仓库', new Set(refs)]])), ['sent', 'back'])
+  const repeated = book({ A3: '中区', B3: 20 })
+  expect(refresh(book({ A3: '中区' }), repeated, 'B3')).toEqual([])
+  expect(refresh(book({}), repeated, 'A2', 'A3')).toEqual([])
+  expect(refresh(book({}), book({ A3: '新区域' }), 'B3')).toEqual([])
+  expect(refresh(book({}), book({ A3: '', B3: 20 }), 'B3')).toEqual([])
+  expect(refresh(book({ E2: 4 }), book({ A3: '中区', B3: 20, E2: 5 }), 'E2')).toEqual([])
+  expect(refresh(book({ A4: '临时', B4: 7 }), book({ A3: '中区', B3: 20, A4: '临时', B4: 8 }), 'B4')).toEqual([])
+  expect(() => refresh(book({}), book({ A4: '中区', B4: 7 }), 'B2')).toThrow(/中区.*B2.*重名/)
+  expect(() => refresh(book({}), repeated, 'B3')).toThrow(/重名.*\n仓库.*北区.*B3/)
+  expect(() => refresh(book({}), book({ A3: '中区' }), 'C2')).toThrow(/重名.*\n仓库.*中区.*C2/)
+  const shifted = book({ A2: '北区', A3: '新区域' })
+  expect(() => refresh(book({}), shifted, 'B3')).toThrow(/北区.*B3.*换行/)
+  expect(() => refresh(book({}), shifted, 'B2')).toThrow(/中区.*B2.*换行/)
+  expect(refresh(book({ E2: 4 }), book({ A2: '北区', A3: '新区域', E2: 5 }), 'E2')).toEqual([])
 })
 
 it('counts calculated duplicate labels and headings without using formulas as identifiers', () => {

@@ -42,6 +42,22 @@ function expand(source: WorkspaceSourcePanel) {
   return result
 }
 
+it('offers retention or an explicit address update when a returned label is no longer unique', async () => {
+  const h = panel({ ...ordinary, mode: 'manual' })
+  const review = { message: '入口 · 东门 B2 重名', version: 'address:rows:reviewed' }
+  h.apply.mockResolvedValueOnce(review).mockResolvedValueOnce(review)
+  expand(h.source)
+  await screen.findByRole('option', { name })
+  await click('刷新工作簿')
+  expect(screen.getByRole('alert')).toHaveTextContent('东门 B2 重名')
+  expect(screen.queryByRole('button', { name: '跟随名称更新引用' })).not.toBeInTheDocument()
+  await click('保留当前稿')
+  expect(h.apply).toHaveBeenCalledTimes(1)
+  await click('刷新工作簿')
+  await click('按原地址更新')
+  expect(h.apply).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'refresh', confirmView: review.version }))
+})
+
 it('loads other projects only on demand, requires an explicit workbook even with no loose Excel files and compares the chosen original', async () => {
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) { this.open = true }, close(this: HTMLDialogElement) { this.open = false },
@@ -112,7 +128,7 @@ it('keeps the unavailable identity and can pin its GLX history despite an unread
   expect(h.listProjectWorkbooks).not.toHaveBeenCalled()
   fireEvent.click(screen.getByText(/工作空间关联/))
   await screen.findByText(/来源不可用，工程内的工作簿已保留/)
-  expect(screen.getByLabelText('来源工作簿')).toHaveDisplayValue(/book1（未找到）/)
+  await waitFor(() => expect(screen.getByLabelText('来源工作簿')).toHaveDisplayValue(/book1（未找到）/))
   expect(screen.getByRole('button', { name: '刷新工作簿' })).toBeDisabled()
   h.listProjectWorkbooks.mockImplementation(async commit => {
     if (!commit) throw new Error('读取清单失败')

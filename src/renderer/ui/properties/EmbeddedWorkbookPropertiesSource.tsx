@@ -159,6 +159,7 @@ export function EmbeddedOfficeSource({ source, name }: { source: WorkspaceSource
     finally { setBusy(false) }
   }
   const action = busy ? '正在处理…' : pause ? '暂停实时跟随'
+    : review?.version.startsWith('address:rows:') ? '按原地址更新'
     : review?.version.startsWith('rows:') ? '跟随名称更新引用'
     : review ? (design ? '采用来源设计并更新关联' : format === 'docx' ? '按原段落编号更新' : '按原页码更新')
     : same ? '刷新' + object : link ? '更换关联' : '采用并关联'
