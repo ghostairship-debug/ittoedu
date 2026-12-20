@@ -417,9 +417,9 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     if (!isPublishedActionContext(context) && await authoringViewport(context)) return blocked('authoring-active')
     const attachedHere = !contents.debugger.isAttached()
     if (attachedHere) contents.debugger.attach('1.3')
-    const command = async (method: string, parameters: Record<string, unknown>) => {
+    const command = async (method: string, parameters: Record<string, unknown>, sessionId?: string) => {
       if (!isCurrent()) throw new Error('HTML 观察已停止')
-      return contents.debugger.sendCommand(method, parameters)
+      return contents.debugger.sendCommand(method, parameters, sessionId)
     }
     const checkInput = async (requireFocus = true) => {
       if (input.type !== 'input') throw new Error('HTML 输入类型不匹配')
@@ -437,11 +437,26 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       // Always release an issued key, including a concurrent Stop.
       await contents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: name, windowsVirtualKeyCode: code, modifiers })
     }
+    let mouseSession: string | undefined
     try {
       let inputOutcome: HtmlPageActionResult['inputOutcome']
-      await command('Input.dispatchMouseEvent', { type: 'mouseMoved', x: currentPoint.x, y: currentPoint.y })
-      await command('Input.dispatchMouseEvent', { type: 'mousePressed', x: currentPoint.x, y: currentPoint.y, button: 'left', clickCount: 1 })
-      await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: currentPoint.x, y: currentPoint.y, button: 'left', clickCount: 1 })
+      // After an isolated window grows, Chromium can route trusted input to the
+      // empty shell instead of its cross-process iframe. Address the checked
+      // preview directly, once, without replaying a click on a lost target.
+      if (!isPublishedActionContext(context) && context.source === 'isolated' && frame.processId !== contents.mainFrame.processId) {
+        const { targetInfo } = await command('Target.getTargetInfo', {})
+        const { targetInfos } = await command('Target.getTargets', { filter: [{ type: 'iframe' }] })
+        const targets = targetInfos.filter((target: { parentFrameId?: string; url: string }) =>
+          target.parentFrameId === targetInfo.targetId && sameHtmlPreviewDocumentUrl(target.url, context.lease.url))
+        if (targets.length !== 1) return blocked('stale-element')
+        mouseSession = (await command('Target.attachToTarget', { targetId: targets[0].targetId, flatten: true })).sessionId
+        frameFor(context, frameToken)
+      }
+      const mouse = { x: currentPoint.x, y: currentPoint.y }
+      await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...mouse }, mouseSession)
+      if (mouseSession) frameFor(context, frameToken)
+      await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...mouse, button: 'left', clickCount: 1 }, mouseSession)
+      await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...mouse, button: 'left', clickCount: 1 }, mouseSession)
       if (input.type === 'input') {
         await checkInput()
         if (checked.selectIndex !== undefined) {
@@ -486,7 +501,13 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       }
       frameFor(context, frameToken)
       return { applied: true, point: checked.point, rect: checked.rect, trustedInputDispatched: true, ...(inputOutcome ? { inputOutcome } : {}) }
-    } finally { if (attachedHere && contents.debugger.isAttached()) contents.debugger.detach() }
+    } finally {
+      if (attachedHere && contents.debugger.isAttached()) contents.debugger.detach()
+      else if (mouseSession && contents.debugger.isAttached()) {
+        // A navigation during the action may already have detached the child.
+        await contents.debugger.sendCommand('Target.detachFromTarget', { sessionId: mouseSession }).catch(() => {})
+      }
+    }
   }
 
   async navigate(context: PageActionAutomationContext, frameToken: string, index: number): Promise<void> {

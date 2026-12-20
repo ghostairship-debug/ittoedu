@@ -96,6 +96,17 @@ Reflect.set(globalThis, 'runTaskRegionHandoff', async () => {
     const resizedFrame = await frame.executeJavaScript(`({width:innerWidth,height:innerHeight,feedback:document.getElementById('feedback').textContent})`)
     const resizeFacts = { viewport: 'viewport' in resized ? resized.viewport : undefined, repeatedViewport: 'viewport' in again ? again.viewport : undefined,
       actual: resizedFrame, oldHandleRejected, spentRejected, sameContext: (await preview.automationContextForDocument({ ...documentTarget, runId:'child' })).lease.loadId === context.lease.loadId }
+    // The footer is now below the previous native window. Check the child
+    // actually receives one trusted click, independently of the dispatch ACK.
+    await frame.executeJavaScript(`document.getElementById('feedback').textContent = '';
+      window.clicks = []; document.getElementById('run').addEventListener('click', event => clicks.push(event.isTrusted))`)
+    const tall = await actions.executeDocumentAction('child', documentTarget, { name: 'html.observe', input: { viewport: { width: 640, height: 2200 } } })
+    const footer = tall.elements.find(element => element.label === '运行')!
+    const request = { operationId: 'tall-footer', handle: footer.handle }
+    await actions.click('child', request)
+    await actions.click('child', request)
+    const tallClick = await frame.executeJavaScript(`({clicks, feedback:document.getElementById('feedback').textContent,
+      top:document.getElementById('run').getBoundingClientRect().top})`)
     failFrameToken = true
     let resizeFailureRetired = false
     try { await actions.executeDocumentAction('child', documentTarget, { name: 'html.observe', input: { viewport: { width: 500, height: 320 } } }) }
@@ -121,7 +132,7 @@ Reflect.set(globalThis, 'runTaskRegionHandoff', async () => {
     const undo = await session.execute({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
       operationId: 'undo-adoption', actor: 'human', mutation: { type: 'undo' } })
     actions.stopRun('child')
-    return { geometry, feedback, source: observed.source, region, prepared, measured, formalFrame, reopenedFrame, resizeFacts, viewportRecovery,
+    return { geometry, feedback, source: observed.source, region, prepared, measured, formalFrame, reopenedFrame, resizeFacts, tallClick, viewportRecovery,
       receipt: { frame: receipt.frame, viewport: receipt.viewport }, preservedHeading, undoDepth,
       undo: undo.status, undoPreservedHeading: isDeepStrictEqual(snapshot().model.project.instances, before.model.project.instances),
       undoInstances: { before: before.model.project.instances, after: snapshot().model.project.instances },

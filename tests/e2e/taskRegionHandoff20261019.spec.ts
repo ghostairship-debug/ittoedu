@@ -34,6 +34,8 @@ test('one frozen task region drives real candidate preview and formal adoption w
     expect(facts.windowsRestored).toBe(true)
     expect(facts.resizeFacts).toEqual({ viewport: { width:400,height:300 }, repeatedViewport: { width:400,height:300 },
       actual: { width:400,height:300,feedback:'运行完成，反馈可见' }, oldHandleRejected:true,spentRejected:true,sameContext:true })
+    expect(facts.tallClick.top).toBeGreaterThan(2000)
+    expect(facts.tallClick).toMatchObject({ clicks: [true], feedback: '运行完成，反馈可见' })
     expect(facts.viewportRecovery).toEqual({ resizeFailureRetired:true, recovered:{width:500,height:320}, afterRevision:{width:500,height:320} })
   } finally { await app.close() }
   console.log(`Task region evidence: ${directory}`)
