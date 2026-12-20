@@ -147,3 +147,30 @@ it('observes and inputs into a textarea under contents overflow without bypassin
     expect(await page.locator('#clipped').inputValue()).toBe('')
   } finally { await browser.close() }
 })
+
+it('reports the control under an obscured center without clicking or counting the target’s own children', async () => {
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  try {
+    const page = await browser.newPage()
+    await page.setContent(`<style>
+      button { position:absolute; top:20px; left:20px; width:80px; height:48px }
+      #second { left:110px }
+      #second svg { position:absolute; left:-80px; top:0; width:120px; height:40px }
+    </style>
+    <button aria-label="Back">Back</button>
+    <button id="second" aria-label="Next"><svg><rect width="120" height="40"/></svg></button>
+    <script>document.onclick = e => document.title = e.target.closest('button').id</script>`)
+    const observe = async () => await page.evaluate(htmlActionScript({ type: 'observe' })) as HtmlPageState
+    const state = await observe()
+    expect(state.observationIssues).toEqual([{ kind: 'control-center-hit-other', target: 'Back', hitTarget: 'Next' }])
+    const back = state.elements.find(e => e.label === 'Back')!
+    const click = htmlActionScript({ type: 'click', path: back.path, fingerprint: back.fingerprint })
+    expect(await page.evaluate(click)).toMatchObject({ applied: false, reason: 'covered-element' })
+    expect(await page.title()).toBe('')
+    await page.mouse.click(60, 44)
+    expect(await page.title()).toBe('second')
+    await page.addStyleTag({ content: 'svg {pointer-events:none}' })
+    expect((await observe()).observationIssues).toEqual([])
+    expect(await page.evaluate(click)).toMatchObject({ applied: true })
+  } finally { await browser.close() }
+})

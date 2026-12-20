@@ -256,6 +256,7 @@ export interface ActionReceiptFacts {
 
 export type PreviewObservationIssue =
   | { kind: 'font-fallback' | 'image-load-failed' | 'clipped-text'; target: string }
+  | { kind: 'control-center-hit-other'; target: string; hitTarget: string }
   | { kind: 'clipped-control'; target: string; visibleFraction: number }
   | { kind: 'component-runtime'; target: string; status: 'failed' | 'partial'; message?: string }
   | { kind: 'runtime-error'; message: string }

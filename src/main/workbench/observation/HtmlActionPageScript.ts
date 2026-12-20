@@ -91,6 +91,15 @@ export function sameHtmlPreviewDocumentUrl(actual: string, expected: string): bo
 export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState | HtmlPageActionResult {
   const parentOf = (element: Element): Element | null => element.assignedSlot ?? element.parentElement
     ?? (element.parentNode instanceof ShadowRoot ? element.parentNode.host : null)
+  const hitAt = (x: number, y: number) => {
+    let hit = document.elementFromPoint(x, y)
+    for (let depth = 0; hit?.shadowRoot && depth < 64; depth += 1) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y)
+      if (!inner || inner === hit) break
+      hit = inner
+    }
+    return hit
+  }
   const textParent = (node: Text): Element | null => node.parentElement
     ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null)
   const pathOf = (element: Element): number[] => {
@@ -227,12 +236,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     const { left, top, right, bottom } = visibleRect
     const point = input.point ?? { x: (left + right) / 2, y: (top + bottom) / 2 }
     if (point.x < left || point.x >= right || point.y < top || point.y >= bottom) return { applied: false, reason: 'not-visible' }
-    let hit = document.elementFromPoint(point.x, point.y)
-    for (let depth = 0; hit?.shadowRoot && depth < 64; depth += 1) {
-      const inner = hit.shadowRoot.elementFromPoint(point.x, point.y)
-      if (!inner || inner === hit) break
-      hit = inner
-    }
+    const hit = hitAt(point.x, point.y)
     let hitOwner = hit
     while (hitOwner && hitOwner !== element) hitOwner = parentOf(hitOwner)
     if (!hitOwner) return { applied: false, reason: 'covered-element', point,
@@ -381,6 +385,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
   }
   candidates.sort((a, b) => Number(isControl(b)) - Number(isControl(a)))
   const observationIssues: PreviewObservationIssue[] = []
+  const controls = new Map<Element, { label: string; x: number; y: number }>()
   let matchedElements = 0
   for (const element of candidates) {
     if (element.closest('script,style,noscript,template')) continue
@@ -400,6 +405,8 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
       observationIssues.push({ kind: 'clipped-text', target: (label || text).slice(0, 120) })
     const width = rect.right - rect.left, height = rect.bottom - rect.top
     if (observationIssues.length < 8 && label && isControl(element) && box.width > 0 && box.height > 0) {
+      if (element.matches('button, a[href], input, select, textarea, summary, [role="button"], [role="link"]') || isNativeClickTarget(element))
+        controls.set(element, { label: label.slice(0, 120), x: rect.left + width / 2, y: rect.top + height / 2 })
       const visibleFraction = width * height / (box.width * box.height)
       if (visibleFraction < 0.8) observationIssues.push({ kind: 'clipped-control', target: label.slice(0, 120),
         visibleFraction: Math.round(100 * visibleFraction) / 100 })
@@ -409,6 +416,17 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
       text, editable: editable(element),
       ...(editable(element) ? { value: element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement ? element.value : text } : {}),
       rect: { x: rect.left, y: rect.top, width, height } })
+  }
+  // Report only the observed hit, not a guess about intent or whether
+  // another part of a control is clickable. Never actuate it to check.
+  for (const [element, { label, x, y }] of controls) {
+    if (observationIssues.length >= 8 || !document.elementFromPoint) break
+    let other: Element | undefined
+    for (let node = hitAt(x, y); node; node = parentOf(node)) {
+      if (node === element) { other = undefined; break }
+      if (!other && controls.has(node)) other = node
+    }
+    if (other) observationIssues.push({ kind: 'control-center-hit-other', target: label, hitTarget: controls.get(other)!.label })
   }
   const diagnostics: string[] = []
   if (document.readyState !== 'complete') diagnostics.push(`页面仍在加载：${document.readyState}`)
