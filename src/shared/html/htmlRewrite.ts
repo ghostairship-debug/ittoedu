@@ -40,7 +40,7 @@ export function reconcileHtmlRewrite(before: string, next: string, edit?: Source
     const id = tag.attributes?.find(attr => attr.name === 'id')?.decodedValue
     if (id) ids.set(id, (ids.get(id) ?? 0) + 1)
   }
-  let unplaced = 0
+  const unplaced: string[] = []
   const conflicts: string[] = []
   for (const [key, record] of prior) {
     const attrs = record.binding.path.at(-1)?.attributes
@@ -51,7 +51,10 @@ export function reconcileHtmlRewrite(before: string, next: string, edit?: Source
     const id = old.path.at(-1)?.attributes?.id
     const current = to.locateRewritten(record, key, id && ids.get(id) === 1 ? id : undefined)
     if (!current || !equalComponentValue(current.scope, old.scope)) {
-      unplaced++
+      const { geometry, text, src } = record.overrides
+      const field = geometry?.translateX !== undefined || geometry?.translateY !== undefined ? '位移'
+        : geometry ? '布局' : text !== undefined ? '文字' : src !== undefined ? '换图' : '手改'
+      unplaced.push((id ? '#' + id : key) + ' 的' + field)
       continue
     }
     // Without the explicit software anchor the runtime compares ordinary
@@ -81,7 +84,7 @@ export function reconcileHtmlRewrite(before: string, next: string, edit?: Source
     records[key] = { ...record, binding: { ...record.binding, path, baseline: current.value }, overrides }
   }
   const notice = [
-    unplaced && `有 ${unplaced} 处手改暂时无法定位。记录已保留，请核对改稿中的原对象。`,
+    unplaced.length && `原稿 ${unplaced.join('、')}在改稿中暂时无法定位。记录已保留。`,
     conflicts.length && `${conflicts.join('、')} 的内容同时有改动，已保留手改，新提案保留在源码中。`,
   ].filter(Boolean).join(' ') || undefined
   // A source edit can add a base translation or duplicate an anchor

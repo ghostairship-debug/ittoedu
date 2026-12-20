@@ -167,6 +167,8 @@ it('receives a page described by its intended use without treating the descripti
   const made = await send('我想要一个断网可用的 HTML 计分小网页，给亲子运动会投屏。')
   expect(bodies).toHaveLength(5)
   for (const body of bodies.slice(0, 4)) expect(names(body)).toContain(wire('file.create'))
+  // Discussion and creation have identical capabilities. No extra turn or repeated reminder.
+  for (const body of bodies) expect(JSON.stringify(body.messages).match(/常改的文字尽量保留为文字/g)).toHaveLength(1)
   expect(made.messages.at(-1)?.content).toBe(reply)
   expect(made.tools).toMatchObject([{ call: draftCall() }])
   expect(documents.registry.list()).toMatchObject([{ binding: { kind: 'untitled' }, dirty: true, model: { source: page } }])
@@ -746,6 +748,33 @@ it.each(['file', 'untitled'].flatMap(binding => ['unrelated', 'keep', 'apply'].m
       actor: 'human', mutation: { type: 'undo' } })
     expect(session.read()).toMatchObject({ model: { source: human } })
   }
+})
+
+it('returns the actual unplaced human edit with a new draft without retrying or altering its source', async () => {
+  const marked = page.replace('<h1>', '<h1 id="intro" data-cw-author-key="heading">')
+  const moved = patchHtmlAuthoringRecords(marked, {
+    heading: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 },
+      { tag: 'h1', index: 0, attributes: { 'data-cw-author-key': 'heading' } }], textIndex: 0, baseline: '开放日' },
+      overrides: { geometry: { translateX: 51 } } },
+  })
+  const copy = page.replace('9 席', '4 席')
+  const { documents, send, bodies } = await desktop((body, i) =>
+    i === 0 ? draftCall(copy, frozenPage(body).target) : '新稿已创建，标题位移尚未定位。')
+  const original = await documents.registry.create({ kind: 'text', source: moved, resources: { assets: {}, components: {} } }, '通知.html')
+  const { documentId, epoch, revision } = original.read()
+  const run = await send('用原稿做一份 4 席的副本，保留标题位置。', {
+    documents: [{ documentId, epoch, revision, pinned: true, writable: [] }],
+  })
+  expect(bodies).toHaveLength(2)
+  expect(run.tools).toHaveLength(1)
+  expect(original.read()).toMatchObject({ revision, undoDepth: 0, model: { source: moved } })
+  const created = documents.registry.list().find(doc => doc.documentId !== documentId)!
+  if (created.model.kind !== 'text') throw Error('Expected an HTML copy')
+  expect(readHtmlAuthoringRecords(created.model.source).heading.overrides.geometry).toEqual({ translateX: 51 })
+  const receipt = bodies[1].messages.find(m => m.role === 'tool')!
+  expect(JSON.parse(String(receipt.content)).data.advisories).toEqual([{
+    code: 'authoring-preserved', message: expect.stringMatching(/#intro.*位移.*无法定位/),
+  }])
 })
 
 it('shows the author draft and the human change while patching the actual untitled source', async () => {
@@ -1456,6 +1485,17 @@ it.each([
   await writeFile(filename, original)
   const run = await h.send('把' + path + '的入场时间改为18时。', {}, conflict ? 'partial' : 'completed')
   expect(run.tools.at(-1)).toMatchObject({ call: { name: 'file.write' }, result: { kind: conflict ? 'error' : 'read' } })
+  if (scenario === 'open twice') {
+    const receipts = (i: number) => h.bodies[i].messages.filter(m => m.role === 'tool').map(m => JSON.parse(String(m.content)))
+    const [sent] = receipts(1)
+    expect(sent.data.markdown.content).toBe(original)
+    const [old, latest] = receipts(2)
+    expect(old).toMatchObject({ archivedContext: expect.stringContaining(run.runId), data: { version: sent.data.version } })
+    expect(old.data.markdown).toBeUndefined()
+    expect(old.data.target).toBeUndefined()
+    expect(latest.data.markdown.content).toBe(human)
+    expect(JSON.parse(String(run.messages.find(m => m.role === 'tool')!.content)).data.markdown.content).toBe(original)
+  }
   const [doc] = h.documents.registry.list()
   expect(doc).toMatchObject({ model: { source: conflict ? human : human.replace('16', '18') },
     dirty: true, undoDepth: conflict ? 1 : 2 })

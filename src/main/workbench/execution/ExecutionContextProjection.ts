@@ -12,7 +12,7 @@ import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits,
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import { projectProgrammaticModelResult } from './ProgrammaticToolRunner'
 import { familyOfTool, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
-import type { DocumentKind } from '../../../shared/workbench/document'
+import { sourceDocumentVersion, type DocumentKind } from '../../../shared/workbench/document'
 import { coursewarePlanningStage, type TaskCapabilityProfile } from '../../../shared/workbench/taskCapabilities'
 
 type TaskCapabilityContext = Pick<ExecutionStart, 'documents' | 'contentOutput' | 'fileContext' | 'capabilityProfile' | 'skills'>
@@ -234,7 +234,7 @@ export function projectFinalDeliveryContext(runId: string, messages: readonly Mo
 // Only these named envelopes need business receipt interpretation. Stored native
 // history retains the previous opaque spelling; recognize it here without
 // renaming calls or making old/approximate aliases executable.
-const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.read', 'file.patch', 'file.save', 'document.export', 'task.delivery', 'task.note', 'programmatic.execute',
+const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.open', 'file.read', 'file.patch', 'file.save', 'document.export', 'task.delivery', 'task.note', 'programmatic.execute',
   'view.observe', 'view.navigate', 'view.click', 'view.input', 'view.check',
   'job.status', 'job.wait', 'job.cancel', 'delegate.agent', 'delegate.resume', 'delegate.readonly', 'delegate.start', 'local.run',
   ...htmlActionToolCatalog.map(tool => tool.name)].flatMap(name => [
@@ -505,6 +505,25 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   let imagesArchived = 0, encodedImageBytesRemoved = 0, toolBytesRemoved = 0
   const projected = workingMessages.map((message, index): ModelChatMessage => {
     const name = messageTools.get(index)
+    // Only retire an opening preview after the model has received it and
+    // the same live document has advanced. An old path alone proves neither.
+    if (name === 'file.open' && index >= initialCount && index < protectedStart && typeof message.content === 'string') {
+      try {
+        const receipt = JSON.parse(message.content)
+        const data = receipt?.data
+        const doc = documents.find(doc => doc.documentId === data?.documentId)
+        const revision = Number(data?.version?.split(':').at(-1))
+        if (doc && receipt.kind === 'read' && (data.text || data.markdown)
+          && Number.isSafeInteger(revision) && revision >= 0 && revision < doc.revision
+          && data.version === sourceDocumentVersion(doc, revision)) {
+          const { text, markdown, target, writable, ...original } = data
+          const content = JSON.stringify({ ...receipt, data: original, archivedContext: contextMessageId(runId, index),
+            notice: '打开后已改版。原预览可用 context.read 回读，当前稿以最新文档为准。' })
+          toolBytesRemoved += Buffer.byteLength(message.content) - Buffer.byteLength(content)
+          return { ...message, content }
+        }
+      } catch { /* Keep unrecognized or unversioned openings intact. */ }
+    }
     if (replaced?.size && name === 'file.read' && index >= initialCount && index < protectedStart
       && typeof message.content === 'string') {
       try {

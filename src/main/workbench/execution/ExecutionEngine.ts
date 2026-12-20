@@ -122,6 +122,7 @@ import { formalCreationScopeVersion, formalCreationReviewContent } from '../../.
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
 import { executionAffinityConversation, executionAffinityIdentity } from './executionSessionAffinity'
 
+const EDITABLE_SOURCE_GUIDANCE = '在效果相当时，优先采用容易继续修改的标准写法。常改的文字尽量保留为文字，重复使用的数据和规则尽量共用来源。复杂视觉和交互按作品需要自由实现。'
 const NATIVE_CREATION_GUIDANCE = '可运行且可继续编辑的互动作品默认交付原生 .glx。用户明确指定其他形式时按要求交付。创建完整新作时，按需读取 orchestrate-courseware 和 references/production.md。'
   + '按需推进内容策划、呈现脚本和正式制作。复用已有构思和分镜，局改直接接续。需要新策划时默认审阅策划，已有确认或自动推进授权无需重复 ask_user。'
   + '原生分页讲演在呈现作者的 task 说明创作目标，每幕用一个 html 围栏自由构图，上屏正文和互动各写一次，讲者说明在围栏外，共用 CSS 只写一次。素材在 materials 中列出，交接已核实的画面事实。呈现作者随稿收到图片缩略图，主任务按需另读原图。'
@@ -3357,6 +3358,11 @@ export class ExecutionEngine {
       // Keep shared host instructions before document/handle facts. The first two
       // message slots retain their provenance contract; no parent context is copied.
       if (options?.frozenReview || frozen.studioProposal || direct || openingCatalog || fieldCatalog || programCatalog || htmlCatalog || officeCatalog) stableSystem.length = 0
+      // One stable instruction for a writer, independent of wording, format
+      // and subsequent tool calls. It neither triggers a write nor asks for review.
+      if (direct === 'html' || (!textOnly && permission !== 'read-only' && !contentOutput && !planningStage
+        && !options?.frozenReview && !frozen.studioProposal && tools.some(tool => tool.name === 'file.create' || tool.name === 'file.write')))
+        stableSystem.push({ role: 'system', content: EDITABLE_SOURCE_GUIDANCE })
       if (!textOnly) automatic[0] = { ...automatic[0]!, content: [automatic[0]!.content, ...stableSystem.map(message => message.content)].join('\n\n') }
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       let compiled: Awaited<ReturnType<PayloadCompiler['compile']>> | undefined
@@ -5238,6 +5244,7 @@ export class ExecutionEngine {
                 const submitted = basis?.revision !== undefined ? this.options.registry.get(basis.documentId).readRevision(basis.revision) : undefined
                 const page = draft?.kind === 'html'
                   ? await this.collectReplyPage(record.input, draft.content, true, undefined, submitted) : undefined
+                const copy = draft?.from && page ? reconcileHtmlRewrite(active.copySource!, page.source) : undefined
                 const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!,
                   ...(page && { draftResources: page.resources }),
                   sourceBasis: (documentId, epoch, filename) => rewriteBasis(active, tool.requestId, documentId, epoch, filename),
@@ -5249,7 +5256,7 @@ export class ExecutionEngine {
                   ...(filePreflight?.outside && (reason || active.approveAll) && (decision === 'allow' || decision === 'allow-all')
                     ? { approvedOutsidePaths: filePreflight.paths } : {}),
                   assertActive: () => { if (active.stopped || active.controller.signal.aborted) throw new Error('运行已停止，文件操作未提交') } },
-                name, page && draft ? { ...draft, content: draft.from ? reconcileHtmlRewrite(active.copySource!, page.source).source : page.source } : input,
+                name, page && draft ? { ...draft, content: copy?.source ?? page.source } : input,
                   this.options.gateway.operationIdentity(record.runId, tool.callId))
                 if (outcome.opened) {
                   const opened = await this.options.gateway.completeOpenedDocument(record.runId, outcome.opened,
@@ -5278,6 +5285,7 @@ export class ExecutionEngine {
                   tool.result = { kind: 'read', data: { ...outcome.data as object, target: opened.target, writable: opened.writable,
                     ...(opened.version && { version: opened.version }),
                     ...(page && { missing: page.missing, pageReceipt: page.pageReceipt }),
+                    ...(copy?.notice && { advisories: [{ code: 'authoring-preserved', message: copy.notice }] }),
                     ...(opened.course ? { course: opened.course } : {}),
                     ...(opened.kind === 'markdown' ? { markdown: opened.source } : opened.kind === 'text' ? { text: opened.source } : {}),
                     ...(continuedImages && (continuedImages.ready.length || continuedImages.unavailable.length)
