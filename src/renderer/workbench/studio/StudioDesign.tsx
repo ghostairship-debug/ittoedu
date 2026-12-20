@@ -4,6 +4,7 @@ import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEn
 import { placeQuickBar, rotatedBoundingBox, unionBoxes } from '../../editing/quickbar/placeQuickBar'
 import { WorkspaceImagePicker } from '../../editing/image/WorkspaceImagePicker'
 import { assetSourceDetail } from '../../../shared/contracts/media-v1'
+import { designArchiveLimit, designArchiveTooLarge } from '../../../shared/workbench/designArchive'
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
 import { StudioPopover, StudioToolbar } from './StudioToolbar'
 import { useStudioViewport } from './StudioViewport'
@@ -24,6 +25,8 @@ export interface EmbeddedStudioDesignProps {
   workspaceId?: string
   initialSelection?: string[]
   textLayerAction?(layerId: string): ReactNode
+  drawingCopy?(): { base(): Promise<Uint8Array | undefined>; remember(bytes: Uint8Array): Promise<boolean> }
+  linkedLayer?(id: string): boolean
   disabled?: boolean
   onChange(board: DesignBoard, historyGroup?: string): void
   canUndo?: boolean
@@ -114,9 +117,13 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
   const canvas = useRef<HTMLCanvasElement>(null), stage = useRef<HTMLDivElement>(null)
   const project = useRef<HTMLInputElement>(null)
   const original = useRef<HTMLInputElement>(null)
+  const drawingFile = useRef<HTMLInputElement>(null)
+  const [waiting, setWaiting] = useState<File>()
   const fileInput = useRef<HTMLInputElement>(null), textInput = useRef<HTMLTextAreaElement>(null)
   const stack = useRef<History>({ before: [], after: [] }), gesture = useRef<Gesture | undefined>(undefined)
   const board = desk?.boards.find(item => item.id === desk.active), visible = preview ?? board
+  const latest = useRef(board)
+  latest.current = board
   useImperativeHandle(embedded?.ref, () => ({
     flush() {
       if (busy || gesture.current || composing.current) return false
@@ -350,11 +357,18 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     const pointer = gesture.current; gesture.current = undefined; setPreview(undefined)
     if (pointer?.next && !cancel) layers(pointer.next.layers)
   }
+  const drawingBytes = async (file: File) => {
+    if (file.size > designArchiveLimit) throw new Error(designArchiveTooLarge)
+    return new Uint8Array(await file.arrayBuffer())
+  }
   const importProject = async (file: File, preserveIds = false) => {
     if (busy || gesture.current) return
     setBusy(true)
     try {
-      const loaded = await unpackDesign(file, { preserveIds })
+      const svg = /\.(zip|svg)$/i.test(file.name)
+        ? (await import('./designSvg')).readDesignSvg(await drawingBytes(file)) : undefined
+      const loaded = svg ? { ...svg.board, id: crypto.randomUUID(), layers: cloneLayers(svg.board.layers, 0, true) }
+        : await unpackDesign(file, { preserveIds })
       const existing = desk.boards.find(item => item.id === loaded.id)
       if (existing && !window.confirm('本机已有同一画板「' + existing.name + '」。用文件中的版本替换本机画板？本次操作可以撤销。')) return
       const cache = new Map<Blob, HTMLImageElement>()
@@ -365,7 +379,45 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
       if (alive.current) {
         setImages(cache)
         switchTo(loaded.id, existing ? desk.boards.map(item => item === existing ? loaded : item) : [...desk.boards, loaded])
+        if (svg?.issues.length) setError('未载入的内容：' + svg.issues.join(' '))
       }
+    } catch (reason) { setError(message(reason)) }
+    finally { setBusy(false) }
+  }
+  const exportSvg = async () => {
+    setBusy(true); setError(''); setExported('')
+    try {
+      const copy = embedded?.drawingCopy?.()
+      const bytes = await (await import('./designSvg')).exportDesignSvg(board)
+      const saved = await window.desktopAPI.exportBinary({ extension: 'zip', bytes,
+        suggestedName: (board.name || '画板').replace(/[\\/:*?"<>|]/g, '_') + '-SVG.zip' })
+      if (!saved) return
+      if (copy && !await copy.remember(bytes)) setError('请保留本次 SVG 素材包，合回时需补选。')
+      setExported('已导出 SVG 和相对路径图片')
+    } catch (reason) { setError(message(reason)) }
+    finally { setBusy(false) }
+  }
+  const receiveSvg = async (file: File) => {
+    if (busy || gesture.current || !embedded?.drawingCopy) return
+    setBusy(true); setError(''); setExported('')
+    try {
+      const base = waiting ? await drawingBytes(file) : await embedded.drawingCopy().base()
+      if (!base) {
+        setWaiting(file); setError('未找到唯一取出稿，请补选交给对方的 SVG 素材包。')
+        return
+      }
+      const { mergeDesignSvg } = await import('./designSvg')
+      const result = await mergeDesignSvg(board, base, await drawingBytes(waiting ?? file), embedded.linkedLayer)
+      for (const image of new Set(result.layers.map(layer => layer.image))) {
+        if (image && !images.has(image)) await decodeDesignImage(image)
+      }
+      if (!alive.current || latest.current !== board) throw new Error('画板已变化，请重新选择回件。')
+      setWaiting(undefined)
+      if (result.changes.length) {
+        layers(result.layers)
+        setExported('已合回 ' + result.changes.length + ' 个图层，可撤销。')
+      } else if (!result.issues.length) setExported('画板无需更新。')
+      if (result.issues.length) setError(result.issues.join(' '))
     } catch (reason) { setError(message(reason)) }
     finally { setBusy(false) }
   }
@@ -430,10 +482,17 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
       switchTo(keep[0].id, keep)
     }}>移除此设计</button>
   </>
+  const svgFiles = <>
+    <button type="button" disabled={drawing} title="打包标准 SVG 和原始图片，含隐藏图层" onClick={() => void exportSvg()}><FileDown size={15}/>导出 SVG 素材包</button>
+    {embedded?.drawingCopy && <button type="button" disabled={drawing} title="选择改后的 SVG 素材包，合回原画板的图层改动"
+      onClick={() => drawingFile.current?.click()}><FileUp size={15}/>{waiting ? '补选取出稿' : '合回 SVG 图层'}</button>}
+    {waiting && <button type="button" onClick={() => { setWaiting(undefined); setError('') }}>取消合回</button>}
+  </>
   const files = <>
-    <button type="button" title="作为独立副本导入，重新分配图层标识" onClick={() => project.current?.click()}><FileUp size={15}/>导入设计</button>
+    <button type="button" title="导入设计文件、SVG 或 SVG 素材包，作为独立副本" onClick={() => project.current?.click()}><FileUp size={15}/>导入设计</button>
     <button type="button" title="保留画板和图层标识，便于导出后更新原工程" onClick={() => original.current?.click()}><FileUp size={15}/>打开设计原件</button>
     <button type="button" title="包含全部可编辑图层、隐藏图层及原始图片" onClick={() => void exportProject()}><FileDown size={15}/>导出可编辑设计</button>
+    {svgFiles}
   </>
   const reference = <button type="button" disabled={drawing} title="把整个画布的图层坐标、文字、名称和样式加入草稿，不包含图片文件"
     onClick={() => insertDraft(false)}><Sparkles size={15}/>引用到消息</button>
@@ -632,7 +691,11 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     }}>
     <input ref={fileInput} type="file" multiple hidden aria-label="导入设计图片" accept="image/png,image/jpeg,image/webp,image/avif"
       onChange={e => { void addImages(Array.from(e.target.files ?? [])); e.target.value = '' }} />
-    {local && <input ref={project} type="file" aria-label="打开设计文件" hidden accept=".json" onChange={e => {
+    {embedded && <input ref={drawingFile} type="file" aria-label="选择 SVG 素材包" hidden accept=".zip,.svg" onChange={e => {
+      const file = e.target.files?.[0]; e.target.value = ''
+      if (file) void receiveSvg(file)
+    }} />}
+    {local && <input ref={project} type="file" aria-label="打开设计文件" hidden accept=".json,.svg,.zip" onChange={e => {
       const file = e.target.files?.[0]; e.target.value = ''
       if (file) void importProject(file)
     }} />}
@@ -671,7 +734,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
       ...studioMenuHost || embedded ? [] : [{ id: 'reference', priority: 1, content: reference }],
       { id: 'zoom', priority: 6, right: true, content: zoomButtons },
       { id: 'layers', right: true, content: layerButton },
-    ]} more={studioMenuHost && <>{formatting && shapes}{reference}{files}</>} primary={exportButton}/>}
+    ]} more={embedded ? svgFiles : studioMenuHost && <>{formatting && shapes}{reference}{files}</>} primary={exportButton}/>}
     <div className="design-main">
       <div className="design-area" {...view.surface} data-hand={hand || view.space} title="拖动平移 · 滚轮缩放 · 按 0 居中">
         <div tabIndex={-1} ref={stage} className="design-stage" aria-label="设计画布" style={view.style}

@@ -4,6 +4,7 @@ import type { OfficeCellReference } from '../../../shared/contracts/component-pl
 import { componentClientMatrix } from '../../../player/components/runtime/componentClientMatrix'
 import { commitEmbeddedDesign, extractEmbeddedDesign, readEmbeddedDesign } from '../../composition/embeddedDesign'
 import type { EmbeddedOfficeOwner } from '../../composition/embeddedOffice'
+import { designCopyOrigin, officeCopyBase, rememberOfficeCopy } from '../../documents/programCopyHistory'
 import { useEditorStore } from '../../store/editorStore'
 import { groupedSelection, type DesignBoard } from '../../workbench/studio/designBoard'
 import type { EmbeddedDesignHandle } from '../../workbench/studio/StudioDesign'
@@ -60,6 +61,13 @@ export function EmbeddedOfficeEditorDesign({ target, close, openWorkbook }: {
   const [error, setError] = useState('')
   const report = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason))
   const read = () => readEmbeddedDesign(kernel, instanceId, owner)
+  const drawingCopy = () => {
+    const current = kernel.captureOwnedTarget?.(owner.documentId) ?? kernel.captureTarget(owner.documentId)
+    if (current.epoch !== owner.epoch || current.project.instances[instanceId]?.authoring?.designView?.assetId !== owner.assetId)
+      throw new Error('工程或画板已切换，请重新选择。')
+    const origin = designCopyOrigin(current, owner.assetId, course)
+    return { base: () => officeCopyBase(origin), remember: (bytes: Uint8Array) => rememberOfficeCopy(origin, bytes) }
+  }
   useEffect(() => {
     if (!active) { close(); return }
     if (applying || queue.current.length || version.current && version.current === source?.designVersion) return
@@ -161,6 +169,7 @@ export function EmbeddedOfficeEditorDesign({ target, close, openWorkbook }: {
     </div>}
     <Suspense fallback={loading}>
       {board ? <Studio ref={editor} board={board} initialSelection={selection} disabled={busy || refreshing} onChange={change} textLayerAction={textLayerAction}
+        drawingCopy={drawingCopy} linkedLayer={id => !!source?.officeCells?.[id]}
         canUndo={!!course.undoDepth || !!queue.current.length} canRedo={!!course.redoDepth && !queue.current.length}
         onUndo={() => void history('undo')} onRedo={() => void history('redo')} /> : !error && loading}
     </Suspense>

@@ -85,6 +85,12 @@ export function officeCopyOrigin(target: CapturedCourseTarget, id: string, snaps
   return { ...copyOrigin(target, snapshot, id, '', source), file }
 }
 
+export function designCopyOrigin(target: CapturedCourseTarget, id: string, snapshot: DocumentSnapshot | null | undefined) {
+  const source = target.project.assets[id]?.designVersion
+  if (!source) throw new Error('当前画板已经移除。')
+  return { ...copyOrigin(target, snapshot, id, '', source), file: 'drawing.zip' }
+}
+
 export async function rememberOfficeCopy(origin: ReturnType<typeof officeCopyOrigin>, bytes: Uint8Array) {
   const key = JSON.stringify(origin.key)
   try {
