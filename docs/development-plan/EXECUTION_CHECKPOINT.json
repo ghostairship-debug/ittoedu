@@ -47,7 +47,7 @@
       ],
       "tests": [],
       "blockers": [],
-      "nextAction": "按原任务明确要求补齐交付质量缺口，继续量测首worker启动与候选封存关键路径；新增业务的独立有限样本须先通过修复门，保留原slot和全部失败，不以软件完成/保存代替合格首版，不改变现有模型与费用边界。G16两项验收及长期P90保持未达成。",
+      "nextAction": "适合的复杂多成果新委托按现行选档独验，从作者入口核交班、首次合格和协作净收益。保留原失败与长稿 P90 缺口。撤销指定 Luna 的旧实验前提，不重发电台、旧题或未知请求。",
       "owner": "root",
       "goalRefs": [
         "G16"
@@ -29209,7 +29209,7 @@
       ],
       "tests": [],
       "blockers": [],
-      "nextAction": "同一真实稿分别从普通原答和实际文件只接一次，零专用负担，直接改字、首拖、图层、绕排、缩宽回宽、交互、撤销与重开，划清独立比较边界",
+      "nextAction": "沿授权内自主实交，继续核 A3 上下文连续性和 M1 真实来源及断模修改。已验范围复用，优先保住当前稿和交件。",
       "goalRefs": [
         "G22"
       ],
@@ -29224,7 +29224,7 @@
       ],
       "tests": [],
       "blockers": [],
-      "nextAction": "同稿跨会话、模型与重绘不丢手改，选区固定、冲突可处理，统一目录导航与固定分支、状态镜头、旧稿接手、撤销冷开有效",
+      "nextAction": "以已读原文为基稿核对保留未存手改的续作、调序、跨会话恢复、撤销及重开。沿新反例验交接。",
       "goalRefs": [
         "G23"
       ],
@@ -29239,7 +29239,7 @@
       ],
       "tests": [],
       "blockers": [],
-      "nextAction": "嵌入完整可取原件与显式外链分验，改一处真实数据和程序局部，表图、讲稿、海报、家庭试算、专业对象、热区同步，通用能力完整",
+      "nextAction": "在下一件有需要的创作检验轻量指导与按需辅助，核专业原件、工作簿、程序状态及直编。仅对已出现的实际缺口深入。",
       "goalRefs": [
         "G24"
       ],
@@ -29254,7 +29254,7 @@
       ],
       "tests": [],
       "blockers": [],
-      "nextAction": "同修订分别交作者、专业编辑、开发者与读者，标准工程独立重建改源回接，再改一格重出、跨人冷开与运行，对照原生深度",
+      "nextAction": "优先分验普通保存的编辑脚本与常规整件导出播放器负担，保留完整交件、源码回接、专业原件和 V2 同稿改版。",
       "goalRefs": [
         "G25"
       ],
@@ -29269,7 +29269,7 @@
       ],
       "tests": [],
       "blockers": [],
-      "nextAction": "同稿连续改编、长稿并行、复用、新题与异类迁移，强模型上限与轻量下限分评，按实际环境核验服务、站点与终端",
+      "nextAction": "按题材与实际任务选档，继续长稿、实报、恢复与多件交付。保留 G02 和 G16 适档协作、首次合格成本与 P90 缺口。",
       "goalRefs": [
         "G26"
       ],
@@ -29284,7 +29284,7 @@
       ],
       "tests": [],
       "blockers": [],
-      "nextAction": "同等预算、同等合格线核算首次及两次改编和迁移，独立裸 API 与通用 Agent 实测，保留失败，分别判质量、完整时间、实际用量费用和接手收益",
+      "nextAction": "延续可比的独立外部实测，保留两组首败与接手差额。按交齐、首次合格和维护成本核 V3/V4，已结与未知请求不重发。",
       "goalRefs": [
         "G27"
       ],
@@ -69546,14 +69546,14 @@
     },
     "G16": {
       "id": "G16",
-      "source": "output/workflow-20261109/RESULT.md",
-      "promise": "通过通用Workflow降低相对较弱模型的流程负担，使复杂多成果任务落实Agent自主选择的整体使用或交接方式，并以真实完成质量与首次合格成本检验效果。",
+      "source": "docs/development-plan/ai-native/07-production.md#p4",
+      "promise": "在复杂多成果任务中，由适合任务的主创自主选择实现和协作方式，让独立接收人实际完成使用或交接，按首次合格成本和真实质量判定协作价值。",
       "kind": "effect",
       "status": "partial",
       "criteria": [
         {
           "id": "whole-result-reliability",
-          "text": "代表性复杂任务中，Luna能够把自身选择的整体关系落实到实际成果，并从实际入口完成代表性使用过程；软件阶段完成、直接观察内部片段及宿主兜底不得冒充该证据。不强制导航样式或固定页面结构。",
+          "text": "按复杂度选适合的模型，自主决定独作或协作及交接方式。接收者只拿约定成果，从实际入口用完整件或完成交班，核对跨件规则、读数与行为一致。保留实际首败，流程结束、单件打开与人工代组装均不能代签。",
           "status": "pending",
           "required": true,
           "requires": [
@@ -69655,7 +69655,7 @@
         },
         {
           "id": "qualified-cost",
-          "text": "在真实合格成果基础上记录并比较模型请求、工具、Token、返修与恢复成本，判断适用任务是否获得净收益；保留原失败和未报告用量，不把未合格运行耗时称为首次合格耗时。",
+          "text": "以真实首次合格成果作比较，核算模型请求、工具、缓存和未缓存输入、输出、费用、协作启动与交齐、返工、恢复和人工接手。按可比质量与投入判断适用任务的协作净收益。保留原失败及未知用量，不把未合格耗时作首次合格。",
           "status": "pending",
           "required": true,
           "requires": [
@@ -69669,11 +69669,21 @@
         "taskIds": [
           "WORKFLOW-ACCEPTANCE-EVIDENCE-20261109"
         ],
-        "action": "按原任务明确要求补齐交付质量缺口，继续量测首worker启动与候选封存关键路径；新增业务的独立有限样本须先通过修复门，保留原slot和全部失败，不以软件完成/保存代替合格首版，不改变现有模型与费用边界。G16两项验收及长期P90保持未达成。"
+        "action": "适合的复杂多成果新委托按现行选档独验，从作者入口核交班、首次合格和协作净收益。保留原失败与长稿 P90 缺口。撤销指定 Luna 的旧实验前提，不重发电台、旧题或未知请求。"
       },
-      "notes": "2026-11-10重评保留原promise/criteria，不改变G16验收条件；成熟LangGraph原型、产品观察器窄修及两次受控Luna对照是支持性增量，不代表G16已完成。 2026-11-10正式集成：whole-result-reliability按原r10真实Luna首创及独立实际路径/视觉/保存冷开核验登记；qualified-cost仍pending，保留预编排条件性时间收益、较高未缓存输入、自适应失败和GLX无精确T1边界。见output/workflow-integration-20261110/RESULT.md。 2026-11-10接续纠偏：原whole-result-reliability核验把通用控制台当成作者路径，现恢复pending；原审查和证据不删改，纠偏见output/workflow-intent-20261110/RESULT.md。 2026-11-10本轮结算：70621847完成意图编译、来源/成果交接、一个creation原型、隔离/权限窄修及失败检查显式替代；零模型主树80+78项、类型与构建通过。有限4个Luna root全部原样结算；新GLX第21步和视觉失败，T1 null，G16两条件继续pending，不以本轮开发任务verified代替产品效果完成。完整证据见output/workflow-intent-20261110/RESULT.md。 2026-11-10本轮接续：本地HEAD287629fa完成上下文/ACP/Workflow独立检查和生成写锁整改；最终139项集成、类型及真实Electron零模型验证通过。有限真实共80requests/79usage，24页原保存解锁375.201秒但质量失败、T1 null；whole-result-reliability、qualified-cost及长期20–30页P90≤600秒仍未达成，保留原promise/criteria/targets/evidence，不以开发task verified代替产品效果。证据见output/workflow-efficiency-20261110/RESULT.md。",
+      "notes": "2026-11-10重评保留原promise/criteria，不改变G16验收条件；成熟LangGraph原型、产品观察器窄修及两次受控Luna对照是支持性增量，不代表G16已完成。 2026-11-10正式集成：whole-result-reliability按原r10真实Luna首创及独立实际路径/视觉/保存冷开核验登记；qualified-cost仍pending，保留预编排条件性时间收益、较高未缓存输入、自适应失败和GLX无精确T1边界。见output/workflow-integration-20261110/RESULT.md。 2026-11-10接续纠偏：原whole-result-reliability核验把通用控制台当成作者路径，现恢复pending；原审查和证据不删改，纠偏见output/workflow-intent-20261110/RESULT.md。 2026-11-10本轮结算：70621847完成意图编译、来源/成果交接、一个creation原型、隔离/权限窄修及失败检查显式替代；零模型主树80+78项、类型与构建通过。有限4个Luna root全部原样结算；新GLX第21步和视觉失败，T1 null，G16两条件继续pending，不以本轮开发任务verified代替产品效果完成。完整证据见output/workflow-intent-20261110/RESULT.md。 2026-11-10本轮接续：本地HEAD287629fa完成上下文/ACP/Workflow独立检查和生成写锁整改；最终139项集成、类型及真实Electron零模型验证通过。有限真实共80requests/79usage，24页原保存解锁375.201秒但质量失败、T1 null；whole-result-reliability、qualified-cost及长期20–30页P90≤600秒仍未达成，保留原promise/criteria/targets/evidence，不以开发task verified代替产品效果。证据见output/workflow-efficiency-20261110/RESULT.md。 历史记录及原始依据保留于 output/workflow-20261109/RESULT.md 等。2026-12-20 用户批准改验适档复杂交接，取代以上旧选模、实验名额及启动条件。旧候选和电台首败仅留证，不重发。两项仍待验，长稿 P90 承诺保留。",
       "authorizationRef": "本轮用户请求：果铃工作台：通用 Workflow 基础设施建设、自适应编排与真实产品集成（2026-11-09）；范围及原始结果见 output/workflow-20261109/RESULT.md",
-      "contractHash": "a5a61f9dd01930adb403911e91ce49a27d7d8be65912cb46cef6363121994c20"
+      "contractHash": "e62df6982d162b9b4178ccdce3e0a956a7d54829e2208bc37876a1ae356f5f57",
+      "contractChanges": [
+        {
+          "at": "2026-12-20T04:02:12.050Z",
+          "before": "a5a61f9dd01930adb403911e91ce49a27d7d8be65912cb46cef6363121994c20",
+          "kind": "scope",
+          "reason": "2026-12-20 用户批准架构收敛方案并要求同步 Goal 与判据。标准源码与专业原件优先，默认轻量建议、通用映射、按需作者辅助、断模共编、原生轻交付，按首次合格与再编辑成本验收。G16 取消强制 Luna 高难独作，保留质量与协作成本。只改待验范围，不签收。",
+          "reviewRef": "docs/development-plan/ai-native/08-acceptance.md#v3",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture"
+        }
+      ]
     },
     "G17": {
       "id": "G17",
@@ -73633,7 +73643,7 @@
         },
         {
           "id": "A3",
-          "text": "让已知工作和无关信息从整条调用链退出，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "同一作者按真实来源、版本和位置连续读取及局改，保留有效内容与未存手改，过期截图和句柄退出当前操作。核算实际重复材料、查找、提示及往返成本，预览和质量检查不自行追加模型请求。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -73660,7 +73670,7 @@
         },
         {
           "id": "M1",
-          "text": "从点中的画面找到对象和来源，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "软件沿作品结构、实际读取和命中定位来源，保留手改与断模直接编辑。按实际可完成的修改判断，区分通用接入与经作者整理后新增的能力，不以对象数或特定写法代签。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -73691,10 +73701,10 @@
         "taskIds": [
           "AI-NATIVE-J01"
         ],
-        "action": "G22/J01 两路接手同稿联合判断，优先处理首个实际受阻动作，六包全部承诺分别核查。"
+        "action": "沿授权内自主实交，继续核 A3 上下文连续性和 M1 真实来源及断模修改。已验范围复用，优先保住当前稿和交件。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
-      "contractHash": "1051df10c9b8fef6bbc334388d081cab744bf25985ab18504c9051df68ba9b06",
+      "contractHash": "b952e9b1f178b3f6d93001920e647a723aefd41799041ee0c226cbf9b716c935",
       "contractChanges": [
         {
           "at": "2026-12-20T00:01:30.346Z",
@@ -73703,6 +73713,14 @@
           "reason": "2026-12-20 用户要求将讨论结论定稿并执行新 Goal。普通聊天意图归 AI，验收真实交付及人机共编，取消从自由正文推断写入。保留明确返回与文件交付，未签收任何产品结果。",
           "reviewRef": "docs/development-plan/ai-native/08-acceptance.md#v2",
           "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#launch"
+        },
+        {
+          "at": "2026-12-20T04:02:12.051Z",
+          "before": "1051df10c9b8fef6bbc334388d081cab744bf25985ab18504c9051df68ba9b06",
+          "kind": "scope",
+          "reason": "2026-12-20 用户批准架构收敛方案并要求同步 Goal 与判据。标准源码与专业原件优先，默认轻量建议、通用映射、按需作者辅助、断模共编、原生轻交付，按首次合格与再编辑成本验收。G16 取消强制 Luna 高难独作，保留质量与协作成本。只改待验范围，不签收。",
+          "reviewRef": "docs/development-plan/ai-native/08-acceptance.md#v2",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture"
         }
       ]
     },
@@ -73715,7 +73733,7 @@
       "criteria": [
         {
           "id": "M2",
-          "text": "手改跟随对象，改版时保住人工决定，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "区分共享定义、实例差异与真实数据来源，排序、重绘和回接后手改仍跟随原对象。保留已支持的直编和行为，局部差异不冒充上游修改。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -73724,7 +73742,7 @@
         },
         {
           "id": "A4",
-          "text": "跨会话、跨模型与人工修改沿同一份有效稿继续，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "以作者实际读到的基稿、当前未存稿与回件合并。同处冲突不覆盖，跨会话和模型能接续同稿与实交文件，恢复不重放，撤销不拆散一次实际操作。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -73773,10 +73791,20 @@
         "taskIds": [
           "AI-NATIVE-J02"
         ],
-        "action": "返回 G22 旧稿 F1 共页空间区和原生表，G23/M2 保留未存手改下的 AI 大改、冲突及重出。"
+        "action": "以已读原文为基稿核对保留未存手改的续作、调序、跨会话恢复、撤销及重开。沿新反例验交接。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
-      "contractHash": "e7ae49babd62bbc7ffb43626267e42f6e9869bfc48eca5b87e7777b8467f6d25"
+      "contractHash": "59dfd2791b35dfc650f6e04e869370bb043227df786d3d00b49b2db72cdbc86e",
+      "contractChanges": [
+        {
+          "at": "2026-12-20T04:02:12.051Z",
+          "before": "e7ae49babd62bbc7ffb43626267e42f6e9869bfc48eca5b87e7777b8467f6d25",
+          "kind": "scope",
+          "reason": "2026-12-20 用户批准架构收敛方案并要求同步 Goal 与判据。标准源码与专业原件优先，默认轻量建议、通用映射、按需作者辅助、断模共编、原生轻交付，按首次合格与再编辑成本验收。G16 取消强制 Luna 高难独作，保留质量与协作成本。只改待验范围，不签收。",
+          "reviewRef": "docs/development-plan/ai-native/08-acceptance.md#v2",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture"
+        }
+      ]
     },
     "G24": {
       "id": "G24",
@@ -73787,7 +73815,7 @@
       "criteria": [
         {
           "id": "A2",
-          "text": "复杂委托有完整环境，专用知识按缺口退出，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "保留完整创作环境。默认随已有说明给一次可忽略的轻量建议。明确编辑困难可在授权创作中随正常回执给出事实，作者自选是否整理源稿。不按话术分类、强制协议、技术栈或额外轮次。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -73832,7 +73860,7 @@
         },
         {
           "id": "M3",
-          "text": "把专业工具接到自由绘制和程序行为，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "专业编辑沿实际来源作用于绘制、数据和程序行为，保留原作及已有可编辑范围。通用映射和作者辅助分别核实，协助后无需模型仍能从画面修改并维持状态与热区。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -73863,10 +73891,20 @@
         "taskIds": [
           "AI-NATIVE-J03"
         ],
-        "action": "嵌入完整可取原件与显式外链分验，改一处真实数据和程序局部，表图、讲稿、海报、家庭试算、专业对象、热区同步，通用能力完整"
+        "action": "在下一件有需要的创作检验轻量指导与按需辅助，核专业原件、工作簿、程序状态及直编。仅对已出现的实际缺口深入。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
-      "contractHash": "a03dfa9cca9646d8d05fba11d06d7c4df17facbb2e80c3e2f174b2b26fdeddec"
+      "contractHash": "0f9e094a89d93d1911edede449fa3554aefa31c23391f83c756b760d01d32721",
+      "contractChanges": [
+        {
+          "at": "2026-12-20T04:02:12.051Z",
+          "before": "a03dfa9cca9646d8d05fba11d06d7c4df17facbb2e80c3e2f174b2b26fdeddec",
+          "kind": "scope",
+          "reason": "2026-12-20 用户批准架构收敛方案并要求同步 Goal 与判据。标准源码与专业原件优先，默认轻量建议、通用映射、按需作者辅助、断模共编、原生轻交付，按首次合格与再编辑成本验收。G16 取消强制 Luna 高难独作，保留质量与协作成本。只改待验范围，不签收。",
+          "reviewRef": "docs/development-plan/ai-native/08-acceptance.md#v2",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture"
+        }
+      ]
     },
     "G25": {
       "id": "G25",
@@ -73886,7 +73924,7 @@
         },
         {
           "id": "E3",
-          "text": "从指定修订分别交给作者、开发者与读者，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "从指定修订分别交付作者工程、专业原件、开发源码和读者成品。通常入口对可独立作品优先原生直出，分别消除首次可视编辑和整件导出的无关脚本，核对必要依赖、交互、离线范围、重开和再次导出。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -73895,7 +73933,7 @@
         },
         {
           "id": "M4",
-          "text": "用原生同操作对照，回到整件交付，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "同动作比较自由稿与原生基准的编辑深度，核对直接操作、求助、源码改动及再次交件。原稿直编和经作者整理后的收益分列，按能否改对而非对象数量验收。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -73904,7 +73942,7 @@
         },
         {
           "id": "V2",
-          "text": "同一件作品沿稿做完，检查人工接手，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "在同稿上从实际首交、断模手改、未存续作到撤销、冷开、再次交付，核对软件自动接入、作者辅助范围及全部人工补救。分别验单网页与实际依赖的复合交付，不用另走菜单或旧联合项补签。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -73926,10 +73964,20 @@
         "taskIds": [
           "AI-NATIVE-J04"
         ],
-        "action": "同修订分别交作者、专业编辑、开发者与读者，标准工程独立重建改源回接，再改一格重出、跨人冷开与运行，对照原生深度"
+        "action": "优先分验普通保存的编辑脚本与常规整件导出播放器负担，保留完整交件、源码回接、专业原件和 V2 同稿改版。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
-      "contractHash": "d97d3622d7a52feccfd7075ea0b4706c4d3fb8fc6b43a8134cea72bcb214f364"
+      "contractHash": "45c4940d2167afecace5e00af87bc31e69d735c26bcafea37412bec7c3f94b36",
+      "contractChanges": [
+        {
+          "at": "2026-12-20T04:02:12.051Z",
+          "before": "d97d3622d7a52feccfd7075ea0b4706c4d3fb8fc6b43a8134cea72bcb214f364",
+          "kind": "scope",
+          "reason": "2026-12-20 用户批准架构收敛方案并要求同步 Goal 与判据。标准源码与专业原件优先，默认轻量建议、通用映射、按需作者辅助、断模共编、原生轻交付，按首次合格与再编辑成本验收。G16 取消强制 Luna 高难独作，保留质量与协作成本。只改待验范围，不签收。",
+          "reviewRef": "docs/development-plan/ai-native/08-acceptance.md#v2",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture"
+        }
+      ]
     },
     "G26": {
       "id": "G26",
@@ -73940,7 +73988,7 @@
       "criteria": [
         {
           "id": "P2",
-          "text": "从普通工作走到可复用编排，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "按实际任务需要复用已有成果和工作流，作者可独作或协作。验后续替换材料、上游改动、真实交接和中断恢复，保留原件与未存手改，不强制预编排或自动复审。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -73958,7 +74006,7 @@
         },
         {
           "id": "P4",
-          "text": "复用、轻量模型和不同领域的迁移，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "在陌生题材验证复用和迁移。高难创作与常规、通路分别选档。核对复杂多成果真实交班、轻量任务适用范围和实际成本，不要求弱模型独立攻克复杂创作。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -73976,7 +74024,7 @@
         },
         {
           "id": "joint",
-          "text": "同稿连续改编、长稿并行、复用、新题与异类迁移，强模型上限与轻量下限分评，按实际环境核验服务、站点与终端",
+          "text": "同稿连续改编、长稿并行、复用、新题与异类迁移，适合任务的模型自主组织复杂交接，常规和通路分验，按实际环境核验服务、站点与终端。",
           "status": "pending",
           "requires": [
             "joint-operation"
@@ -73989,10 +74037,20 @@
         "taskIds": [
           "AI-NATIVE-J05"
         ],
-        "action": "同稿连续改编、长稿并行、复用、新题与异类迁移，强模型上限与轻量下限分评，按实际环境核验服务、站点与终端"
+        "action": "按题材与实际任务选档，继续长稿、实报、恢复与多件交付。保留 G02 和 G16 适档协作、首次合格成本与 P90 缺口。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
-      "contractHash": "77c1e9907aa5c8ab02b68b473b230fff2e9eff699d76bb606adab4986f5d6f32"
+      "contractHash": "c9f95febbd6f0aad03ec92bcc8c28e5bcdf5e03675776adc32ef3e6cbfa7aed5",
+      "contractChanges": [
+        {
+          "at": "2026-12-20T04:02:12.051Z",
+          "before": "77c1e9907aa5c8ab02b68b473b230fff2e9eff699d76bb606adab4986f5d6f32",
+          "kind": "scope",
+          "reason": "2026-12-20 用户批准架构收敛方案并要求同步 Goal 与判据。标准源码与专业原件优先，默认轻量建议、通用映射、按需作者辅助、断模共编、原生轻交付，按首次合格与再编辑成本验收。G16 取消强制 Luna 高难独作，保留质量与协作成本。只改待验范围，不签收。",
+          "reviewRef": "docs/development-plan/ai-native/08-acceptance.md#v2",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture"
+        }
+      ]
     },
     "G27": {
       "id": "G27",
@@ -74003,7 +74061,7 @@
       "criteria": [
         {
           "id": "V3",
-          "text": "复算完整投入与长稿表现，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "按首次合格、实际交齐、接手及再交付核算全程与长稿。分列等待、人工、辅助整理、文件与依赖开销、缓存输入、未缓存输入、输出和费用，保留失败、缺报与尾部表现。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -74012,7 +74070,7 @@
         },
         {
           "id": "V4",
-          "text": "汇合到用户的原任务，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "按真实原任务与外部独立对照评价首创质量、用户直接修改、保留手改的续作、持续生产和独立交付。无新增价值的可选做法退出，样本不足保留未证。 保留本包及第 11 章相应承诺。",
           "status": "pending",
           "requires": [
             "operation"
@@ -74021,7 +74079,7 @@
         },
         {
           "id": "joint",
-          "text": "同等预算、同等合格线核算首次及两次改编和迁移，独立裸 API 与通用 Agent 实测，保留失败，分别判质量、完整时间、实际用量费用和接手收益",
+          "text": "同等预算与合格线核算首次及两次改编和迁移，独立裸 API 与通用 Agent 实测。以实际交齐与接手为准，分列质量、时间、用量费用、人工补救、体积及维护成本。保留失败，不能以回放或一次内部胜出代签。",
           "status": "pending",
           "requires": [
             "joint-operation"
@@ -74034,10 +74092,20 @@
         "taskIds": [
           "AI-NATIVE-J06"
         ],
-        "action": "保留首题 output/ai-native-r01/comparison.md 和两次真实未接稿。外部通用客户端只读，不属同权限。V3/V4 需沿同等可写环境、持续改编、长稿和异类迁移补证。"
+        "action": "延续可比的独立外部实测，保留两组首败与接手差额。按交齐、首次合格和维护成本核 V3/V4，已结与未知请求不重发。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
-      "contractHash": "c658b08e3df665fe8bf55b87d40e2f17090584d7ac20064b1ef5c8140c5fbc78"
+      "contractHash": "ace3711364ba502b3f7a29d3cde853f76c8b37c30d38ddb5768371c4a7b297af",
+      "contractChanges": [
+        {
+          "at": "2026-12-20T04:02:12.051Z",
+          "before": "c658b08e3df665fe8bf55b87d40e2f17090584d7ac20064b1ef5c8140c5fbc78",
+          "kind": "scope",
+          "reason": "2026-12-20 用户批准架构收敛方案并要求同步 Goal 与判据。标准源码与专业原件优先，默认轻量建议、通用映射、按需作者辅助、断模共编、原生轻交付，按首次合格与再编辑成本验收。G16 取消强制 Luna 高难独作，保留质量与协作成本。只改待验范围，不签收。",
+          "reviewRef": "docs/development-plan/ai-native/08-acceptance.md#v2",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture"
+        }
+      ]
     }
   },
   "goalSetHash": "1c3d9d30b3ed7a1a6a967a2002c52c23c23e93fc3a22aa2e691eb14bc56ad8e6",
