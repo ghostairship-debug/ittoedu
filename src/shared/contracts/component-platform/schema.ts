@@ -37,7 +37,8 @@ export const componentAuthorRecordSchema = z.object({ kind: z.enum(['text', 'ima
 export const componentAuthorRecordsSchema = ownRecordSchema(z.string().min(1), componentAuthorRecordSchema)
 const workbookView = z.object({ assetId: id, sheet: id, range: id }).strict()
 const workbookProgram = z.strictObject({ assetId: id, sheet: id, read: z.array(id).min(1), values: z.string(),
-  aliases: ownRecordSchema(z.string(), id).optional(), sheetAlias: id.optional() })
+  aliases: ownRecordSchema(z.string(), id).optional(), sheetAlias: id.optional(),
+  calculatedAt: ownRecordSchema(z.string(), z.string().datetime()).optional() })
 const trialProgram = workbookProgram.extend({ input: id, range: id, read: z.array(id) })
 const otherPrograms = z.array(z.union([trialProgram, workbookProgram])).optional()
 const workspaceSourceLink = z.strictObject({ path: documentRelativePathSchema, mode: z.enum(['live', 'manual', 'pinned']),

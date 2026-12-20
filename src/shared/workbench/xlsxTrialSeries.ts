@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { fileArtifactBindingSchema } from './mediaFiles'
-import { position } from './xlsxCoordinates'
+import { position, rangeContains } from './xlsxCoordinates'
+import { parseXlsxSelectionRange } from './xlsxSelection'
 import type { Worksheet } from './xlsxProductivity'
 import { xlsxRuleContains } from './xlsxRules'
 
@@ -25,6 +26,18 @@ export interface XlsxTrialDecision {
 export type XlsxTrialSeries = IntegerInput & {
   cells: Array<{ cell: string; values: string[] }>
   decision?: XlsxTrialDecision
+}
+
+/** Current visible outputs are also the boundary for showing trial history. */
+export function xlsxTrialOutputs(sheet: Worksheet, input: string, range: string) {
+  const area = parseXlsxSelectionRange(range)
+  const hidden = new Set(sheet.hiddenRows)
+  return sheet.cells.filter(({ cell, formula }) => {
+    if (cell !== input && formula === undefined) return false
+    const point = position(cell)
+    return point && rangeContains(area, point) && !hidden.has(point.row)
+      && !sheet.hiddenColumns?.some(col => point.column >= col.min && point.column <= col.max)
+  })
 }
 
 /** Only offer a finite, visible input already defined by the workbook. */

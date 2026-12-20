@@ -17,10 +17,10 @@ const excelErrors = new Set(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', 
 const requiresUnprojectedContext = new Set(['CELL', 'INFO', 'GETPIVOTDATA'])
 const timeOrRandomFunctions = new Set(['NOW', 'TODAY', 'RAND', 'RANDARRAY', 'RANDBETWEEN'])
 
-/** Strip strings and quoted sheet names before checking functions. Quoted text can
- * contain function-looking words, and doubled quotes are literal characters. */
+/** Ignore function-looking text but keep the external workbook marker even
+ * when Excel quoted the sheet name, e.g. '[1]Other sheet'!B3. */
 export function formulaCode(formula: string): string {
-  return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, ' ')
+  return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, text => text.startsWith("'") && text.includes('[') ? '[]' : ' ')
 }
 /** Excel requires a future-function name immediately followed by "(". Leave
  * unmatched tokens intact, including spaces that denote range intersection. */
@@ -88,7 +88,14 @@ export async function calculateXlsxHeadless(input: XlsxCalculationInput, options
         if (['SUBTOTAL', 'AGGREGATE'].includes(token) && input.sheets.some(sheet => sheet.visibilityUnsupported)) issues.push({ location, code: 'formula-filter-not-supported', message: '保留原公式：当前筛选规则不能可靠投影到隐藏行敏感的计算。' })
       }
     }
-    for (const sheet of input.sheets) for (const cell of sheet.cells) if (cell.formula !== undefined) preflight(cell.formula, `${sheet.name}!R${cell.row}C${cell.column}`)
+    const key = (sheet: string, row: number, column: number) => `${sheet}:${row}:${column}`
+    const unavailable = new Set<string>()
+    for (const sheet of input.sheets) for (const cell of sheet.cells) if (cell.formula !== undefined) {
+      const before = issues.length
+      preflight(cell.formula, `${sheet.name}!R${cell.row}C${cell.column}`)
+      if (issues.length !== before) unavailable.add(key(sheet.id, cell.row - 1, cell.column - 1))
+    }
+    const localIssues = issues.length
     const names = injector.get(IDefinedNamesService)
     for (let index = 0; index < input.names.length; index++) {
       const item = input.names[index]
@@ -98,9 +105,22 @@ export async function calculateXlsxHeadless(input: XlsxCalculationInput, options
       names.registerDefinedName(unitId, { id: `name-${index}`, name: item.name,
         formulaOrRefString: calculationFormula(item.formula.replace(/^=/, '')), ...(item.sheetId ? { localSheetId: item.sheetId } : {}) })
     }
-    // A nested unknown function still matters when IFERROR would hide #NAME?.
-    // Do not certify a workbook whose unsupported branch happened not to run.
-    if (issues.length) return { cells: [], issues }
+    // A name can affect every worksheet. For a cell-local issue only, let
+    // Univer calculate the independent branches. Mask the formula in this
+    // disposable projection, never in the original package.
+    if (issues.length !== localIssues) return { cells: [], issues }
+    if (localIssues) {
+      const dynamic = (source: string) => /\b(?:INDIRECT|OFFSET)\s*\(/i.test(formulaCode(source))
+      if (input.names.some(name => dynamic(name.formula))) return { cells: [], issues }
+      for (const sheet of input.sheets) for (const cell of sheet.cells) {
+        if (cell.formula === undefined) continue
+        const id = key(sheet.id, cell.row - 1, cell.column - 1)
+        // Dynamic references need not appear in the dependency tree.
+        if (!unavailable.has(id) && !dynamic(cell.formula)) continue
+        unavailable.add(id)
+        workbook.getSheetBySheetId(sheet.id)!.getRange(cell.row - 1, cell.column - 1).setFormula('=NA()')
+      }
+    }
     const formula = api.getFormula()
     stop = () => formula.stopCalculation()
     // The engine clears its runtime snapshot immediately after this event. Keep
@@ -117,6 +137,18 @@ export async function calculateXlsxHeadless(input: XlsxCalculationInput, options
     formula.executeCalculation()
     await applied
     calculationEnd.unsubscribe(); calculationEnd = undefined
+    // A numeric result alone cannot prove independence (IFERROR, COUNT,
+    // nested conditions). Exclude all dependents, including through names.
+    const independent = new Set<string>()
+    if (localIssues) {
+      const trees = await formula.getAllDependencyTrees()
+      const affected = new Set<number>()
+      const byId = new Map(trees.map(tree => [tree.treeId, tree]))
+      for (const tree of trees) if (unavailable.has(key(tree.subUnitId, tree.row, tree.column))) affected.add(tree.treeId)
+      if (affected.size !== unavailable.size) return { cells: [], issues }
+      for (const id of affected) for (const parent of byId.get(id)!.parents) affected.add(parent)
+      for (const tree of trees) if (!affected.has(tree.treeId)) independent.add(key(tree.subUnitId, tree.row, tree.column))
+    }
     const result = workbook.save()
     const cells: XlsxCalculatedCell[] = []
     for (const sheet of input.sheets) {
@@ -129,6 +161,7 @@ export async function calculateXlsxHeadless(input: XlsxCalculationInput, options
       }
       for (const cell of sheet.cells) {
         if (cell.formula === undefined) continue
+        if (localIssues && !independent.has(key(sheet.id, cell.row - 1, cell.column - 1))) continue
         const calculated = output[cell.row - 1]?.[cell.column - 1]
         const value = calculated?.t === CellValueType.BOOLEAN && calculated.v !== null && calculated.v !== undefined ? Boolean(calculated.v) : calculated?.v
         if (!['number', 'string', 'boolean'].includes(typeof value) || typeof value === 'number' && !Number.isFinite(value))
@@ -136,6 +169,6 @@ export async function calculateXlsxHeadless(input: XlsxCalculationInput, options
         else cells.push({ sheetId: sheet.id, row: cell.row, column: cell.column, value: value as Exclude<XlsxScalar, null>, error: typeof value === 'string' && excelErrors.has(value) && calculated?.t !== CellValueType.FORCE_STRING })
       }
     }
-    return { cells: issues.length ? [] : cells, issues }
+    return { cells: issues.length !== localIssues ? [] : cells, issues }
   } finally { calculationEnd?.unsubscribe(); try { stop?.() } finally { univer.dispose() } }
 }

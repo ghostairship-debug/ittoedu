@@ -65,13 +65,16 @@ describe('formal Node-only Excel calculation', () => {
     expect(result.calculation?.values.filter(cell => cell.error).map(cell => cell.cell)).toEqual(['A1', 'C1', 'D1'])
   })
 
-  it('does not certify IFERROR around an unknown function or keep dependent old caches', async () => {
+  it('isolates an unknown function and its dependents without certifying IFERROR or discarding independent sums', async () => {
     const result = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create', sheets: [{ name: 'Data', rows: [[
       { formula: 'IFERROR(UNKNOWN_FN(1),42)' }, { formula: 'A1+1' }, { formula: 'SUM(1,2)' },
+      { formula: 'IFERROR(B1,7)' }, { formula: 'COUNT(A1:B1)' }, { formula: 'INDIRECT("B1")' },
+      { formula: 'C1*10' }, { formula: 'IFERROR(F1,9)' },
     ]] }] })
-    expect(result.calculation).toMatchObject({ engine: 'univer', status: 'partial', values: [] })
+    expect(result.calculation).toMatchObject({ engine: 'univer', status: 'partial',
+      values: [{ cell: 'C1', value: 3 }, { cell: 'G1', value: 30 }] })
     expect(result.diagnostics.some(issue => issue.code === 'formula-function-not-supported' && issue.message.includes('UNKNOWN_FN'))).toBe(true)
-    expect(values(result.bytes)).toEqual({ A1: null, B1: null, C1: null })
+    expect(values(result.bytes)).toEqual({ A1: null, B1: null, C1: 3, D1: null, E1: null, F1: null, G1: 30, H1: null })
   })
 
   it('preserves boolean types and distinguishes literal error-looking strings from real errors', async () => {

@@ -107,6 +107,8 @@ export type WorkbookProgram = WorkbookProgramSelection & {
   /** A cell's original program name survives a worksheet rename or structural edit. */
   aliases?: Record<string, string>
   sheetAlias?: string
+  /** When a published value last changed, by stable program address. */
+  calculatedAt?: Record<string, string>
   /** Only the explicitly selected visible readings and finite trial results. */
   values: string
 }

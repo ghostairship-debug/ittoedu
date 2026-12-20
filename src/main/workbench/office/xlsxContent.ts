@@ -857,14 +857,21 @@ export async function recalculateXlsx(pkg: OfficePackage, creation?: OfficeReque
   const values: OfficeCalculation['values'] = []
   for (const { sheet, cell, ref, key } of formulas) {
     clearCellValue(cell, false)
-    if (complete) {
-      const { value, error } = results.get(key)!
+    const result = results.get(key)
+    if (result) {
+      const { value, error } = result
       writeScalar(cell, value, true, error)
       values.push({ sheet: sheet.name, cell: ref, value, ...(error ? { error: true } : {}) })
     }
     pkg.write(sheet.part)
   }
-  if (!complete) diagnostics.push({ code: 'formula-caches-cleared', message: '修改与原公式已保留。为避免依赖链显示旧值，公式缓存已清除；本次未宣称完成重算，需在兼容 Office 软件中计算。' })
+  if (!complete) {
+    const pending = formulas.filter(item => !results.has(item.key))
+    const examples = pending.slice(0, 4).map(item => item.sheet.name + '!' + item.ref).join('、')
+    diagnostics.push({ code: 'formula-caches-cleared', message: '修改与原公式已保留。' +
+      (examples ? examples + (pending.length > 4 ? ' 等 ' + pending.length + ' 格' : '') + ' 待更新，' : '') +
+      '仅清除未能重算的公式缓存，请在兼容 Office 软件中更新。' })
+  }
   // Only the creator owns automatic sizing. Later recalculation must respect manual dimensions.
   if (creation && complete && formulas.length) {
     for (const [index, sheet] of allSheets.entries()) {

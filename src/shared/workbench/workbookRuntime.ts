@@ -219,6 +219,18 @@ export function portableWorkbookHtml(html: string, readings: string, dataFile = 
     notice: '源码附带当前已开放读数和试算结果的快照，不含工作簿原件。继续联动原表请使用 GLX。' }
 }
 
+/** An arbitrary script can coerce a missing number into a successful decision.
+ * Do not pass history to it. Keep the current, explicitly shared readings
+ * visible while this particular program needs repair. */
+function unavailableWorkbookHtml(values: Readings & { error: string }) {
+  const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  const alert = '<p role="alert">工作表联动需要修复。' + escape(String(values.error)) + '</p>'
+  if (!values.cells) return alert
+  const readings = unpack(values).flatMap(sheet => Object.entries(sheet.cells)
+    .map(([cell, value]) => escape(workbookAddress(sheet.originalName ?? sheet.name, cell)) + '　' + escape(String(value ?? '空白'))))
+  return alert + (readings.length ? '<p>网页当前可用读数</p><p>' + readings.join('<br>') + '</p>' : '')
+}
+
 /** Retain the original program as written. Inject the same data only on the way
  * to a running document or a delivery copy. No archive paths or Office bytes. */
 export function projectWorkbookRuntime(instance: ComponentInstance): ComponentInstance {
@@ -232,8 +244,7 @@ export function projectWorkbookRuntime(instance: ComponentInstance): ComponentIn
   if (!readings || !data || typeof data !== 'object' || Array.isArray(data) || typeof data.html !== 'string') return result
   const values = JSON.parse(readings)
   if (values.error) {
-    const message = String(values.error).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
-    result.data = { ...data, html: '<p role="alert">工作表联动需要修复。' + message + '</p>' }
+    result.data = { ...data, html: unavailableWorkbookHtml(values) }
     return result
   }
   const file = workbookDataFile(data.html, data.modules, _folder?.entry ?? 'index.html', _folder?.files.map(file => file.path) ?? [])

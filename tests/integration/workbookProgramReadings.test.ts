@@ -176,6 +176,68 @@ it('reads a regular sheet without an integer input, recalculates formulas and ke
   ] }, run)).rejects.toThrow('B2')
 }, 20000)
 
+it('keeps independent trials alive and marks only unavailable readings with their last known result and time', async () => {
+  const { model, view } = await example(true)
+  let current = apply(model, await planWorkbookBinding(model, view, 'reader', { sheet }, ['C1', 'D1', 'B2'], run))
+  current = apply(current, await planWorkbookBinding(current, view, 'slider', { sheet, input: 'C1', range: 'D1' }, [], run))
+  const binding = (id: string) => current.project.instances[id].authoring!.workbookProgram!
+  const at = binding('reader').calculatedAt?.D1
+  expect(at).toMatch(/^\d{4}-/)
+  const trialAt = binding('slider').calculatedAt?.trial
+  async function update(cell: string, formula: string) {
+    const plan = await planEmbeddedWorkbookEdit(current, view, { format: 'xlsx', edits: [{ sheet, cell, value: { formula } }] }, run)
+    current = driver.load(driver.serialize(apply(current, plan.edits))) as Course
+    return plan.snapshot
+  }
+  await update('K3', 'CELL("contents",C1)')
+  expect(runtime(current.project.instances.reader).cell('D1')).toBe(8)
+  expect(runtime(current.project.instances.reader).cell('B2')).toBeNull()
+  expect(runtime(current.project.instances.slider).trial({ C1: 3 }).D1).toBe('6')
+  expect(binding('reader').calculatedAt?.D1).toBe(at)
+  expect(binding('slider').calculatedAt?.trial).toBe(trialAt)
+  const external = "'[1]Other sheet'!B3-C1"
+  const failed = await update('D1', external)
+  expect(failed.inspection.sheets[0].cells.find(cell => cell.cell === 'D1')).toMatchObject({ value: null, formula: external })
+  expect(failed.diagnostics?.some(item => item.code === 'formula-reference-not-supported')).toBe(true)
+  const report = JSON.parse(binding('reader').values)
+  expect(report).toMatchObject({ pending: { D1: 8 }, cells: { C1: 4, B2: null } })
+  expect(report.cells).not.toHaveProperty('D1')
+  expect(report.error).toContain(at)
+  const slider = JSON.parse(binding('slider').values)
+  expect(slider).not.toHaveProperty('columns')
+  expect(slider.lastTrial.columns.D1[3]).toBe('8')
+  expect(slider.error).toContain(trialAt)
+  expect(projectWorkbookRuntime(current.project.instances.slider).data).toMatchObject({ html: expect.stringContaining('试算待更新') })
+  expect(current.project.instances.slider.data).toEqual(model.project.instances.slider.data)
+  const { payload } = await buildPublishedCourseV4({ project: current.project, assetBytes: current.resources.assets })
+  const published = JSON.stringify(payload)
+  expect(published).toContain('上次结果 8')
+  expect(published).toContain(at)
+  expect(published).toContain('历史结果不代表当前判断')
+  expect(published).not.toMatch(/隐藏名单|lastTrial|window\.workbook/)
+  await update('D1', 'C1*3')
+  expect(runtime(current.project.instances.reader).cell('D1')).toBe(12)
+  expect(runtime(current.project.instances.slider).trial({ C1: 3 }).D1).toBe('9')
+  expect(binding('reader').calculatedAt?.D1).not.toBe(at)
+}, 30000)
+
+it('preserves a moved address and old value without making up time for a legacy reading', async () => {
+  const { model, view } = await example()
+  let current = apply(model, await planWorkbookBinding(model, view, 'reader', { sheet }, ['D1'], run))
+  delete current.project.instances.reader.authoring!.workbookProgram!.calculatedAt
+  current = apply(current, (await planEmbeddedWorkbookEdit(current, view, { format: 'xlsx', edits: [
+    { type: 'insertRows', sheet, index: 1, count: 1 }, { sheet, cell: 'D2', value: { formula: '[1]Quota!A2' } },
+  ] }, run)).edits)
+  current = apply(current, (await planEmbeddedWorkbookEdit(current, view, { format: 'xlsx', edits: [
+    { sheet, cell: 'B2', value: '南门' },
+  ] }, run)).edits)
+  const link = current.project.instances.reader.authoring!.workbookProgram!
+  const { notice } = portableWorkbookHtml('<main>原文</main>', link.values)
+  expect(notice).toMatch(/活动!D2（网页 活动!D1）\s*待更新/)
+  expect(notice).toContain('上次结果 8，上次时间未记录')
+  expect(link.calculatedAt).toBeUndefined()
+}, 15000)
+
 it('refreshes readings and trials from one snapshot, freezes both on unlink and clears the snapshot on rebind', async () => {
   const { model, page, view } = await example(true)
   let current = apply(model, await planWorkbookBinding(model, view, 'reader', { sheet }, ['B1'], run))

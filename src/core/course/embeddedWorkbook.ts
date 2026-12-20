@@ -11,7 +11,7 @@ import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
 import { sameWorkbookMoves, structuralWorkbookEdits, workbookMovesBetween,
   type WorkbookChanges, type WorkbookStructureEdit } from '../../shared/workbench/workbookStructure'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
-import type { XlsxTrialSelection } from '../../shared/workbench/xlsxTrialSeries'
+import { xlsxTrialInputs, xlsxTrialOutputs, type XlsxTrialSelection } from '../../shared/workbench/xlsxTrialSeries'
 import { cellName, position } from '../../shared/workbench/xlsxCoordinates'
 import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
 import { freezeWorkbookReadings, normalizeWorkbookAddress, remainingWorkbookSnapshot, splitWorkbookAddress, workbookAddress,
@@ -74,7 +74,7 @@ export function workbookViewHtml(snapshot: WorkbookSnapshot, view: Pick<Workbook
         color(conditional?.color ?? style?.color) && 'color:' + (conditional?.color ?? style?.color),
       ].filter(Boolean).join(';')
       return '<td data-cell="' + ref + '"' + (css ? ' style="' + css + '"' : '') + '>' +
-        escape(String(cell?.display ?? cell?.value ?? '')) + '</td>'
+        escape(cell?.formula && cell.value == null ? '待更新' : String(cell?.display ?? cell?.value ?? '')) + '</td>'
     }).join('') + '</tr>')
   }
   if (!rows.length) throw new Error('所选行均已隐藏，请调整显示范围。')
@@ -144,10 +144,22 @@ export async function planWorkbookView(model: Model, instanceId: string, view: P
   return viewEdits(instanceId, { assetId: source.id, sheet: view.sheet, range: view.range }, workbookViewHtml(snapshot, view))
 }
 
-function programValues(link: WorkbookProgram, result: EmbeddedWorkbookResult) {
+function programValues(link: WorkbookProgram, result: EmbeddedWorkbookResult, previous?: WorkbookProgram) {
   const { snapshot, series } = result
   const primary = visibleSheet(snapshot, link.sheet)
   const originalName = (address: string) => link.aliases?.[address] ?? address
+  const prior = previous?.values ? JSON.parse(previous.values) : undefined
+  const priorSheets: Array<{ name: string; originalName?: string; cells: Record<string, unknown> }> =
+    prior?.cells ? [prior, ...prior.additional ?? []] : []
+  const pending: Record<string, unknown> = {}
+  const notices: string[] = []
+  const calculatedAt: Record<string, string> = {}
+  const now = new Date().toISOString()
+  function mark(key: string, changed: boolean) {
+    const at = changed ? now : previous?.calculatedAt?.[key]
+    if (at) calculatedAt[key] = at
+    return at ? '上次更新 ' + at : '上次时间未记录'
+  }
   const refs = new Set(link.read)
   if (link.input !== undefined) refs.add(link.input)
   const cells: Record<string, unknown> = {}
@@ -170,8 +182,21 @@ function programValues(link: WorkbookProgram, result: EmbeddedWorkbookResult) {
       if (original.sheet !== sheet.name) group.originalName = original.sheet
       target = group.cells
     }
-    if (Object.hasOwn(target, original.cell)) throw new Error('插入或移动行列后，两格共用了网页原地址 ' + key + '，请只保留其中一格。')
-    target[original.cell] = sheet.cells.find(entry => entry.cell === address.cell)?.value ?? null
+    if (Object.hasOwn(target, original.cell) || Object.hasOwn(pending, key)) throw new Error('插入或移动行列后，两格共用了网页原地址 ' + key + '，请只保留其中一格。')
+    const entry = sheet.cells.find(item => item.cell === address.cell)
+    const before = priorSheets.find(item => (item.originalName ?? item.name) === original.sheet)?.cells[original.cell]
+    if (entry?.formula && entry.value == null) {
+      const last = before ?? prior?.pending?.[key]
+      pending[key] = last ?? null
+      const at = mark(key, false)
+      const alias = original.sheet === sheet.name && original.cell === address.cell ? '' :
+        '（网页 ' + workbookAddress(original.sheet, original.cell) + '）'
+      notices.push('原表 ' + workbookAddress(sheet.name, address.cell) + alias + ' 待更新' +
+        (last == null ? '（暂无有效结果）' : '（上次结果 ' + last + '，' + at + '）'))
+      continue
+    }
+    target[original.cell] = entry?.value ?? null
+    if (entry?.formula) mark(key, before !== entry.value)
   }
   const readings = { name: link.sheet, originalName: link.sheetAlias, cells,
     ...(additional.size && { additional: [...additional.values()] }) }
@@ -181,11 +206,33 @@ function programValues(link: WorkbookProgram, result: EmbeddedWorkbookResult) {
     if (names.has(name)) throw new Error('两张表共用了网页原表名 ' + name + '，请确认要读取的工作表。')
     names.add(name)
   }
-  if (link.input === undefined) return JSON.stringify(readings)
-  if (!series) throw new Error(result.trialError || '当前工作簿无法按此范围试算。')
-  const columns = Object.fromEntries(series.cells.map(col => [originalName(col.cell), col.values]))
-  return JSON.stringify({ ...readings, columns,
-    input: originalName(link.input), minimum: series.minimum, maximum: series.maximum, original: series.original })
+  let trial
+  if (link.input !== undefined) {
+    if (series) {
+      const columns = Object.fromEntries(series.cells.map(col => [originalName(col.cell), col.values]))
+      trial = { columns, input: originalName(link.input), minimum: series.minimum, maximum: series.maximum, original: series.original }
+      mark('trial', !prior?.columns || JSON.stringify(prior.columns) !== JSON.stringify(columns) ||
+        prior.minimum !== series.minimum || prior.maximum !== series.maximum || prior.original !== series.original)
+    } else {
+      const message = result.trialError || '当前工作簿无法按此范围试算。'
+      if (!previous || !prior?.columns && !prior?.lastTrial) throw new Error(message)
+      const history = prior.lastTrial ?? prior
+      const { input, minimum, maximum, original } = history
+      if (input !== originalName(link.input) || !xlsxTrialInputs(primary).some(item => item.input === link.input))
+        throw new Error(message)
+      const visible = new Set(xlsxTrialOutputs(primary, link.input, link.range).map(item => originalName(item.cell)))
+      const columns = Object.fromEntries(Object.entries(history.columns as Record<string, string[]>).filter(([ref]) => visible.has(ref)))
+      const sources = new Map(Object.entries(link.aliases ?? {}).map(([source, alias]) => [alias, source]))
+      const last = Object.entries(columns).filter(([ref]) => ref !== input)
+        .map(([ref, values]) => (sources.get(ref) ?? ref) + ' = ' + values[original - minimum])
+      if (!last.length) throw new Error(message)
+      trial = { lastTrial: { columns, input, minimum, maximum, original } }
+      notices.push('原表 ' + workbookAddress(link.sheet, link.range) + ' 试算待更新（' + mark('trial', false) + '）。' + message +
+        ' 上次试算按原表地址显示，' + link.input + ' = ' + original + ' 时，' + last.join('、') + '。历史结果不代表当前判断。')
+    }
+  }
+  return { values: JSON.stringify({ ...readings, ...trial, ...(notices.length && { pending, error: notices.join('。') }) }),
+    calculatedAt: Object.keys(calculatedAt).length ? calculatedAt : undefined }
 }
 
 function programEdit(instanceId: string, links: WorkbookProgram[]): ComponentEdit {
@@ -218,7 +265,8 @@ export async function planProgramWorkbook(model: Model, source: { assetId: strin
     read: [...new Set(read.map(ref => normalizeWorkbookAddress(ref, selection.sheet)))],
     ...(same && previous.aliases && { aliases: previous.aliases }),
     ...(same && previous.sheetAlias && { sheetAlias: previous.sheetAlias }), values: '' }
-  link.values = programValues(link, result)
+  const sameSelection = same && previous.input === link.input && previous.range === link.range
+  Object.assign(link, programValues(link, result, sameSelection ? previous : undefined))
   const links = previous ? current.map(item => item === previous ? link : item) : append ? [...current, link] : [link]
   const workbookProgram = workbookProgramLinks(links)
   if (links.length > 1) {
@@ -271,7 +319,8 @@ function shiftProgram(link: WorkbookProgram, content: WorkbookReferenceChange): 
     next.input = shift(next.input)
     next.range = selection.range
     const current = new Map(Object.entries(link.aliases ?? {}).map(([ref, name]) => [name, ref]))
-    for (const key of Object.keys(JSON.parse(link.values).columns ?? {})) shift(current.get(key) ?? key)
+    const prior = JSON.parse(link.values)
+    for (const key of Object.keys(prior.columns ?? prior.lastTrial?.columns ?? {})) shift(current.get(key) ?? key)
   }
   next.sheet = sheet
   if (sheet !== link.sheet) next.sheetAlias = link.sheetAlias ?? link.sheet
@@ -391,15 +440,17 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
       calculated.set(key, trial)
     }
     try {
-      const values = programValues(link, trial)
+      const reading = programValues(link, trial, link)
       if (!content && request) {
         // A replacement may retain some formulas yet remove a column the HTML
         // program still reads. Keep the last usable revision in that case.
-        const columns = JSON.parse(values).columns
-        const missing = Object.keys(JSON.parse(link.values).columns ?? {}).filter(ref => !Object.hasOwn(columns, ref))
+        const columns = JSON.parse(reading.values).columns
+        if (!columns) throw new Error(trial.trialError || '来源工作簿缺少试算输出。')
+        const prior = JSON.parse(link.values)
+        const missing = Object.keys(prior.columns ?? prior.lastTrial?.columns ?? {}).filter(ref => !Object.hasOwn(columns, ref))
         if (missing.length) throw new Error('来源工作簿缺少试算输出 ' + missing.join('、'))
       }
-      link.values = values
+      Object.assign(link, reading)
     } catch (error) {
       if (!content) throw error
       link.values = JSON.stringify({ error: error instanceof Error ? error.message : String(error) })

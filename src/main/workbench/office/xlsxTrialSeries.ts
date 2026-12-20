@@ -1,9 +1,9 @@
 import { UserFacingError } from '../../../shared/errors'
-import { cellName, position, rangeContains, XLSX_ROW_LIMIT } from '../../../shared/workbench/xlsxCoordinates'
+import { cellName, position, XLSX_ROW_LIMIT } from '../../../shared/workbench/xlsxCoordinates'
 import { rewriteXlsxReferences, spellA1 } from '../../../shared/workbench/xlsxReferenceSyntax'
 import { parseXlsxSelectionRange } from '../../../shared/workbench/xlsxSelection'
 import { xlsxTrialDecision } from '../../../shared/workbench/xlsxTrialDecision'
-import { xlsxTrialInputs, type XlsxTrialSelection, type XlsxTrialSeries } from '../../../shared/workbench/xlsxTrialSeries'
+import { xlsxTrialInputs, xlsxTrialOutputs, type XlsxTrialSelection, type XlsxTrialSeries } from '../../../shared/workbench/xlsxTrialSeries'
 import type { OfficePackage } from './officePackage'
 import { basicNumberDisplay, inspectXlsx, projectXlsxCalculation } from './xlsxContent'
 import { calculateXlsxHeadless, type XlsxCalculationCell, type XlsxCalculationInput, type XlsxCalculationIssue } from './xlsxHeadlessCalculation'
@@ -65,13 +65,7 @@ export async function calculateXlsxTrialSeries(pkg: OfficePackage, selection: Xl
   if (!sheet || sheet.state) fail('选定的工作表不存在或已隐藏。')
   const option = xlsxTrialInputs(sheet).find(item => item.input === selection.input)
   if (!option) fail(`${selection.input} 不是具有可试算整数范围的输入格。`)
-  const hidden = new Set(sheet.hiddenRows)
-  const targets = sheet.cells.filter(({ cell, formula }) => {
-    if (cell !== option.input && formula === undefined) return false
-    const point = position(cell)
-    return point && rangeContains(area, point) && !hidden.has(point.row)
-      && !sheet.hiddenColumns?.some(col => point.column >= col.min && point.column <= col.max)
-  })
+  const targets = xlsxTrialOutputs(sheet, option.input, selection.range)
   if (!targets.some(cell => cell.formula !== undefined)) fail('选区内没有可见的公式格。')
   const decision = xlsxTrialDecision(sheet, area, option)
   const achieved: boolean[] = []
@@ -101,7 +95,6 @@ export async function calculateXlsxTrialSeries(pkg: OfficePackage, selection: Xl
     }
     const result = batch[offset]
     const point = `${option.input} = ${value}`
-    if (result.issues.length) fail(`${point} 时重算失败，${describe(result.issues[0])}`)
     const computed = new Map(result.cells.filter(cell => cell.sheetId === model.id).map(cell => [cellName(cell), cell]))
     if (decision) {
       const { facts, pass, fail } = decision
@@ -116,6 +109,12 @@ export async function calculateXlsxTrialSeries(pkg: OfficePackage, selection: Xl
       let raw: number | string | boolean = value
       if (formula !== undefined) {
         const answer = computed.get(cell)
+        if (!answer && result.issues.length) {
+          const coordinate = position(cell)!
+          const location = `${sheet.name}!R${coordinate.row}C${coordinate.column}`
+          const issue = result.issues.length === 1 ? result.issues[0] : result.issues.find(item => item.location === location)
+          fail(`${point} 时 ${cell} 重算失败，${issue ? describe(issue) : '请检查该格及其依赖的公式。'}`)
+        }
         if (!answer || answer.error) fail(`${point} 时，${cell} 的公式${answer ? '返回 ' + answer.value : '未返回结果'}。`)
         raw = answer.value
         if (value === option.minimum) initial.set(cell, raw)
