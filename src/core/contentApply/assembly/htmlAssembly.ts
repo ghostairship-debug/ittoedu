@@ -46,6 +46,7 @@ export interface HtmlDesignCapture {
   programRoot?: { sourcePath: readonly number[]; x: number; y: number; width: number; height: number;
     /** A fixed absolute root can hand its baseline translation to the formal frame. */
     localPlacement?: true;
+    nativeSlots?: { index: number; placeholder: string }[]
     media?: { query: string; matches: boolean }[] }
   /** A declared local stage whose rectangle stays stable at its proposed carrier viewport. */
   fixedProgramSize?: { width: number; height: number }
@@ -92,7 +93,9 @@ export interface HtmlAssemblyObject {
   stacking?: { zIndex: string; layoutOrder: string; positioned?: boolean }
   content?: HtmlObjectContent
   /** Program source is retained, never converted to a static image. */
-  program?: { html: string; reason: string }
+  program?: { html: string; reason: string; nativeSlots?: {
+    sourcePath: readonly number[]; frame: AffineFrame; style: Record<string, string>; placeholder: string
+  }[] }
   /** Static interactive HTML/CSS keeps one browser document, without computed child styles. */
   retainedSource?: { html: string; reason: string; nativeSlot?: { object: HtmlAssemblyObject; placeholder: string } }
   children: HtmlAssemblyObject[]
@@ -362,6 +365,12 @@ export function sourceProgramAssembly(viewport: HtmlAssembly['viewport'], source
   // the application adapter offsets its document shell without rewriting root CSS.
   const size = shell?.fixedProgramSize ?? (measurable ? { width: bounds.x + bounds.width, height: bounds.y + bounds.height } : viewport)
   const localRoot = shell?.fixedProgramSize && shell.programRoot?.localPlacement ? shell.programRoot : undefined
+  // The child plane shares the program's coordinates only after the fixed
+  // stage is confirmed. A moving local root still owns all of its content.
+  const nativeSlots = shell?.fixedProgramSize && !localRoot ? shell.programRoot?.nativeSlots?.map(({ index, placeholder }) => {
+    const slot = shell.elements[index]!
+    return { sourcePath: slot.sourcePath, frame: slot.frame!, style: htmlObjectStyle(slot.paintStyle ?? slot.style), placeholder }
+  }) : undefined
   const messages = [...diagnostics, { level: 'info' as const, code: 'html-source-program', message: `含 ${reason} 的耦合内容保留完整源码。` }]
   if (shell) messages.push(shell.fixedProgramSize
     ? { level: 'info', code: 'html-program-shell-size', message: localRoot
@@ -373,7 +382,7 @@ export function sourceProgramAssembly(viewport: HtmlAssembly['viewport'], source
   return { viewport: { ...viewport }, source, diagnostics: messages,
     root: { kind: 'program', label: '源程序', sourcePath: localRoot?.sourcePath ?? [],
       frame: localRoot ? { width: localRoot.width, height: localRoot.height, transform: [1, 0, 0, 1, localRoot.x, localRoot.y] } : { ...size, transform: IDENTITY_MATRIX },
-      style: {}, pseudoElements: {}, program: { html: source.html, reason }, children: [], decorations: [], sourceRegions: [] } }
+      style: {}, pseudoElements: {}, program: { html: source.html, reason, ...(nativeSlots?.length ? { nativeSlots } : {}) }, children: [], decorations: [], sourceRegions: [] } }
 }
 
 /** Shrinking a carrier must not change a centered, constrained or media-query-dependent root. */

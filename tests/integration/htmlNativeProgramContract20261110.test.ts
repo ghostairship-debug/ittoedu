@@ -6,7 +6,6 @@ import { expect, it, vi } from 'vitest'
 import { HTML_PROGRAM_DEFINITION } from '../../src/components/web/data'
 import { InMemoryComponentCompilation } from '../../src/core/components/compilation/InMemoryComponentCompilation'
 import { sourceProgramAssembly, type HtmlAssembly, type HtmlAssemblyObject, type HtmlObjectContent } from '../../src/core/contentApply/assembly/htmlAssembly'
-import { UnfulfilledNativeDeclarationError } from '../../src/core/contentApply/planning/UnfulfilledNativeDeclarationError'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
@@ -34,7 +33,15 @@ const projectNode = (node: DefaultTreeAdapterTypes.ChildNode): HtmlObjectContent
 // Static boxes are an injected measurement fixture; these tests make no visual claims.
 async function measure(request: HtmlDesignMeasurementRequest): Promise<HtmlAssembly> {
   const prepared = prepareMeasurementDocument(request), source = { html: request.html }
-  if (prepared.documentProgramReason) return sourceProgramAssembly(request.viewport, source, prepared.documentProgramReason)
+  if (prepared.documentProgramReason) {
+    const assembly = sourceProgramAssembly(request.viewport, source, prepared.documentProgramReason)
+    assembly.root.program!.nativeSlots = prepared.nativeElements.filter(({ node }) =>
+      node.attrs.some(attr => attr.name === 'style')).map(({ sourcePath }, index) => ({
+      sourcePath, frame: { width: 700, height: 60, transform: [1, 0, 0, 1, 20, index * 70] },
+      style: {}, placeholder: '<div aria-hidden="true" style="height:60px"></div>',
+    }))
+    return assembly
+  }
   const children: HtmlAssemblyObject[] = []
   const visit = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node && ['guoling-native', 'iframe'].includes(node.tagName)) {
@@ -85,28 +92,43 @@ async function fixture(existingProgram = false) {
     close: async () => { off(); await gateway.stop(runId) } }
 }
 
-it('rejects the exact original p22/p23/p24 operations before any commit, IDs or History', async () => {
+it('adopts the original three pages together, keeping both native labels and one live form, with one undo', async () => {
   const h = await fixture()
   try {
     const before = h.read(), writes = h.append.mock.calls.length
     const result = data(await h.call('project.apply', { operations: original.operations }))
-    expect(result.commit).toBe('not_committed')
-    expect(result.insertedIds).toEqual([])
-    expect(result.operations).toHaveLength(3)
-    expect(result.operations.every((item: any) => item.data.commit === 'not_committed' && item.data.insertedIds.length === 0)).toBe(true)
-    expect(result.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ code: errorCode, operationIndex: 0 })]))
-    expect(JSON.stringify(result.diagnostics)).toContain('iframe/srcdoc')
-    expect(JSON.stringify(result.diagnostics)).toContain('operations')
-    expect(h.read()).toEqual(before); expect(h.read().undoDepth).toBe(before.undoDepth)
-    expect(h.commits).toEqual([]); expect(h.append).toHaveBeenCalledTimes(writes)
+    expect(result.commit, JSON.stringify(result.diagnostics)).toBe('committed')
+    const after = h.read(), items = after.model.project.instances
+    for (const id of ['page-22', 'page-23', 'page-24']) expect(items[id]!.childIds!.length).toBeGreaterThan(0)
+    const program = items[items['page-22']!.childIds![0]!]!
+    expect(program.definitionId).toBe(HTML_PROGRAM_DEFINITION.id)
+    const titles = program.childIds!.map(id => items[id]!)
+    expect(titles.map(title => title.definitionId)).toEqual(['guoling.text', 'guoling.text'])
+    expect(titles.map(title => title.frame!.transform[5])).toEqual([0, 70])
+    expect(JSON.stringify(titles[0]!.data)).toContain('设计一项校园改造建议')
+    expect(JSON.stringify(titles[1]!.data)).toContain('从校园真实观察出发')
+    const html = (program.data as { html: string }).html
+    expect(html).not.toContain('data-native')
+    expect(html.match(/<script>/g)).toHaveLength(1)
+    expect(html.slice(html.indexOf('<script>'))).toBe(original.operations[0]!.content.slice(original.operations[0]!.content.indexOf('<script>')))
+    expect(after.undoDepth).toBe(before.undoDepth + 1)
+    expect(h.commits).toHaveLength(1); expect(h.append).toHaveBeenCalledTimes(writes + 1)
+    expect(await h.session.execute({ documentId: after.documentId, epoch: after.epoch, baseRevision: after.revision,
+      operationId: randomUUID(), actor: 'human', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
+    const undone = h.read()
+    expect(undone.undoDepth).toBe(before.undoDepth)
+    expect(undone.revision).toBe(after.revision + 1)
+    expect(undone.model).toEqual({ ...before.model, project: { ...before.model.project, revision: undone.revision } })
   } finally { await h.close() }
 })
 
-it('discards an earlier prepared native sibling when the same declaration fails in the middle', async () => {
+it('discards a prepared sibling when an unplaced table in the middle cannot be rendered', async () => {
   const h = await fixture()
   try {
     const before = h.read(), writes = h.append.mock.calls.length
-    const result = data(await h.call('project.apply', { operations: [original.operations[1], original.operations[0], original.operations[2]] }))
+    const unresolved = { ...original.operations[0], content: original.operations[0]!.content
+      + '<guoling-native>{"nativeType":"table","inputs":{"table":{"rows":[["a","b"]]}}}</guoling-native>' }
+    const result = data(await h.call('project.apply', { operations: [original.operations[1], unresolved, original.operations[2]] }))
     expect(result.commit).toBe('not_committed'); expect(result.insertedIds).toEqual([])
     expect(result.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ code: errorCode, operationIndex: 1 })]))
     expect(h.plan).toHaveBeenCalledTimes(2); expect(h.read()).toEqual(before)
@@ -159,24 +181,31 @@ it('keeps existing program HTML readable and locally editable without reinterpre
 it.each([
   '<guoling-native>{"nativeType":"text","inputs":{"text":"JSON 正文声明"}}</guoling-native><script>void 0</script>',
   '<guoling-native><script type="application/json">{"nativeType":"text","inputs":{"text":"JSON 数据块声明"}}</script></guoling-native><button onclick="void 0">操作</button>',
-])('rejects each supported declaration representation through the same single-apply contract', async html => {
-  const project = createBlankCourseProjectV10('Single admission'), dispatch = vi.fn()
-  const service = new ContentApplyService({ session: { project: () => project, dispatch }, measure, compilation: { compile: vi.fn() } })
-  const result = await service.apply({ intent: 'insert', target: { kind: 'container', container: { kind: 'instance', instanceId: project.rootIds[0] } },
-    source: { kind: 'html', html } })
-  expect(result).toMatchObject({ commit: 'not_committed', usability: 'unusable', insertedIds: [], diagnostics: [
-    { code: errorCode, repairable: true, line: 1, column: 1 },
-  ] })
-  expect(dispatch).not.toHaveBeenCalled()
+])('keeps unplaced text visible in its live program and diagnoses it locally', async content => {
+  const h = await fixture()
+  try {
+    const result = data(await h.call('project.apply', { operations: [{ ...original.operations[0], content }] }))
+    expect(result.commit).toBe('committed')
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'html-professional-declaration-retained', level: 'warning', repairable: true, line: 1, column: 1 }))
+    const root = h.read().model.project.instances[result.insertedIds[0]]!
+    const html = (root.data as { html: string }).html
+    expect(root.definitionId).toBe(HTML_PROGRAM_DEFINITION.id)
+    expect(html).toContain('data-text-component')
+    expect(html).toMatch(/JSON (正文|数据块)声明/)
+    expect(html).not.toContain('nativeType')
+    expect(html).toContain('void 0')
+  } finally { await h.close() }
 })
 
-it.each(['data-gl-slot="body"', 'style="--gl-gap-min:8px"'])('rejects a native request that a new static retained stage cannot fulfill: %s', attribute => {
+it.each(['data-gl-slot="body"', 'style="--gl-gap-min:8px"'])('renders the text in its retained stage: %s', attribute => {
   const html = `<section data-gl-layout="stage" ${attribute}>${declared('静态阶段声明')}</section>`
   const assembly = sourceProgramAssembly({ width: 1280, height: 720 }, { html }, 'fixture')
   delete assembly.root.program
   assembly.root.kind = 'web'; assembly.root.retainedSource = { html, reason: 'declared-stage-layout' }
-  expect(() => assemblyContentDraft(assembly, {}, { definitions: {}, createFormulaId: randomUUID }))
-    .toThrow(UnfulfilledNativeDeclarationError)
+  const result = assemblyContentDraft(assembly, {}, { definitions: {}, createFormulaId: randomUUID })
+  expect(result.draft.data).toMatchObject({ html: expect.stringMatching(/data-text-component.*静态阶段声明/) })
+  expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: 'html-professional-declaration-retained' }))
 })
 
 it.each(['source-region', 'source-scope', 'flow'] as const)('checks the actual opaque %s output after assembly', route => {
@@ -192,8 +221,9 @@ it.each(['source-region', 'source-scope', 'flow'] as const)('checks the actual o
     root.content.children = [{ kind: 'text', text: '由原作用域提供实际内容' }]
   }
   if (route === 'flow') { root.kind = 'group'; assembly.flowCoupled = true }
-  expect(() => assemblyContentDraft(assembly, {}, { definitions: {}, createFormulaId: randomUUID, flow: route === 'flow' }))
-    .toThrow(UnfulfilledNativeDeclarationError)
+  const result = assemblyContentDraft(assembly, {}, { definitions: {}, createFormulaId: randomUUID, flow: route === 'flow' })
+  expect(result.draft.data).toMatchObject({ html: expect.stringMatching(/data-text-component.*不能丢成空标签/) })
+  expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: 'html-professional-declaration-retained' }))
 })
 
 it.each([

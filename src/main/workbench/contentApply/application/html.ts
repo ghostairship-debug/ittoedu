@@ -4,7 +4,7 @@ import { componentDefinitionBuiltinKey, containerChildIds, type ComponentDefinit
 import { htmlContentTargetIds } from './plan'
 import type { ContentApplyDiagnostic, ContentChangeRequest, ContentObjectDraft, HtmlContentProjection } from './types'
 import { professionalHtmlDraft } from './professionalHtml'
-import { assertRetainedHtmlNativeDeclarations } from './typedProfessionalHtml'
+import { resolveRetainedHtmlDeclarations } from './typedProfessionalHtml'
 import { measuredFragmentBoxStyle, measuredFragmentRootCss, measuredFragmentDocumentCss } from '../../../../components/web/measuredFragmentBox'
 import { HTML_PROGRAM_DEFINITION, WEB_DEFINITION } from '../../../../components/web/data'
 import { retainedMeasurementScopeHtml } from '../measurement/prepareMeasurementDocument'
@@ -201,7 +201,9 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     // Inspect the actual opaque output, including retained scopes and source
     // regions. A valid native request cannot become an empty custom element.
     const alreadyDiagnosed = professional?.kind === 'web' && professional.diagnostic.code === 'html-professional-declaration-retained'
-    assertRetainedHtmlNativeDeclarations(html, object, alreadyDiagnosed ? undefined : issue => diagnostics.push(issue))
+    const programChildren: ContentObjectDraft[] = []
+    html = resolveRetainedHtmlDeclarations(html, object, alreadyDiagnosed ? undefined : issue => diagnostics.push(issue),
+      (slot, native) => programChildren.push(makeDraft(slot, native)))
     const sourceCss = assembly.sourceCss
     const supportCss = object.sourcePath.length === 0 && object.kind === 'program'
       ? assembly.source.themeCss
@@ -215,7 +217,7 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     return { definitionId: definition.id, name: object.label, data,
       frame: { width: object.frame.width, height: object.frame.height, transform: [...object.frame.transform] } as ComponentFrame,
       style: object.retainedSource || sourceScope ? {} : object.kind === 'program' ? htmlObjectStyle(object.style, false) : measuredStyle,
-      ...(object.kind === 'group' ? { children: orderedChildren(object).map(draft) } : {}) }
+      ...(object.kind === 'group' ? { children: orderedChildren(object).map(draft) } : programChildren.length ? { children: programChildren } : {}) }
   }
   const rootStyle = assembly.root.style
   const rootColor = rootStyle['background-color']
@@ -226,12 +228,12 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     || ['top', 'right', 'bottom', 'left'].some(side => parseFloat(rootStyle[`border-${side}-width`] ?? '0') > 0 && rootStyle[`border-${side}-style`] !== 'none')
     || Number(rootStyle.opacity ?? '1') < 1 || Boolean(Object.keys(assembly.root.pseudoElements).length)
   if (options.flow && assembly.root.kind !== 'program' && (assembly.flowCoupled || complexRootPaint || !options.flowPage && hasColor)) {
-    assertRetainedHtmlNativeDeclarations(assembly.source.html, assembly.root, issue => diagnostics.push(issue))
+    const html = resolveRetainedHtmlDeclarations(assembly.source.html, assembly.root, issue => diagnostics.push(issue))
     const definition = definitionFor(WEB_DEFINITIONS.find(value => value.id === 'guoling.web')!)
     // One responsive DOM owns the coupled CSS/disclosure layout. Do not turn its
     // descendants into a fixed free-frame stage or stamp used pixel heights into it.
     const root: ContentObjectDraft = { definitionId: definition.id, data: {
-      html: assembly.source.html,
+      html,
       ...(assembly.source.themeCss ? { css: assembly.source.themeCss } : {}),
       ...(Object.keys(resourceBindings).length ? { resourceBindings } : {}),
     }, frame: { width: assembly.root.frame.width, height: assembly.root.frame.height, transform: [1, 0, 0, 1, 0, 0] } }

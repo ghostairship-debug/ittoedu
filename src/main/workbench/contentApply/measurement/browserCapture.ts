@@ -729,11 +729,8 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
   }
   // Keep a real label/control pair in one DOM. A separate static declaration
   // can occupy its measured slot if reserving it leaves that DOM in place.
-  const nativeSlot = (root: Element, reasons: Set<string>) => {
-    if (!slideText || root === body || reasons.size !== 1 || !reasons.has('label-control') || !root.querySelector(':scope > textarea')) return
-    const declarations = root.querySelectorAll('guoling-native'), node = declarations[0]
-    if (declarations.length !== 1 || !node || node.parentElement !== root || !linearOf(root)?.isIdentity
-      || root.querySelector('iframe,canvas,object,embed,form,details') || classify(elements, indices.get(root)!, true).kind !== 'web') return
+  const measuredSlot = (root: Element, node: Element) => {
+    if (node.parentElement !== root || !linearOf(root)?.isIdentity) return
     const index = indices.get(node)!, style = styles.get(node)!, box = layoutBoxes.get(node)!, parent = layoutBoxes.get(root)!
     if (!elements[index]!.frame || style.display !== 'block' || style.position !== 'static' || !linearOf(node)?.isIdentity
       || style.visibility !== 'visible' || style.opacity !== '1' || box.left < parent.left || box.right > parent.right
@@ -754,6 +751,13 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
       })) return
       return { index, placeholder: spacer.outerHTML }
     } finally { spacer.replaceWith(node) }
+  }
+  const nativeSlot = (root: Element, reasons: Set<string>) => {
+    if (!slideText || root === body || reasons.size !== 1 || !reasons.has('label-control') || !root.querySelector(':scope > textarea')) return
+    const declarations = root.querySelectorAll('guoling-native'), node = declarations[0]
+    if (declarations.length !== 1 || !node || root.querySelector('iframe,canvas,object,embed,form,details')
+      || classify(elements, indices.get(root)!, true).kind !== 'web') return
+    return measuredSlot(root, node)
   }
   const sourceScopes = [...scopes].filter(([root]) => ![...scopes.keys()].some(parent => parent !== root && parent.contains(root)))
     .map(([root, reasons]) => {
@@ -778,12 +782,22 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
   const localPlacement = stage && stageStyle?.position === 'absolute'
     && (styles.get(body)?.position ?? 'static') === 'static'
     && [stage, body, document.documentElement].every(untransformed)
-  const programRoot = stage && stageBox && fixedLength('width') && fixedLength('height') && !viewportDependent && !unreadableStylesheet
+  const programRoot: HtmlDesignCapture['programRoot'] = stage && stageBox && fixedLength('width') && fixedLength('height') && !viewportDependent && !unreadableStylesheet
     && stageBox.width > 0 && stageBox.height > 0 && stageBox.left >= 0 && stageBox.top >= 0
     && ![...body.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())
     ? { sourcePath: pathOf(stage), x: stageBox.x, y: stageBox.y, width: stageBox.width, height: stageBox.height,
       ...(localPlacement ? { localPlacement: true as const } : {}),
       ...(mediaQueries.size ? { media: [...mediaQueries].map(query => ({ query, matches: matchMedia(query).matches })) } : {}) } : undefined
+  if (programRoot && stage && !localPlacement) {
+    const slots = [...stage.querySelectorAll(':scope > guoling-native')].flatMap(node => {
+      // Keep named, scripted or decorated nodes in their original DOM.
+      if (node.getAttributeNames().some(name => !['style', 'data-native'].includes(name))
+        || Object.keys(elements[indices.get(node)!]!.pseudoElements).length) return []
+      const slot = measuredSlot(stage, node)
+      return slot ? [slot] : []
+    })
+    if (slots.length) programRoot.nativeSlots = slots
+  }
   const documentData = Array.from(document.head.querySelectorAll('script[type]'))
     .filter(node => /^application\/(?:ld\+)?json(?:\s*;|\s*$)/i.test(node.getAttribute('type') ?? '')).map(node => node.outerHTML)
   return { viewport: { width: innerWidth, height: innerHeight }, contentBounds, viewportDependent, ...(programRoot ? { programRoot } : {}), documentData,

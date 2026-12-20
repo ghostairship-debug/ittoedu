@@ -34,7 +34,7 @@ const errorCode = 'html-native-declaration-unfulfilled'
 const native = (text: string) => '<guoling-native style="display:block;width:700px;height:60px" data-native=\'' + JSON.stringify({
   nativeType: 'text', inputs: { text, appearance: { fontSize: 32 } },
 }) + '\'></guoling-native>'
-const folder = join('output/creation-remediation-20261111/editing/native-admission', new Date().toISOString().replace(/[:.]/g, '-'))
+const folder = join('output/ai-native-ultra/native-title-integration', new Date().toISOString().replace(/[:.]/g, '-'))
 const facts: unknown[] = []
 let browser: Browser, page: Page
 beforeAll(async () => {
@@ -141,7 +141,7 @@ function assertPreserved(h: Awaited<ReturnType<typeof fixture>>, before: Compone
   expect(h.append).toHaveBeenCalledTimes(writes)
 }
 
-it('rejects the exact small-run retained Web input after real Chromium measurement and preserves the human draft', async () => {
+it('renders the original retained Web title at its real location and preserves the unsaved human draft', async () => {
   expect(createHash('sha256').update(original.input.content).digest('hex')).toBe(original.provenance.inputHtmlSha256)
   expect(original.originalResult).toMatchObject({ kind: 'read', data: { commit: 'committed', usability: 'usable' } })
   const h = await fixture()
@@ -153,21 +153,32 @@ it('rejects the exact small-run retained Web input after real Chromium measureme
       assembly: { kind: assembly.root.kind, retainedReason: assembly.root.retainedSource?.reason },
       receipt, before: { revision: before.revision, undoDepth: before.undoDepth }, after: h.read() })
     expect(assembly.root).toMatchObject({ kind: 'web', retainedSource: { reason: 'positioned-paint-order' } })
-    expect(receipt).toMatchObject({ commit: 'not_committed', usability: 'unusable', insertedIds: [] })
-    expect(receipt.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ code: errorCode, repairable: true })]))
-    expect(JSON.stringify(receipt.diagnostics)).toContain('独立测量')
-    expect(JSON.stringify(receipt.diagnostics)).toContain('operations')
-    assertPreserved(h, before, writes)
+    expect(receipt).toMatchObject({ commit: 'committed', usability: 'partial' })
+    expect(receipt.diagnostics).toContainEqual(expect.objectContaining({ code: 'html-professional-declaration-retained', level: 'warning' }))
+    const after = h.read(), root = after.model.project.instances[receipt.insertedIds[0]]!
+    expect(after.model.project.instances.manual).toEqual(before.model.project.instances.manual)
+    expect(after.undoDepth).toBe(before.undoDepth + 1)
+    expect(h.append).toHaveBeenCalledTimes(writes + 1)
+    const html = (root.data as { html: string }).html
+    expect(html).not.toContain('data-native')
+    await page.setContent(html)
+    const title = page.getByText('一场雨之后', { exact: true })
+    expect(await title.isVisible()).toBe(true)
+    expect(await title.evaluate(node => getComputedStyle(node).fontSize)).toBe('42px')
+    const box = await title.boundingBox(), next = await page.locator('.subtitle').boundingBox()
+    expect(box!.y + box!.height).toBeLessThanOrEqual(next!.y)
+    await page.screenshot({ path: join(folder, 'retained-title.png') })
   } finally { await h.close() }
 })
 
-it('discards a prepared native sibling when the exact retained Web input fails in the same batch', async () => {
+it('discards a prepared sibling when a required table cannot leave its interleaved Web layout', async () => {
   const h = await fixture()
   try {
     const before = h.read(), writes = h.append.mock.calls.length
     const receipt = data(await h.call('project.apply', { operations: [
       { path: 'pages/03-我的建议.json', intent: 'insert', content: native('先准备但不可单独提交') },
-      original.input,
+      { ...original.input, content: original.input.content.replace('</guoling-native>',
+        '</guoling-native><guoling-native>{"nativeType":"table","inputs":{"table":{"rows":[["a","b"]]}}}</guoling-native>') },
     ] }))
     facts.push({ case: 'atomic-batch', receipt, before: { revision: before.revision, undoDepth: before.undoDepth },
       after: { revision: h.read().revision, undoDepth: h.read().undoDepth } })

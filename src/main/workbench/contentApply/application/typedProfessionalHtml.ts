@@ -3,6 +3,9 @@ import { chartDataSchema, chartExpressionSchema } from '../../../../components/c
 import { CHART_DEFINITION } from '../../../../components/chart'
 import { parseTableData, tableContentInputSchema } from '../../../../components/table/data'
 import { TABLE_DEFINITION } from '../../../../components/table/adapters'
+import { TEXT_DEFINITION } from '../../../../components/text/adapters'
+import { textComponentDataSchema } from '../../../../components/text/data'
+import { textComponentHtml } from '../../../../components/text/render'
 import { prepareProfessionalElement } from '../../../../core/course/professionalElementDefaults'
 import { parseProfessionalContentInputs, professionalContentInputsSchema } from '../../../../core/contentApply/planning/professionalInputs'
 import { htmlObjectPaintStyle, type HtmlAssemblyObject, type HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
@@ -11,7 +14,7 @@ import type { ProfessionalGraphicResult } from './professionalGraphics'
 import type { ContentApplyDiagnostic } from './types'
 import { choiceInputSchema, feedbackSchema, normalizeInteractionInput, createInteractionComponentPackage } from '../../../../core/course/interactionComponentFactory'
 import { RECIPE_SUPPORT_ID } from '../../../../core/course/courseRecipeRuntimeSource'
-import { parse, type DefaultTreeAdapterTypes } from 'parse5'
+import { parse, parseFragment, serializeOuter, type DefaultTreeAdapterTypes } from 'parse5'
 import { UnfulfilledNativeDeclarationError } from '../../../../core/contentApply/planning/UnfulfilledNativeDeclarationError'
 
 type ElementContent = Extract<HtmlObjectContent, { kind: 'element' }>
@@ -110,23 +113,52 @@ export function measuredChoiceData(node: DefaultTreeAdapterTypes.Element) {
   } catch { return undefined }
 }
 
-/** Check only the HTML a new draft will keep opaque. Native adapters return
- * before this boundary; old source edits keep their existing consumers. */
-export function assertRetainedHtmlNativeDeclarations(source: string,
-  object: Pick<HtmlAssemblyObject, 'label' | 'sourcePath' | 'frame'>, report?: (issue: ContentApplyDiagnostic) => void): void {
-  const visit = (node: DefaultTreeAdapterTypes.Node): void => {
+/** Only new drafts pass here. Keep the live program intact outside the exact
+ * declaration ranges. Never acknowledge an empty element as a native object. */
+export function resolveRetainedHtmlDeclarations(source: string, object: HtmlAssemblyObject,
+  report?: (issue: ContentApplyDiagnostic) => void,
+  adopt?: (slot: HtmlAssemblyObject, native: Extract<ProfessionalGraphicResult, { kind: 'native' }>) => void): string {
+  if (!/<guoling-native\b/i.test(source)) return source
+  const edits: { start: number; end: number; html: string }[] = []
+  const visit = (node: DefaultTreeAdapterTypes.Node, path?: number[]): void => {
     if ('tagName' in node) {
+      if (node.tagName === 'body') path = []
       // A script string, template or child document is not a declaration in this scope.
       if (['script', 'style', 'template', 'iframe', 'noscript'].includes(node.tagName)) return
       if (node.tagName === 'guoling-native' && node.namespaceURI === 'http://www.w3.org/1999/xhtml') {
-        const requested = typedProfessionalHtmlDraft({ kind: 'web', label: object.label, sourcePath: object.sourcePath,
-          frame: object.frame, style: {}, pseudoElements: {}, content: declarationContent(node), children: [], decorations: [], sourceRegions: [] })
-        if (requested?.kind === 'native') throw new UnfulfilledNativeDeclarationError(object.sourcePath, node.sourceCodeLocation ?? undefined)
+        const key = path?.join('/')
+        const slot = object.program?.nativeSlots?.find(item => item.sourcePath.join('/') === key)
+        const declaration: HtmlAssemblyObject = { kind: 'web', label: node.tagName, sourcePath: path ?? object.sourcePath,
+          frame: slot?.frame ?? object.frame, style: slot?.style ?? {}, pseudoElements: {}, content: declarationContent(node),
+          children: [], decorations: [], sourceRegions: [] }
+        const requested = typedProfessionalHtmlDraft(declaration)
+        if (requested?.kind === 'native') {
+          const location = node.sourceCodeLocation
+          if (!location) throw new UnfulfilledNativeDeclarationError(object.sourcePath)
+          let html: string
+          if (slot && adopt) {
+            adopt(declaration, requested)
+            html = slot.placeholder
+          } else if (requested.definition.id === TEXT_DEFINITION.id) {
+            // Without an independent frame, keep the text at this DOM position.
+            // The rendered, editable markup is its only remaining source.
+            const text = textComponentHtml(textComponentDataSchema.parse(requested.draft.data))
+            html = serializeOuter({ ...node, attrs: node.attrs.filter(attr => attr.name !== 'data-native'),
+              childNodes: parseFragment(text).childNodes })
+            report?.({ level: 'warning', code: 'html-professional-declaration-retained', sourcePath: declaration.sourcePath,
+              message: '文字与周围内容共用布局，已在原位置保留可编辑文字和样式，未拆成独立对象。',
+              line: location.startLine, column: location.startCol, repairable: true })
+          } else throw new UnfulfilledNativeDeclarationError(object.sourcePath, location)
+          edits.push({ start: location.startOffset, end: location.endOffset, html })
+          return
+        }
         if (requested?.kind === 'web') report?.({ ...requested.diagnostic,
           ...(node.sourceCodeLocation ? { line: node.sourceCodeLocation.startLine, column: node.sourceCodeLocation.startCol } : {}) })
       }
     }
-    if ('childNodes' in node) node.childNodes.forEach(visit)
+    if ('childNodes' in node) node.childNodes.forEach((child, index) => visit(child, path && [...path, index]))
   }
   visit(parse(source, { sourceCodeLocationInfo: true }))
+  for (const edit of edits.sort((a, b) => b.start - a.start)) source = source.slice(0, edit.start) + edit.html + source.slice(edit.end)
+  return source
 }

@@ -39,6 +39,10 @@ vi.mock('../../src/main/workbench/contentApply/measurement/ElectronHtmlDesignMea
 const original = JSON.parse(readFileSync(new URL('../fixtures/nativeDeclarationProgram20261110.json', import.meta.url), 'utf8')) as {
   pageNames: string[]; operations: Array<{ path: string; intent: string; content: string }>
 }
+// Text alone can now be rendered in place. A required table without a measured
+// slot still cannot be fulfilled by the opaque program in this fixture.
+const unresolved = original.operations.map((op, index) => index ? op : { ...op, content: op.content
+  + '<guoling-native>{"nativeType":"table","inputs":{"table":{"rows":[["a","b"]]}}}</guoling-native>' })
 const code = 'html-native-declaration-unfulfilled'
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); vi.restoreAllMocks() })
@@ -110,7 +114,7 @@ async function fixture(legacyCompletedStatus = false) {
       else if (turn === 3) {
         beforeRejected = structuredClone(snapshot()); beforeCommits = commits.length
         if (mode === 'fixed') yield completed(request, insert('新的明确生产尝试：原生标题和引导正文'))
-        else yield completed(request, [{ name: 'project.apply', input: { operations: mode === 'native' ? original.operations
+        else yield completed(request, [{ name: 'project.apply', input: { operations: mode === 'native' ? unresolved
           : [{ path: paths[0], intent: 'insert', content: '{ invalid source' }] } }])
       } else if (turn === 4 && mode !== 'fixed') {
         // No partial mutation or History entry from the original three-operation batch.
@@ -172,7 +176,7 @@ async function fixture(legacyCompletedStatus = false) {
   } }
 }
 
-it('keeps prior-body → original p22/23/24 rejection → later commit/save incomplete, and permits an explicit new production attempt', async () => {
+it('keeps prior-body → unfulfilled native table → later commit/save incomplete, and permits an explicit new production attempt', async () => {
   const h = await fixture(), failed = await h.run('native')
   expect(failed.child.status).toBe('partial')
   expect(nativeIssues(failed.child)).toEqual([expect.objectContaining({ name: 'project.apply', status: 'unverified', code })])
