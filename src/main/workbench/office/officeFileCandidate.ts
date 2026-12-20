@@ -1,14 +1,15 @@
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { unzipSync } from 'fflate'
+import { workbookCopyEdits } from '../../../core/course/workbookRowIdentity'
 import type { OfficeCandidateContent, OfficeCandidatePlan } from '../../../shared/workbench/officeCandidate'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import type { PptxObjectPathStep } from '../../../shared/workbench/officeObjectEdit'
 import { children, descendants, NS, OfficePackage } from './officePackage'
-import { validateOfficePackageChanges } from './officeNativeDependencies'
-import { sheets } from './xlsxContent'
+import { inspectPartRelationships, validateOfficePackageChanges } from './officeNativeDependencies'
+import { editXlsx, inspectXlsx, recalculateXlsx, sheets } from './xlsxContent'
 import { xlsxSelectionContains, xlsxSelectionRectangles } from '../../../shared/workbench/xlsxSelection'
 import type { OfficeContentResult } from '../../../shared/workbench/officeFiles'
-import { recalculateXlsx } from './xlsxContent'
 import { assertXlsxValidationChanges } from './xlsxRuleEngine'
 import { xlsxCalculationInputs } from './xlsxCalculationInputs'
 
@@ -157,9 +158,71 @@ function assertSelection(before: OfficePackage, after: OfficePackage, parts: rea
   }
 }
 
+/** A spreadsheet editor can rewrite shared strings, styles, dimensions and
+ * formula caches on save. Only transplant identified input values. Retain
+ * the issued workbook, including its relationships, formatting and rules. */
+function selectedWorkbookCopy(original: Uint8Array, before: OfficePackage, after: OfficePackage,
+  parts: string[], selection: Extract<OfficeCardTarget['selection'], { format: 'xlsx' }>) {
+  const selected = sheets(before).find(sheet => sheet.name === selection.sheet)
+  // Native confined edits, including style and formula edits, keep the full
+  // cell XML. Only consider a copy when other package parts were rewritten.
+  if (!selected || parts.every(part => part === selected.part)) return
+  const selectedPart = selected.part
+  if (!after.parts[selectedPart]) fail('找不到原工作表部件')
+  const main = before.main()
+  const packaging = new Set(['[Content_Types].xml', '_rels/.rels', main, selectedPart,
+    path.posix.join(path.posix.dirname(main), '_rels', path.posix.basename(main) + '.rels')])
+  function read(pkg: OfficePackage) {
+    const book = inspectXlsx(pkg).sheets
+    const connections = ['', main].flatMap(owner => inspectPartRelationships(pkg, owner).flatMap(rel => {
+      if (rel.part && /\/(?:core-properties|extended-properties|custom-properties|styles|theme|sharedStrings|calcChain)$/.test(rel.type)) {
+        packaging.add(rel.part)
+        return []
+      }
+      return [JSON.stringify([owner, rel.type, rel.part ?? rel.target])]
+    })).sort()
+    const root = pkg.xml(main).documentElement
+    const names = descendants(root, NS.sheet, 'definedName').map(node => {
+      let ref = node.textContent ?? ''
+      // A sheet qualifier can be quoted even if the name requires no quotes.
+      for (const sheet of book) {
+        const prefix = "'" + sheet.name.replaceAll("'", "''") + "'!"
+        if (ref.startsWith(prefix)) { ref = sheet.name + '!' + ref.slice(prefix.length); break }
+      }
+      return JSON.stringify([node.getAttribute('name'), node.getAttribute('localSheetId'), ref])
+    }).sort()
+    const date1904 = ['1', 'true', 'on'].includes(children(root, NS.sheet, 'workbookPr')[0]?.getAttribute('date1904') ?? '')
+    // The inspector compares grid structure, hidden axes, validation and
+    // filter rules. Keep unmodelled objects and protection visible too.
+    const views = new Set(['sheetPr', 'dimension', 'sheetViews', 'sheetFormatPr', 'cols', 'sheetData',
+      'dataValidations', 'pageMargins', 'pageSetup', 'printOptions', 'headerFooter'])
+    const other = Array.from(pkg.xml(selectedPart).documentElement.childNodes)
+      .filter((node): node is Element => node.nodeType === 1)
+      .filter(node => node.namespaceURI !== NS.sheet || !views.has(node.localName)).map(canonical)
+    const protection = children(root, NS.sheet, 'workbookProtection').filter(node => node.attributes.length).map(canonical)
+    const grids = book.map(({ cells, columnWidths, rowHeights, ...structure }) => {
+      if (new Set(cells.map(cell => cell.cell)).size !== cells.length) fail('工作表存在重复的单元格地址')
+      return structure
+    })
+    return { book, structure: { connections, names, date1904, grids, protection, other } }
+  }
+  const sent = read(before), returned = read(after)
+  if (parts.some(part => !part.endsWith('/') && !packaging.has(part)) || !isDeepStrictEqual(sent.structure, returned.structure))
+    fail('无法对应所选工作表的结构或依赖')
+  // Later human edits are merged by the draft owner against this same base.
+  const { edits, notices } = workbookCopyEdits(sent.book, returned.book, sent.book)
+  if (notices.length || !edits.length) fail(notices[0] ?? '没有可确定的选区输入值变化')
+  const areas = xlsxSelectionRectangles(selection)
+  if (edits.some(edit => edit.sheet !== selection.sheet || !xlsxSelectionContains(areas, edit.cell)))
+    fail('候选改变了所选单元格之外的内容')
+  const projected = new OfficePackage(original)
+  editXlsx(projected, { format: 'xlsx', operation: 'edit', edits })
+  return { projected, count: edits.length }
+}
+
 /** General AI candidate policy is independent of the ordinary PPT canvas whitelist. */
 export function validateOfficeFileCandidate(original: Uint8Array, bytes: Uint8Array, plan: OfficeCandidatePlan,
-  selection?: OfficeCardTarget['selection']): { bytes: Uint8Array; changedParts: string[] } {
+  selection?: OfficeCardTarget['selection']): Pick<OfficeContentResult, 'bytes' | 'changedParts' | 'diagnostics'> {
   verifyZip(bytes)
   const before = new OfficePackage(original), after = new OfficePackage(bytes), main = before.main()
   const namespace = plan.format === 'docx' ? NS.word : plan.format === 'xlsx' ? NS.sheet : NS.slide
@@ -192,13 +255,23 @@ export function validateOfficeFileCandidate(original: Uint8Array, bytes: Uint8Ar
       assertXmlRanges(before, after, part, declaration.paths)
     }
   }
-  const output = after.save(), parts = changed(before, after)
+  let output = after.save(), parts = changed(before, after)
+  const diagnostics: OfficeContentResult['diagnostics'] = []
   validateOfficePackageChanges(original, output, [...new Set([...Object.keys(before.parts), ...Object.keys(after.parts)])])
   if (selection) {
     if (selection.format !== plan.format) fail('选区与候选格式不符')
-    assertSelection(before, after, parts, selection)
+    const copy = selection.format === 'xlsx' && plan.changes === undefined
+      ? selectedWorkbookCopy(original, before, after, parts, selection) : undefined
+    if (copy) {
+      output = copy.projected.save()
+      parts = changed(before, copy.projected)
+      validateOfficePackageChanges(original, output, parts)
+      diagnostics.push({ code: 'xlsx-selected-inputs',
+        message: `从另存回件中仅提取选区内 ${copy.count} 个单元格的输入值。公式、样式、行高、列宽和其他对象沿用原工作簿。` })
+    }
+    assertSelection(before, copy?.projected ?? after, parts, selection)
   }
-  return { bytes: parts.length ? output : original, changedParts: parts }
+  return { bytes: parts.length ? output : original, changedParts: parts, diagnostics }
 }
 
 export async function prepareOfficeFileCandidate(original: Uint8Array, bytes: Uint8Array, plan: OfficeCandidatePlan,
@@ -210,5 +283,5 @@ export async function prepareOfficeFileCandidate(original: Uint8Array, bytes: Ui
     ? await recalculateXlsx(pkg) : undefined
   if (previous) assertXlsxValidationChanges(previous, pkg)
   return { format: plan.format, bytes: pkg.save(), changedParts: [...new Set([...validated.changedParts, ...pkg.changed])],
-    diagnostics: calculation?.diagnostics ?? [], ...(calculation ? { calculation: calculation.calculation } : {}) }
+    diagnostics: [...validated.diagnostics, ...(calculation?.diagnostics ?? [])], ...(calculation ? { calculation: calculation.calculation } : {}) }
 }

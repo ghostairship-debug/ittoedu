@@ -562,5 +562,8 @@ export async function mergeOfficeContent(base: Uint8Array, proposed: OfficeConte
   const calculated = recalculate ? await recalculateXlsx(pkg) : undefined
   assertXlsxValidationChanges(new OfficePackage(latest), pkg)
   return { ...proposed, bytes: pkg.save(), changedParts: [...new Set([...merged.changedParts, ...pkg.changed])],
-    ...(calculated ?? {}) }
+    // Recalculation supersedes the old formula results. Keep the facts
+    // about which source edits were actually accepted.
+    ...(calculated && { calculation: calculated.calculation,
+      diagnostics: [...proposed.diagnostics.filter(item => !item.code.startsWith('formula-')), ...calculated.diagnostics] }) }
 }

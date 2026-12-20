@@ -56,7 +56,10 @@ describe('Office draft merge', () => {
       sheets: [{ name: 'Sheet1', rows: [[1, 2, { formula: 'SUM(A1:B1)' }]] }] })).bytes
     const edit = (cell: string, value: number) => applyOfficeContent(base, { operation: 'edit', format: 'xlsx', edits: [{ sheet: 'Sheet1', cell, value }] })
     const proposed = await edit('A1', 10), latest = await edit('B1', 20)
+    const applied = { code: 'xlsx-selected-inputs', message: '仅采用输入值' }
+    proposed.diagnostics.push(applied, { code: 'formula-caches-cleared', message: '旧缓存已清除' })
     const merged = await mergeOfficeContent(base, proposed, latest.bytes)
+    expect(merged.diagnostics).toEqual([applied])
     expect(inspectOfficeContent(merged.bytes, 'xlsx')).toMatchObject({ sheets: [{ cells: [
       { cell: 'A1', value: 10 }, { cell: 'B1', value: 20 }, { cell: 'C1', formula: 'SUM(A1:B1)', value: 30 },
     ] }] })
