@@ -1,14 +1,16 @@
 import { executionFileContextSchema, formatExecutionFileContext, type OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
+import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
 import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, copiedPages, hasTextAlternatives, manuscriptLookup,
-  ordinaryInput, ordinaryPage, writtenPages } from './ordinaryReply'
+  ordinaryInput, ordinaryPage, pageHandEdits, writtenPages } from './ordinaryReply'
 import { programSelectionContext } from './programSelectionContext'
 import { htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
 import type { PageSource } from '../../../shared/html/pageSources'
 import { programRecordExcerpts } from '../../../shared/html/programDataContext'
-import { matchHtmlTextPatch } from './textPatchMatch'
+import { authorSourceAfterEdits } from './AgentFileText'
+import { matchHtmlTextPatch, matchTextPatch } from './textPatchMatch'
 import { compileProgramRouteEdit, routeApply, type ProgramRouteBase } from './programRouteEdit'
 import { compileProgramSelection, prepareProgramEdit, refreshProgramSelection, selectionApply, type ProgramEditSelection } from './programSelectionEdit'
 import { verifyProgramEdit, programVerificationSummary, programLayoutIssues, type ProgramLayoutCheck } from './programEditVerification'
@@ -50,7 +52,7 @@ import type { BodyStreamingObservation } from '../../../shared/workbench/bodyStr
 import type { ModelSelection } from '../../../shared/workbench/modelProvider'
 import type { LocalToolRunPreview, ObservationResult, VisualAnalysisPort } from '../../../shared/workbench/toolPorts'
 import type { ModelToolCall, ToolResult, ToolTarget } from '../../../shared/workbench/tools'
-import { isCourseInstanceRange, readEditableTargetContent, readTarget } from '../../../core/tools/ToolTargets'
+import { isCourseInstanceRange, mapMarkdownRange, readEditableTargetContent, readTarget } from '../../../core/tools/ToolTargets'
 import { executionContentOutputSchema } from '../../../shared/workbench/executionDesktop'
 import type { AttachmentService } from '../attachments/AttachmentService'
 import { projectExecutionContext, contextMessageId, contextSourceIndex, projectImagesForTextModel, initialHistorySources, ContextProjectionMetadata, projectCurrentToolResult, executionContextCapabilityProfile, executionContextToolProfile, toolResultSource } from './ExecutionContextProjection'
@@ -434,6 +436,40 @@ function rewriteBasis(active: ActiveRun, requestId: string, documentId: string, 
 }
 
 const SELECTION_PREVIEW_CHARS = 4000
+
+/** Author offsets only. Never use an excerpt to grant an edit or advance a
+ * merge base. Actual reads of this revision can already cover the change. */
+function revisedPageSource(session: ReturnType<DocumentRegistry['get']>, current: Pick<DocumentSnapshot, 'epoch' | 'revision'>,
+  messages: readonly ModelChatMessage[]) {
+  const snapshot = session.readRevision(current.revision)
+  if (!snapshot || snapshot.epoch !== current.epoch || snapshot.model.kind !== 'text') return
+  const view = htmlAuthorRead(snapshot.model.source)
+  const { source } = view, edits = pageHandEdits(view)
+  let from = 0, to = source.length
+  if (to > SELECTION_PREVIEW_CHARS) {
+    const prior = session.readRevision(current.revision - 1)?.model
+    const change = prior?.kind === 'text' && documentSourceReplacement(htmlAuthorRead(prior.source).source, source)
+    if (!change) return edits || undefined
+    const line = change.from && source.lastIndexOf('\n', change.from - 1) + 1
+    const end = source.indexOf('\n', change.from + change.text.length)
+    from = Math.max(line, change.from - Math.floor(SELECTION_PREVIEW_CHARS / 2))
+    to = Math.min(end < 0 ? source.length : end, from + SELECTION_PREVIEW_CHARS)
+  }
+  if (from && /[\uDC00-\uDFFF]/.test(source[from] ?? '')) from++
+  if (/[\uD800-\uDBFF]/.test(source[to - 1] ?? '')) to--
+  const text = source.slice(from, to)
+  const version = sourceDocumentVersion(snapshot)
+  for (const message of messages) {
+    if (message.role !== 'tool' || typeof message.content !== 'string' || !message.content.includes(version)) continue
+    try {
+      const data = JSON.parse(message.content)?.data
+      if (data?.version === version && data.view === 'author' && data.offset <= from
+        && data.text?.slice(from - data.offset, to - data.offset) === text) return data.authoring ? undefined : edits || undefined
+    } catch { /* A non-JSON tool result gives no evidence of a supplied read. */ }
+  }
+  return edits + '当前网页创作源码（数据），修订 ' + current.revision
+    + (text.length < source.length ? '，节选 ' + from + '–' + to + ' / ' + source.length : '') + '\n' + text
+}
 
 // New workspace conversations have no fixed document targets yet. Offer a
 // compact directory. Discovering or authoring a helper need not disclose every
@@ -4555,8 +4591,17 @@ export class ExecutionEngine {
     // Keep the sent source across lookups. After a real revision change its
     // old body is still addressable by context.read, never presented as current.
     const page = active.submittedPage
-    if (page && currentDocuments.some(doc => doc.documentId === page.documentId && doc.revision !== page.revision)) {
-      projection.messages[1] = { role: 'user', content: page.header + '\n发送时的正文已更新，旧版可回读 ' + contextMessageId(record.runId, 1) }
+    const revisionFacts = page && currentDocuments.find(doc => doc.documentId === page.documentId)
+    let retired: ModelChatMessage | undefined
+    if (page && revisionFacts && revisionFacts.revision !== page.revision) {
+      retired = { role: 'user', content: page.header + '\n发送时的正文已更新，旧版可回读 ' + contextMessageId(record.runId, 1) }
+      projection.messages[1] = retired
+      // Only the submitted page, at the revision already authorised for this
+      // request. This is context, never a replacement for the frozen edit basis.
+      if (active.htmlCatalog && revisionFacts.kind === 'text') {
+        const excerpt = revisedPageSource(this.options.registry.get(page.documentId), revisionFacts, projection.messages)
+        if (excerpt) projection.messages[1] = { role: 'user', content: retired.content + '\n' + excerpt }
+      }
     }
     const textOnly = needsVisualAssistance(record.input)
     if (textOnly) projection.messages = projectImagesForTextModel(projection.messages)
@@ -4605,6 +4650,11 @@ export class ExecutionEngine {
     }
     if (record.compacted?.history) initialPrefix = projectedHistory(record.compacted.history)
     let rawWithHistory = [...initialPrefix, ...projection.messages.slice(record.initialMessageCount)]
+    if (retired && projection.messages[1] !== retired && (force || underPressure(measure(rawWithHistory)))) {
+      projection.messages[1] = retired
+      initialPrefix[1] = retired
+      rawWithHistory[1] = retired
+    }
     // Let go of longer source reads before they would cause an extra summary or displace history.
     if (projection.sourceExcerpts.size && (force || underPressure(measure(rawWithHistory)))) {
       for (const [index, excerpt] of projection.sourceExcerpts) {
@@ -5765,10 +5815,26 @@ export class ExecutionEngine {
    * different address must never become the target of a stale suggestion. */
   private async prepareDraftPatch(active: ActiveRun, tool: ExecutionToolRecord, patch: z.infer<typeof draftPatch>) {
     const { record } = active, { runId } = record, { gateway } = this.options
-    const { basis, source } = await gateway.draftPatchBasis(runId, patch.target, record.input.documents[0]?.documentId)
-    const { from, to, text } = matchHtmlTextPatch(source, patch.oldText, patch.newText, patch.range)
-    let target = await gateway.issueTarget(runId, basis.documentId, { kind: 'markdown-range', from, to }, { observed: basis })
-    const original = source.slice(from, to)
+    let { basis, source } = await gateway.draftPatchBasis(runId, patch.target, record.input.documents[0]?.documentId)
+    const session = this.options.registry.get(basis.documentId)
+    const through = session.readIdentity().revision
+    // A concurrent hand edit can leave the original document handle behind
+    // even after a successful local patch. Use the same author view as files.
+    const prior = basis.revision !== through && authorSourceAfterEdits(session, runId, basis.revision, through)
+    if (prior && prior.acknowledged > basis.revision) {
+      const committed = session.readRevision(prior.acknowledged)
+      if (committed?.epoch !== basis.epoch || committed.model.kind !== 'text') throw new Error('请重新读取当前网页')
+      basis = committed
+      source = prior.source ?? committed.model.source
+    }
+    const match = matchHtmlTextPatch(source, patch.oldText, patch.newText, patch.range)
+    let range = { kind: 'markdown-range' as const, from: match.from, to: match.to }
+    if (basis.model.kind === 'text' && source !== basis.model.source) {
+      range = mapMarkdownRange(source, basis.model.source, range)
+      matchTextPatch(basis.model.source, patch.oldText, patch.newText, range)
+    }
+    let target = await gateway.issueTarget(runId, basis.documentId, range, { observed: basis })
+    const original = source.slice(match.from, match.to), text = match.text
     for (let attempt = 1; ; attempt++) {
       try {
         const resolved = await gateway.resolveEditTarget(runId, target)

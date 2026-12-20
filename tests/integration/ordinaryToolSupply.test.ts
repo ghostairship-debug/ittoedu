@@ -659,6 +659,72 @@ it.each([true, false])('resolves a new page locally before considering shared de
   else expect(await readdir(directory)).toEqual(['入口.html'])
 })
 
+it.each(['draft', 'file'])('continues from the applied caption in the next response without asking to read it again (%s)', async mode => {
+  const source = '<html><body><h1>东厅</h1><button>原名</button><p>今日</p></body></html>'
+  const path = '题签.html'
+  const { documents, send, bodies, workspace } = await desktop((_, i) => {
+    if (i > 1) return '题签已改。'
+    const [oldText, newText] = i ? ['初稿', '定稿'] : ['原名', '初稿']
+    return { name: 'file.patch', input: { ...(mode === 'file' && { path }), oldText, newText } }
+  })
+  const filename = join(workspace.rootPath, path)
+  if (mode === 'file') await writeFile(filename, source)
+  const session = mode === 'file' ? documents.registry.get((await documents.open(filename)).documentId)
+    : await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, path)
+  const { documentId, epoch, revision, undoDepth } = session.read()
+  await send('写一版题签，再按要求定稿。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  expect(session.read()).toMatchObject({ revision: revision + 2, undoDepth: undoDepth + 1,
+    model: { source: source.replace('原名', '定稿') } })
+  const material = (index: number) => bodies[index].messages.map(m => String(m.content)).join('\n')
+  expect(material(1)).toContain('<button>初稿</button>')
+  expect(material(2)).toContain('<button>定稿</button>')
+  expect(material(2)).not.toContain('<button>原名</button>')
+  expect(bodies).toHaveLength(3)
+  if (mode === 'file') expect(await readFile(filename, 'utf8')).toBe(source)
+})
+
+it.each(['draft', 'file'])('keeps the changed lines of a long page once, including after a full reread (%s)', async mode => {
+  const middle = '<button>第二场</button>'
+  const source = '<html>\n<body>\n' + '<p>说明</p>\n'.repeat(740) + middle + '\n' + '<p>附录</p>\n'.repeat(640) + '</body></html>'
+  const path = '手册.html'
+  const { documents, send, bodies, workspace } = await desktop((_, i) => {
+    if (!i) return { name: 'file.patch', input: { ...(mode === 'file' && { path }), oldText: '第二场', newText: '第二场·加场' } }
+    if (i === 1) return mode === 'file' ? { name: 'file.read', input: { path, limit: 64000 } }
+      : { name: 'read', input: { target: frozenPage(bodies[0]).target, limit: 64000 } }
+    return '已改。'
+  })
+  const filename = join(workspace.rootPath, path)
+  if (mode === 'file') await writeFile(filename, source)
+  const { documentId, epoch, revision } = mode === 'file' ? await documents.open(filename)
+    : (await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, path)).read()
+  await send('改第二场的名字，再帮我读一遍全稿。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  const sent = (index: number) => bodies[index].messages.map(m => String(m.content)).join('\n')
+  for (const i of [1, 2]) {
+    expect(sent(i).split('<button>第二场·加场</button>')).toHaveLength(2)
+    expect(sent(i)).not.toContain(middle)
+  }
+  expect(sent(1)).not.toContain('附录')
+  expect(sent(2)).toContain('附录')
+})
+
+it('continues an untitled patch after a concurrent edit without moving to the new duplicate', async () => {
+  const source = '<html><body><p id="note">待定</p><button id="main">入场</button></body></html>'
+  const human = source.replace('待定', '入场')
+  const { documents, send } = await desktop(async (_, i) => {
+    if (!i) await session.execute({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+    return i > 1 ? '题签已改。' : { name: 'file.patch', input: i ? { oldText: '登记', newText: '入席' }
+      : { oldText: '入场', newText: '登记' } }
+  })
+  const session = await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, '座次.html')
+  const { documentId, epoch, revision } = session.read()
+  await send('只改主按钮。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  expect(session.read()).toMatchObject({ revision: revision + 3, undoDepth: 2,
+    model: { source: human.replace('入场</button>', '入席</button>') } })
+  await session.execute({ documentId, epoch, baseRevision: session.read().revision, operationId: randomUUID(), actor: 'human', mutation: { type: 'undo' } })
+  expect(session.read()).toMatchObject({ model: { source: human }, undoDepth: 1 })
+})
+
 it('groups consecutive patches across model turns, separate from the human edit and next user message', async () => {
   const { documents, send } = await desktop((body, i) => {
     if (i === 2 || i > 3) return '已更新。'
@@ -802,6 +868,7 @@ it('shows the author draft and the human change while patching the actual untitl
   expect(material).toContain('"baseline":"开放日"')
   expect(material).toContain('"text":"校园开放日"')
   expect(material).not.toContain(human)
+  expect(String(bodies[3].messages[1].content)).toContain('校园开放日')
   const edited = session.read()
   expect(edited).toMatchObject({ revision: before.revision + 1, model: { source: human.replace('报名 9 席', '报名 4 席') } })
   await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: edited.revision, operationId: randomUUID(), actor: 'human', mutation: { type: 'undo' } })

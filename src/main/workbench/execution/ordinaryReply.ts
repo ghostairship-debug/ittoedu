@@ -93,10 +93,14 @@ type SubmittedPage = {
   projectPaths?: string[]
 }
 
+export function pageHandEdits({ authoring }: ReturnType<typeof htmlAuthorRead>) {
+  return authoring ? '手动修改 ' + (authoring.textEffect ?? '') + JSON.stringify(authoring.edits) + '\n' : ''
+}
+
 /** Include the actual author source and edits, without inspector commands, handles or the editor runtime. */
 function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAuthorRead>,
   files: PageSource[], selection: readonly ToolTarget[] = []): SubmittedPage {
-  const { source, authoring } = view
+  const { source } = view
   const picked = selection.map(item => {
     if (item.kind === 'markdown-range') {
       const range = authorPageRange(view, item)
@@ -108,7 +112,7 @@ function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAu
   })
   const material = ['当前网页 ' + JSON.stringify(pageName(snapshot)),
     ...(picked.length ? ['选区 ' + JSON.stringify(picked)] : []),
-    ...(authoring ? ['手动修改 ' + (authoring.textEffect ?? '') + JSON.stringify(authoring.edits)] : []), source,
+    pageHandEdits(view) + source,
     ...files.map(file => JSON.stringify(file.path) + '\n' + file.text)].join('\n')
   return { snapshot, material, files }
 }

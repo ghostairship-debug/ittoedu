@@ -1,3 +1,4 @@
+import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { mapMarkdownRange } from '../../../core/tools/ToolTargets'
 import { matchHtmlTextPatch, matchTextPatch } from './textPatchMatch'
 import { createHash, randomUUID } from 'node:crypto'
@@ -26,6 +27,30 @@ function liveSource(snapshot: DocumentSnapshot): Source {
   if (!isSourceDocumentModel(snapshot.model)) throw new Error('当前文档不是普通源文件')
   return { source: snapshot.model.source, version: sourceDocumentVersion(snapshot),
     dirty: snapshot.dirty, snapshot }
+}
+
+/** Apply this author's committed edits to what they saw. Another person's
+ * simultaneous change is preserved in the live document, not adopted as intent. */
+export function authorSourceAfterEdits(session: DocumentSession, runId: string, revision: number, through: number, base?: string) {
+  let acknowledged = revision
+  for (const change of session.committedChangesSince(revision)) {
+    if (change.result.revision > through) break
+    if (change.runId === runId) {
+      acknowledged = change.result.revision
+      if (base === undefined) continue
+    }
+    const edit = change.sourceChange
+    if (edit?.kind === 'unchanged') continue
+    if (edit?.kind !== 'changed') throw new Error('无法取得写入依据，请重新读取当前稿。')
+    if (change.runId !== runId) {
+      base ??= edit.before
+    } else {
+      const plan = planDocumentSourceMerge(edit.before, base!, edit.after)
+      if (plan.conflicts.length) throw new Error('当前稿同处已修改，请先读当前内容。')
+      base = mergedDocumentSource(plan)
+    }
+  }
+  return { source: base, acknowledged }
 }
 
 /** Ordinary UTF-8 source operations. Open document writes use their existing canonical session. */
@@ -156,21 +181,7 @@ export class AgentFileText {
     }
     const revision = typeof basis === 'number' ? basis : basis.revision
     if (revision === undefined || revision === snapshot.revision) return base
-    for (const change of session.committedChangesSince(revision)) {
-      if (change.result.revision > snapshot.revision) break
-      if (change.runId === context.runId && base === undefined) continue
-      const edit = change.sourceChange
-      if (edit?.kind === 'unchanged') continue
-      if (edit?.kind !== 'changed') throw new Error('无法取得写入依据，请重新读取当前稿。')
-      if (change.runId !== context.runId) {
-        base ??= edit.before
-      } else {
-        const plan = planDocumentSourceMerge(edit.before, base!, edit.after)
-        if (plan.conflicts.length) throw new Error('当前稿同处已修改，请先读当前内容。')
-        base = mergedDocumentSource(plan)
-      }
-    }
-    return base
+    return authorSourceAfterEdits(session, context.runId, revision, snapshot.revision, base).source
   }
 
   private async matchesVersion(filename: string, current: Source, expected: string): Promise<boolean> {

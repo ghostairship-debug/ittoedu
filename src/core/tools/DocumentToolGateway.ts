@@ -4871,6 +4871,7 @@ export class DocumentToolGateway implements ToolGateway {
     const end = Math.min(offset + limit, content.length)
     let data: unknown
     if (typeof content === 'string') data = { target: refreshed, text: content.slice(offset, end), offset, total: content.length, truncated: end < content.length,
+      ...(author && { view: 'author', version: sourceDocumentVersion(snapshot) }),
       ...(!offset && author?.authoring && { authoring: author.authoring }) }
     else data = content.slice(offset, end).map(child => {
       const writable = !refreshedHandle.readOnly && (refreshedHandle.writable && containsTarget(target, child.target, snapshot.model)
