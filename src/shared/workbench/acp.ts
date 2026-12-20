@@ -11,14 +11,27 @@ export interface AcpWorkerExecutor {
   configuration?: Record<string, string | boolean>;
 }
 
+/** Facts for this process, independent of later discovery and of any model turn. */
+export interface AcpConnectionFacts {
+  protocolVersion?: 1 | 2;
+  nativeCommand?: string;
+  nativeVersion?: string;
+  adapterVersion?: string;
+  updateWarning?: string;
+}
+
 /** Job-owned identity checkpoint, never a second model transcript or permission grant. */
-export interface AcpWorkerSessionReceipt {
+export interface AcpWorkerSessionReceipt extends AcpConnectionFacts {
   agentId: Exclude<AcpAgentId, 'builtin'>;
   nativeSessionId: string;
   phase: 'prepared' | 'prompting' | 'settled';
+  /** Current configuration read back from ACP, not a claim about the model that ran. */
   modelId?: string;
   effort?: string;
+  messageId?: string;
   stopReason?: string;
+  errorCode?: string;
+  rpcCode?: number;
 }
 export type AcpAgentReadiness = 'missing' | 'adapter_missing' | 'unverified' | 'installing' | 'connecting' | 'authentication_required' | 'ready' | 'error';
 
@@ -50,10 +63,11 @@ export interface AcpPermissionPrompt {
 }
 
 /** A segment keeps the native history boundary. Handoffs contain public work facts, never provider-private reasoning. */
-export interface AcpSessionSegment {
+export interface AcpSessionSegment extends AcpConnectionFacts {
   id: string;
   agentId: Exclude<AcpAgentId, 'builtin'>;
   nativeSessionId: string;
+  recoveryFailure?: string;
   startedAt: string;
   endedAt?: string;
   modelId?: string;

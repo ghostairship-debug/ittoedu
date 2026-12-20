@@ -8,7 +8,7 @@ import type { TaskCapabilitySelection } from '../../../shared/workbench/taskCapa
 import { formatTaskSkillContext } from '../../../core/tools/SkillTools'
 import { AcpAgentSession, createStdioAcpTransport, type AcpPermissionRequest, type AcpSessionOptions, type AcpTransport } from '../external/acp/AcpAgentSession'
 import { acpLaunchInvocation, discoverAcpAgents, type AcpAgentLaunch } from '../external/acp/AcpAgentDiscovery'
-import type { AcpDomainBinding } from '../external/acp/AcpAgentHost'
+import { acpConnectionFacts, acpConnectionLaunch, acpMcpServers, acpPublicMessage, acpTurnOutcome, type AcpDomainBinding } from '../external/acp/AcpAgentHost'
 import type { CodexDelegationRunOptions, DelegationArtifact, DelegationExecutionResult } from './CodexDelegationRunner'
 
 export interface AcpDelegationRequest extends TaskCapabilitySelection {
@@ -50,7 +50,6 @@ export interface AcpDelegationRunnerOptions {
   sessionOptions?: Pick<AcpSessionOptions, 'requestTimeoutMs' | 'cancellationTimeoutMs' | 'beforeCancelTimeoutMs' | 'promptIdleTimeoutMs'>
 }
 
-const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 function relativeFile(root: string, name: string): string {
@@ -78,14 +77,12 @@ export class AcpDelegationRunner {
   async availability(executor: AcpWorkerExecutor, cwd: string): Promise<{ ready: boolean; reason: string }> {
     if (executor.kind !== 'acp' || !['codex', 'claude', 'opencode'].includes(executor.agentId))
       return { ready: false, reason: '未知 ACP 执行器；未切换为其他模型或渠道' }
-    const found = await this.discover(cwd)
+    const found = await (this.options.discover?.(cwd) ?? discoverAcpAgents({ cwd, runtimeDirectory: this.options.runtimeDirectory }))
     const agent = found.agents.find(value => value.id === executor.agentId)
+    if (this.options.runtimeDirectory && !this.options.discover && (agent?.readiness === 'missing' || agent?.readiness === 'adapter_missing'))
+      return { ready: true, reason: '连接所选 Agent 时将自动准备缺少的本机组件，原生认证和模型能力待核对' }
     return { ready: found.launches.some(value => value.id === executor.agentId),
-      reason: agent?.detail ?? '尚未发现所选 Agent 的 ACP 入口；未自动安装或切换执行器' }
-  }
-
-  private discover(cwd: string) {
-    return this.options.discover?.(cwd) ?? discoverAcpAgents({ cwd, runtimeDirectory: this.options.runtimeDirectory })
+      reason: agent?.detail ?? '尚未发现所选 Agent 的 ACP 入口，未切换执行器' }
   }
 
   async run(request: AcpDelegationRequest, options: AcpDelegationRunOptions): Promise<DelegationExecutionResult> {
@@ -93,7 +90,8 @@ export class AcpDelegationRunner {
     const result: DelegationExecutionResult = { taskId: request.taskId, status: 'unconfigured', artifacts: [],
       externalChangesPossible: false, reason: '' }
     let session: AcpAgentSession | undefined, binding: AcpWorkerBinding | undefined
-    let prompted = false, finalText = '', root = '', diagnostic = '', cancelled = false
+    const messages = new Map<string, string>()
+    let prompted = false, root = '', diagnostic = '', cancelled = false
     let stopped: Promise<void> | undefined, stopFailure: unknown
     const notify = (kind: 'started' | 'activity' | 'message' | 'finished' | 'error', detail: string) => {
       try { options.onEvent?.({ kind, detail }) } catch { /* A presentation observer cannot change native execution. */ }
@@ -118,10 +116,8 @@ export class AcpDelegationRunner {
       if (!(await fs.stat(root)).isDirectory()) throw new Error('ACP 副本不是目录')
       for (const name of request.expectedArtifacts) relativeFile(root, name)
       for (const name of request.materials ?? []) await readArtifact(root, name)
-      const found = await this.discover(root)
+      const { launch } = await acpConnectionLaunch(request.executor.agentId, root, this.options)
       options.signal?.throwIfAborted()
-      const launch = found.launches.find(value => value.id === request.executor.agentId)
-      if (!launch) throw new Error(found.agents.find(value => value.id === request.executor.agentId)?.detail ?? '未找到所选 ACP 入口')
       binding = await this.options.createBinding?.({ ...request, copyRoot: root }, options.signal, {
         onDomainRun: async runId => {
           result.externalRunIds = [...new Set([...(result.externalRunIds ?? []), runId])]
@@ -133,41 +129,37 @@ export class AcpDelegationRunner {
       const transport = this.options.createTransport?.(launch, root)
         ?? createStdioAcpTransport({ ...acpLaunchInvocation(launch), cwd: root,
           onStderr: text => { diagnostic = (diagnostic + text).slice(-4000) } })
-      session = new AcpAgentSession({ ...this.options.sessionOptions, transport,
+      session = new AcpAgentSession({ ...this.options.sessionOptions, transport, agentId: request.executor.agentId,
         onBeforeCancel: ({ reason }) => binding?.revoke(reason),
         permissionPolicy: (permission, signal) => binding?.permissionPolicy?.(permission, signal),
         onSessionUpdate: ({ update, replay }) => {
           if (replay || cancelled || options.signal?.aborted) return
-          if (update.sessionUpdate === 'agent_message_chunk') {
-            const content = object(update.content)
-            if (content.type === 'text' && typeof content.text === 'string') {
-              finalText += content.text; notify('message', content.text)
-            }
-          } else if (update.sessionUpdate === 'tool_call') {
+          const entry = acpPublicMessage(messages, update)
+          if (entry?.changed) notify('message', entry.text)
+          else if (update.sessionUpdate === 'tool_call') {
             // ACP does not label a separate final channel. Keep only assistant text
             // after the last tool invocation as a terminal text candidate.
-            finalText = ''; notify('activity', typeof update.title === 'string' ? update.title : 'ACP 工具正在执行')
+            messages.clear()
+          }
+          if ((update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') && (update.title || update.status)) {
+            notify('activity', JSON.stringify({ toolCallId: update.toolCallId, title: update.title, status: update.status, locations: update.locations }))
           }
         } })
       options.signal?.throwIfAborted()
       const initialized = await session.initialize()
       options.signal?.throwIfAborted()
-      const caps = object(object(initialized.agentCapabilities).mcpCapabilities)
-      const mcp = binding?.mcpServers ?? []
-      const compatible = mcp.every(server => server.type !== 'http' && server.type !== 'sse' || caps[String(server.type)] === true)
-      const mcpServers = !compatible && binding?.stdioMcpServers?.length ? binding.stdioMcpServers : mcp
-      await session.open({ cwd: root, mcpServers })
+      await session.open({ cwd: root, mcpServers: acpMcpServers(initialized, binding) })
       options.signal?.throwIfAborted()
       await session.configure({ modelId: request.executor.modelId, effort: request.executor.effort })
       if (request.executor.configuration) await session.configureOptions(request.executor.configuration)
       if (request.executor.modelId !== undefined && session.snapshot.modelId !== request.executor.modelId
         || request.executor.effort !== undefined && session.snapshot.effort !== request.executor.effort)
         throw new Error('ACP 配置与本节点明确选择不一致；未退回其他模型或推理档位')
-      result.actualModel = session.snapshot.modelId
       result.configuredModel = request.executor.modelId
+      result.cliVersion = launch.nativeVersion
       result.threadId = session.snapshot.sessionId
       result.acpSession = { agentId: request.executor.agentId, nativeSessionId: session.snapshot.sessionId!, phase: 'prepared',
-        modelId: session.snapshot.modelId, effort: session.snapshot.effort }
+        ...acpConnectionFacts(launch, session), modelId: session.snapshot.modelId, effort: session.snapshot.effort }
       await options.onSession?.(structuredClone(result.acpSession))
       options.signal?.throwIfAborted()
       const task = { taskId: request.taskId, documents: [], capabilityProfile: request.capabilityProfile, skills: request.skills }
@@ -195,21 +187,25 @@ export class AcpDelegationRunner {
         ...(prepared?.capabilityContext ? [{ type: 'text', text: prepared.capabilityContext }] : []),
         ...(prepared?.taskSkills ?? []).map(entry => ({ type: 'text', text: formatTaskSkillContext(entry).content }))])
       notify('started', `${request.executor.agentId} ACP 独立会话已启动`)
-      const receipt = await pendingPrompt
-      const reason = typeof receipt.stopReason === 'string' ? receipt.stopReason : ''
-      result.acpSession.stopReason = reason
-      if (reason === 'cancelled') { cancelled = true; result.status = 'cancelled'; result.reason = 'ACP 原生回合已取消' }
-      else if (reason !== 'end_turn' && reason !== 'max_tokens') { result.status = 'failed'; result.reason = `ACP 回合未正常完成：${reason || '缺少 stopReason'}` }
-      else {
-        result.summary = finalText
-        result.candidateComplete = reason === 'end_turn'
+      const outcome = await acpTurnOutcome(pendingPrompt)
+      Object.assign(result.acpSession, outcome.receipt)
+      if (outcome.usage) result.usage = { ...outcome.usage, raw: outcome.raw }
+      if (outcome.status === 'completed') {
+        result.summary = [...messages.values()].join('')
+        result.candidateComplete = true
         result.status = 'verified'
-        result.reason = reason === 'end_turn' ? 'ACP 回合已结束；候选仍需父任务审阅和正式交付' : 'ACP 报告输出上限；已回读候选，但任务完整程度未达成'
-        if (request.delivery === 'text') result.textDelivery = { text: finalText, complete: result.candidateComplete }
+        result.reason = 'ACP 回合已结束，候选仍需父任务审阅和正式交付'
+        if (request.delivery === 'text') result.textDelivery = { text: result.summary, complete: true }
+      } else {
+        result.status = outcome.status
+        cancelled ||= outcome.status === 'cancelled'
+        result.candidateComplete = false
+        const reason = { failed: 'ACP 原生回合失败', unknown: 'ACP 原生回合结果未知，未自动重发', cancelled: 'ACP 原生回合已取消' }[outcome.status]
+        result.reason = [reason, outcome.error ?? outcome.receipt.stopReason].filter(Boolean).join('。')
       }
     } catch (error) {
       result.status = options.signal?.aborted || cancelled ? prompted ? 'unknown' : 'cancelled' : prompted ? 'unknown' : 'unconfigured'
-      result.reason = `${prompted ? 'ACP 已接收任务，结果须核对原回执；未自动重发' : 'ACP 尚未发送任务'}：${message(error)}`
+      result.reason = `${prompted ? 'ACP 任务结果须核对原回执，未自动重发' : 'ACP 尚未发送任务'}：${message(error)}`
     } finally {
       options.signal?.removeEventListener('abort', stop)
       let cleanupFailure = stopFailure
@@ -220,7 +216,7 @@ export class AcpDelegationRunner {
       try { await binding?.settle() } catch (error) { cleanupFailure ??= error }
       try { await binding?.dispose() } catch (error) { cleanupFailure ??= error }
       if (cleanupFailure) { result.status = 'unknown'; result.reason += `；原生进程或领域操作尚不能确认结算：${message(cleanupFailure)}` }
-      else if (cancelled || options.signal?.aborted) {
+      else if ((cancelled || options.signal?.aborted) && (!prompted || result.status === 'cancelled' || result.status === 'verified')) {
         result.status = 'cancelled'; result.reason = 'ACP 已停止，领域权限已撤销，原生进程已结算；停止后的候选不采用'
       }
       if (!cleanupFailure && result.acpSession) result.acpSession.phase = 'settled'
@@ -231,7 +227,7 @@ export class AcpDelegationRunner {
           if (!result.textDelivery?.text.trim()) throw new Error('ACP 没有工具执行后的最终文字正文；未用进度消息代替成果')
         } else {
           result.artifacts = await Promise.all(request.expectedArtifacts.map(name => readArtifact(root, name)))
-          result.verification = await options.verify({ copyRoot: root, artifacts: result.artifacts, summary: finalText })
+          result.verification = await options.verify({ copyRoot: root, artifacts: result.artifacts, summary: result.summary ?? '' })
           if (!result.verification.accepted) { result.status = 'failed'; result.reason = result.verification.detail }
         }
       }

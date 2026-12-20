@@ -510,6 +510,12 @@ export class ExecutionDesktopService {
       || typeof value.nativeSessionId !== 'string' || !value.nativeSessionId
       || typeof value.startedAt !== 'string' || !Number.isFinite(Date.parse(value.startedAt))) return
     return { id: value.id, agentId: value.agentId as AcpSessionSegment['agentId'], nativeSessionId: value.nativeSessionId, startedAt: value.startedAt,
+      ...(value.protocolVersion === 1 || value.protocolVersion === 2 ? { protocolVersion: value.protocolVersion } : {}),
+      ...(typeof value.nativeCommand === 'string' ? { nativeCommand: value.nativeCommand } : {}),
+      ...(typeof value.nativeVersion === 'string' ? { nativeVersion: value.nativeVersion } : {}),
+      ...(typeof value.adapterVersion === 'string' ? { adapterVersion: value.adapterVersion } : {}),
+      ...(typeof value.updateWarning === 'string' ? { updateWarning: value.updateWarning } : {}),
+      ...(typeof value.recoveryFailure === 'string' ? { recoveryFailure: value.recoveryFailure } : {}),
       ...(typeof value.endedAt === 'string' ? { endedAt: value.endedAt } : {}),
       ...(typeof value.modelId === 'string' ? { modelId: value.modelId } : {}),
       ...(typeof value.effort === 'string' ? { effort: value.effort } : {}),

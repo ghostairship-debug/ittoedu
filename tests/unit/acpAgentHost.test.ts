@@ -1,6 +1,6 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
-import { AcpAgentHost, type AcpAgentHostOptions, type AcpDomainBinding } from '../../src/main/workbench/external/acp/AcpAgentHost';
+import { AcpAgentHost, acpTurnOutcome, type AcpAgentHostOptions, type AcpDomainBinding } from '../../src/main/workbench/external/acp/AcpAgentHost';
 import type { AcpTransport } from '../../src/main/workbench/external/acp/AcpAgentSession';
 import { emptyAcpHandoff } from '../../src/main/workbench/external/acp/AcpHandoff';
 import type { AcpSessionSegment } from '../../src/shared/workbench/acp';
@@ -12,6 +12,7 @@ class NativeAgent implements AcpTransport {
   sent: Message[] = [];
   closed = false;
   authenticated = true;
+  structuredErrors = true;
   capabilities: Record<string, unknown> = { mcpCapabilities: { http: true } };
   restoreError?: string;
   restoreRpcError?: { code: number; message: string; data?: Record<string, unknown> };
@@ -23,7 +24,8 @@ class NativeAgent implements AcpTransport {
     this.sent.push(message);
     if (message.method === 'session/cancel') { this.finish('cancelled'); return; }
     if (message.id === undefined || !message.method) return;
-    if (message.method === 'initialize') this.reply(message.id, { protocolVersion: 1, agentCapabilities: this.capabilities, authMethods: [{ id: 'native', name: '原生登录' }] });
+    if (message.method === 'initialize') this.reply(message.id, { protocolVersion: 1, agentCapabilities: this.capabilities, authMethods: [{ id: 'native', name: '原生登录' }],
+      ...(this.structuredErrors && { _meta: { jetbrains: { air: { version: 1, capabilities: ['sessionFailure'] } } } }) });
     if (message.method === 'authenticate') { this.authenticated = true; this.reply(message.id, {}); }
     if (message.method === 'session/new') {
       if (this.authenticated) this.reply(message.id, { sessionId: 'native-1', configOptions: this.config });
@@ -87,6 +89,23 @@ describe('ACP product host', () => {
     assert.equal(agent.sent.filter(message => message.method === 'initialize').length, 1);
     assert.equal(agent.sent.filter(message => message.method === 'session/new').length, 1);
     await host.dispose();
+  });
+
+  it('treats the same v1 Codex text and end_turn as unknown without a structured failure channel', async () => {
+    for (const structuredErrors of [false, true]) {
+      const { host, agent, order } = fixture();
+      agent.structuredErrors = structuredErrors;
+      await host.selectAgent('codex');
+      assert.equal(host.snapshot.segment?.protocolVersion, 1);
+      const outcome = acpTurnOutcome(host.prompt('test')); await tick();
+      agent.emit({ method: 'session/update', params: { sessionId: 'native-1', update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'An unexpected error occurred' } } } });
+      agent.finish();
+      assert.equal((await outcome).status, structuredErrors ? 'completed' : 'unknown');
+      assert.deepEqual(order.slice(-2), ['revoke', 'settle']);
+      assert.equal(agent.sent.filter(message => message.method === 'session/prompt').length, 1);
+      await host.dispose();
+    }
   });
 
   it('delivers the prepared task methods before the first native prompt without a client discovery call', async () => {
@@ -310,7 +329,7 @@ describe('ACP product host', () => {
   it('replaces a proven unaccepted Codex empty session while retaining explicit native choices', async () => {
     const agent = new NativeAgent();
     agent.capabilities = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } };
-    agent.restoreRpcError = { code: -32603, message: 'Internal error', data: { details: 'no rollout found for thread id old-native' } };
+    agent.restoreRpcError = { code: -32603, message: 'Internal error', data: { details: '未返回此前会话' } };
     agent.config = [
       { id: 'model', category: 'model', currentValue: 'model-a', options: [{ value: 'model-a' }, { value: 'model-b' }] },
       { id: 'reasoning_effort', category: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }] },
@@ -327,6 +346,7 @@ describe('ACP product host', () => {
     assert.deepEqual(host.snapshot.segment?.configurationChoices, choices);
     assert.equal(host.snapshot.segment?.modelId, 'model-b'); assert.equal(host.snapshot.segment?.effort, 'high');
     assert.match(host.snapshot.agents[0].detail ?? '', /空会话/);
+    assert.match(host.snapshot.segment?.recoveryFailure ?? '', /未返回此前会话/);
     assert.equal(agent.sent.filter(message => message.method === 'session/new').length, 1);
     assert.equal(agent.sent.some(message => message.method === 'session/prompt'), false);
     assert.equal(order.includes('activate'), false);
@@ -334,11 +354,10 @@ describe('ACP product host', () => {
   });
 
   it('preserves missing history for accepted or unknown tasks and does not mask another recovery failure', async () => {
-    for (const [empty, details] of [[false, 'no rollout found for thread id old-native'],
-      [undefined, 'no rollout found for thread id old-native'], [true, 'MCP initialization failed']] as const) {
+    for (const [empty, code] of [[false, -32603], [undefined, -32603], [true, -32000]] as const) {
       const agent = new NativeAgent();
       agent.capabilities = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } };
-      agent.restoreRpcError = { code: -32603, message: 'Internal error', data: { details } };
+      agent.restoreRpcError = { code, message: 'Internal error', data: { details: 'no rollout found for thread id old-native' } };
       const { host } = fixture(agent, {}, { canReplaceUnpersistedSession: empty === undefined ? undefined : async () => empty, readSegments: async () => [
         { id: 'prior', agentId: 'codex', nativeSessionId: 'old-native', startedAt: '2026-10-30T00:00:00.000Z' },
       ] });

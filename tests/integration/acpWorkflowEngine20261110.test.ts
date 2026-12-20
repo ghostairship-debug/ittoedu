@@ -64,7 +64,7 @@ async function fixture() {
     } catch (error) { errors.push(error); throw error }
   } }
   const acp = new AcpDelegationRunner({
-    discover: async () => ({ agents: [], launches: (['codex', 'opencode'] as const).map(id => ({ id, command: process.execPath, args: [executable, auditPath, id] })) }),
+    discover: async () => ({ agents: [], launches: (['codex', 'opencode'] as const).map(id => ({ id, command: process.execPath, nativeCommand: process.execPath, args: [executable, auditPath, id] })) }),
     createBinding: async request => ({ cwd: request.copyRoot, mcpServers: [], handoff: emptyAcpHandoff(),
       activate: async () => undefined, revoke: async () => undefined, settle: async () => undefined, dispose: async () => undefined }),
   })
@@ -181,13 +181,16 @@ it('publishes a named ACP manuscript, passes its exact text and version, and ret
   const written = await fs.readFile(path.join(h.workspaceRoot, planPath), 'utf8')
   expect(written).toBe('final:' + prompts[0]!.goal)
   const first = await h.delegation.status(ended.runId, plan.jobId!)
-  expect(first).toMatchObject({ executionKind: 'acp', delivery: 'text', candidateComplete: true, actualModel: 'fixture-small',
-    acpSession: { stopReason: 'end_turn' }, outputNames: [planPath], artifacts: [{ name: planPath }] })
+  expect(first).toMatchObject({ executionKind: 'acp', delivery: 'text', candidateComplete: true, configuredModel: 'fixture-small',
+    acpSession: { modelId: 'fixture-small', stopReason: 'end_turn' }, outputNames: [planPath], artifacts: [{ name: planPath }] })
+  expect(first.actualModel).toBeUndefined()
   expect(prompts[1]!.inputs).toContainEqual(expect.objectContaining({ name: `jobs/${plan.jobId}/${planPath}`,
     source: delegationArtifactSource(plan.jobId!, planPath), version: first.artifacts[0]!.digest, text: written }))
-  expect(await h.delegation.status(ended.runId, script.jobId!)).toMatchObject({ status: 'ready', delivery: 'text',
-    candidateComplete: false, acpSession: { stopReason: 'max_tokens' }, outputNames: [scriptPath] })
-  expect(Buffer.from((await h.delegation.readArtifact(ended.runId, script.jobId!, scriptPath)).bytes).toString()).toBe('final:' + prompts[1]!.goal)
+  expect(await h.delegation.status(ended.runId, script.jobId!)).toMatchObject({ status: 'failed', delivery: 'text',
+    candidateComplete: false, acpSession: { stopReason: 'max_tokens' }, outputNames: [scriptPath], artifacts: [] })
+  expect((await h.delegation.logs(ended.runId, script.jobId!)).entries).toContainEqual(
+    expect.objectContaining({ kind: 'message', message: 'final:' + prompts[1]!.goal }))
+  await expect(h.delegation.readArtifact(ended.runId, script.jobId!, scriptPath)).rejects.toThrow('尚未完成')
   expect(script.status).toBe('failed')
   await expect(fs.stat(path.join(h.workspaceRoot, scriptPath))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(ended.tools.some(tool => tool.call.name === 'delegate.read')).toBe(false)

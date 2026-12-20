@@ -7,12 +7,13 @@ import path from 'node:path';
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService';
 import { htmlDraftDocumentId } from '../../src/shared/workbench/executionTimelineReadModel';
 import { AcpExecutionController, type AcpExecutionControllerOptions } from '../../src/main/workbench/external/acp/AcpExecutionController';
+import { AcpSessionError, type AcpTransport } from '../../src/main/workbench/external/acp/AcpAgentSession';
 import { receiveAcpImage } from '../../src/main/workbench/external/acp/AcpImageResult';
 import { pathToFileURL } from 'node:url';
 import type { AcpHostSnapshot } from '../../src/shared/workbench/acp';
 import type { AcpSendInput } from '../../src/shared/workbench/acpDesktop';
 import type { ConversationRecord } from '../../src/shared/workbench/conversations';
-import type { ExecutionEventInput } from '../../src/shared/workbench/executionEvents';
+import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEventInput } from '../../src/shared/workbench/executionEvents';
 import { executionDesktopRequestSchema } from '../../src/shared/workbench/executionDesktop';
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -206,9 +207,119 @@ describe('ordinary HTML files from a native turn', () => {
       assert.equal(f.documents.registry.size, 0);
     }
   });
+
+  it('keeps partial text, original tool facts and bytes without publishing failed, unknown or cancelled turns', async () => {
+    for (const status of ['failed', 'unknown', 'stopped'] as const) {
+      const f = await files(), entry = path.join(f.cwd, '伴奏.html');
+      await f.controller.send(f.input);
+      await writeFile(entry, page);
+      f.emit({ sessionUpdate: 'tool_call', toolCallId: 'written', kind: 'edit', status: 'completed', locations: [{ path: entry }] });
+      f.emit({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '本轮的部分输出' } });
+      if (status === 'stopped') f.native.resolve({ stopReason: 'cancelled' });
+      else f.native.reject(Object.assign(new AcpSessionError('turn_' + status, 'Native result'), {
+        turnStatus: status, stopReason: 'error', messageId: 'received', rpcError: { code: 912 },
+        usage: { inputTokens: null, cachedReadTokens: 9, thoughtTokens: 5, outputTokens: 24 } }));
+      await f.controller['settlingTurn'];
+      const end = f.events.find(event => event.type === 'run.end')!;
+      assert.equal(end.data.status, status);
+      if (status !== 'stopped') {
+        assert.deepEqual(JSON.parse(end.data.output!), { messageId: 'received', stopReason: 'error', errorCode: 'turn_' + status, rpcCode: 912 });
+        assert.deepEqual(end.data.usage, { cachedInputTokens: 9, reasoningTokens: 5, outputTokens: 24 });
+      }
+      assert.ok(f.events.some(event => event.type === 'text' && event.data.text === '本轮的部分输出'));
+      assert.ok(f.events.some(event => event.type === 'text' && event.data.status === status && event.update === 'append'));
+      assert.ok(f.events.some(event => event.type === 'tool' && event.data.status === 'completed'));
+      assert.equal(f.events.some(event => event.type === 'edit'), false);
+      assert.equal(f.read().messages.length, 1);
+      assert.equal(f.read().messages[0].role, 'user');
+      assert.equal((await f.controller['handoff']()).latestPublicReply, undefined);
+      assert.equal(f.documents.registry.size, 0);
+      assert.equal(await readFile(entry, 'utf8'), page);
+      await f.controller.send(f.input);
+      assert.equal(f.prompt.mock.calls.length, 1);
+    }
+  });
+
+  it('uses the final value of each v2 message without appending snapshots to the earlier chunks', async () => {
+    const f = await files();
+    await f.controller.send(f.input);
+    f.emit({ sessionUpdate: 'agent_message_chunk', messageId: 'first', content: { type: 'text', text: '原值' } });
+    f.emit({ sessionUpdate: 'agent_message', messageId: 'second', content: [{ type: 'text', text: '完成' }] });
+    f.emit({ sessionUpdate: 'agent_message', messageId: 'first', content: [{ type: 'text', text: '更新' }] });
+    f.emit({ sessionUpdate: 'agent_message', messageId: 'first' });
+    f.emit({ sessionUpdate: 'agent_message_chunk', messageId: 'second', content: { type: 'text', text: '！' } });
+    f.emit({ sessionUpdate: 'agent_message', messageId: 'third', content: [{ type: 'text', text: '多余' }] });
+    f.emit({ sessionUpdate: 'agent_message', messageId: 'third', content: null });
+    await f.end();
+    assert.equal(f.read().messages.at(-1)?.text, '更新完成！');
+    assert.equal(f.events.find(event => event.data.text === '更新')?.update, 'snapshot');
+    assert.equal(f.events.at(-1)?.data.status, 'completed');
+  });
 });
 
 describe('ACP submission acceptance', () => {
+  it('reopens the original v2 session after a failed turn and keeps its replay out of the next reply', async () => {
+    const f = fixture(), sessionId = 'native-history', methods: string[] = [], prompts: unknown[] = [];
+    f.options.createBinding = async ({ handoff }) => ({ cwd: process.cwd(), mcpServers: [], handoff,
+      activate: async () => {}, revoke: async () => {}, settle: async () => {}, dispose: async () => {} });
+    f.options.readSegments = async () => f.events.filter(event => event.itemId === 'native-session').map(event => JSON.parse(event.data.output!));
+    f.options.readExecution = async () => foldExecutionEvents(emptyExecutionProjection(f.input.conversationId),
+      f.events.map((event, index) => ({ ...event, sequence: index + 1 })));
+    function connect(version: string) {
+      const controller = new AcpExecutionController(f.options);
+      controller.host['options'].discover = async () => ({ agents: [], launches: [{ id: 'codex', command: 'fixture',
+        args: [], nativeCommand: 'isolated', nativeVersion: version, adapterVersion: '2.5.0' }] });
+      controller.host['options'].createTransport = () => {
+        type Message = Parameters<AcpTransport['send']>[0];
+        let emit!: (value: Message) => void;
+        const update = (value: Record<string, unknown>) => emit({ method: 'session/update', params: { sessionId, update: value } });
+        const old = { sessionUpdate: 'agent_message', messageId: 'old', content: [{ type: 'text', text: '旧轮残答' }] };
+        return { onMessage(listener) { emit = listener; return () => {}; }, onClose: () => () => {}, close: async () => {},
+          send({ method, id, params }) {
+            methods.push(method!);
+            if (method === 'initialize') return emit({ id, result: { protocolVersion: 2, capabilities: { session: {} } } });
+            if (method === 'session/resume') {
+              assert.equal(params?.sessionId, sessionId);
+              update(old); update({ sessionUpdate: 'state_update', state: 'idle', stopReason: 'error' });
+            }
+            if (method !== 'session/prompt') return emit({ id, result: { sessionId, configOptions: [] } });
+            prompts.push(params?.prompt);
+            const first = prompts.length === 1, messageId = 'request-' + prompts.length;
+            emit({ id, result: { messageId } });
+            update({ sessionUpdate: 'state_update', state: 'running' });
+            update({ sessionUpdate: 'user_message_chunk', messageId, content: { type: 'text', text: 'request' } });
+            update(old);
+            if (!first) update({ sessionUpdate: 'agent_message_chunk', messageId: 'new', content: { type: 'text', text: '新轮回答' } });
+            update({ sessionUpdate: 'state_update', state: 'idle', stopReason: first ? 'error' : 'end_turn',
+              ...(first && { error: { code: -32603, message: 'native failure' } }) });
+          } };
+      };
+      return controller;
+    }
+    const first = connect('1.0');
+    await first.host.selectAgent('codex');
+    await first.send(f.input); await first['settlingTurn'];
+    assert.equal(f.read().messages.length, 1);
+    await first.dispose();
+    const resumed = connect('1.1');
+    await resumed.host.selectAgent('codex');
+    const handoff = await resumed['handoff']();
+    assert.equal(handoff.latestPublicReply, undefined);
+    assert.match(handoff.unfinishedWork.join(''), /failed/);
+    assert.equal(resumed.host.snapshot.segment?.nativeVersion, '1.1');
+    assert.equal(resumed.host.snapshot.segment?.nativeSessionId, sessionId);
+    await resumed.send(f.input);
+    assert.equal(prompts.length, 1);
+    f.draft('新问题');
+    await resumed.send({ ...f.input, expectedRevision: f.read().revision, submissionId: 'second', text: f.read().inputDraft });
+    await resumed['settlingTurn']; await resumed.dispose();
+    assert.deepEqual(methods.filter(method => ['session/new', 'session/resume', 'session/prompt'].includes(method)),
+      ['session/new', 'session/prompt', 'session/resume', 'session/prompt']);
+    assert.ok(!JSON.stringify(prompts[1]).includes('旧轮残答'));
+    assert.deepEqual(f.read().messages.map(message => message.text), ['Work', '新问题', '新轮回答']);
+    assert.deepEqual(f.events.filter(event => event.type === 'run.end').map(event => event.data.status), ['failed', 'completed']);
+  });
+
   it('retains only explicitly delivered Agent pictures and settles receipt before the turn ends', async () => {
     const f = fixture(), result = deferred<string>();
     const receive = vi.fn(() => result.promise);
@@ -341,7 +452,7 @@ describe('ACP submission acceptance', () => {
     f.native.reject(new Error('native connection dropped after a tool may have committed'));
     await tick(); await tick();
     assert.equal(f.read().inputDraft, ''); assert.equal(f.read().messages[0].text, 'Work');
-    assert.ok(f.events.some(event => event.type === 'run.end' && event.data.status === 'failed'));
+    assert.ok(f.events.some(event => event.type === 'run.end' && event.data.status === 'unknown'));
     await f.controller.send(f.input); assert.equal(f.prompt.mock.calls.length, 1);
     await f.controller.dispose();
   });

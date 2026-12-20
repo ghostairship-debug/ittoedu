@@ -21,7 +21,7 @@ const request = (root: string, goal = 'Create a checked test artifact'): CodexDe
   taskId: 'parent-child-1', goal, copyRoot: root, permission: 'workspace', expectedArtifacts: ['answer.txt'],
 })
 const options = (value: Awaited<ReturnType<typeof fixture>>) => ({
-  discover: async () => ({ agents: [], launches: [{ id: 'codex' as const, command: process.execPath, args: [value.executable, value.audit] }] }),
+  discover: async () => ({ agents: [], launches: [{ id: 'codex' as const, command: process.execPath, nativeCommand: process.execPath, args: [value.executable, value.audit] }] }),
 })
 
 it('uses the ACP receipt and real artifact readback for the old API without a fixed model or JSONL loop', async () => {
@@ -29,8 +29,9 @@ it('uses the ACP receipt and real artifact readback for the old API without a fi
   const runner = new CodexDelegationRunner({ acpOptions: options(f) })
   const result = await runner.run(request(f.root), { onEvent: event => events.push(event.kind),
     verify: async input => ({ accepted: JSON.parse(await readFile(input.artifacts[0].path, 'utf8')).goal === request(f.root).goal, detail: '成果已回读' }) })
-  expect(result).toMatchObject({ status: 'verified', actualModel: 'fixture-small', verification: { accepted: true },
-    acpSession: { agentId: 'codex', phase: 'settled', stopReason: 'end_turn' } })
+  expect(result).toMatchObject({ status: 'verified', verification: { accepted: true },
+    acpSession: { agentId: 'codex', modelId: 'fixture-small', phase: 'settled', stopReason: 'end_turn' } })
+  expect(result.actualModel).toBeUndefined()
   expect(result.configuredModel).toBeUndefined(); expect(result.configuredSpeed).toBeUndefined()
   expect(events).toContain('finished')
   const audit = await readFile(f.audit, 'utf8')

@@ -27,7 +27,7 @@ async function fixture(limit = 2) {
   await fs.writeFile(executable, fakeAgent)
   const bindings = new Map<string, string[]>()
   const runner = new AcpDelegationRunner({
-    discover: async () => ({ agents: [], launches: [{ id: 'codex', command: process.execPath, args: [executable, auditPath] }] }),
+    discover: async () => ({ agents: [], launches: [{ id: 'codex', command: process.execPath, nativeCommand: process.execPath, args: [executable, auditPath] }] }),
     createBinding: async request => {
       const events: string[] = []; bindings.set(request.jobId, events)
       return { cwd: request.copyRoot, mcpServers: [], handoff: emptyAcpHandoff(),
@@ -52,7 +52,8 @@ it('runs independent ACP sessions concurrently and hands sealed outputs to anoth
   const h = await fixture()
   await Promise.all([h.start('one', 'goal one', 'source one'), h.start('two', 'goal two', 'source two')])
   const [one, two] = await Promise.all([h.service.wait('parent', 'one', 5000), h.service.wait('parent', 'two', 5000)])
-  expect(one).toMatchObject({ status: 'ready', executionKind: 'acp', actualModel: 'fixture-small', candidateComplete: true })
+  expect(one).toMatchObject({ status: 'ready', executionKind: 'acp', acpSession: { modelId: 'fixture-small' }, candidateComplete: true })
+  expect(one.actualModel).toBeUndefined()
   expect(two.status).toBe('ready')
   expect(one.acpSession?.nativeSessionId).not.toBe(two.acpSession?.nativeSessionId)
   const read = async (jobId: string) => Buffer.from((await h.service.readArtifact('parent', jobId, 'answer.json')).bytes).toString()
@@ -122,6 +123,19 @@ it('keeps an unacknowledged external side effect unknown across retry and restar
   expect(await reopened.status('parent', 'unknown')).toMatchObject({ status: 'unknown' })
   expect((await h.audit()).filter(event => event.method === 'session/prompt')).toHaveLength(1)
   await expect(reopened.readArtifact('parent', 'unknown', 'answer.json')).rejects.toThrow('尚未完成')
+})
+
+it('retains a failed native worker output without sealing a written file or replaying the job', async () => {
+  const h = await fixture()
+  await h.start('failed', 'structured-failure')
+  expect(await h.service.wait('parent', 'failed', 5000)).toMatchObject({ status: 'failed', candidateComplete: false,
+    acpSession: { protocolVersion: 1, stopReason: 'end_turn', errorCode: 'turn_failed' }, artifacts: [] })
+  expect((await h.service.logs('parent', 'failed')).entries).toContainEqual(
+    expect.objectContaining({ kind: 'message', message: 'final:structured-failure' }))
+  await expect(h.service.readArtifact('parent', 'failed', 'answer.json')).rejects.toThrow('尚未完成')
+  const reopened = new DelegationJobService(h.options); h.services.push(reopened)
+  expect(await reopened.status('parent', 'failed')).toMatchObject({ status: 'failed', artifacts: [] })
+  expect((await h.audit()).filter(event => event.method === 'session/prompt')).toHaveLength(1)
 })
 
 it('rejects an unavailable explicit model before prompt and keeps the old Codex API as one ACP bridge', async () => {

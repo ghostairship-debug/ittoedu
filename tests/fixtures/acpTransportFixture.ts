@@ -11,7 +11,8 @@ export function acpTransportFixture(options: { onPrompt?(): void | Promise<void>
     send(value) {
       calls.push(value)
       void Promise.resolve().then(async () => {
-        if (value.method === 'initialize') emit({ id: value.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { close: {} } } } })
+        if (value.method === 'initialize') emit({ id: value.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { close: {} } },
+          _meta: { jetbrains: { air: { version: 1, capabilities: ['sessionFailure'] } } } } })
         else if (value.method === 'session/new') emit({ id: value.id, result: { sessionId: 'fixture-session', configOptions: [] } })
         else if (value.method === 'session/prompt') { promptId = value.id; await options.onPrompt?.() }
         else if (value.method === 'session/cancel') { if (options.cancellationAcknowledged !== false) finish('cancelled') }

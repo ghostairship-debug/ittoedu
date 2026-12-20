@@ -5,13 +5,13 @@ import { HTML_DRAFT_COMMIT_ITEM_ID, type ExecutionBlobRef, type ExecutionEventIn
 import type { AcpDesktopRequest, AcpDesktopResult, AcpSendInput } from '../../../../shared/workbench/acpDesktop';
 import type { AcpHandoffReadInput, AcpHostEvent, AcpHostSnapshot, AcpSessionSegment, AcpStructuredHandoff } from '../../../../shared/workbench/acp';
 import type { ExecutionPermissionMode } from '../../../../shared/workbench/executionPermission';
-import { AcpAgentHost, type AcpDomainBinding } from './AcpAgentHost';
+import { AcpAgentHost, acpPublicMessage, acpTurnOutcome, type AcpDomainBinding } from './AcpAgentHost';
 import { AcpHandoffFacts } from './AcpHandoffFacts';
 import { acpImageResult, type AcpImageResult } from './AcpImageResult';
 import { AcpHtmlEntry, type HtmlDocuments } from './AcpHtmlEntry';
 
 type Identity = { workspaceId: string; conversationId: string };
-interface Turn { runId: string; taskId: string; text: string; finalText: string; startedAt: number; generation: number; images: Promise<void>[]; html?: AcpHtmlEntry }
+interface Turn { runId: string; taskId: string; messages: Map<string, string>; startedAt: number; generation: number; images: Promise<void>[]; html?: AcpHtmlEntry }
 interface SubmissionAuthority { generation: number; segmentId?: string }
 export interface AcpExecutionControllerOptions extends Identity {
   cwd: string;
@@ -85,7 +85,9 @@ export class AcpExecutionController {
       case 'status': if (!this.host.snapshot.agents.length) await this.host.discover(); break;
       case 'discover': await this.host.discover(); break;
       case 'select': ++this.authorityGeneration; await this.host.selectAgent(input.agentId, { fresh: input.fresh }); await this.settlingTurn; break;
-      case 'install': ++this.authorityGeneration; await this.host.installAgent(input.agentId); await this.settlingTurn; break;
+      case 'install':
+        if (this.accepting || this.turn) throw new Error('请等待当前任务处理结束后安装 Agent');
+        ++this.authorityGeneration; await this.host.installAgent(input.agentId); await this.settlingTurn; break;
       case 'authenticate': await this.host.authenticate(input.methodId); break;
       case 'configure':
         if (this.accepting || this.turn) throw new Error('请等待当前任务处理结束后修改配置');
@@ -131,7 +133,7 @@ export class AcpExecutionController {
     const documents = await this.options.prepareDocuments?.(input) ?? input.documents;
     this.assertUnacceptedAuthority(authority);
     let accepted = false;
-    const turn: Turn = { runId: randomUUID(), taskId: input.submissionId, text: input.text, finalText: '', startedAt: Date.now(),
+    const turn: Turn = { runId: randomUUID(), taskId: input.submissionId, messages: new Map(), startedAt: Date.now(),
       generation: authority.generation, images: [] };
     const conversation = await this.options.update(current => {
       const previous = current.messages.find(message => message.messageId === input.submissionId);
@@ -159,26 +161,31 @@ export class AcpExecutionController {
     const fileContext = formatExecutionFileContext(input.fileContext);
     const prompt = documentPrompt + (fileContext ? '\n\n' + fileContext : '');
     const stopObservingSaves = htmlDocuments && turn.html?.excludeWorkbenchSaves(htmlDocuments);
-    this.settlingTurn = this.host.prompt(prompt, { taskId: turn.taskId, documents, fileContext: input.fileContext,
-      capabilityProfile: input.capabilityProfile, skills: input.skills }).then(async result => {
-      const cancelled = result.stopReason === 'cancelled';
-      if (cancelled && this.authorityGeneration === turn.generation) ++this.authorityGeneration;
-      await Promise.all(turn.images);
-      if (turn.finalText) await this.options.update(current => current.messages.some(message => message.messageId === `${turn.taskId}:reply`) ? null : ({
-        messages: [...current.messages, { messageId: `${turn.taskId}:reply`, role: 'assistant', text: turn.finalText, createdAt: Date.now(), attachmentIds: [], runId: turn.runId }] }));
+    const segment = this.host.snapshot.segment;
+    this.settlingTurn = acpTurnOutcome(this.host.prompt(prompt, { taskId: turn.taskId, documents, fileContext: input.fileContext,
+      capabilityProfile: input.capabilityProfile, skills: input.skills })).then(async result => {
       const active = () => this.turn === turn && this.authorityGeneration === turn.generation;
-      if (result.stopReason === 'end_turn' && active() && turn.html && htmlDocuments) {
-        const receipt = await turn.html.receive(htmlDocuments, turn.runId, active);
-        if (receipt && active()) await this.emit(turn, HTML_DRAFT_COMMIT_ITEM_ID, 'edit', receipt);
-      }
-      await this.emit(turn, 'end', 'run.end', { status: cancelled ? 'stopped' : 'completed', label: cancelled ? '原生会话已停止' : '原生 Agent 本轮结束', phase: 'ended' });
-    }, async error => {
+      if (result.status === 'cancelled' && active()) ++this.authorityGeneration;
       await Promise.all(turn.images);
-      await this.emit(turn, 'end', 'run.end', { status: 'failed', label: '原生 Agent 本轮未完成', error: error instanceof Error ? error.message : String(error), phase: 'ended' });
-      if (turn.finalText) await this.options.update(current => current.messages.some(message => message.messageId === `${turn.taskId}:reply`) ? null : ({
-        messages: [...current.messages, { messageId: `${turn.taskId}:reply`, role: 'assistant', text: turn.finalText, createdAt: Date.now(), attachmentIds: [], runId: turn.runId }] }));
-      // The accepted user message already preserves the input. Returning it to the composer
-      // would mint a fresh submission on the next Send and could replay an uncertain side effect.
+      // Streamed text and tool receipts stay in the timeline on every outcome. Only a completed
+      // turn can contribute an assistant history entry or cause a newly written HTML file to open.
+      if (result.status === 'completed' && active()) {
+        const text = [...turn.messages.values()].join('');
+        if (text) await this.options.update(current => !active() || current.messages.some(message => message.messageId === `${turn.taskId}:reply`) ? null : ({
+          messages: [...current.messages, { messageId: `${turn.taskId}:reply`, role: 'assistant', text, createdAt: Date.now(), attachmentIds: [], runId: turn.runId }] }));
+        if (active() && turn.html && htmlDocuments) {
+          const receipt = await turn.html.receive(htmlDocuments, turn.runId, active);
+          if (receipt && active()) await this.emit(turn, HTML_DRAFT_COMMIT_ITEM_ID, 'edit', receipt);
+        }
+      }
+      const status = result.status === 'cancelled' || result.status === 'completed' && !active() ? 'stopped' : result.status;
+      const label = { stopped: '原生会话已停止', completed: '原生 Agent 本轮结束', failed: '原生 Agent 本轮失败',
+        unknown: '原生 Agent 本轮结果未知，未自动重发' }[status];
+      if (status !== 'completed') {
+        for (const [id, text] of turn.messages) if (text) await this.emit(turn, id, 'text', { status, label: label + '，以下为已收到的内容' }, 'append');
+      }
+      await this.emit(turn, 'end', 'run.end', { status, label, phase: 'ended', error: result.error, usage: result.usage,
+        output: JSON.stringify({ nativeSessionId: segment?.nativeSessionId, protocolVersion: segment?.protocolVersion, ...result.receipt }) });
     }).finally(async () => {
       stopObservingSaves?.(); turn.html?.close();
       try { await this.options.flush(); }
@@ -237,24 +244,29 @@ export class AcpExecutionController {
     if (event.type === 'state' && event.snapshot) { this.options.onSnapshot(event.snapshot); return; }
     const turn = this.turn, update = event.update;
     if (!turn || !update || event.replay) return;
-    if (update.sessionUpdate === 'agent_message_chunk') {
-      const content = update.content as Record<string, unknown> | undefined;
-      const image = content && acpImageResult(content);
-      if (image) {
+    const message = acpPublicMessage(turn.messages, update);
+    if (message) {
+      for (const content of message.blocks) {
+        const image = acpImageResult(content);
+        if (!image) continue;
         if (this.authorityGeneration !== turn.generation) return;
         const id = 'native-image:' + turn.images.length;
         // A reply is a candidate, never a request to run another provider or alter a document.
         turn.images.push(this.receiveImage(turn, id, image).catch(() => undefined));
-        return;
       }
-      if (content?.type !== 'text' || typeof content.text !== 'string') return;
-      turn.finalText += content.text;
-      void this.emit(turn, 'reply', 'text', { text: content.text, status: 'running' }, 'append').catch(() => undefined);
+      if (message.changed) void this.emit(turn, message.id, 'text', { text: message.text, status: 'running' },
+        message.replace ? 'snapshot' : 'append').catch(() => undefined);
     } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
       if (typeof update.toolCallId !== 'string') return;
       turn.html?.observe(update.toolCallId, update);
-      void this.emit(turn, `native:${update.toolCallId}`, 'tool', { label: typeof update.title === 'string' ? `原生工具 · ${update.title}` : '原生工具',
-        status: typeof update.status === 'string' ? update.status : 'running', toolName: typeof update.kind === 'string' ? `native.${update.kind}` : 'native.tool' }).catch(() => undefined);
+      const first = update.sessionUpdate === 'tool_call';
+      void this.emit(turn, `native:${update.toolCallId}`, 'tool', {
+        ...(first ? { label: '原生工具', toolName: 'native.tool', status: 'running' } : {}),
+        ...(typeof update.title === 'string' ? { label: `原生工具 · ${update.title}` } : {}),
+        ...(typeof update.kind === 'string' ? { toolName: `native.${update.kind}` } : {}),
+        ...(typeof update.status === 'string' ? { status: update.status === 'in_progress' ? 'running' : update.status } : {}),
+        ...(Array.isArray(update.locations) && update.locations.length ? { output: JSON.stringify({ locations: update.locations }) } : {}),
+      }).catch(() => undefined);
     }
   }
 

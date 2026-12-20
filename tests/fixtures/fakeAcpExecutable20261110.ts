@@ -16,7 +16,8 @@ const update = update => send({ method: 'session/update', params: { sessionId, u
 createInterface({ input: process.stdin }).on('line', async line => {
   const request = JSON.parse(line), { id, method, params = {} } = request
   log(method)
-  if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, sessionCapabilities: { close: {}, resume: {} } } })
+  if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, sessionCapabilities: { close: {}, resume: {} } },
+    ...(agentId === 'codex' && { _meta: { jetbrains: { air: { version: 1, capabilities: ['sessionFailure'] } } } }) })
   if (method === 'session/new') { cwd = params.cwd; return reply(id, { sessionId, configOptions: configuration }) }
   if (method === 'session/set_config_option') {
     configuration = configuration.map(option => option.id === params.configId ? { ...option, currentValue: params.value } : option)
@@ -43,6 +44,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
     if (brief.goal.includes('unknown-after-write')) { log('unacknowledged-effect'); process.exit(0); return }
     setTimeout(() => {
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'final:' + brief.goal } })
+      if (brief.goal === 'structured-failure') return reply(id, { stopReason: 'end_turn',
+        _meta: { jetbrains: { air: { version: 1, sessionFailure: { severity: 'error', category: 'service', title: 'Native failure' } } } } })
       reply(id, { stopReason: brief.goal.includes('truncated-manuscript') ? 'max_tokens' : 'end_turn' }); pending = undefined
     }, 25)
     return

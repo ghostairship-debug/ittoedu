@@ -1,4 +1,4 @@
-import { access, stat } from 'node:fs/promises';
+import { access, readFile, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 import type { AcpAgentChoice, AcpAgentId } from '../../../../shared/workbench/acp';
@@ -7,23 +7,30 @@ export interface AcpAgentLaunch {
   id: Exclude<AcpAgentId, 'builtin'>;
   command: string;
   args: string[];
+  nativeCommand?: string;
+  nativeVersion?: string;
+  adapterVersion?: string;
+  updateWarning?: string;
 }
 
 export const acpAgentDefinitions = [
-  { id: 'codex', name: 'Codex', native: 'codex', adapter: 'codex-acp', package: '@agentclientprotocol/codex-acp', version: '2.5.0', args: [], documentationUrl: 'https://github.com/agentclientprotocol/codex-acp', nativeLoginHint: 'codex login' },
-  { id: 'claude', name: 'Claude Code', native: 'claude', adapter: 'claude-agent-acp', package: '@agentclientprotocol/claude-agent-acp', version: '0.99.1', args: [], documentationUrl: 'https://github.com/agentclientprotocol/claude-agent-acp', nativeLoginHint: 'claude auth login' },
-  { id: 'opencode', name: 'OpenCode', native: 'opencode', adapter: 'opencode', package: 'opencode-ai', version: '1.19.5', args: ['acp'], documentationUrl: 'https://opencode.ai/docs/acp/', nativeLoginHint: 'opencode auth login' },
+  { id: 'codex', name: 'Codex', native: 'codex', nativePackage: '@openai/codex', variable: 'CODEX_PATH', adapter: 'codex-acp', package: '@agentclientprotocol/codex-acp', args: [], documentationUrl: 'https://github.com/agentclientprotocol/codex-acp', nativeLoginHint: 'codex login' },
+  { id: 'claude', name: 'Claude Code', native: 'claude', nativePackage: '@anthropic-ai/claude-code', variable: 'CLAUDE_CODE_EXECUTABLE', adapter: 'claude-agent-acp', package: '@agentclientprotocol/claude-agent-acp', args: [], documentationUrl: 'https://github.com/agentclientprotocol/claude-agent-acp', nativeLoginHint: 'claude auth login' },
+  { id: 'opencode', name: 'OpenCode', native: 'opencode', nativePackage: 'opencode-ai', variable: 'OPENCODE_PATH', adapter: 'opencode', package: 'opencode-ai', args: ['acp'], documentationUrl: 'https://opencode.ai/docs/acp/', nativeLoginHint: 'opencode auth login' },
 ] as const;
 
+export type AcpDefinition = (typeof acpAgentDefinitions)[number];
+export type AcpComponent = 'native' | 'adapter';
 interface CommandDiscoveryOptions {
   cwd: string;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   exists?: (filePath: string) => Promise<boolean>;
-  extraDirectories?: string[];
+  directories?: string[];
+  accept?: (filePath: string) => Promise<boolean>;
 }
 
-/** Resolve existing local commands without invoking a shell or Electron's executable as Node. */
+/** Resolve only an explicit selection or installed commands, never a job copy's node_modules. */
 export async function findAcpCommand(command: string, options: CommandDiscoveryOptions): Promise<string | undefined> {
   const env = options.env ?? process.env, platform = options.platform ?? process.platform;
   const filePath = platform === 'win32' ? path.win32 : path.posix;
@@ -31,40 +38,108 @@ export async function findAcpCommand(command: string, options: CommandDiscoveryO
     try { await access(candidate, platform === 'win32' ? constants.F_OK : constants.X_OK); return (await stat(candidate)).isFile(); } catch { return false; }
   });
   const pathValue = Object.entries(env).find(([key]) => key.toLowerCase() === 'path')?.[1] ?? '';
-  const roots = [...pathValue.split(platform === 'win32' ? ';' : ':'), filePath.join(options.cwd, 'node_modules', '.bin'), ...options.extraDirectories ?? []]
+  const roots = (options.directories ?? pathValue.split(filePath.delimiter))
     .map(value => value.replace(/^"|"$/g, '')).filter(value => filePath.isAbsolute(value));
-  const extensions = platform === 'win32' ? (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean) : [''];
-  for (const root of roots) for (const extension of extensions) {
-    const candidate = filePath.join(root, command + extension.toLowerCase());
-    if (await exists(candidate)) return candidate;
+  const extensions = platform === 'win32' ? (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';')
+    .filter(ext => /^\.(exe|cmd|bat|com)$/i.test(ext)).map(ext => ext.toLowerCase()) : [''];
+  const candidates = filePath.isAbsolute(command) ? [command] : roots.flatMap(root =>
+    extensions.map(ext => filePath.join(root, command + ext)));
+  for (const candidate of new Set(candidates)) {
+    const root = filePath.dirname(candidate);
+    // A managed or project adapter's transitive dependency can also be on PATH via npm's .bin.
+    if (command === 'codex' && filePath.basename(root) === '.bin' &&
+        await exists(filePath.join(root, platform === 'win32' ? 'codex-acp.cmd' : 'codex-acp'))) continue;
+    // Claude's SDK spawns the executable directly. A Windows npm .cmd wrapper cannot be spawned that way.
+    let executable = candidate;
+    if (platform === 'win32' && /^claude\.(cmd|bat)$/i.test(filePath.basename(candidate))) {
+      executable = filePath.join(root, filePath.basename(root) === '.bin' ? '..' : 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+    }
+    if (await exists(executable) && (!options.accept || await options.accept(executable))) return executable;
   }
   return undefined;
+}
+
+export function selectedCli(definition: AcpDefinition, env: NodeJS.ProcessEnv): string | undefined {
+  return env[definition.variable]?.trim().replace(/^"|"$/g, '') || undefined;
+}
+
+/** Each successful managed install publishes an immutable location. Legacy roots contain adapters only. */
+async function managedBin(root: string, role: AcpComponent, platform = process.platform): Promise<string | undefined> {
+  const filePath = platform === 'win32' ? path.win32 : path.posix;
+  const name = await readFile(filePath.join(root, role + '.current'), 'utf8').catch(() => '');
+  if (!name.startsWith(role + '-') || filePath.basename(name) !== name) return undefined;
+  return filePath.join(root, name, 'node_modules', '.bin');
+}
+
+export async function findAgentComponent(definition: AcpDefinition, role: AcpComponent,
+  options: CommandDiscoveryOptions & { runtimeDirectory?: string }): Promise<string | undefined> {
+  const env = options.env ?? process.env;
+  const selected = role === 'native' && selectedCli(definition, env);
+  if (selected) return findAcpCommand(selected, options);
+  const filePath = (options.platform ?? process.platform) === 'win32' ? path.win32 : path.posix;
+  const home = env.USERPROFILE || env.HOME;
+  const command = definition[role];
+  const system = await findAcpCommand(command, options)
+    ?? (role === 'native' && home ? await findAcpCommand(command, { ...options, directories: [
+      filePath.join(home, '.local', 'bin'), filePath.join(home, '.opencode', 'bin'),
+    ] }) : undefined);
+  if (system || !options.runtimeDirectory) return system;
+  const root = filePath.join(options.runtimeDirectory, definition.id);
+  const active = await managedBin(root, role, options.platform);
+  const directories = active ? [active] : [];
+  if (role === 'adapter' || definition.id === 'opencode') directories.push(filePath.join(root, 'node_modules', '.bin'));
+  return findAcpCommand(command, { ...options, directories });
 }
 
 /** Read-only discovery: never executes, installs, authenticates, or invokes a model. */
 export async function discoverAcpAgents(options: CommandDiscoveryOptions & {
   runtimeDirectory?: string;
 }): Promise<{ agents: AcpAgentChoice[]; launches: AcpAgentLaunch[] }> {
-  const filePath = (options.platform ?? process.platform) === 'win32' ? path.win32 : path.posix;
   const agents: AcpAgentChoice[] = [], launches: AcpAgentLaunch[] = [];
   for (const definition of acpAgentDefinitions) {
-    const [native, adapter] = await Promise.all([findAcpCommand(definition.native, options), findAcpCommand(definition.adapter, {
-      ...options, extraDirectories: options.runtimeDirectory ? [filePath.join(options.runtimeDirectory, definition.id, 'node_modules', '.bin')] : [],
-    })]);
+    const [native, separateAdapter] = await Promise.all([
+      findAgentComponent(definition, 'native', options),
+      definition.id === 'opencode' ? undefined : findAgentComponent(definition, 'adapter', options),
+    ]);
+    const adapter = definition.id === 'opencode' ? native : separateAdapter;
+    const selected = selectedCli(definition, options.env ?? process.env);
     agents.push({ id: definition.id, name: definition.name, nativeInstalled: !!native, adapterInstalled: !!adapter,
-      readiness: adapter ? 'unverified' : native ? 'adapter_missing' : 'missing',
-      detail: adapter ? '已发现 ACP 入口，连接后确认认证和能力'
-        : `${native ? `已安装 ${definition.name} CLI，` : ''}尚未发现 ${definition.id === 'opencode' ? 'OpenCode' : `ACP 适配器 ${definition.adapter}`}（${definition.package}），点击安装后自动连接`,
+      readiness: !native ? 'missing' : adapter ? 'unverified' : 'adapter_missing',
+      detail: !native && selected ? `未找到指定的 ${definition.variable}，请检查可执行文件路径`
+        : !adapter ? `尚未发现 ${definition.adapter}（${definition.package}），安装后自动连接`
+        : !native ? `尚未发现 ${definition.name} CLI，连接时自动安装` : '已发现 CLI 和 ACP 入口，连接后确认认证和能力',
       documentationUrl: definition.documentationUrl, nativeLoginHint: definition.nativeLoginHint });
-    if (adapter) launches.push({ id: definition.id, command: adapter, args: [...definition.args] });
+    if (native && adapter) launches.push({ id: definition.id, command: adapter, nativeCommand: native, args: [...definition.args] });
   }
   return { agents, launches };
 }
 
 /** npm's Windows .cmd shims need cmd.exe. Only discovered fixed commands/arguments may enter it. */
-export function acpLaunchInvocation(launch: AcpAgentLaunch, platform: NodeJS.Platform = process.platform): { command: string; args: string[]; windowsVerbatimArguments?: boolean } {
-  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(launch.command)) return { command: launch.command, args: [...launch.args] };
-  const tokens = [launch.command, ...launch.args];
+export function acpCommandInvocation(command: string, args: string[], platform: NodeJS.Platform = process.platform):
+  { command: string; args: string[]; windowsVerbatimArguments?: boolean } {
+  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(command)) return { command, args: [...args] };
+  const tokens = [command, ...args];
   if (tokens.some(token => /["%!?&|<>^\r\n]/.test(token))) throw new Error('ACP 入口路径含不支持的命令字符，请使用不含这些字符的安装路径');
   return { command: 'cmd.exe', args: ['/d', '/s', '/c', `"${tokens.map(token => `"${token}"`).join(' ')}"`], windowsVerbatimArguments: true };
+}
+
+export function acpLaunchInvocation(launch: AcpAgentLaunch, platform: NodeJS.Platform = process.platform, parent = process.env) {
+  const invocation = acpCommandInvocation(launch.command, launch.args, platform);
+  const env = { ...parent };
+  if (launch.id === 'opencode') {
+    const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}');
+    config.agent = { ...config.agent, title: { ...config.agent?.title, disable: true } };
+    env.OPENCODE_CONFIG_CONTENT = JSON.stringify(config);
+  } else {
+    if (!launch.nativeCommand) throw new Error('未指定本机 CLI，不能使用适配器的内置副本');
+    if (launch.id === 'codex') {
+      env.CODEX_PATH = launch.nativeCommand;
+      env.CODEX_ACP_PROMPT_SUGGESTIONS = 'false';
+    } else {
+      env.CLAUDE_CODE_EXECUTABLE = launch.nativeCommand;
+      env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE = '1';
+      env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = 'false';
+    }
+  }
+  return { ...invocation, env };
 }

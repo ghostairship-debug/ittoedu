@@ -32,6 +32,7 @@ export interface AcpPermissionRequest {
 
 export interface AcpSessionOptions {
   transport: AcpTransport;
+  agentId?: 'codex' | 'claude' | 'opencode';
   /** Return an offered optionId. No policy means reject; titles never grant permission. */
   permissionPolicy?: (request: AcpPermissionRequest, signal: AbortSignal) => string | undefined | Promise<string | undefined>;
   /** Composition owner revokes domain writes before protocol cancellation/owned-process cleanup. */
@@ -58,6 +59,12 @@ interface Turn {
   done?: Promise<JsonObject>;
   beforeCancel?: Promise<void>;
   cancelling?: Promise<void>;
+  /** v2 acknowledges insertion and publishes foreground completion independently. */
+  insertion?: string;
+  userMessages: Set<string>;
+  started?: boolean;
+  unobservable?: boolean;
+  idle?: JsonObject;
 }
 interface Permission {
   id: RpcId;
@@ -67,7 +74,37 @@ interface Permission {
 
 export class AcpSessionError extends Error {
   readonly code: string;
+  turnStatus?: 'failed' | 'unknown';
+  rpcError?: JsonObject;
+  stopReason?: string;
+  messageId?: string;
+  protocolVersion?: 1 | 2;
+  usage?: JsonObject;
+  _meta?: JsonObject;
   constructor(code: string, message: string) { super(message); this.name = 'AcpSessionError'; this.code = code; }
+}
+
+const air = (message: JsonObject) => object(object(object(message._meta).jetbrains).air);
+function supportsExtension(message: JsonObject, name: string): boolean {
+  const { version, capabilities } = air(message);
+  return typeof version === 'number' && version >= 1 && Array.isArray(capabilities) && capabilities.includes(name);
+}
+
+/** Keep one capability view for the host, delegation, and this connection. */
+function normalizeV2(result: JsonObject): JsonObject {
+  const session = object(result.capabilities).session;
+  if (!declared(session)) throw new AcpSessionError('session_unsupported', 'ACP v2 Agent did not advertise sessions');
+  const flags = (value: unknown) => Object.fromEntries(Object.entries(object(value)).map(([key, capability]) => [key, declared(capability)]));
+  return { ...result, agentInfo: result.info, agentCapabilities: {
+    sessionCapabilities: { ...object(session), resume: {}, close: {} },
+    mcpCapabilities: flags(object(session).mcp), promptCapabilities: flags(object(session).prompt),
+  }, authMethods: (Array.isArray(result.authMethods) ? result.authMethods : []).map(value => ({ ...object(value), id: object(value).methodId })) };
+}
+
+function rpcFailure(value: unknown): AcpSessionError {
+  const rpcError = object(value), details = object(rpcError.data).details;
+  return Object.assign(new AcpSessionError('rpc_error', String(rpcError.message ?? 'ACP request failed')
+    + (typeof details === 'string' && details ? `: ${details}` : '')), { rpcError });
 }
 
 /** One ACP connection/session owner. It does not own model history, domain writes or artifact adoption. */
@@ -78,6 +115,9 @@ export class AcpAgentSession {
   private pending = new Map<number, Pending>();
   private permissions = new Map<RpcId, Permission>();
   private initialized: JsonObject = {};
+  private protocolVersion?: 1 | 2;
+  private foreground = false;
+  private readonly entityOwner = new Map<string, number>();
   private config: AcpConfigOption[] = [];
   private expected?: { values: Record<string, string | boolean>; modelId?: string; effort?: string };
   private sessionId?: string;
@@ -97,12 +137,17 @@ export class AcpAgentSession {
   }
 
   get snapshot() {
-    return { phase: this.phase, sessionId: this.sessionId, pendingRequests: this.pending.size,
+    return { phase: this.phase, sessionId: this.sessionId, protocolVersion: this.protocolVersion, pendingRequests: this.pending.size,
       pendingPermissions: this.permissions.size, cancelling: this.turn?.cancelled ?? false,
       modelId: this.expected?.modelId, effort: this.expected?.effort };
   }
 
   get configuration(): AcpConfigOption[] { return structuredClone(this.config); }
+
+  private get codex(): boolean {
+    const name = object(this.initialized.agentInfo).name;
+    return this.options.agentId === 'codex' || name === '@agentclientprotocol/codex-acp' || name === 'codex-acp';
+  }
 
   /** A native history may only be reopened through a capability the Agent declared. */
   get recoveryMethod(): 'session/resume' | 'session/load' | undefined {
@@ -113,13 +158,28 @@ export class AcpAgentSession {
 
   async initialize(): Promise<JsonObject> {
     this.requirePhase('created');
-    const result = await this.request('initialize', { protocolVersion: 1, clientCapabilities: { session: { configOptions: { boolean: {} } } },
-      clientInfo: { name: 'guoling-workbench', version: '1.0.0' } });
+    const info = { name: 'guoling-workbench', version: '1.0.0' };
+    // Codex and Claude expose typed v1 failures and local renaming through these optional extensions.
+    const capabilities = { _meta: { jetbrains: { air: { version: 1, capabilities: ['sessionFailure', 'sessionIndex'] } } } };
+    const v1 = { clientInfo: info, clientCapabilities: { ...capabilities, session: { configOptions: { boolean: {} } } } };
+    let result: JsonObject;
+    try {
+      // A v1 peer can select v1 immediately and read its own fields in the same exchange.
+      result = await this.request('initialize', { protocolVersion: 2, info, capabilities, ...v1 });
+    } catch (error) {
+      const rpc = error instanceof AcpSessionError ? error.rpcError : undefined;
+      const versions = object(rpc?.data).supported;
+      if (rpc?.code !== -32602 && !(rpc?.code === -32022 && Array.isArray(versions) && versions.includes(1))) throw error;
+      this.requirePhase('created');
+      result = await this.request('initialize', { protocolVersion: 1, ...v1 });
+    }
     this.requirePhase('created');
-    if (result.protocolVersion !== 1) throw this.fail(new AcpSessionError('protocol_version', 'Unsupported ACP protocol version'));
-    this.initialized = result;
+    if (result.protocolVersion !== 1 && result.protocolVersion !== 2) throw this.fail(new AcpSessionError('protocol_version', 'Unsupported ACP protocol version'));
+    this.protocolVersion = result.protocolVersion;
+    try { this.initialized = this.protocolVersion === 2 ? normalizeV2(result) : result; }
+    catch (error) { throw this.fail(errorOf(error)); }
     this.phase = 'initialized';
-    return structuredClone(result);
+    return structuredClone(this.initialized);
   }
 
   /** Only an Agent-advertised native method may authenticate; credentials stay with the Agent. */
@@ -129,7 +189,7 @@ export class AcpAgentSession {
     const method = methods.find(method => method.id === methodId);
     if (!method) throw new AcpSessionError('auth_method', 'Agent did not advertise this authentication method');
     if (method.type === 'terminal') throw new AcpSessionError('auth_terminal', 'Complete authentication in the native CLI terminal, then reconnect');
-    await this.request('authenticate', { methodId }, this.options.authenticationTimeoutMs ?? 180000);
+    await this.request(this.protocolVersion === 2 ? 'auth/login' : 'authenticate', { methodId }, this.options.authenticationTimeoutMs ?? 180000);
     this.requirePhase('initialized');
   }
 
@@ -150,16 +210,18 @@ export class AcpAgentSession {
     if (!path.isAbsolute(input.cwd)) throw new AcpSessionError('cwd', 'ACP cwd must be absolute');
     const caps = object(object(this.initialized.agentCapabilities).mcpCapabilities);
     for (const server of input.mcpServers) {
-      if (server.type === 'http' && caps.http !== true || server.type === 'sse' && caps.sse !== true) {
-        throw new AcpSessionError('mcp_transport', `Agent did not advertise ${String(server.type)} MCP transport`);
+      const type = server.type ?? 'stdio';
+      if ((type !== 'stdio' || this.protocolVersion === 2) && caps[String(type)] !== true) {
+        throw new AcpSessionError('mcp_transport', `Agent did not advertise ${String(type)} MCP transport`);
       }
       if (server.type !== undefined && !['stdio', 'http', 'sse'].includes(String(server.type))) throw new AcpSessionError('mcp_transport', 'Unknown MCP transport');
     }
     this.phase = 'opening';
     this.sessionId = input.sessionId;
-    this.replay = method === 'session/load';
+    this.replay = method === 'session/load' || method === 'session/resume';
     try {
-      const result = await this.request(method, { cwd: input.cwd, mcpServers: input.mcpServers,
+      const mcpServers = this.protocolVersion === 2 ? input.mcpServers.map(server => ({ type: 'stdio', ...server })) : input.mcpServers;
+      const result = await this.request(method, { cwd: input.cwd, mcpServers,
         ...(input.sessionId ? { sessionId: input.sessionId } : {}) });
       this.requirePhase('opening');
       const sessionId = result.sessionId ?? input.sessionId;
@@ -168,9 +230,17 @@ export class AcpAgentSession {
       }
       this.sessionId = sessionId;
       this.config = this.readConfig(result.configOptions ?? input.configOptions ?? []);
-      this.phase = 'ready';
       for (const update of this.earlyUpdates.splice(0)) this.receive(update);
-      return { ...result, sessionId, recoveryMethod: input.sessionId ? method : undefined };
+      // A local name prevents adapters generating a second model request. Never rename restored history.
+      if (method === 'session/new') {
+        const standard = declared(object(object(this.initialized.agentCapabilities).sessionCapabilities).title);
+        if (standard || supportsExtension(this.initialized, 'sessionRename')) {
+          await this.request(standard ? 'session/set_title' : '_session/rename', { sessionId, title: `果铃 · ${sessionId.slice(-8)}` });
+          this.requirePhase('opening');
+        }
+      }
+      this.phase = 'ready';
+      return { ...result, configOptions: this.configuration, sessionId, recoveryMethod: input.sessionId ? method : undefined };
     } catch (error) {
       // Application errors (including auth_required) leave initialization usable for native authentication.
       if (error instanceof AcpSessionError && error.code === 'rpc_error' && this.phase === 'opening') {
@@ -214,7 +284,7 @@ export class AcpAgentSession {
           : (option.type === undefined || option.type === 'select') && typeof value === 'string' && this.values(option.options).includes(value));
         if (!valid) throw new AcpSessionError('configuration_unavailable', `Exact value for ${id} is not advertised`);
         await this.request('session/set_config_option', { sessionId: this.sessionId, configId: id, value,
-          ...(option.type === 'boolean' ? { type: 'boolean' } : {}) });
+          ...(option.type === 'boolean' ? { type: 'boolean' } : this.protocolVersion === 2 ? { type: 'id' } : {}) });
         this.requirePhase('configuring');
         this.assertValue(id, value);
       }
@@ -254,7 +324,7 @@ export class AcpAgentSession {
         throw new AcpSessionError('prompt_capability', `Agent did not advertise ${String(block.type)} prompt content`);
       }
     }
-    const turn: Turn = { cancelled: false };
+    const turn: Turn = { cancelled: false, userMessages: new Set() };
     this.turn = turn;
     this.phase = 'prompting';
     try {
@@ -262,7 +332,13 @@ export class AcpAgentSession {
       const result = await turn.done;
       if (turn.failure) throw turn.failure;
       if (turn.cancelled && result.stopReason !== 'cancelled') throw new AcpSessionError('cancel_race', 'Turn ended during cancellation; inspect domain receipts before any retry');
-      return result;
+      return this.outcome(result);
+    } catch (error) {
+      const failure = error instanceof AcpSessionError ? error : new AcpSessionError('connection_failure', errorOf(error).message);
+      failure.turnStatus ??= failure.code === 'rpc_error' && !(this.codex && failure.rpcError?.code === 1001) ? 'failed' : 'unknown';
+      failure.protocolVersion = this.protocolVersion;
+      failure.messageId = turn.insertion;
+      throw failure;
     } finally {
       try { await turn.beforeCancel; }
       finally {
@@ -271,6 +347,27 @@ export class AcpAgentSession {
         if (this.phase === 'prompting') this.phase = 'ready';
       }
     }
+  }
+
+  private outcome(result: JsonObject): JsonObject {
+    const { stopReason, usage, _meta } = result;
+    const typed = object(air(result).sessionFailure);
+    const detail = result.error ?? (typed.severity === 'error' ? typed : undefined);
+    // Older Codex adapters send ordinary assistant text + end_turn even for provider failures.
+    // Only the negotiated terminal failure extension makes that v1 response unambiguous.
+    const ambiguous = this.protocolVersion === 1 && this.codex && !supportsExtension(this.initialized, 'sessionFailure');
+    if (!detail && (stopReason === 'cancelled' || stopReason === 'end_turn' && !ambiguous)) {
+      return { ...result, protocolVersion: this.protocolVersion };
+    }
+    // A dead native process can leave writes behind without reporting the model's outcome.
+    const lost = typed.category === 'connection' && typed.severity === 'error' || this.codex && object(detail).code === 1001;
+    const failed = !lost && (detail != null || ['error', 'max_tokens', 'max_turn_requests', 'refusal'].includes(String(stopReason)));
+    const reason = failed || lost ? (object(detail).message ?? object(detail).title ?? `ACP 回合未完成（${String(stopReason)}）`)
+      : ambiguous ? 'Codex 的 ACP v1 连接未提供结构化错误信息，无法确认本轮是否完成。'
+        : 'ACP 未报告可确认的结束原因，请核对本轮操作记录。';
+    throw Object.assign(new AcpSessionError(failed ? 'turn_failed' : 'turn_unknown', String(reason)), {
+      turnStatus: failed ? 'failed' : 'unknown', stopReason, usage, _meta, rpcError: detail,
+    });
   }
 
   async cancel(): Promise<void> {
@@ -331,11 +428,24 @@ export class AcpAgentSession {
     if (message.id !== undefined && !message.method) {
       const pending = typeof message.id === 'number' ? this.pending.get(message.id) : undefined;
       if (!pending) return;
+      const turn = this.turn;
+      if (pending.method === 'session/prompt' && this.protocolVersion === 2 && turn && !message.error && 'result' in message) {
+        if (turn.insertion !== undefined) return;
+        const { messageId } = object(message.result);
+        if (typeof messageId !== 'string' || !messageId) {
+          this.fail(new AcpSessionError('invalid_response', 'ACP v2 did not confirm an inserted message ID'));
+          return;
+        }
+        turn.insertion = messageId;
+        this.settleForeground(turn);
+        this.refreshPromptTimer();
+        return;
+      }
       this.pending.delete(message.id as number); clearTimeout(pending.timer);
       if (message.error) {
-        const rpcError = object(message.error), details = object(rpcError.data).details;
-        pending.reject(Object.assign(new AcpSessionError('rpc_error', String(rpcError.message ?? 'ACP request failed')
-          + (typeof details === 'string' && details ? `: ${details}` : '')), { rpcError: message.error }));
+        if (pending.method === 'session/prompt' && object(message.error).code === -32800) {
+          pending.resolve({ stopReason: 'cancelled' });
+        } else pending.reject(rpcFailure(message.error));
       }
       else if ('result' in message) {
         const result = object(message.result);
@@ -352,10 +462,44 @@ export class AcpAgentSession {
       const params = object(message.params);
       if (!this.sessionId && this.phase === 'opening') { this.earlyUpdates.push(message); return; }
       if (params.sessionId !== this.sessionId) return;
-      const update = object(params.update);
+      let update = object(params.update);
+      const turn = this.turn;
+      const live = turn && turn.requestId !== undefined && this.pending.has(turn.requestId) && !turn.idle;
+      const kind = update.sessionUpdate;
+      if (this.protocolVersion === 2 && kind === 'state_update') {
+        // Resume snapshots and repeated idle may carry the last stopReason. A cancellation
+        // of previous work can also arrive after the next insertion but before its start.
+        if (update.state === 'running' || update.state === 'requires_action') {
+          if (!this.foreground && live) turn.started = true;
+          if (live) turn.unobservable = false;
+          this.foreground = true;
+        } else if (update.state === 'idle') {
+          this.foreground = false;
+          if (live && turn.started && (turn.insertion || turn.userMessages.size)) {
+            turn.idle = update;
+            this.settleForeground(turn);
+          } else if (live) turn.started = false;
+        } else if (live) turn.unobservable = true;
+      }
+      if (this.protocolVersion === 2 && live && (kind === 'user_message' || kind === 'user_message_chunk')
+        && typeof update.messageId === 'string') turn.userMessages.add(update.messageId);
+      if (kind === 'agent_message' || kind === 'agent_message_chunk' || kind === 'agent_thought' || kind === 'agent_thought_chunk'
+        || kind === 'tool_call' || kind === 'tool_call_update' || kind === 'tool_call_content_chunk') {
+        if (!this.replay && !live) return;
+        if (this.protocolVersion === 2) {
+          // An upsert for an older entity is not new output from this prompt.
+          const tool = kind.startsWith('tool_call');
+          const key = tool ? 'tool:' + update.toolCallId : kind.split('_chunk')[0] + ':' + update.messageId;
+          const owner = this.entityOwner.get(key);
+          if (!this.replay && (!turn?.started || owner !== undefined && owner !== turn.requestId)) return;
+          this.entityOwner.set(key, turn?.requestId ?? 0);
+          if (tool) update = { ...update, sessionUpdate: owner === undefined ? 'tool_call' : 'tool_call_update',
+            ...(kind === 'tool_call_content_chunk' ? { content: [update.content] } : {}) };
+        }
+      }
       if (update.sessionUpdate === 'config_option_update') {
         this.config = this.readConfig(update.configOptions);
-        if (this.turn && this.expected) {
+        if (this.turn && live && this.expected) {
           try { this.assertConfiguration(); }
           catch (error) { this.turn.failure = errorOf(error); void this.beginCancel(this.turn, 'configuration_changed').catch(() => undefined); }
         }
@@ -364,9 +508,27 @@ export class AcpAgentSession {
       this.options.onSessionUpdate?.({ sessionId: this.sessionId!, update, replay: this.replay });
       return;
     }
+    if (message.method === '$/cancel_request' && message.id === undefined) {
+      const permission = this.permissions.get(object(message.params).requestId as RpcId);
+      if (permission) this.settlePermission(permission);
+      return;
+    }
     if (message.id === undefined) return;
     if (message.method === 'session/request_permission') { void this.permission(message); return; }
     this.send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `ACP client does not implement ${message.method}` } });
+  }
+
+  /** Notifications may precede the JSON-RPC response, including the final idle itself. */
+  private settleForeground(turn: Turn): void {
+    const id = turn.requestId, pending = id === undefined ? undefined : this.pending.get(id);
+    if (id === undefined || !pending || !turn.idle || !turn.insertion) return;
+    this.pending.delete(id);
+    clearTimeout(pending.timer);
+    if (turn.unobservable || !turn.userMessages.has(turn.insertion)) {
+      pending.reject(new AcpSessionError('turn_unknown', 'ACP v2 回合缺少对应的输入或执行状态，无法确认结果。'));
+      return;
+    }
+    pending.resolve({ ...turn.idle, messageId: turn.insertion });
   }
 
   private async permission(message: RpcMessage): Promise<void> {
@@ -383,7 +545,12 @@ export class AcpAgentSession {
     this.permissions.set(permission.id, permission);
     this.refreshPromptTimer();
     let picked: string | undefined;
-    try { picked = await this.options.permissionPolicy?.({ sessionId: this.sessionId!, toolCall: object(params.toolCall), options }, permission.abort.signal); }
+    const subject = object(params.subject);
+    const toolCall = this.protocolVersion === 2 ? {
+      title: params.title, description: params.description,
+      ...(subject.type === 'command' ? { kind: 'execute', rawInput: subject } : object(subject.toolCall)),
+    } : object(params.toolCall);
+    try { picked = await this.options.permissionPolicy?.({ sessionId: this.sessionId!, toolCall, options }, permission.abort.signal); }
     catch { /* A failed or dismissed policy never grants permission. */ }
     if (this.permissions.get(permission.id) !== permission) return;
     const chosen = options.find(option => option.optionId === picked) ?? options.find(option => option.kind === 'reject_once');
@@ -401,7 +568,7 @@ export class AcpAgentSession {
 
   private isActiveTurn(turn: Turn): boolean {
     // A terminal RPC receipt ends permission selection before prompt() resumes its asynchronous cleanup.
-    return this.turn === turn && !turn.cancelled && this.phase === 'prompting'
+    return this.turn === turn && !turn.cancelled && !turn.idle && this.phase === 'prompting'
       && turn.requestId !== undefined && this.pending.has(turn.requestId);
   }
 
@@ -411,6 +578,10 @@ export class AcpAgentSession {
     const pending = this.pending.get(turn.requestId);
     if (!pending) return;
     clearTimeout(pending.timer); pending.timer = undefined;
+    if (turn.idle || (turn.unobservable || turn.insertion && !turn.started) && !this.permissions.size) {
+      this.arm(pending, this.options.requestTimeoutMs ?? 30000, () => this.fail(new AcpSessionError('request_timeout', 'ACP v2 did not confirm insertion and foreground state')));
+      return;
+    }
     if (!this.permissions.size && this.options.promptIdleTimeoutMs) this.arm(pending, this.options.promptIdleTimeoutMs, () => {
       turn.failure = new AcpSessionError('prompt_idle', 'ACP stopped reporting progress; cancellation requested');
       void this.beginCancel(turn, 'no_progress').catch(() => undefined);
@@ -420,6 +591,9 @@ export class AcpAgentSession {
   private arm(pending: Pending, timeoutMs: number, callback: () => void): void { clearTimeout(pending.timer); pending.timer = setTimeout(callback, timeoutMs); }
   private values(options?: JsonObject[]): string[] { return (options ?? []).flatMap(option => Array.isArray(option.options) ? this.values(option.options.map(object)) : typeof option.value === 'string' ? [option.value] : []); }
   private readConfig(value: unknown): AcpConfigOption[] {
+    if (this.protocolVersion === 2 && Array.isArray(value)) {
+      value = value.map(object).map(option => ({ ...option, id: option.configId ?? option.id }));
+    }
     if (!Array.isArray(value) || value.some(option => typeof object(option).id !== 'string' || !object(option).id || !('currentValue' in object(option)))) throw new AcpSessionError('configuration_invalid', 'ACP must return complete configuration with current values');
     if (new Set(value.map(option => object(option).id)).size !== value.length) throw new AcpSessionError('configuration_invalid', 'ACP configuration IDs must be unique');
     return structuredClone(value) as AcpConfigOption[];

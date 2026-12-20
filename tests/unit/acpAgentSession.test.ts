@@ -34,6 +34,9 @@ class FakeTransport implements AcpTransport {
     queueMicrotask(() => this.reply(message.id!, result));
   }
   reply(id: string | number, result: unknown) { this.emit({ jsonrpc: '2.0', id, result }); }
+  update(update: Record<string, unknown>, sessionId = 'session-1') {
+    this.emit({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } });
+  }
   emit(message: Message) { for (const listener of this.listeners) listener(message); }
   onMessage(listener: (message: Message) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   onClose(listener: (error: Error) => void) { this.exits.add(listener); return () => { this.exits.delete(listener); }; }
@@ -44,7 +47,33 @@ class FakeTransport implements AcpTransport {
       toolCall: { kind: 'edit', rawInput: { server: 'guoling', tool: 'text.replace' } },
       options: [{ optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }] } });
   }
-  promptId() { return this.sent.findLast(message => message.method === 'session/prompt')!.id!; }
+  promptId() { return this.sent.filter(message => message.method === 'session/prompt').at(-1)!.id!; }
+}
+
+const extensions = (...capabilities: string[]) => ({ jetbrains: { air: { version: 1, capabilities } } });
+const agentInfo = { name: '@agentclientprotocol/codex-acp', version: '2.5.0' };
+const content = [{ type: 'text', text: 'edit' }];
+const started = { sessionUpdate: 'state_update', state: 'running' };
+const ended = { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' };
+const user = { sessionUpdate: 'user_message_chunk', messageId: 'u', content: content[0] };
+const answer = { sessionUpdate: 'agent_message_chunk', messageId: 'a', content: { type: 'text', text: 'partial' } };
+const usage = { inputTokens: 8, outputTokens: 10, cachedReadTokens: 5, totalTokens: 18 };
+
+function preview() {
+  const transport = new FakeTransport();
+  const configOptions = configuration().map(({ id, ...option }) => ({ ...option, configId: id, type: 'select', name: id }));
+  transport.intercept = message => {
+    const result = message.method === 'initialize'
+      ? { protocolVersion: 2, info: agentInfo, capabilities: { session: { mcp: { stdio: {}, http: {} }, prompt: { image: {} } } },
+        authMethods: [{ methodId: 'native', type: 'agent' }], _meta: extensions('sessionFailure', 'sessionIndex', 'sessionRename') }
+      : message.method === 'session/new' ? { sessionId: 'session-1', configOptions }
+      : message.method === 'session/resume' || message.method === 'session/set_config_option' ? { configOptions }
+      : message.method === '_session/rename' || message.method === 'auth/login' ? {} : undefined;
+    if (!result) return false;
+    transport.reply(message.id!, result);
+    return true;
+  };
+  return transport;
 }
 
 async function ready(transport: FakeTransport, options: Omit<ConstructorParameters<typeof AcpAgentSession>[0], 'transport'> = {}) {
@@ -56,6 +85,216 @@ async function ready(transport: FakeTransport, options: Omit<ConstructorParamete
 }
 
 describe('AcpAgentSession lifecycle', () => {
+  it('offers v2 with v1 capabilities, reads native config IDs, names only new sessions and preserves stdio, login and resume', async () => {
+    for (const restore of [false, true]) {
+      const transport = preview(), session = new AcpAgentSession({ transport });
+      const initialized = await session.initialize();
+      const request = transport.sent[0].params!;
+      assert.equal(request.protocolVersion, 2);
+      assert.deepEqual(request.capabilities, { _meta: extensions('sessionFailure', 'sessionIndex') });
+      assert.deepEqual(request.info, request.clientInfo);
+      assert.equal(initialized.protocolVersion, 2);
+      assert.equal(session.snapshot.protocolVersion, 2);
+      assert.equal(session.recoveryMethod, 'session/resume');
+      await session.authenticate('native');
+      const server = { name: 'guoling', command: 'node', args: ['bridge'], env: [] };
+      const input = { cwd: process.cwd(), mcpServers: [server] };
+      if (restore) await session.restore({ ...input, sessionId: 'session-1' });
+      else await session.open(input);
+      const setup = transport.sent.find(message => message.method === (restore ? 'session/resume' : 'session/new'));
+      assert.deepEqual(setup?.params?.mcpServers, [{ ...server, type: 'stdio' }]);
+      assert.equal(transport.sent.filter(message => message.method === '_session/rename').length, restore ? 0 : 1);
+      await session.configure({ modelId, effort: 'medium' });
+      assert.equal(session.configuration[0].id, 'model');
+      assert.deepEqual(transport.sent.find(message => message.params?.configId === 'model')?.params,
+        { sessionId: 'session-1', configId: 'model', value: modelId, type: 'id' });
+      await session.close();
+      assert.equal(transport.sent.at(-1)?.method, 'session/close');
+      assert.equal(transport.sent.some(message => message.method === 'session/prompt'), false);
+    }
+  });
+
+  it('keeps v2 permission and streaming alive after insertion, waits for matching foreground idle and ignores late writes', async () => {
+    const transport = preview(), updates: Record<string, unknown>[] = [], approvals: unknown[] = [];
+    const session = await ready(transport, { onSessionUpdate: event => updates.push(event.update),
+      permissionPolicy: request => { approvals.push(request.toolCall); return 'yes'; } });
+    const running = session.prompt(content);
+    transport.update(ended); // stale snapshot before insertion
+    transport.update(user);
+    transport.reply(transport.promptId(), { messageId: 'u' });
+    transport.update(started);
+    transport.update(ended, 'other');
+    transport.update({ ...started, state: 'requires_action' });
+    const permission = { jsonrpc: '2.0', method: 'session/request_permission', params: { sessionId: 'session-1',
+      title: 'Make edits?', subject: { type: 'tool_call', toolCall: { toolCallId: 'edit', kind: 'edit', locations: [{ path: 'source.html' }] } },
+      options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }] } };
+    transport.emit({ ...permission, id: 201 });
+    await tick();
+    assert.equal(session.snapshot.phase, 'prompting');
+    assert.deepEqual(transport.sent.find(message => message.id === 201)?.result, { outcome: { outcome: 'selected', optionId: 'yes' } });
+    assert.deepEqual(approvals, [{ title: 'Make edits?', description: undefined, ...permission.params.subject.toolCall }]);
+    transport.update(started);
+    transport.update({ sessionUpdate: 'tool_call_update', toolCallId: 'edit', kind: 'edit', status: 'in_progress' });
+    transport.update({ sessionUpdate: 'tool_call_content_chunk', toolCallId: 'edit', content: { type: 'diff', path: 'source.html' } });
+    transport.update({ sessionUpdate: 'tool_call_update', toolCallId: 'edit', status: 'completed' });
+    transport.update(answer);
+    transport.update({ ...ended, usage });
+    transport.emit({ ...permission, id: 202 });
+    transport.update({ ...answer, messageId: 'late' });
+    const receipt = await running;
+    assert.equal(receipt.messageId, 'u');
+    assert.equal(receipt.protocolVersion, 2);
+    assert.equal(receipt.stopReason, 'end_turn');
+    assert.deepEqual(receipt.usage, usage);
+    assert.deepEqual(transport.sent.find(message => message.id === 202)?.result, { outcome: { outcome: 'cancelled' } });
+    assert.deepEqual(updates.filter(update => update.toolCallId).map(update => update.sessionUpdate),
+      ['tool_call', 'tool_call_update', 'tool_call_update']);
+    assert.deepEqual(updates.filter(update => update.sessionUpdate === 'agent_message_chunk'), [answer]);
+    await session.close();
+  });
+
+  it('retains v2 structured failure, usage and partial output when idle races ahead of the insertion reply', async () => {
+    const transport = preview(), updates: unknown[] = [];
+    const session = await ready(transport, { onSessionUpdate: event => updates.push(event.update) });
+    const running = session.prompt(content);
+    const error = { code: -32603, message: 'opaque service failure', data: { reason: 13 } };
+    transport.update(started);
+    transport.update({ sessionUpdate: 'user_message', messageId: 'u', content });
+    transport.update(answer);
+    transport.update({ ...ended, usage, stopReason: 'error', error });
+    transport.update(ended);
+    assert.equal(session.snapshot.phase, 'prompting');
+    transport.reply(transport.promptId(), { messageId: 'u' });
+    await assert.rejects(running, { turnStatus: 'failed', stopReason: 'error', rpcError: error, usage, messageId: 'u' });
+    assert.ok(updates.includes(answer));
+    assert.equal(transport.sent.filter(message => message.method === 'session/prompt').length, 1);
+    await session.close();
+  });
+
+  it('cannot turn missing, unrelated or truncated v2 receipts into success, even with text and a valid RPC response', async () => {
+    for (const issue of ['unrelated', 'missing-id', 'missing-stop', 'unobservable', 'disconnect', 'limit']) {
+      const transport = preview(), session = await ready(transport);
+      const running = session.prompt(content);
+      transport.reply(transport.promptId(), issue === 'missing-id' ? { stopReason: 'end_turn' } : { messageId: 'u' });
+      transport.update({ ...user, messageId: issue === 'unrelated' ? 'other' : 'u' });
+      transport.update(started);
+      transport.update(answer);
+      if (issue === 'unobservable') transport.update({ ...started, state: 'unknown' });
+      if (issue === 'disconnect') transport.disconnect();
+      else transport.update({ ...ended, stopReason: issue === 'missing-stop' ? undefined : issue === 'limit' ? 'max_tokens' : 'end_turn' });
+      await assert.rejects(running, issue === 'limit' ? { turnStatus: 'failed', stopReason: 'max_tokens' } : { turnStatus: 'unknown' });
+      assert.equal(transport.sent.filter(message => message.method === 'session/prompt').length, 1);
+      await session.close();
+    }
+  });
+
+  it('distinguishes v2 cancellation before insertion from cancellation of active work', async () => {
+    for (const accepted of [false, true]) {
+      const transport = preview(), session = await ready(transport);
+      const running = session.prompt(content);
+      if (accepted) {
+        transport.reply(transport.promptId(), { messageId: 'u' });
+        transport.update(user); transport.update(started);
+      }
+      const cancelling = session.cancel();
+      await tick();
+      assert.equal(transport.sent.at(-1)?.method, 'session/cancel');
+      if (accepted) transport.update({ ...ended, stopReason: 'cancelled' });
+      else transport.emit({ jsonrpc: '2.0', id: transport.promptId(), error: { code: -32800, message: 'interrupted' } });
+      assert.equal((await running).stopReason, 'cancelled');
+      await cancelling;
+      await session.close();
+    }
+  });
+
+  it('ignores prior cancellation and stale updates after a new insertion, then accepts requires_action as the first live state', async () => {
+    const transport = preview(), updates: Record<string, unknown>[] = [];
+    let dismissed = false;
+    const session = await ready(transport, { onSessionUpdate: event => updates.push(event.update),
+      permissionPolicy: (_request, signal) => new Promise(resolve => {
+        signal.addEventListener('abort', () => { dismissed = true; resolve('yes'); });
+      }) });
+    const prior = session.prompt(content);
+    transport.update(started);
+    transport.update(answer);
+    const cancelling = session.cancel();
+    await tick();
+    transport.emit({ jsonrpc: '2.0', id: transport.promptId(), error: { code: -32800, message: 'closed' } });
+    await Promise.all([prior, cancelling]);
+    updates.length = 0;
+    const next = session.prompt(content);
+    transport.update(user);
+    transport.reply(transport.promptId(), { messageId: 'u' });
+    transport.update(started); // a repeated snapshot of the previous foreground
+    transport.update({ ...ended, stopReason: 'cancelled' });
+    transport.update(ended);
+    transport.update({ ...started, state: 'requires_action' });
+    transport.emit({ jsonrpc: '2.0', method: 'session/request_permission', id: 301, params: { sessionId: 'session-1',
+      title: 'Run?', subject: { type: 'command', command: 'node', cwd: process.cwd() }, options: [{ optionId: 'yes', kind: 'allow_once' }] } });
+    transport.emit({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: 301 } });
+    await tick();
+    assert.equal(dismissed, true);
+    assert.equal(session.snapshot.phase, 'prompting');
+    assert.deepEqual(transport.sent.filter(message => message.id === 301).map(message => message.result), [{ outcome: { outcome: 'cancelled' } }]);
+    transport.update(answer); // delayed patch belonging to the prior prompt
+    transport.update({ ...answer, messageId: 'new' });
+    transport.update(ended);
+    assert.equal((await next).stopReason, 'end_turn');
+    assert.deepEqual(updates.filter(update => update.sessionUpdate === 'agent_message_chunk').map(update => update.messageId), ['new']);
+    await session.close();
+  });
+
+  it('reports native connection loss as unknown even when the adapter survived to send an idle error', async () => {
+    const transport = preview(), session = await ready(transport);
+    const running = session.prompt(content);
+    transport.update(started); transport.update(user);
+    transport.reply(transport.promptId(), { messageId: 'u' });
+    const error = { code: 1001, message: 'opaque' };
+    transport.update({ ...ended, stopReason: 'error', error,
+      _meta: { jetbrains: { air: { version: 1, sessionFailure: { category: 'connection', severity: 'error' } } } } });
+    await assert.rejects(running, { turnStatus: 'unknown', rpcError: error, messageId: 'u' });
+    await session.close();
+  });
+
+  it('uses negotiated v1 failure metadata for Codex and never classifies a text chunk by its words', async () => {
+    for (const outcome of ['failure', 'success', 'unknown']) {
+      const transport = new FakeTransport();
+      transport.intercept = message => {
+        if (message.method !== 'initialize') return false;
+        transport.reply(message.id!, { protocolVersion: 1, agentCapabilities: transport.capabilities,
+          ...(outcome !== 'unknown' ? { agentInfo, _meta: extensions('sessionFailure') } : {}) });
+        return true;
+      };
+      const session = await ready(transport, { agentId: 'codex' });
+      const running = session.prompt(content);
+      transport.update({ ...answer, content: { type: 'text', text: 'Internal error: Unsupported model' } });
+      const failure = { severity: 'error', category: 'service', title: 'denied' };
+      transport.reply(transport.promptId(), { stopReason: 'end_turn', ...(outcome === 'failure'
+        ? { _meta: { jetbrains: { air: { version: 1, sessionFailure: failure } } } } : {}) });
+      if (outcome === 'success') assert.equal((await running).stopReason, 'end_turn');
+      else await assert.rejects(running, outcome === 'failure' ? { turnStatus: 'failed', rpcError: failure } : { turnStatus: 'unknown' });
+      await session.close();
+    }
+  });
+
+  it('can negotiate with a strict v1 agent without replaying a rejected prompt', async () => {
+    const transport = new FakeTransport();
+    transport.intercept = message => {
+      if (message.method === 'initialize' && message.params?.protocolVersion === 2) {
+        transport.emit({ jsonrpc: '2.0', id: message.id, error: { code: -32022, data: { requested: 2, supported: [1] } } });
+        return true;
+      }
+      return false;
+    };
+    const session = await ready(transport);
+    assert.deepEqual(transport.sent.filter(message => message.method === 'initialize').map(message => message.params?.protocolVersion), [2, 1]);
+    const running = session.prompt(content);
+    const error = { code: -32602, message: 'opaque' };
+    transport.emit({ jsonrpc: '2.0', id: transport.promptId(), error });
+    await assert.rejects(running, { turnStatus: 'failed', rpcError: error, protocolVersion: 1 });
+    assert.equal(transport.sent.filter(message => message.method === 'session/prompt').length, 1);
+    await session.close();
+  });
   it('preserves an Agent RPC failure detail while leaving failed recovery initialized', async () => {
     const transport = new FakeTransport(), session = new AcpAgentSession({ transport });
     const rpcError = { code: -32603, message: 'Internal error', data: { details: 'no rollout found for thread id native-empty' } };
