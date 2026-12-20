@@ -21,6 +21,27 @@ function round(callId: string, observation: ObservationResult): ModelChatMessage
   observationModelMessage({ toolCallId: callId, target: 'target', observation, bytes })]
 }
 
+it('retires consumed pixels and controls when the actual document advances before another capture', () => {
+  const first = round('seen', capture(1, 2, '第一版'))
+  const messages: ModelChatMessage[] = [...first, { role: 'assistant', content: '改好了' }]
+  const current = { documentId: 'document', epoch: 'epoch', revision: 2 }
+  const project = (doc: typeof current, start = first.length) =>
+    retireSupersededObservationMessages('run', messages, start, [doc])
+  expect(project({ ...current, documentId: 'other' })).toEqual(messages)
+  expect(project({ ...current, revision: 1 })).toEqual(messages)
+  expect(project(current, 0)).toEqual(messages) // New, unconsumed images still reach their first turn.
+  const after = project(current)
+  expect(JSON.parse(String(after[1].content)).data).toMatchObject({
+    observationStatus: 'historical', archivedContext: 'run:run:1', diagnostics: ['保留简化模型说明'],
+  })
+  expect(JSON.stringify(after)).not.toMatch(/handle-1-2|data:image\/png/)
+  expect(JSON.stringify(after[2])).toContain('sourceId=run:run:2, imageIndexes=[0]')
+  expect(JSON.stringify(first)).toContain('data:image/png')
+  expect(project({ ...current, epoch: 'newer', revision: 0 })).toEqual(after)
+  const fresh = round('new-page', capture(2, 1, '第二版'))
+  expect(retireSupersededObservationMessages('run', [...messages, ...fresh], messages.length, [current]).slice(-3)).toEqual(fresh)
+})
+
 it('retires revision and generation authority while current controls, unique feedback, original pixels and native records remain readable', () => {
   const old = capture(1, 1, '预测结果：第一次失败'), current = capture(1, 2, '当前结果：42')
   const messages = [...round('old', old), ...round('current', current)]
@@ -82,6 +103,15 @@ it('keeps each HTML state transition and receipt but exposes only the last live 
   expect(previous).not.toHaveProperty('observationScope')
   expect(projected[2]).toBe(messages[2])
   expect(String(messages[1]!.content)).toContain('handle-1-1')
+  // A later edit in this same round can invalidate controls, but the model
+  // has not yet received the outcome of either action.
+  const advanced = retireSupersededObservationMessages('run', messages, 0, [
+    { documentId: 'document', epoch: 'epoch', revision: 2 },
+  ])
+  expect(JSON.parse(String(advanced[2].content)).data).toMatchObject({
+    historicalText: ['全部完成'], observationStatus: 'historical', actionReceipt: { operationId: 'second', application: 'applied' },
+  })
+  expect(JSON.stringify(advanced)).not.toContain('handle-1-')
   const changed = JSON.parse(String(messages[2]!.content))
   changed.data.observationScope.frames = []
   const different = retireSupersededObservationMessages('run', [...messages.slice(0, 2),

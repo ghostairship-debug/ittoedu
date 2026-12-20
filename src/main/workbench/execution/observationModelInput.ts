@@ -58,10 +58,12 @@ interface WorkingObservation {
   resourceId?: string
 }
 
+export type ObservationDocument = Pick<ObservationResult['identity'], 'documentId' | 'epoch' | 'revision'>
+
 /** Retire only host observations with a confirmed successor. Preserve the
  * original journal, feedback, action receipts and unconsumed pixels. */
 export function retireSupersededObservationMessages(runId: string, messages: readonly ModelChatMessage[],
-  protectedStart = messages.length): ModelChatMessage[] {
+  protectedStart = messages.length, documents: readonly ObservationDocument[] = []): ModelChatMessage[] {
   const calls = new Map<string, string>(), observations = new Map<number, WorkingObservation>(), byCall = new Map<string, WorkingObservation>()
   messages.forEach((message, index) => {
     for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
@@ -108,6 +110,11 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
   // arrival must never make a spent generation actionable again.
   const latest = ordered.reduce<WorkingObservation | undefined>(successor, undefined)
   if (!latest) return [...messages]
+  // A committed edit also invalidates the last live controls before a new
+  // capture arrives. Only the host's document snapshot can establish this.
+  const outdated = !latest.data.frozenCandidate && documents.some(doc => doc.documentId === latest.identity.documentId
+    && (doc.epoch !== latest.identity.epoch || doc.revision > Number(latest.identity.revision)))
+  const historical = (capture: WorkingObservation) => outdated || !sameCapture(capture, latest)
   // Freeze each retired receipt against its first actual successor. Comparing
   // it with every latest capture rewrote the entire old prefix on every turn.
   const firstSuccessor = new Map<WorkingObservation, WorkingObservation>()
@@ -123,10 +130,11 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
     // Several actions can share one model turn. The next action already
     // superseded the earlier control list, even in the unconsumed round.
     if (index >= protectedStart && (!observation || observation.resourceId)) return message
-    if (observation && !sameCapture(observation, latest)) {
+    if (observation && historical(observation)) {
       const successor = firstSuccessor.get(observation) ?? observation
-      const retiredRevision = observation.identity.documentId === successor.identity.documentId && observation !== successor && (observation.identity.epoch !== successor.identity.epoch
-        || observation.identity.revision !== successor.identity.revision)
+      const retiredRevision = index < protectedStart && (observation === successor ? outdated
+        : observation.identity.documentId === successor.identity.documentId && (observation.identity.epoch !== successor.identity.epoch
+          || observation.identity.revision !== successor.identity.revision))
       const { elements, structure, elementsPage: _page, ...facts } = observation.data
       // The action, warnings and unique feedback still matter. Repeating the
       // same preview lease, frame coverage and live instructions on every
@@ -170,14 +178,14 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
         if (/^工具 (?:view|html)\.(?:observe|navigate|click|input|check) (?:的真实画面|后的真实画面)/.test(part.text)) {
           const callId = /toolCallId=([^;\n]+)/.exec(part.text)?.[1]
           active = callId ? byCall.get(callId) : undefined
-          if (active && !sameCapture(active, latest)) {
+          if (active && historical(active)) {
             changed = true
             return { type: 'text', text: `历史观察：documentId=${active.identity.documentId}; epoch=${active.identity.epoch}; revision=${active.identity.revision}; resourceId=${active.resourceId}。该画面与元素句柄不代表当前可操作页；完整回执来源=${sourceId(active.index)}，原图来源=${sourceId(index)}。当前操作使用最新观察。` }
           }
         }
       } else if (record(part) && part.type === 'image_url') {
         imageIndex++
-        if (active && !sameCapture(active, latest)) {
+        if (active && historical(active)) {
           changed = true
           return { type: 'text', text: `原图由观察资源 owner 保留；需要比较时用 context.read 的 sourceId=${sourceId(index)}, imageIndexes=[${imageIndex}] 取回捕获时原图。` }
         }

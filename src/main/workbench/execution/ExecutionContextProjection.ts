@@ -7,7 +7,7 @@ import type { ProgrammaticJournalEntry } from '../../../shared/workbench/program
 import { contentApplyFact, exportFact, modelToolResult, operationFact, saveFact } from '../../../core/tools/modelToolResult'
 import { htmlActionToolCatalog, isHtmlActionTool } from '../../../core/tools/HtmlActionTools'
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
-import { retireSupersededObservationMessages } from './observationModelInput'
+import { retireSupersededObservationMessages, type ObservationDocument } from './observationModelInput'
 import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits, type ModelValueOmission } from '../../../core/tools/modelDeliveryBudget'
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import { projectProgrammaticModelResult } from './ProgrammaticToolRunner'
@@ -453,7 +453,8 @@ function workingProgramReads(messages: readonly ModelChatMessage[], tools: Reado
 /** A disposable model working view. Original messages and native tool pairing remain owned by RunStore. */
 export function projectExecutionContext(runId: string, messages: readonly ModelChatMessage[], initialCount: number, retainToolTurns = 2, textLimit?: number, historicalMessageIndexes: ReadonlySet<number> = new Set(), hostMessageIndexes: ReadonlySet<number> = new Set(), metadata?: ContextProjectionMetadata,
   journal: readonly ProgrammaticJournalEntry[] = [],
-  ordinary?: { tools: readonly { name: string }[]; delivered?: ReadonlyMap<string, string> }) {
+  ordinary?: { tools: readonly { name: string }[]; delivered?: ReadonlyMap<string, string> },
+  documents: readonly ObservationDocument[] = []) {
   // A newly requested observation batch must reach the next model turn intact.
   // Older working images are cached by individual image, not by a message that may contain six pages.
   const lastAssistant = messages.map(message => message.role).lastIndexOf('assistant')
@@ -495,7 +496,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     if (message.role === 'tool' && typeof message.tool_call_id === 'string' && callNames.has(message.tool_call_id))
       messageTools.set(index, callNames.get(message.tool_call_id)!)
   })
-  const workingMessages = retireSupersededObservationMessages(runId, messages, protectedStart)
+  const workingMessages = retireSupersededObservationMessages(runId, messages, protectedStart, documents)
   const replaced = ordinary && replacedWebPages(journal)
   const programReads = retainToolTurns > 0 && textLimit === undefined
     ? workingProgramReads(workingMessages, messageTools, initialCount, journal) : undefined

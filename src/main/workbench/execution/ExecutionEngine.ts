@@ -4488,9 +4488,12 @@ export class ExecutionEngine {
     const historySources = preparation.historySources
     const historyIndexes = new Set(historySources.keys())
     const hostDataIndexes = new Set(record.hostDataMessageIndexes ?? [])
-    const projection = projectExecutionContext(record.runId, record.messages, record.initialMessageCount, 2, undefined,
-      historyIndexes, hostDataIndexes, preparation.metadata, record.tools,
-      active.workspaceInput || active.htmlCatalog ? { tools, delivered: active.deliveredReplies } : undefined)
+    const projectWindow = (retainTurns: number, limit?: number) => projectExecutionContext(
+      record.runId, record.messages, record.initialMessageCount, retainTurns, limit,
+      historyIndexes, hostDataIndexes, preparation.metadata, retainTurns ? record.tools : [],
+      retainTurns && (active.workspaceInput || active.htmlCatalog) ? { tools, delivered: active.deliveredReplies } : undefined,
+      currentDocuments)
+    const projection = projectWindow(2)
     // Keep the sent source across lookups. After a real revision change its
     // old body is still addressable by context.read, never presented as current.
     const page = active.submittedPage
@@ -4501,7 +4504,7 @@ export class ExecutionEngine {
     if (textOnly) projection.messages = projectImagesForTextModel(projection.messages)
     const boundedThrough = record.compacted?.boundedThroughMessage
     if (boundedThrough) {
-      const archived = projectExecutionContext(record.runId, record.messages, record.initialMessageCount, 0, record.compacted?.boundedTextLimit, historyIndexes, hostDataIndexes, preparation.metadata).messages
+      const archived = projectWindow(0, record.compacted?.boundedTextLimit).messages
       const prior = textOnly ? projectImagesForTextModel(archived) : archived
       for (let index = record.initialMessageCount; index < Math.min(boundedThrough, projection.messages.length); index++) projection.messages[index] = prior[index]
     }
@@ -4609,7 +4612,7 @@ export class ExecutionEngine {
         const availableTokens = Math.max(0, Math.min(inputLimit, active.rejectedInputLimit ?? Infinity) - measure(header).tokens - 2000)
         textLimit = Math.max(300, Math.min(8000, Math.floor(availableTokens / results / 1.5)))
         for (;;) {
-          const bounded = projectExecutionContext(record.runId, record.messages, record.initialMessageCount, 0, textLimit, historyIndexes, hostDataIndexes, preparation.metadata).messages
+          const bounded = projectWindow(0, textLimit).messages
           tail = (textOnly ? projectImagesForTextModel(bounded) : await active.modelImages.project(bounded,
             { runId: record.runId, originals: record.messages, signal: active.controller.signal })).slice(start)
           candidate = [...header, ...tail]; cost = measure(candidate)
