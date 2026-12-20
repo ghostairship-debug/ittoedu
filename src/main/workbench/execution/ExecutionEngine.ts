@@ -462,7 +462,12 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
     quick.add('file.save')
     quick.add('document.export')
     if (project) for (const name of [...draftProjectTools, 'task.note', 'file.copy', 'file.trash']) quick.add(name)
-    if (active.record.tools.some(tool => tool.call.name === 'file.create')) quick.add('text.replace')
+    if (active.record.tools.some(tool => {
+      if (tool.call.name === 'file.create') return true
+      if (tool.call.name !== 'file.open' || tool.result?.kind !== 'read') return false
+      const source = tool.result.data as { markdown?: { writableTarget?: string }; text?: { writableTarget?: string } }
+      return source?.markdown?.writableTarget || source?.text?.writableTarget
+    })) quick.add('text.replace')
     if (project) for (const tool of tools) if (isViewObservationTool(tool.name)) quick.add(tool.name)
   }
   if (attachments?.some(item => item.delivery === 'source' || item.representationId === 'original-file')) quick.add('material.read')
@@ -4024,6 +4029,17 @@ export class ExecutionEngine {
         if (saved) return { callId: tool.callId, name: tool.call.name, result: { kind: 'save', ...saved } }
         const exported = exportFact(tool.call.name, result)
         if (exported) return { callId: tool.callId, name: tool.call.name, result: { kind: 'export', ...exported } }
+        // A source write can be the last confirmed action before an interruption,
+        // even when the new file never acquired a document handle.
+        if (data && (tool.call.name === 'file.write' || tool.call.name === 'file.patch') && typeof data.path === 'string') {
+          const status = serviceToolOutcome(tool.call.name, result)?.status
+          if ((status === 'written' && data.saved === true) || status === 'draft-applied') {
+            const draft = status === 'draft-applied' ? data.documentResult as Record<string, unknown> : undefined
+            return { callId: tool.callId, name: tool.call.name, result: { kind: 'file', path: data.path,
+              status, saved: status === 'written', afterVersion: stringField(data, 'afterVersion', 512),
+              ...(draft && { documentId: stringField(draft, 'documentId', 512), revision: numberField(draft, 'revision') }) } }
+          }
+        }
         if (data && (tool.call.name === 'file.open' || tool.call.name === 'file.create')) {
           const operation = data.operation && typeof data.operation === 'object' ? data.operation as Record<string, unknown> : {}
           return { callId: tool.callId, name: tool.call.name, result: { kind: 'file',

@@ -49,7 +49,7 @@ function draftReceipt(service: ExecutionDesktopService, run: ExecutionRunRecord)
 }
 
 // Capture the provider's serialized body. Responses are local SSE, including real wire aliases.
-async function desktop(reply: (body: Body, index: number) => Reply | Promise<Reply>) {
+async function desktop(reply: (body: Body, index: number) => Reply | Response | Promise<Reply | Response>) {
   const root = await mkdtemp(join(tmpdir(), 'ordinary-supply-'))
   const documents = new DocumentHostService(join(root, 'docs'))
   const settings = new ExecutionSettingsStore({ directory: join(root, 'settings'), encryption: {
@@ -69,6 +69,7 @@ async function desktop(reply: (body: Body, index: number) => Reply | Promise<Rep
     fetch: async (_, init) => {
       const body: Body = JSON.parse(String(init?.body))
       const answer = await reply(body, bodies.push(body) - 1)
+      if (answer instanceof Response) return answer
       const delta = typeof answer === 'string' ? { content: answer } : { tool_calls: (Array.isArray(answer) ? answer : [answer])
         .map(({ name, input }, index) => ({ index, id: randomUUID(), type: 'function',
           function: { name: wire(name), arguments: JSON.stringify(input) } })) }
@@ -1381,4 +1382,42 @@ it.each<{
     expect(documents.registry.list()).toMatchObject([{ documentId: htmlDraftDocumentId(receipt!), binding: { kind: 'untitled' },
       dirty: true, model: { source: page } }])
   }
+})
+
+it('continues from actual saved files and a later unsaved patch without replaying either', async () => {
+  const first = '手册.html', second = '讲义.txt'
+  const replies = [
+    { name: 'tools.load', input: { names: ['file.write', 'file.open', 'file.patch'] } },
+    { name: 'file.write', input: { mode: 'create', path: first, content: page } },
+    { name: 'file.write', input: { mode: 'create', path: second, content: '登记在现场' } },
+    { name: 'file.open', input: { path: second } },
+    { name: 'file.patch', input: { path: second, oldText: '现场', newText: '东门' } },
+    new Response(JSON.stringify({ error: { message: 'offline interruption' } }), { status: 401 }),
+    '我会保留这两个文件。']
+  const { documents, workspace, send, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
+  const task = '请把报名手册和现场讲义分别保存，再把讲义中的登记地点改成东门，暂时别保存这次修改。'
+  const prior = await send(task, {}, 'partial')
+  expect(prior.tools.map(t => t.result?.kind)).toEqual(['read', 'read', 'read', 'read', 'read'])
+  const resumed = await send(task, { retryOfRunId: prior.runId })
+  expect(resumed.continuedFrom).toBe(prior.runId)
+  const header = String(bodies.at(-1)!.messages.find(m => m.role === 'system' && String(m.content).includes('"originalGoal"'))!.content)
+  const facts = JSON.parse(header.slice(header.indexOf('{')))
+  expect(facts.completed).toEqual(expect.arrayContaining([
+    ...[first, second].map(filename => expect.objectContaining({ name: 'file.write', result: expect.objectContaining({
+      path: join(workspace.rootPath, filename), status: 'written', saved: true, afterVersion: expect.stringMatching(/^sha256:/),
+    }) })),
+    expect.objectContaining({ name: 'file.patch', result: expect.objectContaining({
+      path: join(workspace.rootPath, second), status: 'draft-applied', saved: false, afterVersion: expect.stringMatching(/^document:/),
+    }) }),
+  ]))
+  expect(facts.observations.counts).not.toHaveProperty('file.write')
+  expect(resumed.tools).toHaveLength(0)
+  expect(await readFile(join(workspace.rootPath, first), 'utf8')).toBe(page)
+  expect(await readFile(join(workspace.rootPath, second), 'utf8')).toBe('登记在现场')
+  // The ordinary receiver also opens the delivered page once at interruption.
+  expect(documents.registry.list()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ dirty: true, undoDepth: 1, model: expect.objectContaining({ source: '登记在东门' }) }),
+    expect.objectContaining({ dirty: false, undoDepth: 0, model: expect.objectContaining({ source: page }) }),
+  ]))
+  expect(documents.registry.list()).toHaveLength(2)
 })
