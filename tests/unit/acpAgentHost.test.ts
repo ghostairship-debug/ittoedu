@@ -79,6 +79,22 @@ describe('ACP product host', () => {
     await host.selectAgent('builtin'); assert.equal(agent.closed, true); assert.equal(host.snapshot.selectedAgentId, 'builtin');
   });
 
+  it('counts cached input exactly once when the ACP total confirms a separate cache breakdown', async () => {
+    const measure = async (usage: Record<string, number | null>) => {
+      const result = await acpTurnOutcome(Promise.resolve({ stopReason: 'end_turn', usage }));
+      assert.deepEqual(result.raw, usage);
+      return result.usage;
+    };
+    const split = { inputTokens: 27_453, cachedReadTokens: 27_353, cachedWriteTokens: 0, outputTokens: 87, totalTokens: 54_893 };
+    const expected = { inputTokens: 54_806, cachedInputTokens: 27_353, cacheWriteInputTokens: 0, outputTokens: 87, totalTokens: 54_893 };
+    assert.deepEqual(await measure(split), expected);
+    assert.deepEqual(await measure({ ...split, inputTokens: 54_806 }), expected);
+    assert.deepEqual(await measure({ inputTokens: 18, outputTokens: 5, cachedReadTokens: 6, cachedWriteTokens: 4, totalTokens: 33 }),
+      { inputTokens: 28, outputTokens: 5, cachedInputTokens: 6, cacheWriteInputTokens: 4, totalTokens: 33 });
+    assert.deepEqual(await measure({ inputTokens: null, cachedReadTokens: 10 }), { cachedInputTokens: 10 });
+    assert.deepEqual(await measure({ inputTokens: 18, cachedReadTokens: 6 }), { inputTokens: 18, cachedInputTokens: 6 });
+  });
+
   it('carries the exact paths from each permission without copying targets or decisions across calls', async () => {
     const { host, agent } = fixture();
     await host.selectAgent('codex');

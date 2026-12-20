@@ -108,6 +108,12 @@ export async function acpTurnOutcome(prompt: Promise<JsonObject>) {
     if (value === null) raw[source] = null;
     if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) raw[source] = counters[target] = value;
   }
+  // ModelUsage includes cached input. Codex ACP reports it separately, while
+  // some agents include it. Only add a split confirmed by the reported total.
+  const { inputTokens, outputTokens, totalTokens, cachedInputTokens, cacheWriteInputTokens } = counters;
+  const cached = (cachedInputTokens ?? 0) + (cacheWriteInputTokens ?? 0);
+  if (cached && inputTokens !== undefined && outputTokens !== undefined && inputTokens + cached + outputTokens === totalTokens)
+    counters.inputTokens = inputTokens + cached;
   return { status, error, raw, usage: Object.keys(counters).length ? counters : undefined,
     receipt: {
       ...(typeof result.messageId === 'string' ? { messageId: result.messageId } : {}),
