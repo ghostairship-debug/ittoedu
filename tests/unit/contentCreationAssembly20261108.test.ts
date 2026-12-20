@@ -11,7 +11,7 @@ import { prepareCourseElementEdits } from '../../src/core/course/courseElementIn
 import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { ContentApplyService } from '../../src/main/workbench/contentApply/applyService'
 import { planContentApply } from '../../src/main/workbench/contentApply/application/plan'
-import { assertRetainedHtmlNativeDeclarations, typedProfessionalHtmlDraft } from '../../src/main/workbench/contentApply/application/typedProfessionalHtml'
+import { resolveRetainedHtmlDeclarations, typedProfessionalHtmlDraft } from '../../src/main/workbench/contentApply/application/typedProfessionalHtml'
 import type { ComponentFrame, ComponentInstance, JsonValue } from '../../src/shared/contracts/component-platform'
 import { testContainerInstance } from '../helpers/glxWorkFixture'
 import { planCourseElementInsertion } from '../../src/core/course/courseElementInsertPlan'
@@ -120,7 +120,8 @@ it('reports conflicting choice feedback in an opaque HTML region without replaci
   expect(typedProfessionalHtmlDraft(content)).toMatchObject({ kind: 'web', diagnostic: { code: 'html-professional-declaration-retained',
     message: expect.stringContaining('inputs.feedback.success 与 inputs.choice.feedback.success 不一致') } })
   const report = vi.fn()
-  assertRetainedHtmlNativeDeclarations(`<section>\n<guoling-native>${JSON.stringify(value)}</guoling-native></section>`, content, report)
+  const source = `<section>\n<guoling-native>${JSON.stringify(value)}</guoling-native></section>`
+  expect(resolveRetainedHtmlDeclarations(source, content, report)).toBe(source)
   expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ level: 'warning', code: 'html-professional-declaration-retained', line: 2, column: 1 }))
 })
 
