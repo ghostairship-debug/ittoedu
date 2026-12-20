@@ -1,7 +1,42 @@
+import { createElement } from 'react'
+import { createPortal, flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { createLayoutEditor, DOCUMENT_OBJECT_CONTEXT_MENU_EVENT } from '../../src/renderer/document/editorSession'
 import { emptyDocumentResources } from '../../src/shared/document/resources'
 import type { DocumentContent } from '../../src/shared/document/content'
+
+it('refreshes the Flow projection without deleting the focused professional input owned by React', () => {
+  const element = document.createElement('div')
+  document.body.append(element)
+  const root = createRoot(document.createElement('div'))
+  const content: DocumentContent = { blocks: [{ id: 'chart', type: 'course-instance' }] }
+  let host!: HTMLElement
+  const options = {
+    document: { content, resources: emptyDocumentResources() }, presentation: 'flow' as const,
+    change: vi.fn(), diagnostic: vi.fn(), undo: vi.fn(), redo: vi.fn(),
+    renderObject: (_block: unknown, target: HTMLElement) => {
+      host = target
+      const chart = document.createElement('svg')
+      target.append(chart)
+      return () => chart.remove()
+    },
+  }
+  const editor = createLayoutEditor(element, { ...options, revision: '1', objectRevision: 1 })
+  try {
+    const before = host.querySelector('svg')
+    flushSync(() => root.render(createPortal(createElement('input', { defaultValue: '缺测' }), host)))
+    const input = host.querySelector('input')!
+    input.focus()
+    editor.update({ ...options, revision: '2', objectRevision: 2 })
+    expect(document.activeElement).toBe(input)
+    expect(host.querySelector('svg')).not.toBe(before)
+    flushSync(() => root.render(null))
+    expect(input.isConnected).toBe(false)
+    expect(host.children).toHaveLength(1)
+    expect(host.firstElementChild?.localName).toBe('svg')
+  } finally { root.unmount(); editor.destroy(); element.remove() }
+})
 
 it.each(['nested editor', 'relocated group editor', 'native input'])('keeps %s focus and events inside a Flow component object', (kind) => {
   const element = document.createElement('div')

@@ -1229,8 +1229,14 @@ export function FlowWorkspace({ documentId, project, surfaceId, inline, toolbarC
             if(content){Object.assign(content.style,{width:'100%',height:'100%'});host.append(content)}
             const children=!instance.container && instance.childIds?.length ? window.document.createElement('div') : null
             const root=content ? createRoot(content) : children ? createRoot(children) : null
-            const stage=window.document.createElement('div')
-            shell.prepend(stage); stage.append(host); if(children) stage.append(children)
+            // Keep the stage with the NodeView. Reparenting its host on a data
+            // refresh would blur the active input even if its portal survives.
+            if (host.parentElement === shell) {
+              const stage = window.document.createElement('div')
+              shell.prepend(stage); stage.append(host)
+            }
+            const stage = host.parentElement!
+            if(children) stage.append(children)
             let resize:ResizeObserver|undefined,resizeFrame=0,previewWidth:number|undefined
             let resizeControl:ReturnType<typeof mountFlowBodyResize<CapturedCourseTarget>>|undefined
             let presentation = resolveComponentOuterPresentation(objectProject, instance, { placement: 'flow', purpose: 'author', inlineSize: paperLayout.width, flowLayout: layout })
@@ -1284,10 +1290,7 @@ export function FlowWorkspace({ documentId, project, surfaceId, inline, toolbarC
               resizeControl?.destroy();if(resizeFrame)cancelAnimationFrame(resizeFrame)
               resize?.disconnect()
               if(root)queueMicrotask(()=>root.unmount())
-              // Restore the reusable NodeView host before discarding this render's
-              // stage. Children stay its siblings so their selection is unchanged.
-              stage.before(host)
-              content?.remove();children?.remove();note?.remove();stage.remove()
+              content?.remove();children?.remove();note?.remove()
             }
           }} /></div>
         {!inPlace && !readOnly && <button type="button" aria-label="继续输入正文" title="点击继续输入正文" data-flow-document-end="true"

@@ -797,7 +797,12 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
       if(!objectHost)return
       const version=options.objectRevisionFor ? options.objectRevisionFor(block) : options.objectRevision,next=JSON.stringify(block)
       if(renderedBlock===next && Object.is(renderedVersion,version))return
-      renderedBlock=next;renderedVersion=version;destroy?.();objectHost.replaceChildren();destroy=options.renderObject?.(block,objectHost)
+      renderedBlock=next;renderedVersion=version
+      destroy?.()
+      // A managed Flow projection disposes its own nodes. Its host also holds
+      // the live professional input portal, which only React may unmount.
+      if (!flow || !destroy) objectHost.replaceChildren()
+      destroy=options.renderObject?.(block,objectHost)
     }
     const releaseRefresh = objectHost ? registerObjectRefresher(node.attrs.id, refresh) : undefined
     return { dom, contentDOM, stopEvent: (event: Event) => Boolean(objectHost && isObjectControlEvent(event, dom)), ...(objectHost ? {update(next:import('prosemirror-model').Node){if(next.type!==node.type || next.attrs.id!==node.attrs.id)return false;block={...next.attrs.data,id:next.attrs.id};refresh();return true}} : {}),
