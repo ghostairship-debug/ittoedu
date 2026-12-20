@@ -71,7 +71,7 @@ type Patch = { type: 'html-preview.patch'; loadId: string; value: string; expect
 type Navigate = { type: 'html-preview.navigate'; loadId: string; index: number }
 type Restore = { type: 'html-preview.restore'; loadId: string; index: number; scroll: number }
 type EditMode = { type: 'html-preview.edit-mode'; loadId: string; requestId: string; enabled: boolean }
-type Visibility = { type: 'html-preview.visibility'; loadId: string; active: boolean; bottomInset?: number }
+type Visibility = { type: 'html-preview.visibility'; loadId: string; active: boolean }
 type ConfirmTargets = { type: 'html-preview.confirm-targets'; loadId: string; scanId: string; handles: string[] }
 type RefreshTargets = { type: 'html-preview.refresh-targets'; loadId: string }
 type Selection = { type: 'html-preview.selection'; loadId: string; handle: string | null; editable: boolean; editing?: boolean }
@@ -1185,13 +1185,6 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.visibility' && typeof message.active === 'boolean') {
       if (!message.active) finishPreviewDrag()
       setVisible(message.active)
-      // The editor's floating assistant covers part of the iframe. Keep this
-      // inset in the preview only, so standalone playback uses the whole page.
-      if (message.active && message.bottomInset !== undefined && Number.isFinite(message.bottomInset)
-        && doc.querySelector('script[data-cw-animation-controls]')) {
-        const inset = Math.max(12, message.bottomInset)
-        tracking.withoutTracking(() => doc.documentElement.style.setProperty('--cw-playback-bottom', inset + 'px'))
-      }
       return
     }
     if (message.type === 'html-preview.edit-mode' && typeof message.enabled === 'boolean'

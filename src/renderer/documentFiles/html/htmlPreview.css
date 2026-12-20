@@ -60,6 +60,8 @@
   position: absolute; bottom: calc(100% + 5px); left: -4px; white-space: nowrap;
   font-size: 12px; border-radius: 4px; padding: 3px 7px; color: white; background: var(--accent);
 }
+/* Author controls can sit at any bottom edge of a responsive page. */
+.html-preview-pane__body { margin-bottom: var(--assistant-clearance, 0px); }
 .html-preview-pane__body > iframe {
   position: absolute;
   display: block;

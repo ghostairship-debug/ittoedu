@@ -651,10 +651,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   }, [liveDraft, active, frameReady, stale, lease.loadId, lease.bindingVersion, source, committed.revision])
 
   useEffect(() => {
-    const element = frame.current
-    const inset = element && active ? parseFloat(getComputedStyle(element).getPropertyValue('--assistant-clearance')) : 0
-    controller.current?.setVisibility(active, inset > 0 && canvas.scale > 0 ? Math.ceil(inset / canvas.scale) : 0)
-  }, [active, frameReady, lease.leaseId, lease.loadId, canvas.width, canvas.scale])
+    controller.current?.setVisibility(active)
+  }, [active, frameReady, lease.leaseId, lease.loadId])
   useEffect(() => {
     const instance = controller.current
     if (!active || !target) { locatedTarget.current = null; return }

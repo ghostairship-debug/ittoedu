@@ -250,10 +250,10 @@ export class HtmlPreviewController {
     this.init()
   }
 
-  setVisibility(visible: boolean, bottomInset?: number): void {
+  setVisibility(visible: boolean): void {
     this.visible = visible
     if (!visible) { this.cancelInspections(); this.requestSerial++; this.pendingConfirmation = null; this.resumeField = undefined }
-    this.iframe.contentWindow?.postMessage({ type: 'html-preview.visibility', loadId: this.lease.loadId, active: visible, bottomInset }, '*')
+    this.iframe.contentWindow?.postMessage({ type: 'html-preview.visibility', loadId: this.lease.loadId, active: visible }, '*')
   }
 
   navigate(index: number): void {
