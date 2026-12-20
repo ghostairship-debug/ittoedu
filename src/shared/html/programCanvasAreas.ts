@@ -28,7 +28,10 @@ function localOffset(ast: Syntax, row: AnyNode, axis: Axis) {
   if (!anchor || offset === undefined || !Number.isFinite(offset)) return
   const base = ast.script(expr).offset, subtract = expr.operator === '-'
   return { anchor, value: subtract ? -offset : offset,
-    span: { start: base + expr.right.start, end: base + expr.right.end, subtract } }
+    span: { start: base + expr.right.start, end: base + expr.right.end, subtract,
+      // A drag can cross zero. Move the operator and its spacing with the
+      // number so a negative offset cannot form a decrement on replay.
+      term: { start: base + expr.left.end, end: base + expr.end, origin: ast.source(expr.left) } } }
 }
 
 // Only a rectangular test on one point, with direct row origins and fixed
@@ -63,11 +66,10 @@ function rectangle(ast: Syntax, predicate?: AnyNode) {
   if (inspect(predicate.body) && bounds.size === 4) return bounds
 }
 
-/** Suggest only between the actual fillRect loop and a separate lookup in
- * this surface's click handler. IDs disambiguate instances, never captions,
- * array positions, or coincident coordinates. */
-export function suggestClickAreas(ast: Syntax, groups: Groups) {
-  if (groups.length < 2) return
+/** Identify the two consumers before assigning row identities. Keep the
+ * lexical row of the drawing loop and the result of the rectangle lookup. */
+export function canvasLists(ast: Syntax) {
+  if (!ast.nodes.some(node => node.type === 'Program' && ast.script(node).code.includes('fillRect'))) return
   const calls = ast.nodes.filter(node => node.type === 'CallExpression')
   const contexts = calls.filter(call => call.callee.type === 'MemberExpression' &&
     property(call.callee.property, call.callee.computed) === 'getContext' && string(call.arguments[0]) === '2d')
@@ -75,9 +77,9 @@ export function suggestClickAreas(ast: Syntax, groups: Groups) {
   const surface = ast.ref(contexts[0].callee.object), declaration = ast.parent(contexts[0])
   const context = declaration?.type === 'VariableDeclarator' && ast.ref(declaration.id)
   if (!surface || !context) return
-  const lists = groups.filter(group => ast.parent(ast.parent(group.nodes[0])!)?.type === 'VariableDeclarator')
-  const drawn = new Set<Groups[number]>()
-  const hits: { group: Groups[number]; bounds: Map<string, number> }[] = []
+  const readers = new Map<AnyNode, AnyNode>()
+  const drawn = new Set<string>()
+  const hits: { source: AnyNode; call: AnyNode; bounds: Map<string, number> }[] = []
   for (const call of calls) {
     const member = call.callee
     if (member.type !== 'MemberExpression') continue
@@ -87,11 +89,13 @@ export function suggestClickAreas(ast: Syntax, groups: Groups) {
       while (loop && loop.type !== 'ForOfStatement' && !isFunction(loop)) loop = ast.parent(loop)
       if (loop?.type !== 'ForOfStatement' || loop.left.type !== 'VariableDeclaration') continue
       const binding = ast.ref(loop.right), row = ast.ref(loop.left.declarations[0].id)
-      const group = lists.find(list => list.binding === binding)
-      if (group && row && ['x', 'y'].every((axis, i) => {
+      if (binding && row && ['x', 'y'].every((axis, i) => {
         const arg = call.arguments[i]
         return arg?.type === 'MemberExpression' && ast.ref(arg.object) === row && property(arg.property, arg.computed) === axis
-      })) drawn.add(group)
+      })) {
+        drawn.add(binding)
+        readers.set(loop.right, loop.left.declarations[0].id)
+      }
     }
     if (method !== 'find') continue
     const handler = ast.enclosing(call)
@@ -101,15 +105,27 @@ export function suggestClickAreas(ast: Syntax, groups: Groups) {
       event?.type === 'CallExpression' && event.arguments[1] === handler && string(event.arguments[0]) === 'click' ? event.callee : undefined
     if (target?.type !== 'MemberExpression' || ast.ref(target.object) !== surface ||
       property(target.property, target.computed) !== (event?.type === 'CallExpression' ? 'addEventListener' : 'onclick')) continue
-    const group = lists.find(list => list.binding === ast.ref(member.object))
-    const bounds = group && rectangle(ast, call.arguments[0])
-    if (group && bounds) hits.push({ group, bounds })
+    const bounds = rectangle(ast, call.arguments[0])
+    if (bounds) hits.push({ source: member.object, call, bounds })
   }
   if (hits.length !== 1 || drawn.size !== 1) return
-  const [{ group, bounds }] = hits
+  const [{ source, call, bounds }] = hits
   const [drawing] = drawn
-  if (group === drawing) return
+  const hit = ast.ref(source), result = ast.parent(call)
+  if (!hit || hit === drawing) return
+  readers.set(source, result?.type === 'VariableDeclarator' ? result.id : call)
+  return { drawing, hit, bounds, readers }
+}
+
+export function suggestClickAreas(ast: Syntax, groups: Groups, canvas = canvasLists(ast)) {
+  if (!canvas) return
+  const { bounds } = canvas
+  const lists = groups.filter(group => ast.parent(ast.parent(group.nodes[0])!)?.type === 'VariableDeclarator')
+  const drawing = lists.find(list => list.binding === canvas.drawing)
+  const group = lists.find(list => list.binding === canvas.hit)
+  if (!drawing || !group) return
   const areas = new Map(group.model.rows.map((row, i) => [row.id, i]))
+  if (areas.size !== group.model.rows.length || new Set(drawing.model.rows.map(row => row.id)).size !== drawing.model.rows.length) return
   for (const [i, row] of drawing.model.rows.entries()) {
     const j = areas.get(row.id)
     if (row.id.startsWith('@') || j === undefined) continue

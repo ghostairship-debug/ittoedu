@@ -54,14 +54,16 @@ function rows(text: string, group: Group, first: number, limit = group.nodes.len
     const row = model.rows[i]
     if (row.id.startsWith('@') || ids.has(row.id)) return list
     ids.add(row.id)
-    for (const field of row.fields) {
-      if (field.source) continue
-      const span = group.values[i].get(field.key)!
-      fields.set(JSON.stringify([row.id, field.key]), {
-        label: [model.name, row.id, field.key].join(' · '), row: row.id,
+    const add = (key: string, span: { start: number; end: number; origin?: string }) => {
+      fields.set(JSON.stringify([row.id, key, span.origin]), {
+        label: [model.name, row.id, key].join(' · '), row: row.id,
         from: span.start - start, to: span.end - start, text: text.slice(span.start, span.end),
       })
     }
+    for (const field of row.fields) if (!field.source) add(field.key, group.values[i].get(field.key)!)
+    // Only the linked drawing and hit-test analysis can identify a movable
+    // term. Replacing its origin or converting it to a scalar breaks the match.
+    for (const [key, span] of group.values[i]) if (span.term) add(key, span.term)
   }
   return { ...list, fields }
 }
@@ -102,11 +104,29 @@ function mergeRows(base: Rows, local: Rows, remote: Rows, competing: Set<string>
 }
 
 export function planProgramScriptMerge(base: string, local: string, remote: string, kind: 'html' | 'module' = 'module') {
-  const plain = () => planDocumentSourceMerge(base, local, remote)
-  if (base === local || base === remote || local === remote) return plain()
-  const declarations = (text: string) => programDataDeclarations(syntax(scripts(text, kind).inputs), undefined, true)
-  const groups = declarations(base)
-  if (!groups.length) return plain()
+  if (base === local || base === remote || local === remote) return planDocumentSourceMerge(base, local, remote)
+  const parsed = (text: string) => syntax(scripts(text, kind).inputs)
+  const ast = parsed(base)
+  const groups = programDataDeclarations(ast, undefined, true)
+  // The matching record logic owns its rows. In surrounding script, two
+  // authors changing one literal must not synthesize a third value.
+  const values = ast.nodes.flatMap(node => {
+    if (node.type !== 'Literal' && node.type !== 'TemplateElement') return []
+    const script = ast.script(node)
+    if (script.attribute) return [] // Decoded attribute offsets differ from raw HTML.
+    return [{ from: script.offset + node.start, to: script.offset + node.end }]
+  }).sort((a, b) => a.from - b.from)
+  let cursor = 0
+  function between(start: number, end: number, mine: string, theirs: string) {
+    const spans = []
+    for (; cursor < values.length && values[cursor].from < end; cursor++) {
+      const { from, to } = values[cursor]
+      if (from >= start && to <= end) spans.push({ from: from - start, to: to - start })
+    }
+    return planDocumentSourceMerge(base.slice(start, end), mine, theirs, spans)
+  }
+  const declarations = (text: string) => programDataDeclarations(parsed(text), undefined, true)
+  if (!groups.length) return between(0, base.length, local, remote)
   const mine = declarations(local), theirs = declarations(remote)
   const plan: DocumentSourceMerge = { base: '', edits: [], conflicts: [] }
   function append(part: DocumentSourceMerge) {
@@ -131,11 +151,11 @@ export function planProgramScriptMerge(base: string, local: string, remote: stri
       const original = rows(base, group, first, end)
       const a = rows(local, left[0], first, end), c = rows(remote, right[0], first, end)
       if (a.start < l || c.start < r) return conflict(base, local, remote)
-      append(planDocumentSourceMerge(base.slice(b, original.start), local.slice(l, a.start), remote.slice(r, c.start)))
+      append(between(b, original.start, local.slice(l, a.start), remote.slice(r, c.start)))
       append(mergeRows(original, a, c, competing))
       b = original.end; l = a.end; r = c.end
     }
   }
-  append(planDocumentSourceMerge(base.slice(b), local.slice(l), remote.slice(r)))
+  append(between(b, base.length, local.slice(l), remote.slice(r)))
   return plan
 }

@@ -230,7 +230,9 @@ function mergeEdits(base: string, next: string): SourceEdit[] {
 
 // Changing separate digits of one value must not synthesize a third number.
 // Keep the precise edits for replay and widen only the comparison ranges.
-function mergeRanges(base: string, edits: SourceEdit[]) {
+type SourceAtoms = readonly { from: number; to: number }[]
+function mergeRanges(base: string, edits: SourceEdit[], atoms: SourceAtoms) {
+  let first = 0
   const numbers = base.matchAll(/\d+(?:\.\d+)?/g)
   let number = numbers.next().value
   return edits.map(edit => {
@@ -245,17 +247,24 @@ function mergeRanges(base: string, edits: SourceEdit[]) {
       if (end >= edit.to) break
       number = numbers.next().value
     }
+    // Parsed values are ordered by source position. An insertion inside
+    // one value belongs to it, an insertion beside it does not.
+    while (first < atoms.length && atoms[first].to <= edit.from) first++
+    for (let i = first; i < atoms.length && atoms[i].from < edit.to; i++) {
+      from = Math.min(from, atoms[i].from)
+      to = Math.max(to, atoms[i].to)
+    }
     return { ...edit, range: { from, to, text: edit.text } }
   })
 }
-export function planDocumentSourceMerge(base: string, local: string, remote: string): DocumentSourceMerge {
-  return planSourceEditMerge(base, mergeEdits(base, local), mergeEdits(base, remote))
+export function planDocumentSourceMerge(base: string, local: string, remote: string, atoms: SourceAtoms = []): DocumentSourceMerge {
+  return planSourceEditMerge(base, mergeEdits(base, local), mergeEdits(base, remote), false, atoms)
 }
 
-export function planSourceEditMerge(base: string, local: SourceEdit[], remote: SourceEdit[], wholeStatements = false): DocumentSourceMerge {
+export function planSourceEditMerge(base: string, local: SourceEdit[], remote: SourceEdit[], wholeStatements = false, atoms: SourceAtoms = []): DocumentSourceMerge {
   const remaining = [
-    ...mergeRanges(base, local).map(edit => ({ ...edit, side: 'local' as const })),
-    ...mergeRanges(base, remote).map(edit => ({ ...edit, side: 'remote' as const })),
+    ...mergeRanges(base, local, atoms).map(edit => ({ ...edit, side: 'local' as const })),
+    ...mergeRanges(base, remote, atoms).map(edit => ({ ...edit, side: 'remote' as const })),
   ]
   const plan: DocumentSourceMerge = { base, edits: [], conflicts: [] }
   while (remaining.length) {

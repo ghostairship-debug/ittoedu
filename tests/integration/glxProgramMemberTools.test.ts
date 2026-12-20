@@ -101,7 +101,7 @@ it('keeps original HTML diagnostics across authoring wrapper removal and only re
     .toContainEqual(expect.objectContaining({ level: 'warning', code: 'program-original' }))
 }, 20000)
 
-it('merges disjoint edits to the same original JS member and flags a later overlap', async ({ onTestFinished }) => {
+it.for(['edits', 'content'] as const)('merges disjoint %s to the same original JS member and flags a later overlap', { timeout: 20000 }, async (mode, { onTestFinished }) => {
   const root = await mkdtemp(join(tmpdir(), 'glx-js-coedit-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const filename = join(root, '投票.glx')
@@ -127,16 +127,24 @@ it('merges disjoint edits to the same original JS member and flags a later overl
   const path = page.replace(/\.content\.html$/, '.program/' + script)
   expect(await read(path)).toBe(vote(3))
   expect(await run('human', 'project.apply', { path, content: vote(4) })).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
-  const applied = await run('agent', 'project.apply', { path, edits: [{ old: '票胜出', new: '票当选' }] })
+  const applied = await run('agent', 'project.apply', mode === 'content'
+    ? { path, content: vote(3).replace('票胜出', '票当选') } : { path, edits: [{ old: '票胜出', new: '票当选' }] })
   expect(applied, JSON.stringify(applied)).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
-  expect(display(await read(page))).toBe('4 票当选')
-  expect(await read(path)).toBe(vote(4).replace('票胜出', '票当选'))
+  // No new project.read. The next write is based on the author's last
+  // acknowledged words, which do not include the other actor's vote.
+  const next = await run('agent', 'project.apply', mode === 'content'
+    ? { path, content: vote(3).replace('票胜出', '票入选') } : { path, edits: [{ old: '票当选', new: '票入选' }] })
+  expect(next, JSON.stringify(next)).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
+  expect(display(await read(page))).toBe('4 票入选')
+  expect(await read(path)).toBe(vote(4).replace('票胜出', '票入选'))
   expect(await run('human', 'project.read', { path })).toMatchObject({ kind: 'read' })
   expect(await run('human', 'project.apply', { path, edits: [{ old: 'finish = 4', new: 'finish = 40' }] }))
     .toMatchObject({ kind: 'read', data: { commit: 'committed' } })
-  expect(await run('agent', 'project.apply', { path, edits: [{ old: 'finish = 4', new: 'finish = 6' }] }))
-    .toMatchObject({ kind: 'error', code: 'target-conflict', message: expect.stringContaining('finish = 40') })
-  expect(display(await read(page))).toBe('40 票当选')
+  const conflict = await run('agent', 'project.apply', mode === 'content'
+    ? { path, content: vote(6).replace('票胜出', '票入选') } : { path, edits: [{ old: 'finish = 4', new: 'finish = 6' }] })
+  expect(conflict).toMatchObject(mode === 'content' ? { kind: 'error', code: 'program-member-changed' }
+    : { kind: 'error', code: 'target-conflict', message: expect.stringContaining('finish = 40') })
+  expect(display(await read(page))).toBe('40 票入选')
   // An ordinary dynamic resource warning must not claim that author source
   // was lost. Delivery uses these codes to decide whether repair is needed.
   const before = await read(path)
@@ -145,7 +153,7 @@ it('merges disjoint edits to the same original JS member and flags a later overl
   }] })
   expect(dynamic, JSON.stringify(dynamic)).toMatchObject({ kind: 'read', data: { commit: 'committed',
     diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'unsupported-dynamic-url-sink' })]) } })
-}, 20000)
+})
 
 it('edits a nested script through its GLX virtual path, protects a newer revision and undoes the original and the running page together', async ({ onTestFinished }) => {
   const root = await mkdtemp(join(tmpdir(), 'glx-program-member-'))

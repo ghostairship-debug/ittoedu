@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest'
 import { applyProgramDataEdit, inspectProgramDataRows } from '../../src/shared/html/programDataRows'
+import { planProgramScriptMerge } from '../../src/shared/html/programScriptMerge'
+import { mergedDocumentSource } from '../../src/shared/document/sourceMerge'
 import { canvasRowInput } from '../../src/renderer/course/programCanvasRows'
 
 it('moves only the explicitly chosen axis of the keyed hit row after sorting, ignoring other uses and shadowed names', () => {
@@ -57,9 +59,51 @@ it('moves only the selected getter offsets relative to the common origin, with o
   expect(play(moved, 100, 70)).toEqual([[[65, 26], [110, 25]], 1])
   expect(play(moved, 200, 163)).toEqual([[[115, 26], [160, 25]], 2])
   expect(lists(moved)[0].rows[0].offsets?.x?.area?.origin).toBe(13)
+  // A second author reorders both lists and changes the shared scale.
+  // Keep the signed offset on this point, even when the drag crossed zero.
+  const reorder = (source: string) => source.replace(/\[(\{.*?\}),(\{.*?\})\]/g, '[$2,$1]').replace('width/2', 'width/4')
+  const incoming = reorder(code)
+  const plan = planProgramScriptMerge(code, moved, incoming)
+  expect(plan.conflicts).toEqual([])
+  expect(mergedDocumentSource(plan)).toBe(reorder(moved))
+  expect(play(mergedDocumentSource(plan), 200, 70)[1]).toBe(1)
+  expect(planProgramScriptMerge(code, moved, incoming.replaceAll('center()', 'other()')).conflicts.length).toBeGreaterThan(0)
   const different = code.replace('center()-7', 'other()-7')
   expect(lists(different)[0].rows[0].offsets).toBeUndefined()
   expect(applyProgramDataEdit(different, drag, 'module')).toBeUndefined()
+})
+
+it.each([['code', 'id'], ['id', 'code']])('links canvas rows by the consumed %s, not the position stored in %s', (key, position) => {
+  const entry = (n: number, id: string, x: number) => `{${position}:${n},${key}:"${id}",x:${x},y:0}`
+  const scene = (reverse: boolean, x: number) => {
+    const points = reverse ? [entry(1, 'b', 100), entry(2, 'a', x)] : [entry(1, 'a', x), entry(2, 'b', 100)]
+    const areas = reverse ? [entry(1, 'a', x-1), entry(2, 'b', 99)] : [entry(1, 'b', 99), entry(2, 'a', x-1)]
+    return `const surface=document.querySelector('canvas'), c=surface.getContext('2d')
+      const points=[${points}], areas=[${areas}]
+      function unrelated(item){return item.${position}}
+      for(const item of points){ c.fillStyle=item.${key}==="a"?"red":"blue"; c.fillRect(item.x,item.y,10,10) }
+      surface.onclick=q=>{
+        const picked=areas.find(p=>q.x>=p.x&&q.x<p.x+12&&q.y>=p.y&&q.y<p.y+12)
+        return picked?picked.${key}:null
+      }`
+  }
+  const base = scene(false, 25)
+  const [points, areas] = inspectProgramDataRows(base, undefined, 'module')
+  const drag = { kind: 'move' as const, group: points.key, id: points.rows[0].id, dx: 20, dy: 0, moveArea: areas.key }
+  expect(drag.id).toBe(areas.rows[1].id)
+  const local = applyProgramDataEdit(base, drag, 'module')!
+  expect(local).toBe(scene(false, 45))
+  const merge = planProgramScriptMerge(base, local, scene(true, 25))
+  expect(merge.conflicts).toEqual([])
+  expect(mergedDocumentSource(merge)).toBe(scene(true, 45))
+  for (const unclear of [base.replace('picked.' + key, 'picked.' + position),
+    base.replace('item.' + key, 'item.' + position).replace('picked.' + key, 'null'),
+    base.replace('return picked?', 'if (picked) picked.' + key + '="changed"; return picked?'),
+    base.replace('const picked=', 'const alias=points;const picked=')]) {
+    const [list] = inspectProgramDataRows(unclear, undefined, 'module')
+    expect(list.rows[0].fields.some(field => field.area)).toBe(false)
+    expect(applyProgramDataEdit(unclear, { ...drag, id: list.rows[0].id }, 'module')).toBeUndefined()
+  }
 })
 
 it('observes the entry copy only, leaving ambiguous or untracked drawing on the whole canvas', () => {

@@ -12,6 +12,20 @@ const revise = (text: string) => text.replace(/\[(\{[^}]+\}),(\{[^}]+\})\]/g, '[
 const local = move(base), remote = revise(base), expected = revise(local)
 
 describe('returning a program copy', () => {
+  it('merges separate script values without combining characters inside one literal', () => {
+    for (const script of ['const ink="#42627c", alt="#ffaacc"', base]) {
+      const color = script === base ? '#ffce72' : '#42627c'
+      const before = script + ';const title="Morning show"'
+      const mine = before.replace(color, '#8' + color.slice(2))
+      const theirs = before.replace(color, color.slice(0, -1) + 'd')
+      for (const kind of ['module', 'html'] as const) {
+        const wrap = (src: string) => kind === 'module' ? src : '<main></main><script>' + src + '</script>'
+        const merge = (incoming: string) => planProgramScriptMerge(wrap(before), wrap(mine), wrap(incoming), kind)
+        expect(merge(theirs).conflicts).toMatchObject([{ base: JSON.stringify(color) }])
+        expect(mergedDocumentSource(merge(before.replace('Morning', 'Evening')))).toBe(wrap(mine.replace('Morning', 'Evening')))
+      }
+    }
+  })
   it.each([
     ['data={rows:[', ']}', 'const alias=data;const get=k=>alias.rows.find(r=>r.id===k)', 'data.rows', 'id'],
     ['rows=[', ']', 'const get=k=>rows.find(({serial})=>serial===k)', 'rows', 'serial'],

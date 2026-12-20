@@ -50,6 +50,8 @@ import { TaskSourceBindingError } from '../../../shared/workbench/taskSourceBind
 import { pagePlaybackChecks } from './pagePlaybackChecks'
 import { webAuthorChanges } from '../../course/webAuthorContent'
 import { planEmbeddedWorkbookEdit, planProgramWorkbook, planWorkbookBinding, planWorkbookInsertion, planWorkbookUnbinding, type WorkbookRunner } from '../../course/embeddedWorkbook'
+import { mergedDocumentSource } from '../../../shared/document/sourceMerge'
+import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
 import { planProgramMemberEdit, programMemberText } from '../../course/embeddedProgramFiles'
 import { isLinkableProgram, resolveProgramOriginal, singleProgramInstance } from '../../course/embeddedProgram'
 import type { ToolTarget } from '../../../shared/workbench/tools'
@@ -762,6 +764,9 @@ export class ComponentProjectFileCoordinator {
     const projected = new Map<ComponentProjectSnapshot, { snapshot: ComponentProjectSnapshot; files: ComponentProjectFile[] } | null>()
     for (const [pathKey, seen] of reads) {
       if (seen.snapshot.documentId !== documentId || seen.snapshot.epoch !== epoch || seen.unavailable) continue
+      // A rebuilt program may include unpublished manual edits. Only the
+      // member actually submitted is acknowledged, in contentReceipt.
+      if (seen.file.programMember) continue
       if (!projected.has(seen.snapshot)) {
         try {
           // A candidate contains just our earlier edits. Only a committed
@@ -1082,6 +1087,7 @@ export class ComponentProjectFileCoordinator {
         repair: { read: repair.repair.read, next: '本次提交效果未知；保留原回执，先沿原操作和当前文件查证，不重新应用原输入。' } } }
       return { kind: 'read', data: { ...data, ...repair, diagnostics: result.diagnostics.map(item => ({ ...item, file: item.file ?? inputPath, repairable: item.repairable ?? true })) } }
     }
+    if (original.programMember) this.remember(runId, baseline, [original], false, scope)
     const resolvesPaths = result.insertedIds.length > 0 || ['definition', 'definition-source', 'instance-source'].includes(original.binding?.kind ?? '')
     if (!resolvesPaths && !original.programViewport)
       return { kind: 'read', data }
@@ -1208,8 +1214,8 @@ export class ComponentProjectFileCoordinator {
       }
       let item: typeof prepared[number] | undefined
       const result = await this.execute(runId, operationId, requestDigest, 'project.apply', { ...operation, project: input.project },
-        async (_run, _operation, _digest, baseline, request) => {
-          item = { baseline, request, path: operation.path, file: captured.file }
+        async (_run, _operation, _digest, baseline, request, member) => {
+          item = { baseline, request, path: operation.path, file: member ?? captured.file }
           return { commit: 'not_committed', usability: 'unverified', delivery: 'not_requested', diagnostics: [], insertedIds: [], input: request }
         }, current)
       positions.push(outcomes.length)
@@ -1435,7 +1441,8 @@ export class ComponentProjectFileCoordinator {
   }
 
   async execute(runId: string, operationId: string, requestDigest: string, name: ComponentProjectFileToolName, raw: unknown,
-    captureApply?: ComponentProjectFileHost['apply'], preparedDocument?: ComponentProjectSnapshot): Promise<ToolResult> {
+    captureApply?: (...args: [...Parameters<ComponentProjectFileHost['apply']>, member?: ComponentProjectFile]) => Promise<ContentApplyResult>,
+    preparedDocument?: ComponentProjectSnapshot): Promise<ToolResult> {
     let repairContext: { snapshot: ComponentProjectSnapshot; file: ComponentProjectFile; path: string; project?: string } | undefined
     try {
       const apply = captureApply ?? this.host.apply.bind(this.host)
@@ -1732,6 +1739,7 @@ export class ComponentProjectFileCoordinator {
         input = { ...input, pages }
         recordPageIssues(issues)
       }
+      let proposedMember: string | undefined
       if ('edits' in input) {
         if (file?.original)
           return failure('office-edit-required', '原件请用 project.apply 的 content 传 JSON 编辑指令。' + (file.note ?? ''))
@@ -1741,7 +1749,7 @@ export class ComponentProjectFileCoordinator {
         const owner = seen.file.target?.kind === 'instance' && baseline.model.project.instances[seen.file.target.instanceId]
         const programSource = seen.file.programMember || seen.file.webModule || seen.file.kind === 'html'
           && owner && !owner.authoring?.programLink && isLinkableProgram(baseline.model.project, owner)
-        const latest = programSource && baseline.revision !== current.revision
+        const latest = programSource && (baseline.revision !== current.revision || seen.file.programMember && !seen.captured)
           ? authoringFiles(current, scope?.state, seen.file).find(candidate => sameFile(seen.file, candidate)) : undefined
         let rebased = latest?.content
         for (const [index, edit] of input.edits.entries()) {
@@ -1758,6 +1766,7 @@ export class ComponentProjectFileCoordinator {
           }
           content = content.slice(0, start) + edit.new + content.slice(start + edit.old.length)
         }
+        if (seen.file.programMember) proposedMember = content
         if (latest && rebased !== undefined) {
           baseline = current
           file = latest
@@ -1936,22 +1945,29 @@ export class ComponentProjectFileCoordinator {
         if (input.intent && input.intent !== 'content' || input.region || 'from' in input && input.content !== undefined)
           return failure('program-content-required', '网页原稿请用 content 提交全文、edits 局部替换，或用 from 指定一份文件或成果。')
         if (!this.host.embeddedProgram) return failure('service-unavailable', '当前宿主无法更新工程内的网页原稿。')
-        const content = 'from' in input
+        let content = 'from' in input
           ? programMemberText(file.programMember.path, (await this.host.source(runId, input.from, baseline)).bytes)
           : input.content
         if (content === undefined) return failure('file-text-required', '来源无法按 UTF-8 文本读取，已保留网页原稿。')
-        // Changes to other members (including a new canvas title) belong to
-        // the next build. Only advance when this exact member is unchanged.
+        const submitted = copyComponentProjectFile(file, { content: proposedMember ?? content })
+        // A job's frozen input remains its basis even after a later file read.
         const source = 'from' in input ? resolveJobArtifactSource(input.from) : null
         const frozen = source?.kind === 'compute' ? this.computedMembers.get(runId)?.get(
           computedMemberKey(source.job, current.documentId, file.target.instanceId, file.programMember.path)) : undefined
-        if (baseline.revision !== current.revision || frozen !== undefined) {
+        if (baseline.revision !== current.revision || frozen !== undefined || !projectionEdit && seen && !seen.captured) {
           const observed = file
-          const latest = baseline.revision === current.revision ? observed
-            : authoringFiles(current, undefined, observed).find(candidate => sameFile(observed, candidate))
-          if (!latest || latest.content !== (frozen ?? observed.content) && latest.content !== content)
-            return failure('program-member-changed', '网页原稿已被修改或移除，已保留当前稿。请重新读取该文件并核对改动。',
-              { commit: 'not_committed', ...this.repairDetails(runId, current, observed, input.path, input.project) })
+          const latest = authoringFiles(current, undefined, observed).find(candidate => sameFile(observed, candidate))
+          const before = frozen ?? observed.content
+          const conflict = () => failure('program-member-changed', '网页原稿已被修改或移除，已保留当前稿。请重新读取该文件并核对改动。',
+            { commit: 'not_committed', ...this.repairDetails(runId, current, observed, input.path, input.project) })
+          if (latest?.content === undefined) return conflict()
+          if (latest.content !== before && latest.content !== content) {
+            const path = file.programMember.path
+            if (before === undefined || !/\.(?:[cm]?js|html?)$/i.test(path)) return conflict()
+            const plan = planProgramScriptMerge(before, latest.content, content, /\.html?$/i.test(path) ? 'html' : 'module')
+            if (plan.conflicts.length) return conflict()
+            content = mergedDocumentSource(plan)
+          }
           baseline = current
         }
         const { edits, readPaths, notices, diagnostics = [] } = await planProgramMemberEdit(baseline.model, file.target.instanceId,
@@ -1959,9 +1975,9 @@ export class ComponentProjectFileCoordinator {
         const reported = new Set(diagnostics.map(item => item.message))
         const result = await apply(runId, operationId, requestDigest, baseline, { intent: 'canonical', target: file.target, edits, readPaths,
           diagnostics: [...diagnostics, ...notices.filter(message => !reported.has(message))
-            .map(message => ({ level: 'warning' as const, code: 'program-original', message }))] })
+            .map(message => ({ level: 'warning' as const, code: 'program-original', message }))] }, submitted)
         return captureApply ? { kind: 'read', data: publicContentApplyReceipt(result) }
-          : this.contentReceipt(runId, input.project, input.path, baseline, file, result, scope)
+          : this.contentReceipt(runId, input.project, input.path, baseline, submitted, result, scope)
       }
       if (!file && isProjectPythonScript(input.path)) {
         if (scope && (scope.kind !== 'document' || scope.state) || input.intent && input.intent !== 'content')

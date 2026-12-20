@@ -1,11 +1,12 @@
 import type { AnyNode } from 'acorn'
-import { suggestClickAreas, type ClickArea } from './programCanvasAreas'
+import { canvasLists, suggestClickAreas, type ClickArea } from './programCanvasAreas'
 import { isFunction, number, property, scripts, string, syntax, type Syntax } from './programRouteSyntax'
 
 export type Scalar = string | number | boolean
 export type ProgramCell = { sheet: string; cell: string }
 type Field = { key: string; value: Scalar; source?: string; area?: ClickArea; reading?: ProgramCell }
-type Span = { start: number; end: number; subtract?: boolean }
+type Span = { start: number; end: number; subtract?: boolean
+  term?: { start: number; end: number; origin: string } }
 export interface ProgramDataRows {
   name: string
   key: string
@@ -170,10 +171,7 @@ function spreadSources(ast: Syntax) {
 }
 
 function inspect(html: string, pageName?: string, kind: 'html' | 'module' = 'html') {
-  const ast = syntax(scripts(html, kind).inputs)
-  const groups = programDataDeclarations(ast, pageName)
-  if (html.includes('fillRect')) suggestClickAreas(ast, groups)
-  return groups
+  return programDataDeclarations(syntax(scripts(html, kind).inputs), pageName)
 }
 
 function lookupKey(ast: Syntax, source: AnyNode) {
@@ -196,9 +194,33 @@ function lookupKey(ast: Syntax, source: AnyNode) {
   if (scalar(value) !== undefined || probe && probe !== row && !probe.startsWith(row + '/')) return key
 }
 
+const candidateKey = (key: string) => /^(id|key|slug|code)$/i.test(key)
+
+// A positional number may also look like a key. Follow the actual
+// object painted or returned by the point lookup.
+function canvasKeys(ast: Syntax, reader: AnyNode) {
+  const row = ast.ref(reader), keys = new Set<string>()
+  for (const use of ast.nodes) {
+    if (use !== reader && (!row || use.type !== 'Identifier' || ast.ref(use) !== row)) continue
+    const access = ast.parent(use)
+    if (access?.type === 'MemberExpression' && access.object === use) {
+      const key = property(access.property, access.computed)
+      if (!key) return
+      if (!candidateKey(key)) continue
+      const action = ast.parent(access)
+      if (action?.type === 'AssignmentExpression' && action.left === access ||
+        action?.type === 'UpdateExpression' || action?.type === 'UnaryExpression' && action.operator === 'delete') return
+      keys.add(key)
+    } else if (use !== reader && !(access && 'test' in access && access.test === use ||
+      access?.type === 'LogicalExpression' && access.left === use ||
+      access?.type === 'MemberExpression' && !access.computed && access.property === use)) return
+  }
+  if (keys.size) return keys
+}
+
 // Only narrow competing keys when every reference to this declaration
 // is accounted for. An alias or opaque callback can use another key.
-function lookupKeys(ast: Syntax, binding: string) {
+function lookupKeys(ast: Syntax, binding: string, readers?: Map<AnyNode, AnyNode>) {
   const keys = new Set<string>()
   let complete = true
   for (const node of ast.nodes) {
@@ -212,6 +234,13 @@ function lookupKeys(ast: Syntax, binding: string) {
     // elsewhere can also expose the nested list under a different name.
     if (ref !== binding) {
       if (parent?.type !== 'MemberExpression' || !property(parent.property, parent.computed)) complete = false
+      continue
+    }
+    const reader = readers?.get(node)
+    if (reader) {
+      const consumed = canvasKeys(ast, reader)
+      if (!consumed) complete = false
+      else for (const key of consumed) keys.add(key)
       continue
     }
     const key = lookupKey(ast, node)
@@ -232,6 +261,7 @@ function mergeKeys(fields: Field[], candidates: Field[], reads?: ReturnType<type
 
 export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge = false) {
   const sources = spreadSources(ast)
+  const canvas = canvasLists(ast)
   const groups: { model: ProgramDataRows; nodes: AnyNode[]; values: Map<string, Span>[]; offset: number; binding: string
     untrackedReads: boolean }[] = []
   for (const node of ast.nodes) {
@@ -240,7 +270,9 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
     if (!list || list.name === pageName) continue
     const rows: ProgramDataRows['rows'] = [], nodes: AnyNode[] = [], values: Map<string, Span>[] = []
     // An immediate map can redefine a lookup field on its result.
-    const reads = forMerge && ast.parent(node)?.type !== 'MemberExpression' ? lookupKeys(ast, list.binding) : undefined
+    const paired = canvas && (list.binding === canvas.drawing || list.binding === canvas.hit)
+    const reads = (forMerge || paired) && ast.parent(node)?.type !== 'MemberExpression'
+      ? lookupKeys(ast, list.binding, canvas?.readers) : undefined
     let unresolved = false
     for (const row of node.elements) {
       if (row?.type !== 'ObjectExpression') break
@@ -282,11 +314,10 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
       }
       const fields = [...editable.values()]
       const label = ['title', 'name', 'label', 'caption'].map(key => fields.find(f => f.key === key)?.value).find(Boolean)
-      const candidates = fields.filter(f => /^(id|key|slug|code)$/i.test(f.key))
-      // A control addresses a literal within a pinned revision. For merging,
-      // require all observed lookup keys, or all candidates when unreferenced.
-      // Never transfer an edit using the control's choice of a single field.
-      const keys = forMerge ? mergeKeys(fields, candidates, reads) : candidates.slice(0, 1)
+      const candidates = fields.filter(f => candidateKey(f.key))
+      // A paired move transfers a change between lists, just as a merge
+      // transfers it between revisions. Neither can rely on field order.
+      const keys = forMerge || paired ? mergeKeys(fields, candidates, reads) : candidates.slice(0, 1)
       const parts = keys.map(f => f.key + ':' + JSON.stringify(f.value)).sort()
       const complete = parts.length && (!forMerge || !keys.some(f => f.source))
       const id = !complete ? '@' + ast.key(row) : parts.length === 1 ? parts[0] : JSON.stringify(parts)
@@ -310,6 +341,7 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
     groups.push({ model, nodes, values, offset: ast.script(node).offset, binding: list.binding,
       untrackedReads: forMerge && !reads?.complete })
   }
+  if (canvas) suggestClickAreas(ast, groups, canvas)
   return groups
 }
 
