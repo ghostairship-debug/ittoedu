@@ -908,6 +908,7 @@ export class DocumentToolGateway implements ToolGateway {
       ? run.grant.fileAccess.permission === 'read-only' ? 'read' as const : 'write' as const : undefined
     const support = {
       ...this.hostTools.supportContext(), componentContent: !!this.options.componentContent,
+      imageRoles: this.hostTools.describeImages(runId),
       htmlElement: run.grant.contentOutput?.htmlElement === true,
       courseAuthoring: run.courseAuthoring, workbenchServices: !!run.grant.fileAccess,
       fileAccess: run.grant.fileAccess?.permission === 'read-only' ? 'read' as const : 'write' as const,

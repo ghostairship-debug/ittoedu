@@ -223,7 +223,9 @@ export const hostToolCatalog = (Object.keys(schema) as HostToolName[]).map(name 
 }, {
   capability: name === 'image.status' ? 'read' : 'resource', effect: name === 'image.status' ? null : 'image-generation', family: 'media',
   ...(name === 'image.status' ? {} : { exposure: 'direct' as const }),
-  supports: context => context.images !== false && (context.standaloneImage === true || hasRunWrite(context, ['course-instance'], 'course-v10')),
+  supports: context => context.images !== false
+    && (name === 'image.status' || context.imageRoles?.[name === 'image.generate' ? 'generate' : 'edit'].status !== 'unavailable')
+    && (context.standaloneImage === true || hasRunWrite(context, ['course-instance'], 'course-v10')),
   targets: (input, resolver) => 'application' in input && input.application ? handleToolTarget({ target: input.application.target }, resolver)
     : 'target' in input && input.target ? handleToolTarget({ target: input.target }, resolver) : [],
   handler: (context, input) => context.run(name, input),

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { ModelToolCall, ToolDefinition, ToolResult, ToolTarget } from '../../shared/workbench/tools'
 import type { DocumentKind } from '../../shared/workbench/document'
+import type { ImageRoleAvailabilitySnapshot } from '../../shared/workbench/toolPorts'
 
 export interface RunToolScope {
   kind: DocumentKind
@@ -16,6 +17,7 @@ export type ToolSupportContext = Partial<Record<'componentContent' | 'images' | 
   scopes?: readonly RunToolScope[]
   htmlElement?: boolean
   standaloneImage?: boolean
+  imageRoles?: ImageRoleAvailabilitySnapshot
   workspaceImages?: boolean
   projectFilesAccess?: 'read' | 'write'
   fileAccess?: 'read' | 'write'

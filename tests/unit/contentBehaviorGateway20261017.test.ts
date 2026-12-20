@@ -206,9 +206,9 @@ it('discloses frozen image readiness and reasons through the media family withou
   const connection = { id: 'private-connection', revision: 1, provider: 'openai', protocol: 'chatgpt-responses', baseURL: 'https://chatgpt.com/backend-api/codex',
     auth: { kind: 'oauth', credentialRef: 'private-credential-ref' }, accountId: 'private-account',
     billing: { kind: 'unknown' }, capabilities: { stream: 'unknown', tools: 'unknown', vision: 'unknown', reasoning: 'unknown' } } as const
-  let editReady = false
+  let editReady = false, generateReady = true
   const snapshot = vi.fn(async (role: ExecutionSelectionSnapshot['role']): Promise<ExecutionSelectionSnapshot> => {
-    if (role === 'imageEdit' && !editReady) throw new Error('private-credential-ref must never become a public error')
+    if (role === 'imageEdit' && !editReady || role === 'imageGenerate' && !generateReady) throw new Error('private-credential-ref must never become a public error')
     return { role, profileRevision: 1, profileUpdatedAt: '', connection, model: 'private-model', parameters: {} }
   })
   const roles = frozenImageRoles(snapshot)
@@ -235,5 +235,24 @@ it('discloses frozen image readiness and reasons through the media family withou
   const hint = openingImageHint(h.gateway.runImageRoles('blank'))
   expect(hint).toContain('image.generate')
   expect(hint).not.toMatch(/image\.edit|private-/)
+  const toolsFor = async (id: string, expected: string[]) => {
+    const generation = (names: readonly string[]) => names.filter(name => name === 'image.generate' || name === 'image.edit')
+    expect(generation(await h.gateway.discoverRunToolNames(id))).toEqual(expected)
+    await h.gateway.loadToolFamilies(id, ['media'], ['image.generate', 'image.edit', 'image.status'])
+    const names = (await h.gateway.describeRun(id)).map(tool => tool.name)
+    expect(generation(names)).toEqual(expected)
+    expect(names).toContain('image.status')
+    for (const name of ['image.generate', 'image.edit'])
+      expect((await h.gateway.resolveRunTool(id, name))?.name).toBe(expected.includes(name) ? name : undefined)
+  }
+  generateReady = false
+  await toolsFor('blank', ['image.generate'])
+  const start = (runId: string) => h.gateway.beginRun({ runId, actor: 'agent', documents: [],
+    fileAccess: { permission: 'workspace', workspaceRoot: process.cwd() } })
+  await start('no-images')
+  editReady = true
+  await toolsFor('no-images', [])
+  await start('editing')
+  await toolsFor('editing', ['image.edit'])
   expect(execute).not.toHaveBeenCalled()
 })
