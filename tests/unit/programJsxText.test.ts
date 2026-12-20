@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { programJsxCandidates } from '../../src/renderer/documents/programJsxText'
+import { programJsxCandidates } from '../../src/core/course/programJsxText'
 import { replaceJsxText } from '../../src/renderer/documentFiles/html/HtmlJsxTextEditor'
 
 it('offers matching JSX children without rewriting other tags, conditions or duplicate labels', () => {

@@ -6,7 +6,7 @@ import { newProgramMemberIssue, programCanvasEntry, programMemberText } from '..
 import { documentSourceReplacement, type SourceEdit } from '../../shared/document/sourceMerge'
 import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle } from '../documentFiles/PlainTextDocumentEditor'
 import { replaceJsxText } from '../documentFiles/html/HtmlJsxTextEditor'
-import { canvasCaptions, programJsxCandidates } from './programJsxText'
+import { canvasCaptions, programJsxCandidates } from '../../core/course/programJsxText'
 import type { ComponentAuthorField } from '../../shared/contracts/component-platform/runtime'
 import { programSourceFocus } from './programSourceFocus'
 import type { CapturedCourseTarget } from './CourseV10DocumentBridge'

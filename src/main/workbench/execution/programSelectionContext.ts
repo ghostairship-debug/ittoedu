@@ -2,6 +2,7 @@ import { componentProjectFiles, type projectEntryDirectory } from '../../../core
 import { literalTextMatches } from '../../../core/tools/literalTextSearch'
 import { webAuthorText } from '../../../core/course/webAuthorContent'
 import { singleProgramInstance } from '../../../core/course/embeddedProgram'
+import { programJsxLabels } from '../../../core/course/programJsxText'
 import { anchorOwnedDocumentAuthoring } from '../../../components/web/ownedDocumentIdentity'
 import { createHtmlSourceLocator } from '../../../shared/html/htmlSourceLocator'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
@@ -82,6 +83,7 @@ export function programSelectionContext(model: DocumentModel, entry: WebEntry, s
   let styleIndex: ReturnType<typeof indexStyleTargets> | undefined
   const observed = new Set<string>(), selectors = new Set<string>(), literals = new Set<string>(), attributes = new Set<string>()
   const captions = new Set<string>(), runtimeSelectors = new Set<string>()
+  const jsxCaptions: { tag: string; text: string }[] = []
   const add = (file: { path: string }, offset: number, text: string): SourceExcerpt => {
     observed.add(file.path)
     return { path: file.path, offset, text }
@@ -139,7 +141,11 @@ export function programSelectionContext(model: DocumentModel, entry: WebEntry, s
     }
     const span = located?.elementSpan ?? (field.sourceRegion?.kind === 'data' && field.sourceRegion.path?.join('.') === 'html'
       && source === (instance.data as { html?: string })?.html ? field.sourceRegion : undefined)
-    if (!span && binding?.baseline.trim()) captions.add(binding.baseline.trim())
+    if (!span && binding?.baseline.trim()) {
+      captions.add(binding.baseline.trim())
+      const tag = binding.path.at(-1)?.tag
+      if (tag && field.kind === 'text') jsxCaptions.push({ tag, text: binding.baseline })
+    }
     const start = span && span.end - span.start > 500 ? located?.valueSpan?.start ?? span.start : span?.start
     const element = span && start !== undefined ? add(html, start, source.slice(start, Math.min(span.end, start + 500))) : undefined
     // Recorded sibling indices are not the current order of a rebuilt list.
@@ -152,7 +158,7 @@ export function programSelectionContext(model: DocumentModel, entry: WebEntry, s
       business: programWritingContext(model, target) }
   })
   const related: (SourceExcerpt & { place?: string; status?: string })[] = [], styles: (SourceExcerpt & { conditions?: string[] })[] = []
-  const nearby = (file: PageTextScanInput, start: number, end: number) => {
+  const nearby = (file: Pick<PageTextScanInput, 'path' | 'text'>, start: number, end: number) => {
     const offset = Math.max(start - 92, file.text.lastIndexOf('\n', start - 1) + 1)
     if (related.some(hit => hit.path === file.path && hit.offset <= start && hit.offset + hit.text.length >= end)) return
     const dataLink = attributes.has(file.text.slice(start, end))
@@ -170,6 +176,17 @@ export function programSelectionContext(model: DocumentModel, entry: WebEntry, s
       return item && 'node' in item && !anchors[i] && !item.business
     }))
     for (const hit of data) related.push({ ...add(hit.file, hit.offset, hit.text), place: hit.place, status: hit.status })
+    // The stored JSX literal can predate the local override. A match supplies
+    // source context, never the identity of a rendered component instance.
+    if (jsxCaptions.length) {
+      const members = files.flatMap(file => file.target?.kind === 'instance' && file.target.instanceId === id && file.programMember
+        ? [{ path: file.path, get source() { return file.content } }] : [])
+      for (const label of programJsxLabels(members)) {
+        if (related.length >= 7) break
+        if (jsxCaptions.some(caption => caption.tag === label.tag && caption.text === label.text))
+          nearby({ path: label.path, text: label.source }, label.node.start, label.node.end)
+      }
+    }
     // Keep independent terms such as keys and fixed control labels. A second
     // caption search mustn't fill a keyed row's context with its namesakes.
     for (const caption of captions) if (selection.length !== 1 || !data.some(hit => hit.text.includes(caption))) literals.add(caption)

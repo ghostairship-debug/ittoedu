@@ -1,4 +1,4 @@
-import { parseSourceSyntax, type SourceSyntaxNode } from '../../core/components/compilation/liveSourceReferences'
+import { parseSourceSyntax, type SourceSyntaxNode } from '../components/compilation/liveSourceReferences'
 import type { HtmlJsxText } from '../../shared/workbench/htmlPreview'
 import type { ComponentAuthorRecord } from '../../shared/contracts/component-platform/runtime'
 
@@ -29,8 +29,10 @@ export function canvasCaptions(records: Record<string, ComponentAuthorRecord> = 
 export function programJsxLabels(files: readonly File[]) {
   const matches: Label[] = []
   for (const file of files) {
-    const { path, source } = file
-    if (!source || !/\.[jt]sx$/i.test(path)) continue
+    const { path } = file
+    if (!/\.[jt]sx$/i.test(path)) continue
+    const { source } = file
+    if (!source) continue
     const visit = (value: unknown, parents = '') => {
       if (Array.isArray(value)) return value.forEach(item => visit(item, parents))
       if (!value || typeof value !== 'object' || !('type' in value)) return

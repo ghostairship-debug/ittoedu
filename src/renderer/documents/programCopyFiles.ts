@@ -7,7 +7,7 @@ import { workbookMergeCopies } from '../../shared/workbench/workbookRuntime'
 import { planProgramScriptMerge } from '../../shared/html/programScriptMerge'
 import { mergedDocumentSource, type DocumentSourceMerge } from '../../shared/document/sourceMerge'
 import { planProgramMemberMerge } from './programMemberMerge'
-import { canvasCaptions, programJsxLabels } from './programJsxText'
+import { canvasCaptions, programJsxLabels } from '../../core/course/programJsxText'
 import type { ComponentAuthoring } from '../../shared/contracts/component-platform'
 
 type TextRebinding = { key: string; from: string; to: string }

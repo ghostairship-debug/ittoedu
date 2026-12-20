@@ -58,6 +58,37 @@ it('identifies unsaved copy among repeated labels without sending replaced words
   expect(programSelectionContext(model, projectEntryDirectory(model)!, [], '调整线路', model)?.unsavedText).toBeUndefined()
 })
 
+it('shows matching JSX source beside a canvas edit without making a component instance into a source anchor', async () => {
+  const { model, id } = await program('')
+  const entry = 'index.html', files = new Map([
+    [entry, '<main id="app"></main>'],
+    ['src/First.tsx', 'export const First = () => <h2>\n  出发\n</h2>'],
+    ['src/Other.jsx', 'export const Other = () => <h2>{"出发"}</h2>'],
+    ['src/Unrelated.tsx', 'export const Third = () => <><h3>出发</h3><h2>等候</h2></>'],
+  ])
+  const source = await readVersionProgramFiles({ paths: [...files.keys()], async read(path) { return Buffer.from(files.get(path)!) } }, entry)
+  const instance = model.project.instances[id]!
+  const prepared = await prepareWorkspaceProgram({ ...source, instance, assetVersions: {} })
+  const siblings = new Map([...files].slice(1).map(([name, text]) => [name, Buffer.from(text)]))
+  const { edits } = planProgramAdoption(model, instance, { source: { ...prepared, version: source.version, paths: source.paths,
+    original: captureProgramOriginal(entry, source.entryBytes, siblings) } })
+  const adopted = new CourseV10Driver().apply(model, captureComponentOperation(model.project, edits))
+  const binding = { kind: 'dom' as const, baseline: '出发', path: [{ tag: 'body', index: 1 }, { tag: 'h2', index: 0 }] }
+  if (adopted.kind !== 'course-v10') throw new Error('Expected a GLX project')
+  adopted.project.instances[id]!.authoring!.records = { title: { kind: 'text', binding, overrides: { text: '等候' } } }
+  const target = courseAuthorFieldTarget(id, { instanceId: id, kind: 'text', authorKey: 'title', initialValue: '等候',
+    bindingStatus: 'bound', binding })
+  const context = programSelectionContext(adopted, projectEntryDirectory(adopted)!, [target], '看看标题')!
+  expect(context.focus[0]).toMatchObject({ overrides: { text: '等候' } })
+  expect(context.anchors).toEqual([undefined])
+  expect(context.related?.map(hit => hit.path.split('/').at(-1)).sort()).toEqual(['First.tsx', 'Other.jsx'])
+  for (const hit of context.related!) {
+    const source = files.get(hit.path.slice(hit.path.lastIndexOf('src/')))!
+    expect(source.slice(hit.offset, hit.offset + hit.text.length)).toBe(hit.text)
+    expect(hit.text).toContain('出发')
+  }
+})
+
 it.each(['dataset.id', 'value'])('relates a %s keyed caption to real JS data and responsive CSS in separate original files', async key => {
   const { id, model } = await program('')
   const entry = 'index.html', files = new Map([
