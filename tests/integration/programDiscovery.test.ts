@@ -93,11 +93,11 @@ async function withEditor(run: (page: import('playwright').Page) => Promise<void
       import { discoverProgramLocations } from "/src/renderer/course/programDiscovery.ts"
       import { createDomAuthoring } from "/src/components/web/authoringDom.ts"
       import { authorRouteForSource, revealWebAuthorLocation } from "/src/components/web/authoringLocation.ts"
-      import { plotReadings } from "/src/renderer/course/programWorkbookPlot.ts"
+      import { plotCells, plotReadings } from "/src/renderer/course/programWorkbookPlot.ts"
       import { linkedWorkbookCells } from "/src/renderer/course/programCellReadings.ts"
       import { plotColors } from "/src/renderer/course/programPlotPaint.ts"
       import { elementPaintOrigin } from "/src/player/htmlPreview/elementPaintOrigin.ts"
-      Object.assign(window, { plotColors, elementPaintOrigin, plotReadings, linkedWorkbookCells, discover: discoverProgramLocations, createDomAuthoring, authorRouteForSource, revealWebAuthorLocation })
+      Object.assign(window, { plotColors, elementPaintOrigin, plotCells, plotReadings, linkedWorkbookCells, discover: discoverProgramLocations, createDomAuthoring, authorRouteForSource, revealWebAuthorLocation })
     </script>`)
   })
   const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
@@ -245,11 +245,20 @@ it('compares loaded plot styles against the published cells and opens by current
       const cells = Reflect.get(window, 'linkedWorkbookCells')({ assets: {} }, instance)
       const compare = () => Reflect.get(window, 'plotReadings')(instance, cells, new AbortController().signal)
       const result = await compare()
-      return { effects: [...result], reused: result === await compare(), frames: window.frames.length,
+      const locate = Reflect.get(window, 'plotCells')
+      const first = [...result.keys()][0]
+      const selected = locate(first, result, cells)
+      const moved = (path: string, ref: string) => {
+        const key = JSON.stringify({ path, style: JSON.stringify(['left', '21%']) })
+        return locate(first, new Map([[key, [ref]]]), cells, selected).map((cell: {address: string}) => cell.address)
+      }
+      const path = JSON.parse(first).path
+      const follow = [moved(path, 'Now!B3'), moved(path, 'Now!G2'), moved('other', 'Now!B3')]
+      return { follow, effects: [...result], reused: result === await compare(), frames: window.frames.length,
         intact: values === instance.authoring.workbookProgram.values }
     })
     const line = JSON.stringify({ path: JSON.stringify([['div', 'line', '']]), style: JSON.stringify(['left', '20%']) })
-    expect(actual).toEqual({ effects: [[line, ['Now!B3']]], reused: true, frames: 0, intact: true })
+    expect(actual).toEqual({ follow: [['Now!B3'], [], []], effects: [[line, ['Now!B3']]], reused: true, frames: 0, intact: true })
   })
 }, 20_000)
 

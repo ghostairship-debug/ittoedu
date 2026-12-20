@@ -77,3 +77,21 @@ export async function plotReadings(instance: ComponentInstance, cells: ReturnTyp
   if (!signal.aborted) observations.set(instance, effects)
   return effects
 }
+
+type Cells = ReturnType<typeof linkedWorkbookCells>
+
+// Geometry identifies the first pick. Editing a reading can move the mark:
+// require that its unique path still responds to the same published field.
+// Always offer the freshly resolved cell, never reopen a previous address.
+export function plotCells(mark: string, effects: Effects, cells: Cells, previous?: Cells) {
+  const addresses = effects.get(mark)
+  if (addresses) return cells.filter(cell => addresses.includes(cell.address))
+  if (!previous?.length) return []
+  const { path } = JSON.parse(mark)
+  for (const [key, current] of effects) {
+    if (JSON.parse(key).path !== path) continue
+    return cells.filter(cell => current.includes(cell.address) && previous.some(old => old.assetId === cell.assetId
+      && old.reading.sheet === cell.reading.sheet && old.reading.cell === cell.reading.cell))
+  }
+  return []
+}

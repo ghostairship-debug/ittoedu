@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useId, useMemo, useState, useSyncExternalSto
 import { ColorInput, normalizeOpaqueColor } from '../ColorInput'
 import { plotColors } from '../../course/programPlotPaint'
 import type { ComponentInstance } from '../../../shared/contracts/component-platform/project'
-import { plotReadings, programPlot, subscribeProgramPlot } from '../../course/programWorkbookPlot'
+import { plotCells, plotReadings, programPlot, subscribeProgramPlot } from '../../course/programWorkbookPlot'
 import type { linkedWorkbookCells, workbookCellContext } from '../../course/programCellReadings'
 import { OfficeSession, originalWorkbookTarget } from '../workspaces/EmbeddedOfficeEditor'
 
@@ -17,22 +17,24 @@ export interface ProgramWorkbookLookup {
 
 export function ProgramWorkbookCells({ documentId, cells, context, matched, instance, plotMark, source }: ProgramWorkbookLookup & { matched?: boolean }) {
   const plot = useSyncExternalStore(subscribeProgramPlot, () => programPlot(instance))
-  const [result, setResult] = useState<{ instance: ComponentInstance; effects: Map<string, string[]> }>()
-  const compare = useEffectEvent((owner: ComponentInstance, signal: AbortSignal) => plotReadings(owner, cells, signal))
-  // A workbook edit replaces the instance. Only show an origin if the same
-  // rendered path and geometry still respond in the new projection.
+  const [result, setResult] = useState<{ instance: ComponentInstance; mark: string; cells: ProgramWorkbookLookup['cells'] }>()
   const mark = plot?.mark ?? plotMark
   const inspecting = mark ? instance : undefined
-  useEffect(() => {
-    if (!inspecting) return
-    const controller = new AbortController()
-    void compare(inspecting, controller.signal).catch(() => new Map()).then(effects => {
-      if (!controller.signal.aborted) setResult({ instance: inspecting, effects })
+  const compare = useEffectEvent(async (owner: ComponentInstance, selected: string, signal: AbortSignal) => {
+    const effects = await plotReadings(owner, cells, signal).catch(() => new Map())
+    if (signal.aborted) return
+    setResult(previous => {
+      const prior = previous?.mark === selected && previous.instance.id === owner.id ? previous.cells : undefined
+      return { instance: owner, mark: selected, cells: plotCells(selected, effects, cells, prior) }
     })
+  })
+  useEffect(() => {
+    if (!inspecting || !mark) return
+    const controller = new AbortController()
+    void compare(inspecting, mark, controller.signal)
     return () => controller.abort()
-  }, [inspecting])
-  const effects = result && result.instance === instance ? result.effects : undefined
-  const responds = mark ? effects?.get(mark) : undefined
+  }, [inspecting, mark])
+  const responds = result && result.instance === instance && result.mark === mark ? result.cells : undefined
   const colors = useMemo(() => plot && source ? plotColors(source.html, plot.paints) : [], [plot, source?.html])
   const prefix = useId()
   const books = new Map<string, string>()
@@ -73,11 +75,10 @@ export function ProgramWorkbookCells({ documentId, cells, context, matched, inst
         </div>
       })}
       {mark && <div style={{ height: '4.6rem', overflow: 'auto' }} aria-live="polite">
-        <p className="property-hint">{!effects ? '正在副本中对照原表读数…'
+        <p className="property-hint">{!responds ? '正在副本中对照原表读数…'
           : responds?.length ? '单格加 1 时，副本里的定位或尺寸样式改变。' : '未找到会改变这里样式的读数。'}</p>
-        {responds?.map(address => {
-          const cell = cells.find(item => item.address === address)
-          if (!cell) return null
+        {responds?.map(cell => {
+          const { address } = cell
           const hint = hints?.sources === sources ? hints.values.get(cell.assetId)?.(cell.current) : undefined
           return <button type="button" className="secondary-button" key={address} title={hint}
             onClick={() => edit(cell)}>定位原格 · {address}（{String(cell.value)}）</button>
