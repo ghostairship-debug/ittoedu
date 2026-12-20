@@ -6,7 +6,7 @@ import { readFileSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createTextComponentData } from '../../src/components/text/data'
 import { createVideoData } from '../../src/components/media/data'
-import type { ComponentRuntimeScope, CourseProjectV10 } from '../../src/shared/contracts/component-platform'
+import type { ComponentLayoutInput, ComponentRuntimeScope, CourseProjectV10 } from '../../src/shared/contracts/component-platform'
 import type { textRuntimeImplementation } from '../../src/components/text/runtime'
 import type { createComponentSpatialAdapter, createComponentSpatialCameraPort } from '../../src/player/surfaces/spatial/componentSpatialAdapter'
 import type { createVideoRuntimeImplementation } from '../../src/components/media/runtime'
@@ -32,6 +32,46 @@ beforeAll(async () => {
   browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
 })
 afterAll(async () => { await browser?.close() })
+
+it('keeps a blank flow paragraph one styled line high without adding text or expanding hidden or framed layers', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.addScriptTag({ content: bundle })
+    const paragraph = createTextComponentData('')
+    Object.assign(paragraph.appearance, { fontSize: 20, lineHeight: 1.5 })
+    const result = await page.evaluate(async data => {
+      const { textRuntimeImplementation } = (window as unknown as { auditNative: ProbeApi }).auditNative
+      const root = document.createElement('div')
+      document.body.append(root)
+      const scope: ComponentRuntimeScope = { instanceId: 'line', generation: 1, runScopeId: 'probe', signal: new AbortController().signal,
+        isActive: () => true, cleanup() {}, target: () => null, state: { get: () => undefined, set() {}, subscribe: () => () => {} },
+        events: { emit() {}, subscribe: () => () => {} } }
+      const instance = { id: 'line', definitionId: 'text', data: JSON.parse(JSON.stringify(data)) }
+      let placement: ComponentLayoutInput = { mode: 'flow-content', inlineSize: 360 }
+      let notify!: (input: ComponentLayoutInput) => void
+      const handle = await textRuntimeImplementation.mount({ instance, root, scope, layout: {
+        read: () => placement, reportSize() {}, subscribe(listener) { notify = listener; return () => {} },
+      } })
+      const height = () => root.getBoundingClientRect().height
+      const line = height(), text = root.textContent
+      root.hidden = true
+      const hidden = height()
+      root.hidden = false
+      await handle.update({ ...instance, data: { ...instance.data, appearance: { ...data.appearance, fontSize: 32 } } })
+      const larger = height()
+      root.style.height = '8px'
+      notify(placement = { mode: 'free-frame', inlineSize: 360, blockSize: 8 })
+      const framed = root.scrollHeight
+      const frameMinimum = root.querySelector<HTMLElement>('[data-text-component-content]')!.style.minBlockSize
+      root.style.height = ''
+      notify(placement = { mode: 'flow-content', inlineSize: 360 })
+      const restored = height()
+      handle.dispose()
+      return { line, text, hidden, larger, framed, frameMinimum, restored }
+    }, paragraph)
+    expect(result).toEqual({ line: 30, text: '', hidden: 0, larger: 48, framed: 8, frameMinimum: '', restored: 48 })
+  } finally { await page.close() }
+})
 
 it('text initial hidden mount uses the formal frame and keeps placement updates in the same runtime', async () => {
   const page = await browser.newPage()

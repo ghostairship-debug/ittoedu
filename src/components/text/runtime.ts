@@ -70,6 +70,12 @@ function mounted<Data>(initial: ComponentInstance<Data>, scope: ComponentRuntime
       const natural = placement?.mode === 'flow-content'
       element.style.display = natural ? 'block' : 'flex'
       element.style.height = natural ? 'auto' : '100%'
+      // Keep the editor's empty paragraph line in the page without inserting
+      // a character into the authored text. Its line height belongs to the run.
+      if (natural && !element.textContent) {
+        const content = element.querySelector<HTMLElement>('[data-text-component-content]')
+        if (content) content.style.minBlockSize = '1lh'
+      }
     }
     measure(placement)
   }
