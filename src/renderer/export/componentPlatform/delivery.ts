@@ -4,13 +4,12 @@ import { builtinWebRouteSource } from '../../../core/components/source/builtinSo
 import { webNetworkDiagnostics } from '../../../core/publish/componentPlatform/buildPublishedCourseV3'
 import { htmlDocumentKind } from '../../../shared/html/documentKind'
 import { standaloneProgramHtml } from '../../composition/programOriginal'
-import { collectBundledFontFamiliesInUse } from '../bundledFontEmbedding'
 import type { PublishedCourseV3 } from '../../../shared/contracts/component-platform/published'
 import type { CourseDeliverySnapshot } from '../../app/courseDeliverySnapshot'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { exportSuggestedName } from '../../../shared/workbench/documentDelivery'
 import { isLinkableProgram } from '../../../core/course/embeddedProgram'
-import { buildComponentHtml, buildComponentPublished, buildComponentWebPackage, buildNativeWebPackage, type ComponentCompilePort } from './buildHtml'
+import { buildComponentHtml, buildComponentPublished, buildComponentWebPackage, buildNativeWebPackage, nativeWebFonts, type ComponentCompilePort } from './buildHtml'
 import { buildComponentPptx } from './pptx'
 import { buildComponentDocx } from './document'
 import { buildComponentPrintHtml, composeComponentPrintHtml } from './print'
@@ -77,7 +76,7 @@ function needsWebHost(source: string) {
   return /\b(?:courseProgressReady|courseNavigationReady|__runtime\.activity|__guolingRuntimeActivity)\b/.test(source)
 }
 
-async function nativeWebDelivery(snapshot: DocumentSnapshot, compile: ComponentCompilePort) {
+async function nativeWebDelivery(snapshot: DocumentSnapshot, packaged: boolean, compile: ComponentCompilePort) {
   const model = snapshot.model
   if (model.kind !== 'course-v10') return
   const { project } = model, id = project.entry?.rootInstanceId
@@ -96,14 +95,17 @@ async function nativeWebDelivery(snapshot: DocumentSnapshot, compile: ComponentC
   if (!implementation || implementation.kind === 'source' && !await builtinWebRouteSource(implementation.source)) return
   const data = item.data as WebData
   if (data.lessonPages || data.authoringRecords || htmlDocumentKind(data.html.replace(/^\uFEFF/, '')) !== 'document'
-    || needsWebHost(data.html) || Object.values(data.modules ?? {}).some(needsWebHost)
-    || collectBundledFontFamiliesInUse(data).length) return
+    || needsWebHost(data.html) || Object.values(data.modules ?? {}).some(needsWebHost)) return
   try {
-    const graph = webModuleCompilationInput(data)
-    const { html, notices, urls } = await standaloneProgramHtml(model, item.id, graph ? compile : undefined)
-    return { html, urls, diagnostics: [
+    // A source directory may keep separate scripts or images that the
+    // current runnable document has already incorporated.
+    const projected = webModuleCompilationInput(data) || (item.authoring?.programOriginal?.files.length ?? 0) > 1
+    const page = await standaloneProgramHtml(model, item.id, projected ? compile : undefined)
+    const { html, fonts, diagnostics } = await nativeWebFonts(page.html, packaged)
+    return { html, urls: page.urls, fonts, diagnostics: [
+      ...diagnostics,
       ...webNetworkDiagnostics(data, ['instances', item.id, 'data']),
-      ...notices.map(message => ({ code: 'program-source', message, instanceId: item.id })),
+      ...page.notices.map(message => ({ code: 'program-source', message, instanceId: item.id })),
     ] }
   } catch {
     // A directory or a resource that cannot be inlined still has the normal
@@ -184,13 +186,13 @@ export async function buildComponentDelivery(snapshot: CourseDeliverySnapshot, f
   const selectedPages = componentDeliveryPages(surfaces, format === 'single-html' || format === 'web-package' ? undefined : choices.pageIds)
   const native = !choices.programId && (format === 'web-package'
     || format === 'single-html' && options.singleHtmlMode !== 'online-lightweight')
-    ? await nativeWebDelivery(webSnapshot, input => options.compile(input, options.signal, options.onProgress)) : undefined
+    ? await nativeWebDelivery(webSnapshot, format === 'web-package', input => options.compile(input, options.signal, options.onProgress)) : undefined
   if (format === 'single-html') {
     const result = native ?? await buildComponentHtml(webSnapshot, options.compile, options.singleHtmlMode, options.signal, options.onProgress)
     note(result.diagnostics)
     artifacts.push({ suggestedName: choices.programId ? exportSuggestedName(webSnapshot, 'html-offline') : `${project.title}.html`, extension: 'html', html: result.html })
   } else if (format === 'web-package') {
-    const result = native ? { diagnostics: native.diagnostics, bytes: buildNativeWebPackage(native.html, native.urls) }
+    const result = native ? { diagnostics: native.diagnostics, bytes: buildNativeWebPackage(native.html, native.urls, native.fonts) }
       : await buildComponentWebPackage(webSnapshot, options.compile, options.signal, options.onProgress)
     note(result.diagnostics)
     artifacts.push({ suggestedName: choices.programId ? exportSuggestedName(webSnapshot, format) : `${project.title}-网页包.zip`, extension: 'zip', bytes: result.bytes })

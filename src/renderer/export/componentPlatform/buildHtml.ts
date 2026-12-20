@@ -4,6 +4,7 @@ import { buildPublishedCourseV3 } from '../../../core/publish/componentPlatform'
 import { buildCompiledSingleHtml } from '../../../core/publish/componentPlatform/buildSingleHtml'
 import { base64ToBytes, bytesToBase64 } from '../../../shared/base64'
 import { createResourceContentIndex, type ResourceContent } from '../../../shared/resourceContent'
+import { applyPageDraftStyle } from '../../../shared/html/pageDraftStyle'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { mapSrcsetUrls } from '../../../shared/html/responsiveImage'
 import type { CompiledCoursePlayback } from '../../../core/publish/componentPlatform/compiledContract'
@@ -79,10 +80,32 @@ function packageAssetWriter(files: Zippable) {
   }
 }
 
+type DeliveryFonts = ReturnType<typeof resolveEmbeddedBundledFonts>
+
+function addPackageFonts(files: Zippable, fonts: DeliveryFonts) {
+  // WOFF2 data already uses Brotli compression. Keep text and fallback scripts compressed.
+  for (const [name, bytes] of Object.entries(bundledFontPackageFiles(fonts, 'fonts'))) {
+    files[name] = name.endsWith('.woff2') ? [bytes, { level: 0 }] : bytes
+  }
+  if (fonts.length) files['THIRD_PARTY_NOTICES.md'] = strToU8(bundledFontNoticeMarkdown(fonts, 'fonts'))
+}
+
+/** The standalone document owns its fonts. Keep metadata ahead of the
+ * embedded faces and let the author's own CSS follow them as in playback. */
+export async function nativeWebFonts(html: string, packaged: boolean) {
+  const payload = { html }
+  await prepareBundledFontEmbedding(payload)
+  const fonts = resolveEmbeddedBundledFonts(payload)
+  const css = packaged ? bundledFontRelativeUrlCss(fonts, 'fonts') : bundledFontDataUrlCss(fonts)
+  const notice = packaged ? '' : bundledFontNoticeHtmlComment(fonts)
+  return { html: applyPageDraftStyle(html, css) + notice, fonts, diagnostics: fontDiagnostics(payload, fonts) }
+}
+
 /** Use relative URLs only for bound media in passive markup. JS and data
  * retain the portable form, including fetch() on file:// and module URLs. */
-export function buildNativeWebPackage(source: string, urls: ReadonlyMap<string, string>) {
+export function buildNativeWebPackage(source: string, urls: ReadonlyMap<string, string>, fonts: DeliveryFonts) {
   const files: Zippable = {}
+  addPackageFonts(files, fonts)
   if (urls.size) {
     const bound = new Set(urls.values()), content = createResourceContentIndex(), store = packageAssetWriter(files)
     const media = mediaProjection((url, mime, bytes) => store(content.add(bytes), mime), bound)
@@ -110,11 +133,7 @@ export async function buildComponentWebPackage(snapshot: DocumentSnapshot, compi
   await prepareBundledFontEmbedding(result.payload)
   signal?.throwIfAborted()
   const fonts = resolveEmbeddedBundledFonts(result.payload)
-  // WOFF2 data already uses Brotli compression. Keep text and fallback scripts compressed.
-  for (const [name, bytes] of Object.entries(bundledFontPackageFiles(fonts, 'fonts'))) {
-    files[name] = name.endsWith('.woff2') ? [bytes, { level: 0 }] : bytes
-  }
-  if (fonts.length) files['THIRD_PARTY_NOTICES.md'] = strToU8(bundledFontNoticeMarkdown(fonts, 'fonts'))
+  addPackageFonts(files, fonts)
   const compiled=await compileCoursePlayback(result.payload,{document,signal,renderBuiltin:(instance,key,project)=>renderCompiledBuiltin(instance,key,project,document)})
   externalizeCompiledMedia(compiled, (_url, mimeType, bytes) => {
     signal?.throwIfAborted()

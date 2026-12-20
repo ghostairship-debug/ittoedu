@@ -127,6 +127,34 @@ it('exports the whole native document with its viewport and current edits from t
   }
 })
 
+it('ships the active page with its font files and licence without adding the course player', async () => {
+  registerBundledFontEmbedSource(resolveEmbeddableBundledFonts)
+  const { project, snapshot } = documentProgram()
+  const app = project.instances.app!
+  app.data = { html: '<!DOCTYPE html><HTML><HEAD><meta charset="utf-8"><title>周末夜读</title>' +
+    '<style>body{font:16px/1.6 "Noto Sans SC",sans-serif}</style></HEAD>' +
+    '<body><h1>手改</h1><script>window.seats=7</script></body></HTML>' }
+  const delivery = courseDeliverySnapshot(snapshot)!
+  const single = (await buildComponentDelivery(delivery, 'single-html', { compile })).artifacts[0].html!
+  const files = unzipSync((await buildComponentDelivery(delivery, 'web-package', { compile })).artifacts[0].bytes!)
+  const entry = strFromU8(files['index.html'])
+  for (const text of [single, entry]) {
+    expect(text.trimStart()).toMatch(/^<!DOCTYPE html>/)
+    expect(text).toContain('<title>周末夜读</title>')
+    expect(text).toContain('<h1>手改</h1><script>window.seats=7</script>')
+    expect(text).toContain('@font-face')
+    expect(text).not.toContain('id="course-data"')
+    expect(text.indexOf('<meta charset')).toBeLessThan(text.indexOf('@font-face'))
+  }
+  expect(single).toContain('data:font/woff2;base64,')
+  expect(single).toContain('SIL OPEN FONT LICENSE')
+  expect(entry).not.toContain('data:font/woff2')
+  const faces = Object.keys(files).filter(name => name.endsWith('.woff2'))
+  expect(faces.length).toBeGreaterThan(0)
+  for (const face of faces) expect(entry).toContain(face)
+  expect(strFromU8(files['THIRD_PARTY_NOTICES.md'])).toContain('SIL OPEN FONT LICENSE')
+})
+
 it('keeps a native package responsive with bound media beside the page and script reads inline', async () => {
   const { project, snapshot } = documentProgram()
   if (snapshot.model.kind !== 'course-v10') throw new Error('course')

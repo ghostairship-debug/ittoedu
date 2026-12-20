@@ -4,7 +4,10 @@ import { parse } from 'parse5'
 export function applyPageDraftStyle(content: string, sharedCss?: string): string {
   // A surface structure also accepts an object draft as JSON.
   if (!sharedCss || content.trimStart().startsWith('{')) return content
-  const document = parse(content, { sourceCodeLocationInfo: true })
+  // parse5 receives decoded text. A byte-order mark here would create
+  // a synthetic body before the real head, placing CSS before the doctype.
+  const bom = content.startsWith('\uFEFF') ? 1 : 0
+  const document = parse(content.slice(bom), { sourceCodeLocationInfo: true })
   const html = document.childNodes.find(node => 'tagName' in node && node.tagName === 'html')
   const head = html && 'childNodes' in html
     ? html.childNodes.find(node => 'tagName' in node && node.tagName === 'head') : undefined
@@ -20,5 +23,6 @@ export function applyPageDraftStyle(content: string, sharedCss?: string): string
     }
   }
   const css = sharedCss.replace(/<(?=\/style[\t\n\f\r />])/gi, '<\\')
+  offset += bom
   return content.slice(0, offset) + '<style>' + css + '</style>' + content.slice(offset)
 }

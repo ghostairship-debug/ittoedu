@@ -232,7 +232,7 @@ export async function programFilesWithCanvas(target: ProgramTarget, id: string, 
     notices.push('页面文字替换规则保留在入口文件末尾，脚本生成文字后仍会应用。')
   }
   for (const [path, text] of canvas?.changed ?? []) if (path !== entry) files[path] = encoder.encode(programMemberWithBom(files[path], text))
-  if (compile) files[entry] = encodePortableHtml(await portablePrograms(id, html, scripts, compile))
+  if (compile) files[entry] = encodePortableHtml(await portablePrograms(id, html, Object.keys(scripts).length ? scripts : undefined, compile))
   else files[entry] = original ? encoder.encode(programMemberWithBom(files[entry], html)) : encodePortableHtml(unpackClassicScripts(html, files))
   return { name, entry, files, notices, urls }
 }

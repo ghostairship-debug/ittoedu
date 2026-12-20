@@ -51,9 +51,10 @@ export function getBuiltinComponentSource(key: string): SourceImplementation | u
 
 export const builtinComponentSourceKeys: readonly string[] = Object.freeze(Object.keys(entries))
 
-// These embedded Web modules predate the bookmark and camera schema fields.
+// These embedded Web modules predate optional authoring schema fields.
 // Their handlers are unchanged. Do not extend this to arbitrary user modules.
 const previousWebModules = new Set([
+  'ba10312f650700d6490ae3ddd055ed92694c442392eeb2087751c9e0242b6813', // ec8784941, before jsxLiteral
   'e7b4d7b33c61febaf514d6927a2c769aaa7cddcda1bba3dcc339c7b62d4ae5d3',
   '96042ef0c9a1e6067e05572735be472ea3e307b1c5980bd14a541f17984590af',
 ])
