@@ -174,13 +174,14 @@ it('receives a page described by its intended use without treating the descripti
   expect(documents.registry.list()).toMatchObject([{ binding: { kind: 'untitled' }, dirty: true, model: { source: page } }])
 })
 
-it('patches the current untitled web page from the human revision without needing a filename', async () => {
+it.each([false, true])('patches the current untitled web page from the human revision without needing a filename (expanded=%s)', async expanded => {
   const human = page.replace('开放日', '校园开放日')
   const updated = human.replace('9 席', '4 席')
   const { documents, send, bodies } = await desktop((_, index) => {
     if (!index) return draftCall()
     if (index === 1) return page
-    return index === 2 ? { name: 'file.patch', input: { oldText: '9 席', newText: '4 席' } } : updated
+    if (expanded && index === 2) return { name: 'tools.load', input: { query: 'file.patch' } }
+    return index === (expanded ? 3 : 2) ? { name: 'file.patch', input: { oldText: '9 席', newText: '4 席' } } : updated
   })
   await send('做一页开放日报名网页，有可点击的报名按钮。')
   expect(names(bodies[0])).toContain(wire('file.create'))
@@ -192,13 +193,37 @@ it('patches the current untitled web page from the human revision without needin
   const follow = await send('只把名额改为四席，保留我改的标题。', {
     documents: [{ documentId, epoch, revision: current.revision, writable: [{ kind: 'document' }] }],
   })
-  expect(follow.tools).toMatchObject([{ call: { name: 'text.replace' }, result: { result: { status: 'applied', documentId } } }])
+  expect(follow.tools).toHaveLength(expanded ? 2 : 1)
+  expect(follow.tools.at(-1)).toMatchObject({ call: { name: 'text.replace' }, result: { result: { status: 'applied', documentId } } })
   expect(follow.messages.at(-1)?.content).toBe(updated)
-  expect(bodies).toHaveLength(4)
+  expect(bodies).toHaveLength(expanded ? 5 : 4)
+  if (expanded) expect(parameters(bodies[3], 'file.patch')).toMatchObject({ anyOf: [
+    { required: ['oldText', 'newText'] }, { required: expect.arrayContaining(['path']) },
+  ] })
   expect(names(bodies[2])).toContain(wire('file.patch'))
   expect(JSON.stringify(bodies[2].messages)).not.toMatch(/currentDocuments|material\.list|task\.note|<h1>开放日<\/h1>/)
   expect(bodies[2].messages.some(message => String(message.content).includes(human))).toBe(true)
   expect(documents.registry.list()).toMatchObject([{ documentId, dirty: true, model: { source: updated }, undoDepth: current.undoDepth + 1 }])
+})
+
+it('uses the exact available directory in discovery and shows other file actions before repeated ones', async () => {
+  const replies: Reply[] = [
+    { name: 'tools.load', input: {} },
+    { name: 'tools.load', input: { query: 'file' } },
+    { name: 'tools.load', input: { query: 'file.write' } }, '已列出。'
+  ]
+  const { send, bodies, documents } = await desktop((_, i) => replies[i] ?? '结束。')
+  const run = await send('还可以怎样操作已打开的文件？')
+  expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { queries: expect.arrayContaining(['file']) } })
+  const directory = JSON.parse(String(bodies[2].messages.filter(m => m.role === 'tool').at(-1)?.content))
+  const actions = directory.data.tools.map((t: { name: string }) => t.name)
+  expect(actions).toContain('file.copy')
+  expect(actions).toContain('file.grep')
+  for (const name of actions) expect(name).toMatch(/^file\./)
+  const shown = names(bodies[1])
+  expect(actions.filter((name: string) => shown.includes(wire(name)))).toEqual([])
+  expect(run.tools[2].result).toMatchObject({ kind: 'read', data: { tools: [{ name: 'file.write' }] } })
+  expect(documents.registry.list()).toHaveLength(0)
 })
 
 it('finds the project conversion across mixed search terms without creating a file on discovery', async () => {

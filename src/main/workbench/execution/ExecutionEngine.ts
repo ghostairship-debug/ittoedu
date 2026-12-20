@@ -371,7 +371,7 @@ function withNamedDiscovery(tools: ModelToolDefinition[], hint = '') {
     description: '用 query 按用途查找，关键词可用空格分隔。唯一匹配直接展开参数，多项用 names 选择。空调用看可查范围。' + hint })
 }
 
-function searchOperations(candidates: Map<string, string>, query: string) {
+function searchOperations(candidates: Map<string, string>, query: string, visible: readonly ModelToolDefinition[]) {
   // English operation names and file extensions need no space beside Chinese text.
   const terms = [...new Set(query.toLowerCase().split(/\s+|(?<=\w)(?=\p{Script=Han})|(?<=\p{Script=Han})(?=\w)/u))]
   // A query can include the operation's name alongside prose. Resolve it
@@ -381,7 +381,14 @@ function searchOperations(candidates: Map<string, string>, query: string) {
     return id.includes('.') && (terms.includes(id) || terms.includes(id.replaceAll('.', '_')))
   })
   if (named.length) return named.slice(0, 5).map(name => ({ name }))
-  const matches = [...candidates].flatMap(([name, description]) => {
+  // An exact entry from the directory names a group. Do not let a
+  // substring in another operation's description crowd out its members.
+  const group = [...candidates].filter(([name]) => name.split('.')[0].toLowerCase() === query.toLowerCase())
+  if (group.length) {
+    const shown = new Set(visible.map(tool => tool.name))
+    group.sort(([a], [b]) => Number(shown.has(a)) - Number(shown.has(b)))
+  }
+  const matches = (group.length ? group : [...candidates]).flatMap(([name, description]) => {
     const action = toolLabel(name)
     const manual = toolRegistration(name)?.manual?.label
     const label = action === '执行操作' ? manual ?? '' : action
@@ -592,8 +599,9 @@ const ordinaryPageEdit = 'html-draft:replace'
 // revision and authority for the same literal patch as a named source.
 const draftPatch = agentFileSchemas['file.patch'].pick({ oldText: true, newText: true, range: true })
   .extend({ target: z.string().min(1) })
-const draftPatchSchema = z.toJSONSchema(draftPatch.partial({ target: true })) as ModelJsonObject
-const expandedPatchSchema = z.toJSONSchema(z.union([draftPatch, agentFileSchemas['file.patch']])) as ModelJsonObject
+const currentPagePatch = draftPatch.partial({ target: true })
+const draftPatchSchema = z.toJSONSchema(currentPagePatch) as ModelJsonObject
+const expandedPatchSchema = z.toJSONSchema(z.union([currentPagePatch, agentFileSchemas['file.patch']])) as ModelJsonObject
 function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file', active?: ActiveRun,
   attachments = active?.record.input.inputContext?.attachments,
   history = active?.record.input.inputContext?.context.length, workspace = active?.workspaceInput,
@@ -2322,7 +2330,7 @@ export class ExecutionEngine {
         operations.set(tool.name, tool.description)
       if (this.options.files && workspaceRoot && active.permission !== 'read-only')
         operations.set(createCourseFromHtmlTool.name, createCourseFromHtmlTool.description)
-      const matches = query ? searchOperations(operations, query) : []
+      const matches = query ? searchOperations(operations, query, active.tools) : []
       if (!matches.length) return { loaded: [], tools: [],
         queries: [...new Set([...operations.keys()].map(name => name.split('.')[0]))],
         hint: (query ? '未匹配。' : '') + '可用 query 查这些名称或具体用途。' }
