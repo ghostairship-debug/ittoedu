@@ -117,6 +117,37 @@ async function withEditor(run: (page: import('playwright').Page) => Promise<void
   }
 }
 
+it('uses a reversible active option for local data views and leaves side effects out of discovery', async () => {
+  const panels = `<!doctype html><body><div></div><strong></strong>
+    <script>window.itemsForPage = [{name:"Sky",n:7},{name:"Sea",n:5}]</script>
+    <script>
+      const choices = window.itemsForPage.map((item,i) => {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.textContent = item.name
+        b.addEventListener('click', () => show(i))
+        document.querySelector('div').append(b)
+        return b
+      })
+      function show(i) {
+        choices.forEach((b,j) => b.setAttribute('aria-pressed',String(i === j)))
+        document.querySelector('strong').textContent = 'Score ' + window.itemsForPage[i].n
+      }
+      show(1)
+    </script>`
+  await withEditor(async page => {
+    const discover = (html: string): Promise<ProgramLocation[]> => page.evaluate(source => Reflect.get(window, 'discover')(source), html)
+    const views = await discover(panels)
+    expect(views.map(v => [v.title, v.detail, v.stable])).toEqual([['Sea', 'Score 5', false], ['Sky', 'Score 7', false]])
+    expect(views[1]?.reset.label).toBe('Sea')
+    expect(await discover(panels.replace('String(i === j)', 'String(j === 1)'))).toEqual([])
+    expect(await discover(panels.replace('<div></div>', '<form><div></div></form>'))).toEqual([])
+    expect(await discover(panels.replace('show(i))', 'fetch("/save"))'))).toEqual([])
+    expect(await discover(panels.replace('aria-pressed', 'onclick'))).toEqual([])
+    expect(await discover(panels.replace('window.itemsForPage =', 'window.location ='))).toEqual([])
+  })
+}, 20000)
+
 it('follows reversible choices in an isolated frame, traces real shared literals and collapses collection progress', async () => {
   await withEditor(async page => {
     const discover = (html: string): Promise<ProgramLocation[]> => page.evaluate(source => Reflect.get(window, 'discover')(source), html)

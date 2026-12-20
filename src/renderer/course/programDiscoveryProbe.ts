@@ -11,6 +11,7 @@ export interface ObservedProgramState {
   preview: AuthorScenePart[]
 }
 export interface ObservedProgram {
+  initialChoice?: boolean
   reset: ComponentAuthorRouteStep
   states: ObservedProgramState[]
 }
@@ -97,7 +98,14 @@ export function observeProgram(nonce: string) {
     if (peers.length !== 1) return
     const choices = peers[0]!, groupPath = pathOf(choices[0]!.parentElement!)
     const remaining = initial.filter(button => !choices.includes(button))
-    if (!remaining.length || remaining.length > 8) return
+    if (remaining.length > 8) return
+    // An exclusive group can return through the option that was initially
+    // active. Require the actual selection and the display to come back.
+    const selection = remaining.length ? undefined : (['aria-pressed', 'aria-selected'] as const).find(name =>
+      choices.every(b => ['true', 'false'].includes(b.getAttribute(name) ?? ''))
+      && choices.filter(b => b.getAttribute(name) === 'true').length === 1)
+    if (!remaining.length && !selection) return
+    const openingChoice = selection && choices.find(b => b.getAttribute(selection) === 'true')
     const next = () => {
       const box = at(groupPath)
       return buttons().filter(b => b.parentElement === box)
@@ -106,6 +114,7 @@ export function observeProgram(nonce: string) {
     const opening = textsIn(document.body), baseline = signature(opening)
     const first = choices.map(stepOf), identity = JSON.stringify(first)
     const restored = () => signature(textsIn(document.body)) === baseline && JSON.stringify(next().map(stepOf)) === identity
+      && (!selection || next().every(b => b.getAttribute(selection) === String(b === openingChoice)))
     // Only the isolated document receives choices. Remember which parts its
     // handlers actually redraw, including initially empty or hidden feedback.
     // Paths are relative to the stable opening, never to a recreated button.
@@ -122,7 +131,7 @@ export function observeProgram(nonce: string) {
     // A candidate must restore the observed opening from a changed state, and
     // from every subsequent destination. Status announcements are transient.
     if (!first.some(step => click(step) && !restored())) return
-    const reset = remaining.map(stepOf).find(step => click(step) && restored())
+    const reset = (openingChoice ? [openingChoice] : remaining).map(stepOf).find(step => click(step) && restored())
     if (!reset) return
     const queue = first.map(step => [step])
     let persistent = true
@@ -133,6 +142,7 @@ export function observeProgram(nonce: string) {
       // A fixed palette reopens its cards. Test the combined visit once, not
       // every ordering of read flags. Recreated choice groups can branch again.
       const fixed = options.every((button, i) => button === choices[i]) && JSON.stringify(actions) === identity
+      if (selection && (!fixed || options.some(b => b.getAttribute(selection) !== String(b === at(steps[0]!.path))))) return
       if (steps.length === 1 && !fixed) persistent = false
       if (signature(texts) !== baseline) {
         remember(steps, texts)
@@ -140,7 +150,7 @@ export function observeProgram(nonce: string) {
       }
       if (!click(reset) || !restored()) return
     }
-    if (persistent && first.every(click)) {
+    if (!selection && persistent && first.every(click)) {
       const texts = textsIn(document.body)
       const known = new Set(states.flatMap(s => s.texts.map(t => t.path.join('/'))))
       if (texts.some(t => !t.control && !known.has(t.path.join('/')))) remember(first, texts, true)
@@ -167,6 +177,8 @@ export function observeProgram(nonce: string) {
         if (!(node instanceof HTMLElement) || node.localName !== el.localName || node.id !== el.id) return
         const part: AuthorScenePart = { path, tag: node.localName, id: node.id }
         if (fields.has('children')) part.children = node.innerHTML
+        if (fields.has('aria-pressed')) part.pressed = node.getAttribute('aria-pressed')
+        if (fields.has('aria-selected')) part.selected = node.getAttribute('aria-selected')
         if (fields.has('class')) part.className = node.getAttribute('class')
         if (fields.has('disabled')) part.disabled = node.hasAttribute('disabled')
         if (fields.has('hidden')) part.hidden = node.getAttribute('hidden')
@@ -174,7 +186,7 @@ export function observeProgram(nonce: string) {
         state.preview.push(part)
       }
     }
-    return { reset, states }
+    return { reset, states, initialChoice: !!openingChoice }
   }
   window.addEventListener('DOMContentLoaded', () => {
     let result: ObservedProgram | undefined

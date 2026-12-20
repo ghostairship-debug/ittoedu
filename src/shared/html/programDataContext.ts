@@ -21,7 +21,7 @@ function literal(node: AnyNode) {
 
 // Only enlarge a data row to a declaration composed of literals. In particular
 // do not include an initializer that loads data or runs a renderer.
-function literalDeclaration(node: AnyNode): boolean {
+export function literalDeclaration(node: AnyNode): boolean {
   switch (node.type) {
     case 'ExportNamedDeclaration': return !!node.declaration && literalDeclaration(node.declaration)
     case 'ExportDefaultDeclaration': return literalDeclaration(node.declaration)

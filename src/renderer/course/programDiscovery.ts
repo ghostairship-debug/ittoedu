@@ -137,7 +137,7 @@ function groupFields(group: Occurrence[]) {
     (!field.context || other.field.source?.from === field.source?.from)).map(other => other.scene.id)
 }
 
-function locationsFor(html: string, { states, reset }: ObservedProgram, sources: Map<string, ProgramLiteral>) {
+function locationsFor(html: string, { states, reset, initialChoice }: ObservedProgram, sources: Map<string, ProgramLiteral>) {
   const paths = states.map(state => new Map(state.texts.map(t => [pathId(t.path), t.text])))
   const result: ProgramLocation[] = []
   const previews = new Map<ProgramLocation, ObservedProgramState['preview']>()
@@ -157,16 +157,18 @@ function locationsFor(html: string, { states, reset }: ObservedProgram, sources:
     if (steps.length && !parent) continue
     const step = steps.at(-1)
     const key = step?.key
-    const stable = !step || (completion ? steps.every(s => s.key) && new Set(steps.map(s => s.key)).size === steps.length
+    const stable = !initialChoice && (!step || (completion ? steps.every(s => s.key) && new Set(steps.map(s => s.key)).size === steps.length
       : !!key && !!parent?.stable && states.filter(s => !s.completion && s.steps.at(-1)?.key === key
-        && address(s.steps.slice(0, -1)) === address(steps.slice(0, -1))).length === 1)
+        && address(s.steps.slice(0, -1)) === address(steps.slice(0, -1))).length === 1))
     const id = !stable ? 'view/' + route : !step ? 'start' : completion
       ? 'complete/' + steps.map(s => encodeURIComponent(s.key!)).sort().join('/')
       : parent!.id + '/' + encodeURIComponent(key!)
+    const choice = initialChoice && (step ?? reset)
     const location: ProgramLocation = {
-      id, stable, completion, parentId: parent?.id, reset, steps,
-      title: !step ? '开场' : heading?.text.trim() ?? (completion ? '收束' : step.label),
-      titlePath: step ? heading?.path ?? (completion ? undefined : step.labelPath) : undefined,
+      id, stable, completion, parentId: choice ? undefined : parent?.id, reset, steps,
+      title: choice ? choice.label : !step ? '开场' : heading?.text.trim() ?? (completion ? '收束' : step.label),
+      detail: choice ? heading?.text.trim() : undefined,
+      titlePath: choice ? choice.labelPath : step ? heading?.path ?? (completion ? undefined : step.labelPath) : undefined,
       expected: { path: target.path, text: target.text },
       texts: changed.map(({ path, text, elementPath, textIndex }) => {
         const literal = sources.get(route + ':' + pathId(path))

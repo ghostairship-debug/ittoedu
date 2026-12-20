@@ -1,5 +1,6 @@
 import { parse as parseJavaScript, type AnyNode } from 'acorn'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
+import { literalDeclaration } from '../../shared/html/programDataContext'
 
 export interface ProgramLiteral { from: number; to: number; value: string }
 
@@ -8,12 +9,13 @@ export interface ProgramLiteral { from: number; to: number; value: string }
 const localMethods = new Set([
   'getElementById', 'querySelector', 'querySelectorAll', 'createElement', 'addEventListener',
   'appendChild', 'append', 'replaceChildren', 'remove', 'scrollIntoView',
+  'split', 'padStart', 'setAttribute',
   'toggle', 'contains', 'add', 'clear', 'has', 'forEach', 'push', 'pop', 'slice', 'join', 'map', 'filter',
 ])
 const localWrites = new Set(['onclick', 'innerHTML', 'innerText', 'textContent', 'className', 'disabled', 'hidden', 'transform'])
 const activeMarkup = /<(?:script|iframe|object|embed|link|base|meta|form|audio|video|img|source)\b|\son[a-z]+\s*=|\b(?:url|@import)\s*\(/i
 
-function localDisplayScript(code: string, offset: number, literals: ProgramLiteral[]) {
+function localDisplayScript(code: string, offset: number, literals: ProgramLiteral[], data: Set<string>) {
   const visit = (node: AnyNode, names: Set<string>): boolean => {
     switch (node.type) {
       case 'Program':
@@ -22,8 +24,10 @@ function localDisplayScript(code: string, offset: number, literals: ProgramLiter
         for (const item of node.body) {
           if (item.type === 'FunctionDeclaration' && item.id) names.add(item.id.name)
           if (item.type === 'VariableDeclaration') for (const { id } of item.declarations) {
-            if (id.type !== 'Identifier') return false
-            names.add(id.name)
+            for (const name of id.type === 'ArrayPattern' ? id.elements : [id]) {
+              if (name?.type !== 'Identifier') return false
+              names.add(name.name)
+            }
           }
         }
         break
@@ -42,6 +46,8 @@ function localDisplayScript(code: string, offset: number, literals: ProgramLiter
       case 'Identifier':
         return names.has(node.name)
       case 'MemberExpression':
+        if (node.object.type === 'Identifier' && node.object.name === 'window')
+          return !node.computed && node.property.type === 'Identifier' && data.has(node.property.name)
         if (node.computed) return visit(node.object, names) && visit(node.property, names)
         return node.property.type === 'Identifier'
           && !/^(?:constructor|prototype|__proto__|defaultView|location|cookie|ownerDocument|contentWindow|contentDocument)$/.test(node.property.name)
@@ -49,20 +55,41 @@ function localDisplayScript(code: string, offset: number, literals: ProgramLiter
       case 'CallExpression': {
         const { callee, arguments: args } = node
         if (callee.type === 'MemberExpression') {
-          if (callee.computed || callee.property.type !== 'Identifier' || !localMethods.has(callee.property.name)) return false
+          if (callee.computed || callee.property.type !== 'Identifier') return false
+          const method = callee.property.name
+          if (callee.object.type === 'Identifier' && (callee.object.name === 'Array' && method === 'from'
+            || callee.object.name === 'Math' && ['min', 'max', 'floor', 'ceil', 'round'].includes(method)))
+            return args.every(arg => visit(arg, names))
+          if (!localMethods.has(method)) return false
           const first = args[0]?.type === 'Literal' ? args[0].value : undefined
+          if (method === 'setAttribute' && !['aria-pressed', 'aria-selected', 'aria-controls'].includes(String(first))) return false
           if (callee.property.name === 'addEventListener' && first !== 'click') return false
-          if (callee.property.name === 'createElement' && (typeof first !== 'string' || !/^(?:button|div|span|small|strong|em|p|h[1-6]|br|li|ul)$/i.test(first))) return false
+          if (callee.property.name === 'createElement' && (typeof first !== 'string' || !/^(?:button|div|span|small|strong|em|b|i|time|p|h[1-6]|br|li|ul)$/i.test(first))) return false
         } else if (!['Identifier', 'ArrowFunctionExpression', 'FunctionExpression'].includes(callee.type)) return false
         break
       }
       case 'NewExpression':
         if (node.callee.type !== 'Identifier' || node.callee.name !== 'Set') return false
         break
-      case 'AssignmentExpression':
+      case 'AssignmentExpression': {
+        const { left, right } = node
+        if (left.type === 'MemberExpression' && !left.computed && left.property.type === 'Identifier') {
+          // An earlier inline script can supply a data object. Do not grant
+          // access to window itself, browser APIs or unrelated globals.
+          if (left.object.type === 'Identifier' && left.object.name === 'window') {
+            if (node.operator !== '=' || left.property.name in globalThis || data.has(left.property.name)
+              || right.type !== 'ObjectExpression' && right.type !== 'ArrayExpression'
+              || !literalDeclaration(right) || !visit(right, new Set())) return false
+            data.add(left.property.name)
+            return true
+          }
+          if (left.property.name === 'type') return node.operator === '=' && right.type === 'Literal'
+            && right.value === 'button' && visit(left.object, names)
+        }
         if (node.left.type !== 'Identifier' && !(node.left.type === 'MemberExpression' && !node.left.computed &&
           node.left.property.type === 'Identifier' && localWrites.has(node.left.property.name))) return false
         break
+      }
       case 'Literal':
         if (typeof node.value === 'string') {
           if (activeMarkup.test(node.value)) return false
@@ -74,7 +101,7 @@ function localDisplayScript(code: string, offset: number, literals: ProgramLiter
         return !activeMarkup.test(node.value.cooked ?? node.value.raw)
       case 'VariableDeclaration': case 'VariableDeclarator': case 'IfStatement': case 'ExpressionStatement':
       case 'ReturnStatement': case 'EmptyStatement': case 'BinaryExpression': case 'LogicalExpression':
-      case 'ConditionalExpression': case 'ObjectExpression': case 'ArrayExpression': case 'SpreadElement':
+      case 'ConditionalExpression': case 'ObjectExpression': case 'ArrayPattern': case 'ArrayExpression': case 'SpreadElement':
       case 'SequenceExpression': case 'TemplateLiteral': break
       case 'UnaryExpression': if (node.operator === 'delete') return false; break
       default: return false
@@ -87,8 +114,8 @@ function localDisplayScript(code: string, offset: number, literals: ProgramLiter
 }
 
 export function programDiscoverySource(html: string) {
-  if (!/<script\b/i.test(html) || !/<button\b/i.test(html)) return
-  const literals: ProgramLiteral[] = []
+  if (!/<script\b/i.test(html) || !/<button\b|createElement\b/i.test(html)) return
+  const literals: ProgramLiteral[] = [], data = new Set<string>()
   let start: number | undefined
   const imageSources: { startOffset: number; endOffset: number }[] = []
   const staticText = new Set<string>()
@@ -99,10 +126,11 @@ export function programDiscoverySource(html: string) {
       if (['iframe', 'object', 'embed', 'link', 'base', 'form', 'audio', 'video', 'frame', 'portal'].includes(tagName)
         || attrs.some(({ name }) => /^on|^http-equiv$|^autofocus$/i.test(name))) return false
       if (tagName === 'script') {
-        if (start !== undefined || !location?.startTag || !location.endTag || attrs.some(a => a.name !== 'type'
+        if (!location?.startTag || !location.endTag || attrs.some(a => a.name !== 'type'
           || !/^(?:(?:text|application)\/javascript)?$/i.test(a.value))) return false
-        start = location.startTag.endOffset
-        return localDisplayScript(html.slice(start, location.endTag.startOffset), start, literals)
+        const offset = location.startTag.endOffset
+        start ??= offset
+        return localDisplayScript(html.slice(offset, location.endTag.startOffset), offset, literals, data)
       }
       if (tagName === 'img') for (const name of ['src', 'srcset']) {
         const range = location?.attrs?.[name]

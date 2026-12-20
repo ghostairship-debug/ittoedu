@@ -10,6 +10,8 @@ export interface AuthorScenePart {
   id: string
   children?: string
   className?: string | null
+  pressed?: string | null
+  selected?: string | null
   disabled?: boolean
   hidden?: string | null
   transform?: string
@@ -63,7 +65,8 @@ export async function revealWebAuthorLocation(location: ComponentAuthorLocation,
         changes.push(() => el.replaceChildren(fragment.content))
         undo.push(() => el.replaceChildren(...children))
       }
-      for (const [name, value] of [['class', part.className], ['hidden', part.hidden], ['disabled', part.disabled]] as const) {
+      for (const [name, value] of [['class', part.className], ['hidden', part.hidden], ['disabled', part.disabled],
+        ['aria-pressed', part.pressed], ['aria-selected', part.selected]] as const) {
         if (value === undefined) continue
         const original = el.getAttribute(name)
         const set = (v: string | null | boolean) => v === null || v === false ? el.removeAttribute(name) : el.setAttribute(name, v === true ? '' : v)
@@ -76,10 +79,13 @@ export async function revealWebAuthorLocation(location: ComponentAuthorLocation,
         undo.push(() => { el.style.transform = original })
       }
     }
+    const { scrollX, scrollY } = window
     scene.restore = () => {
       scene.restore = undefined
       for (const restore of undo) restore()
       dom.refresh()
+      if (window.scrollX !== scrollX || window.scrollY !== scrollY)
+        window.scrollTo({ left: scrollX, top: scrollY, behavior: 'instant' })
     }
     for (const apply of changes) apply()
     dom.refresh()
