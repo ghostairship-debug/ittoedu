@@ -6,6 +6,7 @@ import type { DocumentResources } from '../../shared/workbench/document'
 import type { EmbeddedOfficeRequest, EmbeddedOfficeSnapshot } from '../../shared/workbench/embeddedOffice'
 import type { OfficeDocumentSnapshot } from '../../shared/workbench/officeDocument'
 import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
+import { officeSourceLabel } from '../../shared/workbench/officeFields'
 import { wordSources } from '../../shared/workbench/wordSources'
 import { courseInsertionFrame, hasExplicitCourseInsertionPosition, placeCourseInsertionFrames } from './courseInsertionGeometry'
 import { definitionInsertionEdits, resolveCourseInsertionPlacement, type CourseInsertionOptions } from './courseElementInsertion'
@@ -190,7 +191,8 @@ function externalRange(view: OfficeView, before: Inspection, after: Inspection, 
 }
 
 export async function planOfficeLink(model: Model, address: EmbeddedSourceAddress, input: OfficeLinkInput, run: OfficeRunner,
-  render: OfficeRenderer, notice?: (message: string) => void): Promise<ComponentEdit[]> {
+  render: OfficeRenderer, notice?: (message: string) => void,
+  retainBase?: (link: NonNullable<ComponentAsset['workspaceLink']>) => void): Promise<ComponentEdit[]> {
   const { id, bytes, format, name, version } = embeddedOfficeSource(model, address)
   const asset = model.project.assets[id]
   const change = planSourceLink(asset, bytes, input)
@@ -201,6 +203,7 @@ export async function planOfficeLink(model: Model, address: EmbeddedSourceAddres
   // The workspace follows the incoming revision even when local changes make
   // the rendered and saved copy different. Never merge an explicit replacement.
   const incoming = snapshot.binding.fileVersion, baseline = asset.workspaceLink?.version
+  const incomingFields = snapshot.fieldInfo?.fields
   let merged = false
   if (input.action === 'refresh' && !change.overwrite && baseline && baseline !== version) {
     if (incoming === baseline) return []
@@ -247,6 +250,22 @@ export async function planOfficeLink(model: Model, address: EmbeddedSourceAddres
     }
   }
   const sameFile = asset.workspaceLink?.path === adopted.link.path
+  // An external save can keep every caption but strip its source markers.
+  // The linked revision remains the file we received, not the repaired copy.
+  if (input.action === 'refresh' && sameFile && !change.overwrite && format === 'pptx' && before?.fieldInfo) {
+    const retained = new Set(snapshot.fieldInfo?.fields.map(field => field.id))
+    const lost = before.fieldInfo.fields.filter(field => field.source && !retained.has(field.id))
+    if (lost.length) {
+      snapshot = await run({ id, format, name, bytes: snapshot.bytes, expectedVersion: snapshot.binding.fileVersion,
+        fieldEdit: { type: 'recover', baseline: bytes } })
+      for (const field of lost) {
+        if (snapshot.fieldInfo?.fields.some(current => current.id === field.id && current.source && !current.duplicateId)) continue
+        const location = before.fieldInfo.paragraphs.find(p => p.id === field.paragraphId)?.label
+        const source = field.source!
+        notice?.(`「${name}」原${location ?? '文字'}「${field.value}」未恢复与 ${source.path} · ${officeSourceLabel(source)} 的关联，已保留回件文字。`)
+      }
+    }
+  }
   const review = new Set<string>(), ranges = new Map<OfficeView, OfficeView>()
   for (const view of views) {
     const range = before ? externalRange(view, before.inspection, snapshot.inspection, sameFile, review) : view
@@ -257,6 +276,12 @@ export async function planOfficeLink(model: Model, address: EmbeddedSourceAddres
     const token = JSON.stringify([id, version, adopted.link, views])
     if (change.confirmView !== token)
       throw new WorkspaceViewConflict('来源变化后无法确认原展示位置，请核对后再采用。' + [...review].join('。'), token)
+  }
+  // The next merge needs the actual external revision, including after a
+  // second return where the merge itself preserved the recovered markers.
+  if (retainBase && format === 'pptx' && incoming !== snapshot.binding.fileVersion) {
+    const delivered = new Set(incomingFields?.map(field => field.id))
+    if (snapshot.fieldInfo?.fields.some(field => field.source && !delivered.has(field.id))) retainBase(adopted.link)
   }
   return planDirectRevision(model, { ...asset, workspaceLink: adopted.link }, snapshot, render, view => ranges.get(view)!, run, notice)
 }

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { projectEmbeddedOffice } from '../../src/main/workbench/office/embeddedOfficeProjection'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { applyOfficeFields, inspectOfficeFields } from '../../src/main/workbench/office/workspaceFields'
 import { editEmbeddedOffice, insertEmbeddedOffice, readEmbeddedOffice } from '../../src/renderer/composition/embeddedOffice'
 import { usePropertiesAuthoringBinding } from '../../src/renderer/composition/properties/usePropertiesAuthoringBinding'
 import { useCourseTableSources, XlsxCourseTables } from '../../src/renderer/composition/XlsxCourseTables'
@@ -160,12 +161,21 @@ it('shares the GLX source controls across Word and PPT, including protected edit
   await click('采用并关联')
   expect(asset(ppt).workspaceLink).toBeUndefined()
   expect(await screen.findByText(/周二出发/)).toBeTruthy()
-  saved.set(paths.pptx, finalDeck)
+  const heading = inspectOfficeFields(finalDeck).paragraphs[0]
+  const tagged = applyOfficeFields(finalDeck, { type: 'bind', paragraphId: heading.id, start: 0,
+    text: '周三', value: '周三', source: { path: '报名.xlsx', mode: 'live', sheet: '原表', cell: 'F1' } })
+  saved.set(paths.pptx, tagged.bytes)
   await click('按原页码更新')
   expect(asset(ppt).workspaceLink).toBeUndefined()
   expect(await screen.findByText(/周三出发/)).toBeTruthy()
   await click('按原页码更新')
   expect(asset(ppt).workspaceLink).toMatchObject({ path: paths.pptx, mode: 'live' })
+  // A live save removed the link but retained the same visible title.
+  saved.set(paths.pptx, finalDeck)
+  await act(async () => { for (const emit of subscribers) emit({ workspaceId, changedPaths: [paths.pptx] }) })
+  await waitFor(() => expect(asset(ppt).officeVersion).toBe(resourceContentSha256(finalDeck)))
+  expect(state().statusMessage).toContain(paths.pptx + ' 已更新到工程，可撤销。')
+  expect(state().statusMessage?.match(/未恢复与 报名\.xlsx · 原表!F1/g)).toHaveLength(1)
   fireEvent.change(screen.getByLabelText('关联方式'), { target: { value: 'pinned' } })
   await screen.findByLabelText('历史版本')
   expect((screen.getByLabelText('来源 PPT 演示文稿') as HTMLSelectElement).options).toHaveLength(1)

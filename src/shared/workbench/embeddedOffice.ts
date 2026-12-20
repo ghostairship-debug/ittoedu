@@ -15,6 +15,7 @@ export const embeddedOfficeFieldEditSchema = z.discriminatedUnion('type', [
     rows: z.array(z.array(z.strictObject({ cell: z.string().min(1), value: z.string().optional(), reason: z.string().optional() }))) }),
   z.strictObject({ type: z.literal('convert'), id: fieldId, value: z.string() }),
   z.strictObject({ type: z.literal('convertMany'), values: z.record(fieldId, z.string()) }),
+  z.strictObject({ type: z.literal('recover'), baseline: bytes }),
   z.strictObject({ type: z.literal('refresh'), values: z.record(fieldId, z.string()) }),
   z.strictObject({ type: z.literal('unlink'), id: fieldId }),
   z.strictObject({ type: z.literal('extract') }),

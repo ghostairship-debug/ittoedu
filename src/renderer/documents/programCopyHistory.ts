@@ -1,5 +1,6 @@
 import { localProgramVersion } from '../../core/course/embeddedProgram'
 import { programMemberPath } from '../../core/course/embeddedProgramFiles'
+import type { WorkspaceSourceLink } from '../../shared/contracts/component-platform/project'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import { focusPathKey } from '../workbench/officeFocus'
 import type { CapturedCourseTarget } from './CourseV10DocumentBridge'
@@ -118,8 +119,18 @@ export async function officeCopyBase(origin: ReturnType<typeof officeCopyOrigin>
   return copy?.files.get(origin.file) ?? undefined
 }
 
+// The linked external revision precedes GLX field repair. It is not the
+// author's exported copy and needs only one slot, never a list of editions.
+export async function linkedPresentationBase(target: CapturedCourseTarget, id: string, snapshot: DocumentSnapshot | undefined,
+  link: WorkspaceSourceLink, bytes?: Uint8Array) {
+  if (snapshot?.binding.kind !== 'file' || snapshot.epoch !== target.epoch || snapshot.documentId !== target.documentId) return
+  const origin = copyOrigin(target, snapshot, id, '\0linked-pptx', link.version)
+  const copy = await localCopy(origin, bytes && new Map([[link.path, bytes]]), true).catch(() => undefined)
+  return copy?.source === link.version ? copy.files.get(link.path) ?? undefined : undefined
+}
+
 const failedCopies = new Set<string>()
-function localCopy(origin: ProgramCopyOrigin, files?: Map<string, Uint8Array> | null) {
+function localCopy(origin: ProgramCopyOrigin, files?: Map<string, Uint8Array> | null, replace = false) {
   return new Promise<Copy | undefined>((resolve, reject) => {
     const open = indexedDB.open('guoling.programCopies', 1)
     open.onupgradeneeded = () => open.result.createObjectStore('copies')
@@ -127,14 +138,20 @@ function localCopy(origin: ProgramCopyOrigin, files?: Map<string, Uint8Array> | 
     open.onsuccess = () => {
       const db = open.result
       const tx = db.transaction('copies', files === undefined ? 'readonly' : 'readwrite')
-      const store = tx.objectStore('copies'), read = store.get(origin.key)
+      const store = tx.objectStore('copies')
       let result: Copy | undefined
-      read.onsuccess = () => {
-        if (files === null) store.delete(origin.key)
-        else if (files) {
-          result = recordCopy(origin, read.result, files)
-          store.put(result, origin.key)
-        } else result = read.result
+      if (files === null) store.delete(origin.key)
+      else if (files && replace) {
+        result = { ...origin, files }
+        store.put(result, origin.key)
+      } else {
+        const read = store.get(origin.key)
+        read.onsuccess = () => {
+          if (files) {
+            result = recordCopy(origin, read.result, files)
+            store.put(result, origin.key)
+          } else result = read.result
+        }
       }
       tx.oncomplete = () => resolve(result)
       tx.onabort = () => reject(tx.error)

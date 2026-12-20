@@ -7,7 +7,7 @@ import {
   type OfficeInsertOptions, type OfficeLinkInput, type OfficeRenderer,
 } from '../../core/course/embeddedOffice'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
-import type { OfficeViewRange } from '../../shared/contracts/component-platform/project'
+import type { OfficeViewRange, WorkspaceSourceLink } from '../../shared/contracts/component-platform/project'
 import type { EmbeddedOfficeFormat, EmbeddedOfficeRequest, EmbeddedOfficeSnapshot } from '../../shared/workbench/embeddedOffice'
 import type { FileArtifactBinding } from '../../shared/workbench/mediaFiles'
 import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
@@ -15,7 +15,7 @@ import type { OfficeTableTarget } from '../../shared/workbench/officeFields'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import { rangeReadings } from '../../shared/workbench/officeCellValue'
 import { capturedCourseViewIsCurrent, settleCourseComponentInput, type CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
-import { rememberOfficeCopy, officeCopyOrigin } from '../documents/programCopyHistory'
+import { linkedPresentationBase, rememberOfficeCopy, officeCopyOrigin } from '../documents/programCopyHistory'
 import type { EditorStoreKernel } from '../store/editorStoreKernel'
 import { flushPropertiesDrafts } from '../ui/properties/PropertyControls'
 
@@ -97,7 +97,8 @@ export async function commitEmbeddedEdits(kernel: EditorStoreKernel, target: Cap
   }
 }
 
-function change(kernel: EditorStoreKernel, target: CapturedCourseTarget) {
+function change(kernel: EditorStoreKernel, target: CapturedCourseTarget,
+  report = (statusMessage: string) => kernel.setFeedback({ statusMessage })) {
   const notices = new Set<string>()
   const notice = (message: string) => { notices.add(message) }
   const render: OfficeRenderer = async (snapshot, view) => {
@@ -107,7 +108,7 @@ function change(kernel: EditorStoreKernel, target: CapturedCourseTarget) {
   async function commit(edits: ComponentEdit[], readPaths: string[][] = [], historyGroup?: string) {
     await commitEmbeddedEdits(kernel, target, edits, readPaths, historyGroup)
     if (notices.size && capturedCourseViewIsCurrent(kernel.readView(), target))
-      kernel.setFeedback({ statusMessage: [...notices].join(' ') })
+      report([...notices].join(' '))
   }
   return { render, commit, notice }
 }
@@ -165,14 +166,19 @@ export async function mergePresentationCopy(kernel: EditorStoreKernel, target: C
 }
 
 export async function changeOfficeLink(kernel: EditorStoreKernel, target: CapturedCourseTarget, address: EmbeddedSourceAddress,
-  input: OfficeLinkInput, applicable: () => boolean, historyGroup?: string) {
+  input: OfficeLinkInput, applicable: () => boolean, historyGroup?: string, report?: (message: string) => void) {
   const id = typeof address === 'string' ? embeddedOfficeSource(target, address).id : address.assetId
   // The source belongs to the entire GLX, including views on other slides.
-  const { render, commit, notice } = change(kernel, { ...target, activeStateId: null })
-  const edits = await planOfficeLink(target, address, input, run, render, notice)
+  const { render, commit, notice } = change(kernel, { ...target, activeStateId: null }, report)
+  let base: WorkspaceSourceLink | undefined
+  const edits = await planOfficeLink(target, address, input, run, render, notice, link => { base = link })
   if (!applicable()) throw new Error('文档或来源已切换，当前稿已保留。')
   if (!edits.length) return false
   await commit(edits, [['assets', id]], historyGroup)
+  if (base && 'bytes' in input) {
+    const doc = kernel.readView().documents.find(d => d.documentId === target.documentId)
+    await linkedPresentationBase(target, id, doc, base, input.bytes)
+  }
   return true
 }
 

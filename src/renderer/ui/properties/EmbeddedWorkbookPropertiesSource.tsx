@@ -186,7 +186,8 @@ export function EmbeddedOfficeSource({ source, name }: { source: WorkspaceSource
   return <details className="controller-property-details" onToggle={e => expand(e.currentTarget.open)}>
     <summary>工作空间关联{link ? ' · ' + labels[link.mode] : ''}{source.notice && ' · 待核对'}</summary>
     {link && <p className="property-hint" style={{ overflowWrap: 'anywhere' }}>
-      {linkedBook ? bookLabel(linkedBook) : link.path}{link.commit && ' · ' + link.commit.slice(0, 8)}{locallyEdited && ' · 工程内已单独修改'}
+      {linkedBook ? bookLabel(linkedBook) : link.path}{link.commit && ' · ' + link.commit.slice(0, 8)}
+      {locallyEdited && (format === 'pptx' ? ' · 工程副本与上次采用的外件有差异' : ' · 工程内已单独修改')}
     </p>}
     {source.notice && !review && <p className="property-hint" role="status">{source.notice}</p>}
     {!!source.dependencies?.length && <details><summary>本地依赖 · {source.dependencies.length}</summary>

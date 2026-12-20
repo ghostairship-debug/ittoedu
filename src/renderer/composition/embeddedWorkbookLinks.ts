@@ -12,6 +12,7 @@ import { resourceContentSha256Async } from '../../shared/resourceContent'
 import { usedOriginalIds, WorkspaceViewConflict } from '../../core/course/embeddedSourceLink'
 import type { WorkbookLinkInput } from '../../core/course/embeddedWorkbook'
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
+import { linkedPresentationBase } from '../documents/programCopyHistory'
 import { useRestoredRoots, useWorkspaceSources } from '../lessonWorkspace/useWorkspaceSources'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 import { useEditorStore, type EditorState } from '../store/editorStore'
@@ -316,8 +317,10 @@ export function useEmbeddedWorkbookLinks() {
           else {
             const instance = Object.values(target.project.instances).find(item => format === 'image'
               ? imageSourceAssetId(target.project, item) === id : embeddedSourceIds(item.authoring).includes(id))
-            if (instance) applied = await changeSource(format)(kernel, target, instance.id, input, applicable, historyGroup)
-            else if (format === 'docx') applied = await changeOfficeLink(kernel, target, { assetId: id }, input, applicable, historyGroup)
+            if (officeDocument(format) && (instance || format === 'docx'))
+              applied = await changeOfficeLink(kernel, target, instance?.id ?? { assetId: id }, input, applicable, historyGroup,
+                message => { report = message })
+            else if (instance) applied = await changeSource(format)(kernel, target, instance.id, input, applicable, historyGroup)
             else return
           }
         } else return
@@ -561,7 +564,9 @@ export function useEmbeddedWorkbookLinks() {
             // Only an explicit refresh searches local history. A missing
             // ancestor keeps the normal whole-document conflict.
             const { files, workspaceId } = workspace()
-            input.officeBase = session.officeBases.get(key)?.get(link.version) ?? await files({ type: 'workspace-versions', workspaceId,
+            input.officeBase = session.officeBases.get(key)?.get(link.version) ??
+              (format === 'pptx' ? await linkedPresentationBase(target, assetId, current, link) : undefined) ??
+              await files({ type: 'workspace-versions', workspaceId,
               request: { action: 'office-base', path: link.path, version: link.version } }) ?? undefined
           }
         }

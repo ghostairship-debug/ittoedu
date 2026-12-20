@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
+import PptxGenJS from 'pptxgenjs'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { embeddedOfficeSource, planEmbeddedOfficeEdit, planOfficeInsertion, planOfficeLink, planOfficeView, planPresentationCopy, type OfficeRenderer } from '../../src/core/course/embeddedOffice'
 import { SourceLinkConflict, WorkspaceViewConflict } from '../../src/core/course/embeddedSourceLink'
@@ -11,6 +12,7 @@ import { projectEmbeddedOffice } from '../../src/main/workbench/office/embeddedO
 import { embeddedOffice } from '../../src/main/workbench/office/embeddedOffice'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
+import { applyOfficeFields, inspectOfficeFields } from '../../src/main/workbench/office/workspaceFields'
 import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
 import { resolveComponentPresentation } from '../../src/shared/contracts/component-platform/project'
 import type { DocumentModel } from '../../src/shared/workbench/document'
@@ -207,6 +209,75 @@ it('refreshes full Word directly but requires confirmation of the same uncertain
   const refreshed = apply(model, await refresh(bytes, problem.version))
   expect(refreshed.project.instances[id].data).toEqual({ html: '<p>春游</p>' })
   expect(model.project.instances[id].data).toEqual({ html: '<p>秋游</p>' })
+})
+
+it('recovers only unambiguous lost links on the same slide after a presentation resave', async () => {
+  async function create(returned: boolean) {
+    const doc = new PptxGenJS(), slide = doc.addSlide()
+    const text = (objectName: string, value: string, y: number) =>
+      slide.addText(value, { objectName, x: 1, y, w: 5, h: .5, bold: true, color: '006644' })
+    text('报名线', '达到 70% 成行', 1)
+    text('甲班', returned ? '24 人' : '23 人', 2)
+    text('乙班', '23 人', 3)
+    if (returned) text('乙班', '另一个说明', 4)
+    text('丙班', '23 人', returned ? 6 : 5)
+    const pkg = new OfficePackage(await doc.write({ outputType: 'uint8array' }) as Uint8Array)
+    const part = 'ppt/slides/slide1.xml'
+    if (returned) {
+      descendants(pkg.xml(part), NS.slide, 'cNvPr').forEach((node, i) => node.setAttribute('id', String(i + 100)))
+      pkg.write(part)
+    }
+    return pkg.save()
+  }
+  const clean = await create(false), returned = await create(true)
+  let bytes = clean
+  for (const [i, p] of inspectOfficeFields(clean).paragraphs.entries()) {
+    const text = i ? '23' : '70%'
+    bytes = applyOfficeFields(bytes, { type: 'bind', paragraphId: p.id, start: p.text.indexOf(text), text, value: text,
+      source: { path: '报名.xlsx', mode: 'live', sheet: '原表', cell: i ? 'C' + i : 'F1' } }).bytes
+  }
+  const run = projectEmbeddedOffice, snapshot = await run({ id: 'a', format: 'pptx', bytes })
+  let model = blank()
+  const plan = await planOfficeInsertion(model, model.project.rootIds[0], {}, snapshot, render)
+  model = apply(model, plan.edits)
+  const id = plan.instanceId
+  model = apply(model, await planOfficeLink(model, id, { action: 'link', mode: 'manual', path: '行前.pptx', bytes }, run, render))
+  const notices: string[] = [], bases: string[] = []
+  const refresh = (bytes: Uint8Array, officeBase?: Uint8Array) => planOfficeLink(model, id,
+    { action: 'refresh', bytes, officeBase }, run, render, s => notices.push(s), link => bases.push(link.version))
+  const unlinked = apply(model, await refresh(clean))
+  expect(inspectOfficeFields(embeddedOfficeSource(unlinked, id).bytes).fields).toHaveLength(0)
+  expect(bases).toHaveLength(0)
+  notices.length = 0
+  model = apply(model, await refresh(returned))
+  const source = embeddedOfficeSource(model, id)
+  const first = model.project.assets[source.id].workspaceLink!.version
+  expect(bases).toEqual([first])
+  const fields = inspectOfficeFields(source.bytes)
+  expect(fields.paragraphs).toEqual(inspectOfficeFields(returned).paragraphs)
+  expect(fields.fields).toMatchObject([{ value: '70%', source: { cell: 'F1' } }])
+  expect(notices).toHaveLength(3)
+  for (const name of ['甲班', '乙班', '丙班']) expect(notices.join(' ')).toContain(name)
+  expect(notices.find(message => message.includes('甲班'))).toContain('原表!C1')
+  const changed = applyOfficeFields(source.bytes, { type: 'refresh', values: { [fields.fields[0].id]: '65%' } })
+  expect(changed.inspection.paragraphs.map(p => p.text)).toEqual(['达到 65% 成行', '24 人', '23 人', '另一个说明', '23 人'])
+  const slide = new OfficePackage(changed.bytes).xml('ppt/slides/slide1.xml')
+  const runs = descendants(descendants(slide, NS.slide, 'sp')[0], NS.drawing, 'rPr')
+  expect(runs).toHaveLength(3)
+  expect(runs.every(node => node.getAttribute('b') === '1' && descendants(node, NS.drawing, 'srgbClr')[0]?.getAttribute('val') === '006644')).toBe(true)
+  expect(await refresh(returned)).toEqual([])
+  const later = new OfficePackage(returned)
+  const part = 'ppt/slides/slide1.xml'
+  descendants(later.xml(part), NS.drawing, 't').find(text => text.textContent === '24 人')!.textContent = '25 人'
+  later.write(part)
+  const next = later.save()
+  await expect(refresh(next)).rejects.toThrow('工程副本与上次采用的外件有差异')
+  await expect(refresh(next, clean)).rejects.toThrow('无法确认 PPT 共同基稿')
+  model = apply(model, await refresh(next, returned))
+  expect(bases).toEqual([first, model.project.assets[source.id].workspaceLink!.version])
+  const follow = inspectOfficeFields(embeddedOfficeSource(model, id).bytes)
+  expect(follow.fields).toEqual(fields.fields)
+  expect(follow.paragraphs.find(p => p.shapeName === '甲班')?.text).toBe('25 人')
 })
 
 it('keeps a placed slide and its own unsaved notes when PowerPoint reassigns both slide and notes paths', async () => {

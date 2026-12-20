@@ -279,15 +279,62 @@ function bindRange(pkg: OfficePackage, current: ReturnType<typeof locate>, edit:
   })
 }
 
+// A linked presentation can be rewritten by another editor, losing both the
+// field extensions and native object identifiers. Distinguish that case from
+// unlinking text in the original object. Never identify a shape by its order.
+function returnedShapes(pkg: OfficePackage) {
+  const pages = descendants(pkg.xml(pkg.main()), NS.slide, 'sldId').map(node => node.getAttribute('id'))
+  const parts = slideParts(pkg)
+  const byPart = new Map<string, ReturnType<typeof objects>>()
+  return (p: OfficeFieldParagraph) => {
+    if (p.slide === undefined || !p.shapeName || p.tableCell) return
+    const page = pages[p.slide], part = parts[p.slide]
+    if (!page || !part || pages.indexOf(page) !== pages.lastIndexOf(page)) return
+    const shapes = byPart.get(part) ?? objects(pkg, part)
+    byPart.set(part, shapes)
+    const named = shapes.filter(shape => shape.name === p.shapeName)
+    const shape = named[0]
+    if (named.length !== 1 || !shape || shape.kind !== 'shape' || shape.groupPath.length || shape.shapeId !== p.shapeId) return
+    if (shape.paragraphs.filter(node => paragraphText(node) === p.text).length !== 1) return
+    const identity = descendants(shape.node, NS.slide, 'cNvPr')[0]
+    const created = identity && descendants(identity, 'http://schemas.microsoft.com/office/drawing/2014/main', 'creationId')[0]?.getAttribute('id')
+    const transform = descendants(shape.node, NS.drawing, 'xfrm')[0]
+    const off = transform && children(transform, NS.drawing, 'off')[0], size = transform && children(transform, NS.drawing, 'ext')[0]
+    if (!off || !size) return
+    const box = [off.getAttribute('x'), off.getAttribute('y'), size.getAttribute('cx'), size.getAttribute('cy')]
+    if (box.some(n => !n || !Number.isFinite(Number(n)))) return
+    return { page, created, box: box.map(Number) }
+  }
+}
+
 /** Recreate tags from the selected baseline only. The caller supplies locations,
  * never references or values to write. Preserve edits even when the selected
  * text disagrees with the last adopted value stored in the original tag. */
-function recoverFields(pkg: OfficePackage, current: ReturnType<typeof locate>, edit: Extract<OfficeFieldEdit, { type: 'recover' }>) {
-  const previous = inspectOfficeFields(edit.baseline)
+function recoverFields(pkg: OfficePackage, current: ReturnType<typeof locate>, edit: Extract<OfficeFieldEdit | EmbeddedOfficeFieldEdit, { type: 'recover' }>) {
+  const baseline = new OfficePackage(edit.baseline)
+  const previous = inspectOfficeFields(baseline)
   const { missing } = compareOfficeFields(previous, workspaceInspection(current))
   const lost = new Map(missing.map(item => [item.field.id, item]))
   const seen = new Set(current.fields.map(f => f.info.id))
-  for (const choice of edit.choices) {
+  function matchingLocations() {
+    const oldShape = returnedShapes(baseline), newShape = returnedShapes(pkg)
+    return missing.flatMap(({ field, candidates }) => {
+      const match = candidates[0]
+      if (candidates.length !== 1 || !match || field.conflict || match.conflict || seen.has(field.id)) return []
+      const before = previous.paragraphs.find(p => p.id === field.paragraphId)
+      const after = current.paragraphs.find(p => p.info.id === match.paragraphId)
+      if (!before || !after || before.text !== after.info.text || field.start !== match.start) return []
+      const from = oldShape(before), to = newShape(after.info)
+      if (!from || !to || from.page !== to.page || to.created || (!from.created && before.shapeId === after.info.shapeId)) return []
+      // Office rounds positions and extents on save. One twip is 635 EMU.
+      if (from.box.some((v, i) => Math.abs(v - to.box[i]) > 635)) return []
+      // An uneditable run must not prevent the rest of the file being adopted.
+      try { selectRuns({ ...after, node: after.node.cloneNode(true) as Element }, match.start, match.text) }
+      catch { return [] }
+      return [match]
+    })
+  }
+  for (const choice of 'choices' in edit ? edit.choices : matchingLocations()) {
     const item = lost.get(choice.id)
     if (seen.has(choice.id) || !item || !item.candidates.some(c =>
       c.paragraphId === choice.paragraphId && c.start === choice.start && c.text === choice.text))
@@ -304,6 +351,10 @@ export function projectEmbeddedFields(pkg: OfficePackage, edit?: EmbeddedOfficeF
   const current = locate(pkg)
   const { format, paragraphs, fields, fieldInfo } = current
   if (!edit) return fieldInfo
+  if (edit.type === 'recover') {
+    recoverFields(pkg, current, edit)
+    return pkg.changed.size ? locate(pkg).fieldInfo : fieldInfo
+  }
   if (edit.type === 'bindRange') {
     // Only the GLX owns the source. Pass the grid and readings alone even
     // when a caller reused an object from a standalone Office selection.

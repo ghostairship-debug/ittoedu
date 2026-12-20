@@ -32,8 +32,8 @@ export type SourceLinkInput =
 export type SourceRevision = SourceRead & { link: Omit<WorkspaceSourceLink, 'version'> }
 
 export class SourceLinkConflict extends Error {
-  constructor(document = '工作簿') {
-    super('工程内的' + document + '已单独修改。可保留当前稿并解除关联，或采用来源文件替换当前' + document + '。')
+  constructor(document = '工作簿', reason = '工程内的' + document + '已单独修改。') {
+    super(reason + '可保留当前稿并解除关联，或采用来源文件替换当前' + document + '。')
   }
 }
 
@@ -99,7 +99,10 @@ export function adoptSource(asset: ComponentAsset, bytes: Uint8Array, change: So
   local = embeddedSourceVersion(asset)): { link: WorkspaceSourceLink } | { link: WorkspaceSourceLink; edits: ComponentEdit[] } {
   const link = { ...change.link, version }
   if (local === version) return { link, ...metadata(asset, bytes, link) }
-  if (asset.workspaceLink && asset.workspaceLink.version !== local && !change.overwrite)
+  if (asset.workspaceLink && asset.workspaceLink.version !== local && !change.overwrite) {
+    if (asset.officeVersion && /\.pptx$/i.test(asset.path))
+      throw new SourceLinkConflict('文档', '工程副本与上次采用的外件有差异，暂时无法核对共同稿。')
     throw new SourceLinkConflict(asset.officeVersion ? '文档' : asset.designVersion ? '设计稿' : asset.kind === 'image' ? '图片' : '工作簿')
+  }
   return { link }
 }
