@@ -275,6 +275,7 @@ export interface ComponentRuntimeContext<Data = JsonValue> {
   /** The host resolves a saved stop in this world. No user events are dispatched. */
   readonly programTalk?: {
     connect(show: ProgramTalkTarget): void
+    camera?(id: string | null): void
     move(index: number | null, report: (visible: boolean) => void): void
   }
   /** Host mounts a referenced owned child in its authored inline position. */

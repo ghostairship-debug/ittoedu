@@ -137,7 +137,8 @@ export class ComponentRuntimeWorld {
   private readonly targetSnapshotCache = new Map<RuntimeTargetProfile, TargetSnapshotTransport>()
   private readonly serializeTargetResourcePool = createResourcePoolSerializer()
   private readonly activities = new Map<string, ComponentRuntimeActivity>()
-  private readonly talkTargets = new Map<string, ProgramTalkTarget>()
+  private readonly talkTargets = new Map<string, { show: ProgramTalkTarget; camera: string | null }>()
+  private readonly cameraListeners = new Set<() => void>()
   private readonly observed = new Map<string, HTMLElement>()
   private readonly diagnosticViews = new Map<string, HTMLDetailsElement>()
   private readonly visibilityIds = new WeakMap<Element, string>()
@@ -927,6 +928,14 @@ export class ComponentRuntimeWorld {
     if (!project) return undefined
     return instanceWorkRootId(project, id)
   }
+  currentProgramCamera(instanceId: string) {
+    return this.playing && this.instanceActive(instanceId) ? this.talkTargets.get(instanceId)?.camera ?? null : null
+  }
+  subscribeProgramCamera = (listener: () => void) => {
+    this.cameraListeners.add(listener)
+    return () => { this.cameraListeners.delete(listener) }
+  }
+  private notifyCamera(): void { for (const listener of this.cameraListeners) listener() }
   /** A program can present only the destinations recorded in its own route.
    * Siblings may live in different sandboxes, even in the same reader. */
   private programTalk(scope: ComponentRuntimeScope): NonNullable<ComponentRuntimeContext['programTalk']> {
@@ -939,8 +948,21 @@ export class ComponentRuntimeWorld {
     scope.cleanup(clear)
     return {
       connect: show => {
-        this.talkTargets.set(owner, show)
-        scope.cleanup(() => { if (this.talkTargets.get(owner) === show) this.talkTargets.delete(owner) })
+        const target = { show, camera: null as string | null }
+        const replacing = this.talkTargets.get(owner)?.camera
+        this.talkTargets.set(owner, target)
+        if (replacing) this.notifyCamera()
+        scope.cleanup(() => {
+          if (this.talkTargets.get(owner) !== target) return
+          this.talkTargets.delete(owner)
+          if (target.camera) this.notifyCamera()
+        })
+      },
+      camera: id => {
+        const target = this.talkTargets.get(owner)
+        if (!target || !scope.isActive() || target.camera === id) return
+        target.camera = id
+        this.notifyCamera()
       },
       move: (index, report) => {
         clear()
@@ -949,7 +971,7 @@ export class ComponentRuntimeWorld {
         const target = mark?.instanceId
         if (!mark || !target || !scope.isActive() || !this.playing || !this.instanceActive(owner)
           || !this.instanceActive(target) || this.instanceSurfaceId(owner) !== this.instanceSurfaceId(target)) return report(false)
-        previous = this.talkTargets.get(target)
+        previous = this.talkTargets.get(target)?.show
         if (!previous) return report(false)
         previous(mark.id, report)
       },
@@ -1388,6 +1410,7 @@ export class ComponentRuntimeWorld {
     this.project = undefined; this.documentResources = undefined; this.visibilityTopology = undefined
     this.targetSnapshotCache.clear()
     this.stopNavigation?.(); this.disconnectNavigationRuntime?.(); this.spots.clear(); this.spotPreviews.clear(); this.notifySpots(); this.spotListeners.clear()
+    this.talkTargets.clear(); this.notifyCamera(); this.cameraListeners.clear()
     this.interactions.dispose(); this.audioManager?.destroy(); this.audioEvents.dispose(); this.resumeMedia = undefined
     await this.host.disposeScope(this.runScopeId)
     this.layouts.clear()

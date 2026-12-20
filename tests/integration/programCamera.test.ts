@@ -126,10 +126,13 @@ it('keeps phone controls reachable after scrolling and resumes a paused shot onl
       const mount: typeof mountProgramCamera = (0, eval)('(' + source + ')')
       const shots = [{ id: 'near', kind: 'follow', title: '近景', authorKey: 'item', zoom: 2 }] as const
       let playing = true, enabled = true
+      const displayed: Array<string | null> = []
       const start = () => mount(document.body, () => enabled ? shots : undefined,
-        () => document.querySelector('button') ?? undefined, () => playing)
+        () => document.querySelector('button') ?? undefined, () => playing, undefined, undefined, undefined,
+        id => displayed.push(id))
       let session = start()
       return {
+        takeChanges() { return displayed.splice(0) },
         play(value: boolean) { playing = value; session.refresh() },
         visit(id: string) { return session.visit(id) },
         setShot(value: boolean) { enabled = value; session.refresh() },
@@ -178,6 +181,7 @@ it('keeps phone controls reachable after scrolling and resumes a paused shot onl
     await next.tap()
     await camera.evaluate(owner => owner.replay())
     expect(await choice.inputValue()).toBe('')
+    await camera.evaluate(owner => owner.takeChanges())
     // An explicit directory trial uses this instance's saved id. It must not
     // move the editor or choose a similarly named shot from another program.
     await camera.evaluate(owner => owner.play(false))
@@ -201,6 +205,9 @@ it('keeps phone controls reachable after scrolling and resumes a paused shot onl
     await camera.evaluate(owner => owner.play(false))
     expect(await center()).toBeCloseTo(original, 0)
     expect(await target.innerText()).toBe('已换摆')
+    // The camera id remains selected while its target disappears. Only
+    // actual presentations, including a return to overview, are reported.
+    expect(await camera.evaluate(owner => owner.takeChanges())).toEqual(['near', null, 'near', null])
   } finally { await browser.close() }
 }, 15000)
 

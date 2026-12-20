@@ -14,5 +14,6 @@
   grid-template-columns: auto minmax(0, 1fr) repeat(3, auto);
 }
 .program-cameras__row button { border-color: transparent; }
+.program-cameras__row button[aria-current] { color: var(--green-deep); background: var(--accent-soft); border-color: var(--accent-edge); font-weight: 600; }
 .program-cameras__row .program-cameras__name { text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .program-cameras__zoom, .program-cameras__row p { grid-column: 2 / -1; }

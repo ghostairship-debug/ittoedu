@@ -985,7 +985,8 @@ function contentRealmBridge(nonce: string, fragmentBox: { sourceOrder?: typeof o
           if (webContent) {
             programCamera = fragmentBox.programCamera(root, () => instance.authoring?.programCameras,
               key => contentAuthoring?.boundTarget(key), () => activity?.playing === true, () => instance.authoring?.programBookmarks,
-              index => send({ type: 'talk.move', index }), () => refreshSourcePaint?.())
+              index => send({ type: 'talk.move', index }), () => refreshSourcePaint?.(),
+              observeHtml ? cameraId => send({ type: 'talk.camera', cameraId }) : undefined)
             cleanups.add(() => { programCamera?.dispose(); programCamera = undefined })
           }
         }
@@ -1806,6 +1807,10 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
     if (!scope?.isActive() || message?.generation !== scope.generation) return
     if (message.type === 'talk.status') {
       if (talkStatus && talkStatus.id === message.id) talkStatus.report(message.reached === true)
+      return
+    }
+    if (message.type === 'talk.camera') {
+      if (message.cameraId === null || typeof message.cameraId === 'string') programTalk?.camera?.(message.cameraId)
       return
     }
     if (message.type === 'talk.move') {

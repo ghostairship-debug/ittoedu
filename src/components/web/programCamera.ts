@@ -5,7 +5,7 @@ import type { ProgramBookmark, ProgramCamera } from '../../shared/contracts/comp
 export function mountProgramCamera(root: HTMLElement, read: () => readonly ProgramCamera[] | undefined,
   boundTarget: (key: string) => Node | undefined, playing: () => boolean = () => true,
   readMarks?: () => readonly ProgramBookmark[] | undefined, present?: (index: number | null) => void,
-  controlsChanged?: () => void) {
+  controlsChanged?: () => void, cameraChanged?: (id: string | null) => void) {
   const doc = root.ownerDocument, win = doc.defaultView!
   let host: HTMLElement | undefined, select: HTMLSelectElement, message: HTMLElement
   let previous: HTMLButtonElement, next: HTMLButtonElement
@@ -63,7 +63,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
   const result = (index: number, reached: boolean) => {
     if (host && remoteIndex === index) message.textContent = reached ? '' : '当前画面无法定位该程序的讲解位置'
   }
-  const show = (reveal = false) => {
+  const display = (reveal: boolean) => {
     reset()
     marked = undefined
     if (incoming) {
@@ -98,7 +98,8 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     select.value = frame?.id ?? ''
     previous.disabled = index <= 0
     next.disabled = index === frames.length - 1 && !!frames.length
-    if (!frame || frame.kind === 'overview') return
+    if (!frame) return
+    if (frame.kind === 'overview') return frame.id
     const width = viewport.clientWidth, height = viewport.clientHeight
     if (!width || !height) return
     // Enlarging the document would otherwise add a second scrollbar, shift
@@ -138,7 +139,17 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     const ty = height / 2 - y * frame.zoom + ((box.top - top) / sy + origin[1]) * (frame.zoom - 1)
     const pose = { translate: tx + 'px ' + ty + 'px', scale: String(frame.zoom) }
     animation = root.animate([pose, pose], { duration: 0, fill: 'forwards' })
+    return frame.id
   }
+  // A requested shot may have lost its target. Report what was displayed,
+  // and avoid sending an event for every resize or mutation of the scene.
+  let reported: string | null = null
+  const report = (id: string | null) => {
+    if (id === reported) return
+    reported = id
+    cameraChanged?.(id)
+  }
+  const show = (reveal = false) => report(display(reveal) ?? null)
   const schedule = () => {
     if (!pending) pending = win.requestAnimationFrame(() => {
       pending = 0
@@ -148,6 +159,7 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
   }
   const onScroll = () => { if (!animation) schedule() }
   const hide = () => {
+    report(null)
     releaseRemote()
     incoming = undefined
     reset()
