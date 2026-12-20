@@ -8,8 +8,8 @@ import { HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema } from '../../sh
 import { patchPlacedImage } from './patchPlacedImage'
 import { paragraphTextRun } from '../../shared/html/htmlInlineImageStyle'
 import type { z } from 'zod'
-import type { HtmlEntryStylePatch, HtmlPointProbeRequest, PlacedImagePatch } from '../../shared/workbench/htmlPreview'
-import { createElementDragPreview, inlineMarkupWrites, probeHtmlElements } from './probeHtmlElements'
+import type { HtmlAnimationCommand, HtmlEntryStylePatch, HtmlPointProbeRequest, PlacedImagePatch } from '../../shared/workbench/htmlPreview'
+import { createElementPreview, inlineMarkupWrites, probeHtmlElements } from './probeHtmlElements'
 import { authoringMutationRoots, createDomAuthoring } from '../../components/web/authoringDom'
 import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDom'
 import { installHtmlFrameAuthoring } from '../../shared/html/htmlFrameAuthoring'
@@ -82,7 +82,7 @@ type SelectAuthor = { type: 'html-preview.select-author'; loadId: string; author
 type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPath: HtmlPreviewTargetReport['domPath']; kind: 'text' | 'image' | null; expectedText?: string }
 type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: PlacedImagePatch }
 type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlEntryStylePatch[] }
-type Command = Init | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles
+type Command = Init | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
@@ -793,7 +793,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (ancestors) inspected = undefined
     return readAuthoring(() => probeHtmlElements(doc, points, ancestors, tracking.isRuntimeNode,
       typeof doc.elementsFromPoint === 'function' && doc.adoptedStyleSheets ? (x, y) => authoring.paintedElementAt(x, y) : undefined,
-      elementDrag, element => {
+      elementPreview, element => {
         const markup = tracking.markupOf(element)
         if (markup) inspected = element
         return markup
@@ -1014,7 +1014,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   syncDocuments()
   doc.addEventListener('load', childLoaded, true)
-  const elementDrag = createElementDragPreview()
+  const elementPreview = createElementPreview(animation => {
+    if (visible) animation.play()
+    else pausedAnimations.add(animation)
+  })
   // Chromium keeps a native drag that entered this frame here through drop.
   // Let the page's own drop controls handle their input first.
   const imageFileDrag = (event: DragEvent) => {
@@ -1087,6 +1090,11 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (!loadId || message.loadId !== loadId) return
+    if (message.type === 'html-preview.animation') {
+      const value = visible || message.action === 'resume' ? elementPreview.control(message) : undefined
+      event.ports[0]?.postMessage(value)
+      return
+    }
     if (message.type === 'html-preview.styles') {
       const updates = new Map<HTMLStyleElement, string>()
       const sheets = Array.from(doc.querySelectorAll<HTMLStyleElement>('style'))
@@ -1172,7 +1180,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.authoring-preview') {
       if (typeof message.authorKey !== 'string' || message.geometry !== null && (!message.geometry || typeof message.geometry !== 'object'
         || Object.values(message.geometry).some(value => typeof value !== 'number' || !Number.isFinite(value)))) return
-      if (elementDrag.preview(message.authorKey, message.geometry)) return
+      if (elementPreview.preview(message.authorKey, message.geometry)) return
       tracking.withoutTracking(() => authoring.previewGeometry(message.authorKey, message.geometry))
       frameBridge.previewGeometry(message.authorKey, message.geometry)
       drawMarkers()
@@ -1345,7 +1353,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     releaseInput()
     if (inputWindow.__cwHtmlPreviewInputOwner === inputOptions) Reflect.deleteProperty(inputWindow, '__cwHtmlPreviewInputOwner')
     stopFrameTargets()
-    elementDrag.clear()
+    elementPreview.clear()
     win.removeEventListener('dragover', imageFileDrag)
     win.removeEventListener('dragleave', imageFileDrag)
     win.removeEventListener('drop', imageFileDrag)

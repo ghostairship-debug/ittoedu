@@ -1,4 +1,4 @@
-import { HTML_PREVIEW_TARGET_MAX, type HtmlElementProbe, type HtmlPointProbeRequest } from '../../shared/workbench/htmlPreview'
+import { HTML_PREVIEW_TARGET_MAX, type HtmlAnimationCommand, type HtmlElementProbe, type HtmlPointProbeRequest } from '../../shared/workbench/htmlPreview'
 import { createAuthoringFrameGeometry } from '../../components/web/authoringFrame'
 import type { ComponentAuthorGeometry } from '../../shared/contracts/component-platform/runtime'
 import { elementAnimationOrigin, elementPaintOrigin } from './elementPaintOrigin'
@@ -27,12 +27,56 @@ function translationSpace(element: Element, style: CSSStyleDeclaration) {
 
 /** Only the last explicit pick is previewable. An additive animation leaves the
  * authored inline style and transform untouched, including on cancellation. */
-export function createElementDragPreview() {
+export function createElementPreview(resume: (animation: Animation) => void) {
+  // A recreated layer can have the same selector and animation name.
+  // Only keep the actual objects under the last picked point.
+  const motions = new Map<string, { target: Element; animation: CSSAnimation }>()
+  let paused: CSSAnimation | undefined
+  const release = () => {
+    if (paused?.playState === 'paused') resume(paused)
+    paused = undefined
+  }
   const targets = new Map<string, Element>()
   let animation: Animation | undefined, effect: KeyframeEffect | undefined, serial = 0
-  const clear = () => { animation?.cancel(); effect = undefined; animation = undefined; targets.clear() }
+  const clear = () => {
+    release(); motions.clear()
+    animation?.cancel(); effect = undefined; animation = undefined; targets.clear()
+  }
   return {
     clear,
+    track(target: Element, animation: CSSAnimation) {
+      if (animation.playState !== 'running' || animation.timeline !== target.ownerDocument.timeline || animation.playbackRate <= 0) return
+      const key = 'motion-' + ++serial
+      motions.set(key, { target, animation })
+      return key
+    },
+    control({ key, action }: HtmlAnimationCommand) {
+      const item = motions.get(key)
+      if (!item) return
+      const { animation, target } = item
+      if (!target.isConnected || !target.getAnimations().includes(animation) || animation.timeline !== target.ownerDocument.timeline) return
+      const time = animation.currentTime
+      if (typeof time !== 'number') return
+      if (action === 'pause' && animation.playState === 'running') {
+        release()
+        animation.pause()
+        animation.currentTime = time
+        paused = animation
+        return time
+      }
+      if (paused !== animation || animation.playState !== 'paused') return
+      if (action === 'resume') { release(); return 'running' }
+      if (action === 'step') {
+        const end = Number(animation.effect?.getComputedTiming().endTime)
+        if (time + 100 >= end) {
+          animation.finish()
+          paused = undefined
+          return 'finished'
+        }
+        animation.currentTime = time + 100
+        return animation.currentTime
+      }
+    },
     observe(element: Element, style: CSSStyleDeclaration): HtmlElementProbe['drag'] {
       const matrix = translationSpace(element, style)
       if (!matrix || Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2]) < 1e-10) return
@@ -124,10 +168,10 @@ function pathOf(element: Element, cache: Map<ParentNode, Siblings>): HtmlElement
 /** One layout read per distinct hit. Never walk or serialize the document for a brush stroke. */
 export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['points'], ancestors: boolean,
   runtime: (node: Node) => boolean, painted?: (x: number, y: number) => Element | undefined,
-  dragPreview?: ReturnType<typeof createElementDragPreview>,
+  preview?: ReturnType<typeof createElementPreview>,
   markupOf?: ReturnType<typeof inlineMarkupWrites>['lookup'],
   textTargetOf?: (element: Element) => HtmlElementProbe['textTarget'], layers = false): HtmlElementProbe[] {
-  if (ancestors) dragPreview?.clear()
+  if (ancestors) preview?.clear()
   const seen = new Set<Element>(), probes: HtmlElementProbe[] = []
   const siblings = new Map<ParentNode, Siblings>()
   for (const point of points) {
@@ -150,11 +194,11 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
       const { x, y, width, height } = element.getBoundingClientRect()
       const style = ancestors ? doc.defaultView?.getComputedStyle(element) : null
       const dynamic = element.getRootNode() !== doc || runtime(element)
-      const drag = !dynamic && style && dragPreview?.observe(element, style)
+      const drag = !dynamic && style && preview?.observe(element, style)
       const selected = ancestors && (element === control || element === front)
       const markup = selected && markupOf?.(element)
       const paint = selected && elementPaintOrigin(element)
-      const animation = layers && style && style.animationName !== 'none' && elementAnimationOrigin(element)
+      const animation = layers && style && style.animationName !== 'none' && elementAnimationOrigin(element, preview?.track)
       const directText = textOf(element)
       const textTarget = ancestors && points.length === 1 && element === front && directText && textTargetOf?.(element)
       probes.push({ path: pathOf(element, siblings), rect: { x, y, width, height },

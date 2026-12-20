@@ -1,11 +1,50 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { HtmlElementProbe } from '../../../shared/workbench/htmlPreview'
+import { useEffect, useMemo, useState, type RefObject } from 'react'
+import type { HtmlAnimationCommand, HtmlElementProbe } from '../../../shared/workbench/htmlPreview'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import { commitHtmlSource } from './commitHtmlSource'
 import { cssAnimationSource, editCssAnimation } from './cssAnimationSource'
 
-export default function CssAnimationFields({ analysis, observation, committed, disabled, onPending, close }: {
+type Stage = { frame: RefObject<HTMLIFrameElement | null>; loadId: string }
+
+function AnimationInspection({ frame, loadId, playbackKey }: Stage & { playbackKey: string }) {
+  const [time, setTime] = useState<number>()
+  const [waiting, setWaiting] = useState(false)
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    const page = frame.current?.contentWindow
+    return () => page?.postMessage({ type: 'html-preview.animation', loadId, key: playbackKey, action: 'resume' }, '*')
+  }, [frame, loadId, playbackKey])
+
+  const control = async (action: HtmlAnimationCommand['action']) => {
+    const page = frame.current?.contentWindow
+    if (!page) return
+    setWaiting(true)
+    const channel = new MessageChannel()
+    const result = await new Promise<unknown>(resolve => {
+      const timeout = setTimeout(() => resolve(undefined), 3000)
+      channel.port1.onmessage = event => { clearTimeout(timeout); resolve(event.data) }
+      page.postMessage({ type: 'html-preview.animation', loadId, key: playbackKey, action } satisfies HtmlAnimationCommand, '*', [channel.port2])
+    }).finally(() => channel.port1.close())
+    setWaiting(false)
+    if (typeof result === 'number') setTime(result)
+    else if (result === 'running') setTime(undefined)
+    else setMessage(result === 'finished' ? '动画已结束。' : '无法控制刚才的动画，请重新拾取。')
+  }
+
+  if (message) return <p role="status">{message}</p>
+  return <div className="html-inspector__actions">
+    <button type="button" disabled={waiting} onClick={() => void control(time === undefined ? 'pause' : 'resume')}>
+      {time === undefined ? '暂停此动画' : '继续播放'}
+    </button>
+    {time !== undefined && <>
+      <button type="button" disabled={waiting} onClick={() => void control('step')}>前进 0.1 秒</button>
+      <output>{(time / 1000).toFixed(2)} 秒</output>
+    </>}
+  </div>
+}
+
+export default function CssAnimationFields({ frame, loadId, analysis, observation, committed, disabled, onPending, close }: Stage & {
   analysis: HtmlSourceAnalysis; observation: NonNullable<HtmlElementProbe['animation']>
   committed: DocumentSnapshot; disabled: boolean; onPending(pending: boolean): void; close(): void
 }) {
@@ -28,6 +67,7 @@ export default function CssAnimationFields({ analysis, observation, committed, d
 
   return <fieldset disabled={disabled || busy}>
     <legend>动画 · {motion.name}</legend>
+    {observation.playbackKey && <AnimationInspection frame={frame} loadId={loadId} playbackKey={observation.playbackKey} />}
     {motion.time ? <label>每轮时长（秒）
       <input type="number" min="0" step="any" value={seconds} onChange={event => { setSeconds(event.target.value); setError('') }} />
     </label> : <p>当前每轮 {motion.duration / 1000} 秒，未定位到唯一的时长声明。</p>}

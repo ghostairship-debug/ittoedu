@@ -24,7 +24,7 @@ function visitStyleRules(view: Window & typeof globalThis, layers: boolean, acce
 
 /** A running CSS animation can belong to a group built by script. Report the
  * active definition and the duration owner independently, never a DOM write. */
-export function elementAnimationOrigin(element: Element) {
+export function elementAnimationOrigin(element: Element, track?: (target: Element, animation: CSSAnimation) => string | undefined) {
   const view = element.ownerDocument.defaultView
   if (!view?.CSSAnimation || !view.CSSKeyframesRule) return
   const animations = element.getAnimations().filter((a): a is CSSAnimation =>
@@ -46,7 +46,7 @@ export function elementAnimationOrigin(element: Element) {
     !Array.from((element as HTMLElement).style).includes('animation-duration') ? owner.selectorText : undefined
   const offsets = definitions.length === 1 && embedded(definitions[0])
     ? effect.getKeyframes().map(frame => frame.computedOffset) : []
-  return { name, duration, selector, offsets }
+  return { name, duration, selector, offsets, playbackKey: track?.(element, animation) }
 }
 
 /** Read the selected element only. Keep the CSS declaration alongside its

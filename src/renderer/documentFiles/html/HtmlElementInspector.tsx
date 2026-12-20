@@ -74,7 +74,7 @@ function applyElement(committed: DocumentSnapshot, lease: HtmlPreviewLease, comm
     bindingVersion: lease.bindingVersion, leaseId: lease.leaseId, loadId: lease.loadId, command })
 }
 
-function ElementProperties({ hit, analysis, committed, lease, reveal, close, select, continueWithAi, onPending, onTextTarget }: Omit<InspectorProps, 'frame' | 'view'>
+function ElementProperties({ frame, hit, analysis, committed, lease, reveal, close, select, continueWithAi, onPending, onTextTarget }: Omit<InspectorProps, 'view'>
   & { hit: Hit; onPending(value: boolean): void }) {
   const { probe, node } = hit
   const label = probeLabel(probe)
@@ -165,7 +165,7 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
     {linked.length ? <details><summary>元素路径</summary><code>{probeSelector(probe)}</code></details>
       : <code title={probeSelector(probe)}>{probeSelector(probe)}</code>}
     {probe.animation && <Suspense fallback={null}>
-      <CssAnimationFields analysis={analysis} observation={probe.animation} committed={committed}
+      <CssAnimationFields frame={frame} loadId={lease.loadId} analysis={analysis} observation={probe.animation} committed={committed}
         disabled={busy || hasEdits} onPending={setMotionPending} close={close} />
     </Suspense>}
     {!node && !title && !probe.animation && <p>运行时元素或结构已变化。可复制位置，或核对下方源码线索后再交给 AI。</p>}
@@ -320,7 +320,7 @@ export function HtmlElementInspector({ frame, initial, view = { left: 0, top: 0,
         {hits.map(({ probe, node }, i) => <button key={i} type="button" aria-pressed={i === index}
           onClick={() => choose(i)}>{probe.behind ? '下层 · ' : probe.receiver ? '控件 · ' : ''}{probeLabel(probe)}{probe.animation && ' · ' + probe.animation.name}</button>)}
       </nav>}
-      <ElementProperties key={serial.current + ':' + index} {...props} hit={hit} onPending={setPendingProperties} />
+      <ElementProperties frame={frame} key={serial.current + ':' + index} {...props} hit={hit} onPending={setPendingProperties} />
     </aside>}
   </div>
 }

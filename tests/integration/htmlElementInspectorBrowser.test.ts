@@ -64,6 +64,37 @@ async function withInspector(source: string, test: (input: {
   }
 }
 
+it('controls only the live animation picked on the stage and leaves its replacement alone', async () => {
+  const source = '<style>@keyframes glow{50%{opacity:.5}}div{width:140px;height:90px;background:teal;animation:glow 2s infinite}</style>' +
+    '<div id="first"></div><div id="second" style="animation-play-state:paused"></div>'
+  await withInspector(source, async ({ page, read }) => {
+    const frame = page.frameLocator('iframe[title="HTML 预览"]')
+    const target = frame.locator('#first')
+    const playback = () => target.evaluate(el => {
+      const motion = el.getAnimations()[0]!
+      return { state: motion.playState, time: Number(motion.currentTime) }
+    })
+    await page.getByRole('button', { name: '拾取元素' }).click()
+    const box = await target.boundingBox()
+    if (!box) throw new Error('No hit area')
+    await page.mouse.click(box.x + 20, box.y + 20)
+    await page.getByRole('button', { name: '暂停此动画' }).click()
+    const step = page.getByRole('button', { name: '前进 0.1 秒' })
+    await step.waitFor()
+    const paused = await playback()
+    expect(paused.state).toBe('paused')
+    await step.click()
+    await expect.poll(async () => (await playback()).time - paused.time).toBeCloseTo(100)
+    await target.evaluate(el => el.replaceWith(el.cloneNode(true)))
+    await step.click()
+    await page.getByText(/无法控制刚才的动画/).waitFor()
+    expect((await playback()).state).toBe('running')
+    await page.getByRole('button', { name: '关闭元素面板' }).click()
+    expect(await frame.locator('#second').evaluate(el => el.getAnimations()[0]?.playState)).toBe('paused')
+    expect((await read()).undoDepth).toBe(0)
+  })
+}, 20000)
+
 it('applies inspected links, hands the updated element to a visible AI card and preserves a runnable program across history and cold open', async () => {
   const script = '<script>const tip = document.createElement("p");tip.id="daily";tip.textContent="Live";document.body.append(tip)</script>'
   const source = '<html><head><style>.action{display:block;width:180px;padding:18px;background:#eef}</style></head><body>' +

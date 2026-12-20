@@ -68,7 +68,7 @@ export const htmlElementProbeSchema = z.object({
   }).strict().optional(),
   animation: z.object({
     name: text, duration: z.number().finite().nonnegative(), selector: text.optional(),
-    offsets: z.array(z.number().min(0).max(1)),
+    offsets: z.array(z.number().min(0).max(1)), playbackKey: id.optional(),
   }).strict().optional(),
   paint: z.array(z.object({
     property: id, value: text, declaration: text, selector: text,
@@ -80,6 +80,9 @@ export const htmlElementProbeSchema = z.object({
   }).strict().optional(),
 }).strict()
 export type HtmlElementProbe = z.infer<typeof htmlElementProbeSchema>
+export type HtmlAnimationCommand = {
+  type: 'html-preview.animation'; loadId: string; key: string; action: 'pause' | 'step' | 'resume'
+}
 export type HtmlPointProbeRequest = {
   type: 'html-preview.inspect-points'; loadId: string; requestId: string
   points: Array<{ x: number; y: number }>; includeAncestors: boolean; includeLayers?: boolean
