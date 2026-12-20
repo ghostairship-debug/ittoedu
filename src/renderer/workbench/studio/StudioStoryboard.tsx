@@ -6,6 +6,7 @@ import { StudioToolbar } from './StudioToolbar'
 import { StudioZoom, useStudioViewport } from './StudioViewport'
 import { archiveStory, emptyStory, frameSizes, hasShotLength, maxRate, minRate, shotSeconds, sourceAt, maxShots, maxSources, minSeconds, moveShot, openStoryArchive, storyboardTypes, storyPrompt, storyTime, storyTimeline, validateStory, type Story, type StoryProject, type StoryShot } from './storyboard'
 import { importVtt, splitCaptions, writeVtt } from './storyboardCaptions'
+import { arrangeEditList, readEditList, writeEditList } from './storyboardEditList'
 import { loadDesign } from './designStorage'
 import { designPng } from './designRender'
 import { readStoryDraft, saveStoryDraft, type StoryDraft } from './storyboardStorage'
@@ -110,14 +111,15 @@ function ShotPanel({ workspaceId, busy, shot, index, count, splitAt, crowded, on
   </aside>
 }
 
-async function saveFile(story: Story, extension: 'webm' | 'zip' | 'vtt', bytes: Uint8Array, originalName?: string) {
+async function saveFile(story: Story, extension: 'webm' | 'zip' | 'vtt' | 'csv', bytes: Uint8Array, originalName?: string) {
   if (!window.desktopAPI) throw new Error('请在桌面版果铃中导出文件。')
   const name = (originalName?.replace(/\.vtt$/i, '') || story.title.trim()).replace(/[\\/:*?"<>|]/g, '_') || '未命名分镜'
   return window.desktopAPI.exportBinary({ extension, bytes, suggestedName: name + '.' + extension })
 }
 
-type Job = '正在导出字幕' | '正在导入' | '正在预览' | '正在合成' | '正在打包'
+type Job = '正在导出字幕' | '正在导出剪辑表' | '正在导入' | '正在预览' | '正在合成' | '正在打包'
 type Snapshot = { project: StoryProject; time: number }
+type EditList = ReturnType<typeof arrangeEditList> & { sources: StoryProject['media']; images: Record<string, string> }
 
 export function StudioStoryboard(props: Props) {
   return <WorkspaceStoryboard key={props.workspaceId} {...props} />
@@ -140,6 +142,8 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
   const [saved, setSaved] = useState(false)
   const [status, setStatus] = useState('')
   const [pendingVtt, setPendingVtt] = useState<ReturnType<typeof importVtt>>()
+  const [pendingList, setPendingList] = useState<EditList>()
+  const exportedShots = useRef<StoryShot[]>(undefined)
   const [confirm, setConfirm] = useState<StoryProject>()
   const draft = useRef<StoryDraft>({ ...project, revision: null })
   const operation = useRef<AbortController | null>(null)
@@ -148,6 +152,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
   const timeline = useRef<HTMLDivElement>(null)
   const add = useRef<HTMLInputElement>(null), open = useRef<HTMLInputElement>(null)
   const subtitles = useRef<HTMLInputElement>(null)
+  const editList = useRef<HTMLInputElement>(null)
   const dragging = useRef<number | null>(null)
   const { story, media } = project
   const rows = storyTimeline(story.shots), total = rows.at(-1)?.end ?? 0
@@ -156,7 +161,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
   const shot = current?.shot
   const [width, height] = frameSizes[story.ratio]
   const view = useStudioViewport(shot ? story.ratio : undefined, width, height)
-  const busy = !!job || !!confirm || !!pendingVtt || !ready
+  const busy = !!job || !!confirm || !!pendingVtt || !!pendingList || !ready
   const playing = job === '正在预览' || job === '正在合成'
 
   useEffect(() => {
@@ -250,7 +255,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
   function move(from: number, to: number) { setShots(moveShot(story.shots, from, to), to) }
 
   async function run(label: Job, action: (signal: AbortSignal) => Promise<void>) {
-    if (operation.current || !ready || confirm || pendingVtt) return
+    if (operation.current || !ready || confirm || pendingVtt || pendingList) return
     const controller = new AbortController()
     operation.current = controller
     setJob(label)
@@ -272,6 +277,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
   }
   function importFiles(input: File[] | 'design') {
     if (!input.length) return
+    if (input !== 'design' && input.some(f => /\.csv$/i.test(f.name))) return importEditList(input)
     void run('正在导入', async signal => {
       let files: File[]
       if (input === 'design') {
@@ -311,6 +317,46 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
     void run('正在导出字幕', async () => {
       const bytes = new TextEncoder().encode(original?.text ?? writeVtt(story))
       if (await saveFile(story, 'vtt', bytes, original?.name)) setStatus('字幕已导出')
+    })
+  }
+  function exportEditList() {
+    void run('正在导出剪辑表', async () => {
+      if (await saveFile(story, 'csv', new TextEncoder().encode(writeEditList(story.shots)))) {
+        exportedShots.current = story.shots
+        setStatus('剪辑表已导出')
+      }
+    })
+  }
+  function applyEditList(list: EditList, keepLocal = false) {
+    setPendingList(undefined)
+    const shots = keepLocal ? list.retained : list.shots
+    const changed = shots.length !== story.shots.length || shots.some((s, i) => s !== story.shots[i])
+    if (changed) {
+      if (commit({ story: { ...story, shots }, media: list.sources }, 0)) return
+      setPosters(prev => ({ ...prev, ...list.images }))
+    }
+    setStatus(changed ? '剪辑表已导入' : '镜头未变')
+    if (list.issues.length) setError(list.issues.join(' '))
+  }
+  function importEditList(files: File[]) {
+    void run('正在导入', async signal => {
+      const tables = files.filter(f => /\.csv$/i.test(f.name))
+      if (tables.length !== 1) throw new Error('请选择一份 CSV 剪辑表，可同时选择表中引用的素材。')
+      const input = readEditList(new TextDecoder('utf-8', { fatal: true }).decode(await tables[0].arrayBuffer()))
+      const sources = new Map(media), images: Record<string, string> = {}, loaded: StoryShot[] = []
+      for (const file of files) {
+        if (file === tables[0] || !input.cuts.some(c => c.name === file.name) || story.shots.some(s => s.name === file.name)) continue
+        try {
+          const { shot, poster } = await inspectShot(file, file.name, signal)
+          loaded.push(shot)
+          sources.set(shot.asset, file)
+          images[shot.asset] = poster
+        } catch (e) { signal.throwIfAborted(); input.issues.push(file.name + ' ' + message(e)) }
+      }
+      signal.throwIfAborted()
+      const list = { ...arrangeEditList(input, story.shots, loaded, exportedShots.current), sources, images }
+      if (list.conflicts.length) setPendingList(list)
+      else applyEditList(list)
     })
   }
   function importProject(file: File) {
@@ -378,6 +424,8 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
       onChange={e => { importFiles(Array.from(e.target.files ?? [])); e.target.value = '' }}/>
     <input ref={subtitles} hidden aria-label="选择 WebVTT 字幕" type="file" accept=".vtt,text/vtt"
       onChange={e => { const file = e.target.files?.[0]; if (file) importSubtitles(file); e.target.value = '' }}/>
+    <input ref={editList} hidden multiple aria-label="选择剪辑表和素材" type="file" accept={['.csv', ...storyboardTypes].join(',')}
+      onChange={e => { if (e.target.files?.length) importEditList(Array.from(e.target.files)); e.target.value = '' }}/>
     <input ref={open} hidden aria-label="选择分镜工程" type="file" accept=".zip"
       onChange={e => { const file = e.target.files?.[0]; if (file) importProject(file); e.target.value = '' }}/>
     <StudioToolbar className="story-toolbar" groups={[
@@ -413,12 +461,23 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
       ...(inspectorHost || shot ? [{ id: 'inspector', right: true, content:
         <button type="button" className="studio-inspector-toggle" aria-pressed={panel} aria-label="镜头设置" title="显示或收起镜头设置"
           onClick={() => inspectorHost ? surface?.toggleInspector?.() : setLocalPanel(!localPanel)}><SlidersHorizontal size={15}/><span>镜头设置</span></button> }] : []),
-    ]} primary={<button type="button" className="studio-run" aria-label="导出 WebM" disabled={busy || !rows.length || !webmSupported()}
+    ]} more={<>
+      <button type="button" disabled={busy} onClick={() => editList.current?.click()}
+        title="按 CSV 行序导入文件、入点和出点，可同时选择本机素材">导入剪辑表</button>
+      <button type="button" disabled={busy || !rows.length} onClick={exportEditList}
+        title="导出 CSV，可按整行排序后带回本稿。素材和分时字幕保留在工程内">导出剪辑表</button>
+    </>} primary={<button type="button" className="studio-run" aria-label="导出 WebM" disabled={busy || !rows.length || !webmSupported()}
       onClick={() => play(true)} title={webmSupported() ? '本机实时合成，合成期间请保持窗口可见' : '当前环境不支持 WebM 录制'}>
       <Film size={16}/><span>导出 WebM</span>
     </button>}/>
     {storageError && <div className="story-alert" role="alert">{storageError}</div>}
     {error && <div className="story-alert" role="alert">{error}</div>}
+    {pendingList && <div className="story-confirm" role="status">
+      剪辑表与当前稿的设置不同，请选择如何处理{pendingList.conflicts.join('、')}。
+      <button type="button" onClick={() => setPendingList(undefined)}>取消</button>
+      <button type="button" onClick={() => applyEditList(pendingList, true)}>保留当前设置</button>
+      <button type="button" onClick={() => applyEditList(pendingList)}>采用表中设置</button>
+    </div>}
     {pendingVtt && <div className="story-confirm" role="status">
       「{pendingVtt.name}」按整条分镜时间导入。{pendingVtt.warnings && pendingVtt.warnings + '，原文件将随工程保留。'}
       {pendingVtt.existing && '替换将移除现有整镜和分时字幕。'}

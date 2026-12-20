@@ -219,7 +219,7 @@ export interface DesktopAPI {
   peekProjectArchive(input: { path: string }): Promise<OpenBinaryFileResult | null>
   exportBinary(input: {
     suggestedName: string
-    extension: 'pptx' | 'json' | 'docx' | 'h5component' | 'webm' | 'vtt' | 'zip' | typeof originalImageExtensions[number]
+    extension: 'pptx' | 'json' | 'docx' | 'h5component' | 'webm' | 'vtt' | 'csv' | 'zip' | typeof originalImageExtensions[number]
     bytes: Uint8Array
     projectPath?: string
   }): Promise<{ path: string } | null>

@@ -798,7 +798,7 @@ export async function peekProjectArchiveFile(
 export async function writeBinaryExportFile(
   window: BrowserWindow,
   suggestedName: string,
-  extension: 'pptx' | 'pdf' | 'json' | 'docx' | 'h5component' | 'webm' | 'vtt' | 'zip' | typeof originalImageExtensions[number],
+  extension: 'pptx' | 'pdf' | 'json' | 'docx' | 'h5component' | 'webm' | 'vtt' | 'csv' | 'zip' | typeof originalImageExtensions[number],
   bytes: Uint8Array,
   projectPath?: string,
   signal?: AbortSignal,
@@ -826,6 +826,7 @@ export async function writeBinaryExportFile(
     svg: 'SVG 图片',
     webm: 'WebM 视频',
     vtt: 'WebVTT 字幕',
+    csv: 'CSV 剪辑表',
     zip: 'ZIP 压缩包',
   } as const
   const result = await dialog.showSaveDialog(window, {
