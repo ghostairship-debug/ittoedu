@@ -39,9 +39,27 @@ function jsxCallSite(element: Element, text: Text): HtmlPreviewTargetReport['jsx
       if (match && new URL(match[1]!).host === element.ownerDocument.location.host)
         return { url: match[1]!, line: Number(match[2]), column: Number(match[3]) }
     }
-    const live = current ?? (!fiber?.alternate && fiber)
-    const call = point(live?._debugStack?.stack)
-    if (call) return { ...call, owner: point((current ? current._owner : fiber._debugOwner)?._debugStack?.stack),
+    // A reused fiber can keep the first invocation's stack even when React
+    // installs another callback. Match the actual props to a live JSX child.
+    const mounted = [fiber, fiber?.alternate].filter(f => f && f.memoizedProps === props)
+    const host = mounted.length === 1 ? mounted[0] : undefined
+    const component = current?._owner ?? host?._debugOwner
+    let owner
+    if (component) {
+      for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        const values = Reflect.get(ancestor, propsKey)?.children
+        const invocation = [values].flat(Infinity).find(child => child?.props && child.props === component.memoizedProps
+          && child.type === component.type && child.key === component.key)
+        if (invocation) { owner = point(invocation._debugStack?.stack); break }
+      }
+      if (!owner && !component.alternate) owner = point(component._debugStack?.stack)
+    }
+    // A function returning the host directly has no enclosing element
+    // with this JSX child. Main must verify it has a single return site.
+    const directReturn = !current && !!fiber?.alternate
+    if (directReturn && (!owner || !host || host.return !== component)) return
+    const call = point((current ?? host)?._debugStack?.stack)
+    if (call) return { ...call, owner, ...(directReturn && { directReturn: true }),
       child: Array.prototype.indexOf.call(element.childNodes, text), count: element.childNodes.length }
   } catch { /* A component without dev metadata keeps the ordinary visual editor. */ }
 }

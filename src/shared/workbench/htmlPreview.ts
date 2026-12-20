@@ -92,6 +92,7 @@ const jsxCallSite = generatedPoint.extend({
   child: z.number().int().nonnegative(), count: z.number().int().positive(),
   reactKey: z.string().optional(),
   owner: generatedPoint.optional(),
+  directReturn: z.literal(true).optional(),
   vueKey: z.union([z.string(), z.number()]).optional(),
 }).strict()
 export interface HtmlJsxText {
@@ -102,6 +103,14 @@ export interface HtmlJsxText {
   from: number
   to: number
   expression: boolean
+  callEdit?: {
+    line: number
+    property: string
+    from: number
+    to: number
+    fallback?: string
+    prepare: { from: number; to: number; text: string }[]
+  }
   jsxAttribute?: boolean
   vueTemplate?: boolean
   declaration?: string

@@ -3,7 +3,7 @@ import path from 'node:path'
 import { parseSourceSyntax, type SourceSyntaxNode } from '../../../core/components/compilation/liveSourceReferences'
 import type { HtmlJsxText, HtmlPreviewRequest } from '../../../shared/workbench/htmlPreview'
 import { resolveHtmlPreviewResource } from './htmlPreviewResources'
-import { locateJsxData, type JsxModule } from '../../../core/course/jsxData'
+import { directJsxComponent, jsxCallText, locateJsxData, type JsxModule } from '../../../core/course/jsxData'
 import { locateVueText } from './viteVueText'
 
 type Lookup = Pick<Extract<HtmlPreviewRequest, { type: 'html-preview.jsx-text' }>, 'call' | 'tag' | 'value'>
@@ -58,15 +58,15 @@ function importsOf(maps: ViteJsxMaps, from: string) {
   }
 }
 
-function mappedElement(maps: ViteJsxMaps, call: NonNullable<Lookup['call']['owner']>) {
+function mappedElement(maps: ViteJsxMaps, call: NonNullable<Lookup['call']['owner']>, shared?: ReturnType<typeof readModule>) {
   const served = maps.get(call.url)
   if (!served || !/\.[jt]sx$/i.test(served.name)) return
-  const mapped = readModule(served)
+  const mapped = shared ?? readModule(served)
   if (!mapped) return
   const point = new SourceMap(mapped.payload).findEntry(call.line - 1, call.column - 1)
   if (!('originalLine' in point) || point.generatedLine !== call.line - 1) return
   const element = findJsxElement(mapped.module.tree, point.originalLine + 1, point.originalColumn)
-  if (element) return { element, module: mapped.module, tree: mapped.module.tree, imported: importsOf(maps, served.name) }
+  if (element) return { element, mapped, module: mapped.module, tree: mapped.module.tree, imported: importsOf(maps, served.name) }
 }
 
 /** The map supplies coordinates, never the path to open. Match a real served
@@ -79,6 +79,7 @@ export async function locateJsxText(root: string, maps: ViteJsxMaps, { call, tag
     const host = mappedElement(maps, call)
     if (!host || (host.element.openingElement as { name: { name?: string } }).name.name !== tag) return null
     const { element, tree, imported } = host
+    if (call.directReturn && !directJsxComponent(tree, element)) return null
     const children = (element.children as SourceSyntaxNode[]).filter(child =>
       !(child.type === 'JSXText' && /^[ \t]*[\r\n]\s*$/.test(String(child.value)))
       && !(child.type === 'JSXExpressionContainer' && (child.expression as SourceSyntaxNode).type === 'JSXEmptyExpression'))
@@ -86,16 +87,18 @@ export async function locateJsxText(root: string, maps: ViteJsxMaps, { call, tag
     if (!child || children.length !== call.count) return null
     const expression = child.type === 'JSXExpressionContainer'
     const literal = expression ? child.expression as SourceSyntaxNode : child
-    const data = expression && literal.type !== 'Literal' ? locateJsxData(tree, literal, value, call.reactKey, {
-      imported, caller: () => call.owner && mappedElement(maps, call.owner),
+    const caller = call.owner && mappedElement(maps, call.owner, call.owner.url === call.url ? host.mapped : undefined)
+    const invocation = caller?.tree === tree ? jsxCallText(host.module, element, caller.element, value) : undefined
+    const data = !invocation && expression && literal.type !== 'Literal' ? locateJsxData(tree, literal, value, call.reactKey, {
+      imported, caller: () => caller,
     }) : null
-    if (!data && (literal.type !== (expression ? 'Literal' : 'JSXText') || literal.value !== value)) return null
+    if (!invocation && !data && (literal.type !== (expression ? 'Literal' : 'JSXText') || literal.value !== value)) return null
     const { source, name } = data?.module ?? host.module
     const file = await resolveHtmlPreviewResource(root, name)
     if (!file || path.relative(root, file).split(path.sep).join('/') !== name) return null
-    const from = data?.from ?? literal.start
+    const from = invocation?.from ?? data?.from ?? literal.start
     return { path: file, name, line: source.slice(0, from).split(/\r\n?|\n/).length,
-      source, from, to: data?.to ?? literal.end, expression,
+      source, from, to: data?.to ?? literal.end, expression, ...invocation,
       ...(data && { declaration: data.description, jsxAttribute: data.jsxAttribute }) }
   } catch { return null }
 }

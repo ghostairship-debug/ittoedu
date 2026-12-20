@@ -101,6 +101,111 @@ function bindings(root: Node) {
   return { constant, readOnly, parents }
 }
 
+/** A reused host retains the first development stack. It identifies a fresh
+ * render only when the function can return this one JSX root. */
+export function directJsxComponent(root: Node, element: Node, parents = bindings(root).parents) {
+  let parent = parents.get(element)
+  if (parent?.type === 'ReturnStatement') {
+    const block = parents.get(parent)
+    if (block?.type !== 'BlockStatement' || (block.body as Node[]).length !== 1) return
+    parent = parents.get(block)
+  }
+  if (parent && ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(parent.type)) return parent
+}
+
+/** The mounted component and its invocation must belong to the same author
+ * file. Then introducing a default and overriding one caller is one edit. */
+export function jsxCallText({ tree, source }: JsxModule, element: Node, invocation: Node, value: string) {
+  const { parents } = bindings(tree)
+  const children = element.children as Node[]
+  if (children.length !== 1) return
+  const child = children[0]!
+  const part = child.type === 'JSXExpressionContainer' ? child.expression as Node : child
+  let root = element
+  while (parents.get(root)?.type === 'JSXElement') root = parents.get(root)!
+  const component = directJsxComponent(tree, root, parents)
+  if (!component) return
+  const componentName = (component.id as Node | undefined) ?? parents.get(component)?.id as Node | undefined
+  const opening = invocation.openingElement as Node, name = opening.name as Node
+  if (!componentName || componentName.type !== 'Identifier' || name.type !== 'JSXIdentifier'
+    || componentName.name !== name.name || !parents.has(invocation)) return
+  // A shared list call can render many rows. Its key is for the data editor,
+  // not authority to insert a single fixed prop on every iteration.
+  for (let n = parents.get(invocation); n; n = parents.get(n)) {
+    if (/^(For|While|DoWhile)/.test(n.type) || n.type === 'CallExpression') return
+    if (n.type === 'FunctionDeclaration' || n.type === 'ArrowFunctionExpression') {
+      const id = (n.id as Node | undefined) ?? parents.get(n)?.id as Node | undefined
+      if (!id || !/^[A-Z]/.test(String(id.name))) return
+      break
+    }
+  }
+  const params = component.params as Node[]
+  const param = params[0]?.type === 'AssignmentPattern' ? params[0].left as Node : params[0]
+  if (params.length > 1 || param && param.type !== 'ObjectPattern') return
+  const properties = param ? param.properties as Node[] : []
+  const attrs = opening.attributes as Node[]
+  if (attrs.some(a => a.type === 'JSXSpreadAttribute')) return
+  const line = source.slice(0, name.start).split(/\r\n?|\n/).length
+  const prepare: { from: number; to: number; text: string }[] = []
+  const call = (property: string, from = name.end, to = from) => ({ line, property, from, to, prepare })
+
+  const type = (param?.typeAnnotation as Node | undefined)?.typeAnnotation as Node | undefined
+  if (type && type.type !== 'TSTypeLiteral') return
+  if (part.type === 'Identifier') {
+    const entry = properties.find(p => p.type === 'Property' && !p.computed && (p.value as Node).type === 'AssignmentPattern'
+      && ((p.value as Node).left as Node).name === part.name)
+    if (!entry || (entry.key as Node).type !== 'Identifier') return
+    const property = String((entry.key as Node).name)
+    // Identity, refs and explicit JSX children have their own consumers.
+    if (property === 'key' || property === 'ref' || property === 'children' && (invocation.children as Node[]).length) return
+    const binding = entry.value as Node, fallback = binding.right as Node
+    if (fallback.type !== 'Literal' || typeof fallback.value !== 'string') return
+    // Defaults of later parameters can also feed form values and handlers.
+    for (const ref of parents.keys()) {
+      if (ref.type !== 'Identifier' || ref.name !== part.name || ref === part) continue
+      if (ref.start >= (component.body as Node).start && ref.end <= component.end ||
+        properties.some(p => p !== entry && ref.start >= p.start && ref.end <= p.end)) return
+    }
+    if (type && !(type.members as Node[]).some(member => member.type === 'TSPropertySignature' && member.optional
+      && !member.computed && (member.key as Node).name === property
+      && ((member.typeAnnotation as Node | undefined)?.typeAnnotation as Node | undefined)?.type === 'TSStringKeyword')) return
+    const passed = attrs.filter(a => (a.name as Node).name === property)
+    if (!passed.length && fallback.value === value)
+      return { from: fallback.start, to: fallback.end, expression: true, callEdit: call(property),
+        declaration: '使用默认文案的调用会更新，单独传入的文字保持不变。' }
+    const attr = passed[0], arg = attr?.value as Node | undefined
+    const literal = arg?.type === 'JSXExpressionContainer' ? arg.expression as Node : arg
+    if (!attr || passed.length !== 1 || literal?.type !== 'Literal' || literal.value !== value) return
+    return { from: literal.start, to: literal.end, expression: true, jsxAttribute: arg?.type === 'Literal',
+      declaration: '只修改本次调用传入的文字。', callEdit: { ...call(property, attr.start, attr.end), fallback: fallback.value } }
+  }
+
+  if (!['JSXText', 'Literal'].includes(part.type) || part.value !== value) return
+  if (properties.some(p => p.type !== 'Property' || p.computed)) return
+  const used = new Set<string>()
+  for (const n of parents.keys()) {
+    if (n.type === 'Identifier' || n.type === 'JSXIdentifier') used.add(String(n.name))
+    if (n.type === 'Literal' && typeof n.value === 'string') used.add(n.value)
+    if (n.type === 'JSXOpeningElement' && (n.name as Node).name === name.name
+      && (n.attributes as Node[]).some(a => a.type === 'JSXSpreadAttribute')) return
+  }
+  let property = 'label'
+  for (let i = 2; used.has(property); i++) property = 'label' + i
+  const assignment = property + ' = ' + JSON.stringify(value)
+  const insert = (from: number, text: string) => prepare.push({ from, to: from, text })
+  if (param) {
+    insert(param.start + 1, assignment + (properties.length ? ', ' : ''))
+    if (type) insert(type.start + 1, property + '?: string; ')
+  } else {
+    const signature = source.slice(component.start, (component.body as Node).start)
+    const match = /\(\s*\)\s*(?:=>\s*)?$/.exec(signature)
+    if (!match) return
+    insert(component.start + match.index + 1, '{ ' + assignment + ' } = {}')
+  }
+  prepare.push({ from: child.start, to: child.end, text: '{' + property + '}' })
+  return { from: part.start, to: part.end, expression: part.type === 'Literal', callEdit: call(property) }
+}
+
 /** A direct JSX property can be inspected in the author's module even
  * without the development server. Other expressions need runtime data. */
 export function importedJsxField(tree: Node, expression: Node, imported: Context['imported']) {

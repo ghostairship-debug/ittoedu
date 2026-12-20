@@ -42,6 +42,21 @@ export function replaceJsxText({ source, from, to, expression, vueTemplate, name
   return source.slice(0, from) + text + source.slice(to)
 }
 
+/** Keep the invocation and its default in a single author-file transaction. */
+export function updateJsxCall(location: HtmlJsxText, value?: string) {
+  const call = location.callEdit!
+  let source = location.source, from = call.from
+  const text = value === undefined ? '' : ' ' + call.property + '={' + JSON.stringify(value) + '}'
+  if (!text && source[from - 1] === ' ') from--
+  source = source.slice(0, from) + text + source.slice(call.to)
+  for (const edit of [...call.prepare].sort((a, b) => b.from - a.from)) {
+    const shift = edit.from < call.from ? 0 : text.length
+    source = source.slice(0, edit.from + shift) + edit.text + source.slice(edit.to + shift)
+    if (edit.from < call.from) from += edit.text.length - (edit.to - edit.from)
+  }
+  return { source, from, to: from + text.length }
+}
+
 export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, entry, localEditable }: {
   lease: HtmlPreviewLease; call: Call; tag: string; original: string; entry: string; localEditable: boolean
   openDocument(path: string, appliedText?: string): Promise<void>
@@ -59,10 +74,10 @@ export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, en
       .then(result => { if (active) setLocation(result) })
       .catch(error => { if (active) setIssue(error instanceof Error ? error.message : String(error)) })
     return () => { active = false }
-  }, [lease, call.url, call.line, call.column, call.child, call.count, call.reactKey, call.vueKey,
+  }, [lease, call.url, call.line, call.column, call.child, call.count, call.reactKey, call.vueKey, call.directReturn,
     call.owner?.url, call.owner?.line, call.owner?.column, tag, original])
 
-  const open = async (action: 'apply' | 'reference') => {
+  const open = async (action: 'apply' | 'reference' | 'local' | 'inherit') => {
     if (!location || applying) return
     setApplying(true); setIssue('')
     try {
@@ -70,15 +85,17 @@ export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, en
       if (snapshot.binding.kind !== 'file' || snapshot.binding.path !== location.path
         || snapshot.model.kind !== 'text' || snapshot.model.source !== location.source)
         throw new Error('源码与画面已不同。请保留输入，刷新当前稿后再改。')
-      const { from, to } = location
-      const source = action === 'apply' ? replaceJsxText(location, value) : location.source
-      if (action === 'apply') await commitHtmlSource(snapshot, source)
+      const localEdit = action === 'local' || action === 'inherit'
+        ? updateJsxCall(location, action === 'local' ? value : undefined) : undefined
+      const source = localEdit?.source ?? (action === 'apply' ? replaceJsxText(location, value) : location.source)
+      const { from, to } = localEdit ?? location
+      if (action !== 'reference') await commitHtmlSource(snapshot, source)
       else {
         const capture = captureSelection(snapshot, [{ kind: 'markdown-range', from, to }], location.name + ' · 第 ' + location.line + ' 行', source)
         await workbenchSelection.addToDraft({ ...capture, restrictToSelection: true })
       }
-      await openDocument(location.path, action === 'apply' ? value : undefined)
-      revealSource(snapshot.documentId, snapshot.epoch, source, from, to + source.length - location.source.length)
+      await openDocument(location.path, action === 'reference' ? undefined : action === 'inherit' ? location.callEdit?.fallback : value)
+      revealSource(snapshot.documentId, snapshot.epoch, source, from, localEdit ? to : to + source.length - location.source.length)
     } catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
     finally { setApplying(false) }
   }
@@ -87,13 +104,21 @@ export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, en
       <strong>{location.name} · 第 {location.line} 行</strong>
       <code dir="ltr">{location.source.slice(Math.max(0, location.from - 32), location.from)}
         <mark>{location.source.slice(location.from, location.to)}</mark>{location.source.slice(location.to, location.to + 28)}</code>
-      <span>{location.declaration ?? '所有使用这段源码的实例都会更新。'}{localEditable && '只改当前这一处可双击文字。'}</span>
+      <span>{location.declaration ?? (location.callEdit
+        ? '改默认文案会更新所有沿用默认值的调用。' : '所有使用这段源码的实例都会更新。')}
+        {localEditable && '只改当前这一处可双击文字。'}</span>
       {local.some(record => !record.binding.jsxLiteral)
         ? <strong>网页里有相同原文的局部修改。更新后，相关改字、位置或样式可能失效。</strong>
         : local.length > 0 && <span>有唯一标识的列表项会保留单独改过的文字和位置。</span>}
       <textarea aria-label="源码中的文字" rows={2} value={value} disabled={applying} onChange={e => setValue(e.target.value)} />
-      <div style={{ display: 'flex', gap: 6 }}>
-        <button type="button" disabled={applying || original === value} onClick={() => void open('apply')}>改到源码并打开</button>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <button type="button" disabled={applying || original === value} onClick={() => void open('apply')}>
+          {location.callEdit && location.callEdit.fallback === undefined ? '改默认文案' : '改到源码并打开'}</button>
+        {location.callEdit && (location.callEdit.fallback === undefined
+          ? <button type="button" disabled={applying || original === value} onClick={() => void open('local')}>
+              只改第{location.callEdit.line}行调用</button>
+          : <button type="button" disabled={applying || original !== value} onClick={() => void open('inherit')}
+              title={location.callEdit.fallback}>恢复默认文案</button>)}
         <button type="button" disabled={applying || original !== value} onClick={() => void open('reference')}
           title="打开源文件并把选中的源码加入助手草稿，填写要求后再发送">选中源码加入对话</button>
       </div>
