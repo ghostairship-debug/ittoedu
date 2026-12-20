@@ -13,6 +13,15 @@ import { complexPptxFixture } from '../helpers/officeComplexFixture20261103'
 import { applyOfficeObjectEdit } from '../../src/main/workbench/office/officeObjectCompiler'
 
 const directories: string[] = []
+function returnedWordBody(base: Uint8Array, returned: Uint8Array) {
+  const pkg = new OfficePackage(base), part = 'word/document.xml'
+  const doc = pkg.xml(part)
+  doc.replaceChild(doc.importNode(new OfficePackage(returned).xml(part).documentElement, true), doc.documentElement)
+  descendants(doc, NS.word, 'p').forEach((p, i) =>
+    p.setAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', 'w14:paraId', '1234567' + i))
+  pkg.write(part)
+  return pkg.save()
+}
 afterEach(async () => {
   for (const directory of directories.splice(0)) await fs.rm(directory, { recursive: true, force: true })
 })
@@ -96,6 +105,47 @@ describe('Office draft merge', () => {
     const styled = await applyOfficeContent(agreed.bytes, { operation: 'edit', format: 'docx',
       edits: [{ type: 'paragraphStyle', index: 0, style: { alignment: 'right' } }] })
     await expect(mergeOfficeContent(base, incoming, styled.bytes)).rejects.toMatchObject({ code: 'office-merge-conflict' })
+
+    // Word assigned IDs on save. The local author edited a different range in
+    // the same sentence before refreshing, splitting the paragraph into runs.
+    const signed = await applyOfficeContent(local.bytes, { operation: 'edit', format: 'docx',
+      edits: [{ type: 'replaceRange', start: { paragraph: 0, offset: 4 }, end: { paragraph: 0, offset: 6 },
+        paragraphs: [{ runs: [{ text: '签到', style: { bold: false, italic: false, underline: false, strike: false } }] }] }] })
+    const combined = await mergeOfficeContent(base, incoming, signed.bytes)
+    expect(inspectOfficeContent(combined.bytes, 'docx')).toMatchObject({ paragraphs: [
+      { text: '改至东门签到。', paraId: '1F4F8124' }, { text: '六年级组 陈老师', paraId: '481A054A' },
+    ] })
+  })
+
+  it('keeps the returned Word run formatting when a concurrent edit starts on its boundary', async () => {
+    const create = (text: string) => applyOfficeContent(undefined, { operation: 'create', format: 'docx',
+      blocks: [{ type: 'paragraph', text }] })
+    const base = await create('改至西门集合。')
+    const local = await applyOfficeContent(base.bytes, { operation: 'edit', format: 'docx',
+      edits: [{ type: 'paragraph', index: 0, text: '改至西门签到。' }] })
+    const returned = await applyOfficeContent(undefined, { operation: 'create', format: 'docx', blocks: [{
+      type: 'paragraph', runs: [{ text: '改至东门' }, { text: '集合', bold: true, color: 'C00000' }, { text: '。' }],
+    }] })
+    const combined = await mergeOfficeContent(base.bytes, { ...returned, bytes: returnedWordBody(base.bytes, returned.bytes) }, local.bytes)
+    expect(inspectOfficeContent(combined.bytes, 'docx')).toMatchObject({ paragraphs: [{ text: '改至东门签到。',
+      runs: [{ text: '改至东门' }, { text: '签到', style: { bold: true, color: 'C00000' } }, { text: '。' }] }] })
+  })
+
+  it.each([
+    { reason: 'shared context', before: ['甲班去北门集合。', '乙班去北门集合。'],
+      edited: ['甲班去北门签到。', '乙班去北门集合。'], saved: ['丙班去北门集合。', '甲班去北门集合。'] },
+    { reason: 'reordered headings', before: ['甲班', '周一西门集合。', '乙班', '周二东门集合。'],
+      edited: ['甲班', '周一西门签到。', '乙班', '周二东门集合。'], saved: ['乙班', '周一东门集合。', '甲班', '周二西门集合。'] },
+  ])('does not assign a newly numbered Word paragraph by position with $reason', async ({ before, edited, saved }) => {
+    const create = (texts: string[]) => applyOfficeContent(undefined, { operation: 'create', format: 'docx',
+      blocks: texts.map(text => ({ type: 'paragraph' as const, text })) })
+    const { bytes: base } = await create(before)
+    const index = before.findIndex((text, i) => text !== edited[i])
+    const local = await applyOfficeContent(base, { operation: 'edit', format: 'docx',
+      edits: [{ type: 'paragraph', index, text: edited[index]! }] })
+    const returned = await create(saved)
+    await expect(mergeOfficeContent(base, { ...returned, bytes: returnedWordBody(base, returned.bytes) }, local.bytes))
+      .rejects.toMatchObject({ code: 'office-merge-conflict', location: expect.stringContaining('word/document.xml') })
   })
 
   it('does not transfer an edit to the other class when identical directions move with their headings', async () => {

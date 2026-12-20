@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { XMLSerializer } from '@xmldom/xmldom'
 import { strToU8 } from 'fflate'
-import { descendants, NS, OfficePackage, textOf } from './officePackage'
+import { descendants, NS, OfficePackage, replaceTextRange, textOf } from './officePackage'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 import { applyDocxRunStyle } from './docxDirectFormatting'
 import { inspectPartRelationships, validateOfficePackageChanges } from './officeNativeDependencies'
@@ -9,7 +9,7 @@ import { address, recalculateXlsx, sheets, updateDimension } from './xlsxContent
 import { applyXlsxEdits } from './xlsxProductivity'
 import { assertXlsxValidationChanges } from './xlsxRuleEngine'
 import type { OfficeContentResult } from '../../../shared/workbench/officeFiles'
-import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
+import { documentSourceEdits, documentSourceReplacement, mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
 import type { OfficeObjectEdit } from '../../../shared/workbench/officeObjectEdit'
 import { compareXlsxStyleEdit, editXlsxObject } from './xlsxObjectCompiler'
 
@@ -96,6 +96,42 @@ function paragraphAnchors(nodes: Node[]) {
   return positions
 }
 
+// A date or location can change at the same time as its entire section
+// moves. Compare the nearest surviving unique siblings on *both* sides.
+function sameParagraphContext(original: Map<string, number>, changed: Map<string, number>, index: number) {
+  const neighbors = (from: Map<string, number>, to: Map<string, number>) => {
+    let previous: string | undefined
+    for (const [text, at] of from) {
+      if (at < 0 || (to.get(text) ?? -1) < 0) continue
+      if (at > index) return { previous, next: text }
+      if (at < index) previous = text
+    }
+    return { previous, next: undefined }
+  }
+  const before = neighbors(original, changed), after = neighbors(changed, original)
+  return before.previous === after.previous && before.next === after.next
+}
+
+// A fresh Word paraId carries no identity from the sent copy. The unchanged
+// context of each edit must locate that paragraph in both versions.
+function uniqueParagraphEdit(before: string, after: string, index: number, original: Map<string, number>, changed: Map<string, number>) {
+  const edit = documentSourceReplacement(before, after)
+  if (!edit || original.has(after) || changed.has(before)) return false
+  const start = before.slice(0, edit.from), end = before.slice(edit.to)
+  if (!(start + end).trim()) return false
+  for (const paragraphs of [original, changed]) {
+    for (const [text, at] of paragraphs)
+      if (at !== index && text.startsWith(start) && text.endsWith(end)) return false
+  }
+  return true
+}
+
+function plainWordChild(node: Node) {
+  return element(node) && node.namespaceURI === NS.word && (node.localName === 'pPr'
+    || node.localName === 'r' && childNodes(node).every(child =>
+      element(child) && child.namespaceURI === NS.word && ['rPr', 't'].includes(child.localName)))
+}
+
 function reconcile<T>(base: T, proposed: T, latest: T, location: string): T {
   if (proposed === base || proposed === latest) return latest
   if (latest === base) return proposed
@@ -123,10 +159,8 @@ class XmlMerge {
     const plain = !descendants(copy, NS.word, 'pStyle').length
     let format: string | undefined
     for (const run of childNodes(copy)) {
-      if (!element(run) || run.namespaceURI !== NS.word) return
+      if (!element(run) || !plainWordChild(run)) return
       if (run.localName === 'pPr') continue
-      if (run.localName !== 'r' || childNodes(run).some(child =>
-        !element(child) || child.namespaceURI !== NS.word || !['rPr', 't'].includes(child.localName))) return
       // The editor spells out all four inactive marks on a plain insertion.
       // Normalize only the comparison copy, never the document or named styles.
       if (plain && !descendants(run, NS.word, 'rPr').length)
@@ -138,6 +172,28 @@ class XmlMerge {
       else return
     }
     return this.signature(copy)
+  }
+
+  private patchWordText(paragraph: Element, before: string, after: string) {
+    const result = paragraph.cloneNode(true) as Element
+    let offset = 0
+    const ranges = descendants(result, NS.word, 'r').map(run => {
+      const from = offset
+      offset += textOf(run, NS.word).length
+      return { run, from, to: offset, style: this.signature(descendants(run, NS.word, 'rPr')[0]) }
+    }).filter(range => range.from < range.to)
+    // A replacement starting at a run boundary belongs to the next run.
+    // Do not choose between distinct styles for an ambiguous insertion or span.
+    for (const edit of documentSourceEdits(before, after).reverse()) {
+      const affected = ranges.filter(({ from, to }) => edit.from === edit.to
+        ? from <= edit.from && edit.from <= to : from < edit.to && edit.from < to)
+      if (!affected.length || affected.some(range => range.style !== affected[0]!.style)) return
+      for (const [i, { run, from, to }] of affected.entries()) {
+        const start = Math.max(edit.from, from)
+        replaceTextRange(run, NS.word, start - from, Math.min(edit.to, to) - start, i ? '' : edit.text)
+      }
+    }
+    return result
   }
 
   /** Match stable OOXML identifiers first, then exact siblings and positional runs. */
@@ -153,7 +209,7 @@ class XmlMerge {
     }
     const baseGroups = group(base), sideGroups = group(side), otherGroups = group(other), identities: string[] = []
     const unkeyedParagraph = `{${NS.word}}p`
-    let agreed: Map<string, Node> | undefined
+    let reconciled: Map<string, { peer: Node; paragraph: Element }> | undefined
     if (baseGroups.has(unkeyedParagraph) && !sideGroups.has(unkeyedParagraph)) {
       const original = paragraphAnchors(base), saved = paragraphAnchors(side), working = paragraphAnchors(other)
       for (const [text, index] of original) {
@@ -165,12 +221,28 @@ class XmlMerge {
         if (baseGroups.has(key) || sideGroups.get(key)?.length !== 1) continue
         const updated = textOf(paragraph, NS.word)
         if (saved.get(updated) !== index) continue
+        const peer = other[index]
+        if (peer && this.signature(peer) !== this.signature(base[index]) &&
+          (!sameParagraphContext(original, saved, index) || !sameParagraphContext(original, working, index))) continue
         if (text !== updated) {
-          if (working.get(updated) !== index || original.has(updated)) continue
+          if (!peer || !element(peer) || nodeKey(peer).key !== unkeyedParagraph || original.has(updated)) continue
+          const local = textOf(peer, NS.word)
+          if (working.get(local) !== index || local === text) continue
           const format = this.plainParagraphFormat(base[index]!)
-          if (!format || format !== this.plainParagraphFormat(other[index]!)) continue
-          agreed ??= new Map()
-          agreed.set(`old:${index}`, other[index]!)
+          if (!format || format !== this.plainParagraphFormat(peer)) continue
+          let result = paragraph
+          if (local !== updated) {
+            if (!uniqueParagraphEdit(text, updated, index, original, saved)
+              || !uniqueParagraphEdit(text, local, index, original, working)
+              || !childNodes(paragraph).every(plainWordChild)) continue
+            const plan = planDocumentSourceMerge(text, local, updated)
+            if (plan.conflicts.length) continue
+            const patched = this.patchWordText(paragraph, updated, mergedDocumentSource(plan))
+            if (!patched) continue
+            result = patched
+          }
+          reconciled ??= new Map()
+          reconciled.set(`old:${index}`, { peer, paragraph: result })
         }
         baseGroups.set(key, [index])
       }
@@ -250,7 +322,7 @@ class XmlMerge {
         }
       }
     }
-    return { order: identities, nodes: new Map(identities.map((id, index) => [id, side[index]!])), agreed }
+    return { order: identities, nodes: new Map(identities.map((id, index) => [id, side[index]!])), reconciled }
   }
 
   private order(base: string[], proposed: string[], latest: string[], location: string): string[] {
@@ -326,8 +398,9 @@ class XmlMerge {
       const edited = ai.nodes.get(id), current = human.nodes.get(id), named = before ?? edited ?? current!
       const label = nodeKey(named).label
       const occurrence = before && !nodeKey(before).explicit ? `#${Number(id.slice(4)) + 1}` : ''
-      const value = current && ai.agreed?.get(id) === current && edited ? target.importNode(edited, true)
-        : edited && human.agreed?.get(id) === edited && current ? target.importNode(current, true)
+      const left = ai.reconciled?.get(id), right = human.reconciled?.get(id)
+      const value = left && left.peer === current ? target.importNode(left.paragraph, true)
+        : right && right.peer === edited ? target.importNode(right.paragraph, true)
         : this.node(before, edited, current, target, `${location}/${label}${occurrence}`)
       if (value) nodes.set(id, value)
     }
