@@ -1,5 +1,6 @@
 import { componentContainers } from '../../../shared/contracts/component-platform/project'
 import { type ComponentAuthorSpot, type ComponentAuthoring, type ComponentContainer, type ComponentEdit, type ComponentFrame, type ComponentImplementation, type CourseProjectV10, type JsonValue } from '../../../shared/contracts/component-platform'
+import { observeCaption } from '../../course/programReadout'
 import { coursePresentationEdits, type CoursePresentationInput } from '../../../core/tools/coursePresentationEdits'
 import { componentDataEdits, componentDataPropertyFields } from '../../../core/course/componentDataEdits'
 import { remapDocumentData, type TextRangeProjection } from '../../../shared/document/textInteraction'
@@ -382,6 +383,13 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
             componentDefinitionBuiltinKey(edit.target.editingProject.definitions[edit.definitionId])), rangeProjection: edit.rangeProjection }))
         if (edit.frame !== undefined) edits.push({ type: 'frame.set', instanceId: edit.instanceId, frame: edit.frame })
         if (!edit.authorSpot && edit.implementation) edits.push({ type: 'implementation.set', instanceId: edit.instanceId, implementation: edit.implementation })
+        const reading = edit.authorSpot && spotValue !== undefined && !edit.target.activeStateId
+          ? observeCaption(edit.target.editingProject, edit.authorSpot, spotValue, edits) : undefined
+        if (reading) {
+          const ref = await reading
+          if (contentSession !== session || ports.read().slideContentEdit !== edit) return
+          if (ref) edits.push(ref)
+        }
         const acceptedCommand = kernel.capture(edits, edit.target)
         const currentTarget = kernel.bridge.captureOwnedTarget(edit.target.documentId, true)
         const current = { ...currentTarget, editingProject: resolveComponentPresentation(currentTarget.project, edit.target.surfaceId, edit.target.activeStateId) }

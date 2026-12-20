@@ -2,6 +2,7 @@ import type { ComponentAuthorRecord, ComponentAuthorField, ComponentAuthorSpot }
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
 import type { CourseProjectV10, JsonValue } from '../../shared/contracts/component-platform/project'
 import { webAuthoringRecordSchema, webAuthoringRecordsSchema } from './data'
+import { captionFormat } from './workbookCaption'
 import { equalComponentValue } from '../../shared/componentValue'
 import { anchorOwnedDocumentAuthoring } from './ownedDocumentIdentity'
 
@@ -84,6 +85,17 @@ export function prepareWebAuthoringRecordEdits(project: CourseProjectV10,
   // Re-preparation reads the current project; CAS alone cannot prove that a reused local key is still this object.
   assertAuthorRecordBinding(previous, spot)
   const property = spot.kind === 'text' ? 'text' : 'src'
+  // Reverse just the previously edited suffix. The current program owns
+  // the number, so a new edit starts from the rendered reading.
+  if (previous?.workbookReading && previous.overrides.text !== undefined && patch.text !== undefined
+    && typeof spot.initialValue === 'string') {
+    const live = captionFormat(previous.overrides.text, previous.binding.baseline)?.display(spot.initialValue)
+    if (live !== undefined && live !== previous.binding.baseline) {
+      const next = { ...previous, binding: { ...previous.binding, baseline: live }, overrides: { ...previous.overrides, ...patch } }
+      return [...identityEdits, { type: 'authoring.set', instanceId: spot.instanceId,
+        path: ['records', authorKey], value: next as unknown as JsonValue }]
+    }
+  }
   // Only a submitted content field conflicts. Geometry and other local records can evolve independently.
   if (Object.hasOwn(patch, property) && previous
     && (previous.overrides[property] ?? previous.binding.baseline) !== spot.initialValue)

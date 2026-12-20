@@ -18,6 +18,7 @@ export const jsonValueSchema: z.ZodType<JsonValue> = ownJsonValueSchema
 const authorBindingStepSchema = z.object({ tag: z.string().min(1), index: z.number().int().nonnegative(),
   attributes: ownRecordSchema(z.string(), z.string()).optional() }).strict()
 export const componentAuthorRecordSchema = z.object({ kind: z.enum(['text', 'image']),
+  workbookReading: z.object({ sheet: id, cell: id }).strict().optional(),
   scope: ownRecordSchema(z.string(), z.string()).optional(),
   binding: z.object({ kind: z.literal('dom'), path: z.array(authorBindingStepSchema), textIndex: z.number().int().nonnegative().optional(),
     jsxLiteral: z.literal(true).optional(),

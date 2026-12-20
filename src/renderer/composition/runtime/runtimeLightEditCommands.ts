@@ -1,3 +1,4 @@
+import { observeCaption } from '../../course/programReadout'
 import { useMemo, useSyncExternalStore } from 'react'
 import { componentDefinitionBuiltinKey, resolveComponentPresentation, type ComponentAuthorSpot } from '../../../shared/contracts/component-platform'
 import { documentTextContentSchema, plainDocumentText, type FlowTextContent } from '../../../shared/document/content'
@@ -224,6 +225,11 @@ export const runtimeLightEditCommands = {
           { kind: 'course-instance', surfaceId: target.surfaceId ?? '', instanceId: spot.instanceId, dataPath: spot.dataPath, ...(spot.fieldScope ? { fieldScope: spot.fieldScope } : {}) },
           editPageTextContent(rich.data, text))]
         : authorSpotEdits(current.editingProject, spot, text, current.resources)
+      const reading = !current.activeStateId && observeCaption(current.editingProject, spot, text, edits)
+      if (reading) {
+        const ref = await reading
+        if (ref) edits.push(ref)
+      }
       await bridge.editCaptured(bridge.capture(edits, current))
       return { ok: true, changed: true }
     } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : '页面文字提交失败，草稿已保留' } }

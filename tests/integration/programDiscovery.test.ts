@@ -93,11 +93,13 @@ async function withEditor(run: (page: import('playwright').Page) => Promise<void
       import { discoverProgramLocations } from "/src/renderer/course/programDiscovery.ts"
       import { createDomAuthoring } from "/src/components/web/authoringDom.ts"
       import { authorRouteForSource, revealWebAuthorLocation } from "/src/components/web/authoringLocation.ts"
+      import { prepareWebAuthoringRecordEdits as recordEdits } from "/src/components/web/authoringRecords.ts"
+      import { observeCaption } from "/src/renderer/course/programReadout.ts"
       import { plotCells, plotReadings } from "/src/renderer/course/programWorkbookPlot.ts"
       import { linkedWorkbookCells } from "/src/renderer/course/programCellReadings.ts"
       import { plotColors } from "/src/renderer/course/programPlotPaint.ts"
       import { elementPaintOrigin } from "/src/player/htmlPreview/elementPaintOrigin.ts"
-      Object.assign(window, { plotColors, elementPaintOrigin, plotCells, plotReadings, linkedWorkbookCells, discover: discoverProgramLocations, createDomAuthoring, authorRouteForSource, revealWebAuthorLocation })
+      Object.assign(window, { recordEdits, plotColors, elementPaintOrigin, observeCaption, plotCells, plotReadings, linkedWorkbookCells, discover: discoverProgramLocations, createDomAuthoring, authorRouteForSource, revealWebAuthorLocation })
     </script>`)
   })
   const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
@@ -222,6 +224,61 @@ it('follows reversible choices in an isolated frame, traces real shared literals
     const visible = [cards[3]!, cards[4]!].flatMap(card => card.texts.map(t => ({ kind: 'text' as const,
       binding: { kind: 'dom' as const, path: t.elementPath!.map(index => ({ tag: 'p', index })), baseline: t.text, textIndex: t.textIndex } })))
     expect(observedScene(places, visible)?.title).toBe('收束')
+  })
+}, 20_000)
+
+it('observes the actual workbook value behind a formatted label, ignoring an equal independent number', async () => {
+  await withEditor(async page => {
+    const result = await page.evaluate(async () => {
+      const label = '余 4 张'
+      const spot = { kind: 'text', initialValue: label, instanceId: 'live', authorKey: 'ticket',
+        binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'b', index: 0, attributes: { id: 'n' } }], baseline: label, textIndex: 0 } }
+      const locate = async (read: string, edit: string, neighbors = false) => {
+        const instance = {
+          data: { html: '<body>' + (neighbors ? '<div><b></b></div><div><b>余 5 张</b></div>' : '<b id="n"></b>') +
+            '<script>const sheet=window.workbook.sheet("Theatre");' +
+            'document.querySelector("b").textContent="余 "+(' + read + ')+" 张"</script>' },
+          authoring: { workbookProgram: { assetId: 'a', sheet: 'Theatre', read: ['C4', 'D5'], aliases: { D5: 'D4' },
+            values: JSON.stringify({ name: 'Theatre', cells: { C4: 4, D4: neighbors ? 5 : 4 } }) } },
+        }
+        return (await Reflect.get(window, 'observeCaption')({ instances: { live: instance }, assets: {} }, neighbors
+          ? { ...spot, binding: { ...spot.binding, path: [spot.binding.path[0], { tag: 'div', index: 0 }, { tag: 'b', index: 0 }] } }
+          : spot, edit,
+          [{ type: 'authoring.set', instanceId: 'live', path: ['records'] }]))?.value ?? null
+      }
+      const ref = 'sheet.cell("D4")'
+      return [await locate(ref, '余 4 席'), await locate('4', '余 4 席'), await locate(ref, '余 3 席'),
+        await locate(ref + '+sheet.cell("C4")-4', '余 4 席'), await locate('4', '余 4 席', true)]
+    })
+    expect(result).toEqual([{ sheet: 'Theatre', cell: 'D4' }, null, null, null, null])
+  })
+}, 20_000)
+
+it('keeps a unit on the displayed value across formula changes without following a static neighbor', async () => {
+  await withEditor(async page => {
+    const result = await page.evaluate(() => {
+      const show = (id: boolean, count: number) => {
+        const root = document.createElement('main')
+        root.innerHTML = '<div><b' + (id ? ' id="readout"' : '') + '>余 ' + Math.min(count, 5) + ' 张</b></div><div><b>余 6 张</b></div>'
+        document.body.append(root)
+        const binding = { kind: 'dom', path: [{ tag: 'div', index: 0 }, { tag: 'b', index: 0,
+          ...(id ? { attributes: { id: 'readout' } } : {}) }], textIndex: 0, baseline: '余 4 张' }
+        const ticket = { kind: 'text', binding, overrides: { text: '余 4 席' }, workbookReading: { sheet: 'Test', cell: 'D1' } }
+        const dom = Reflect.get(window, 'createDomAuthoring')(root, { records: () => ({ ticket }) })
+        const labels = [...root.querySelectorAll('b')].map(el => el.textContent)
+        const spot = dom.describe(root.querySelector('b')!.firstChild)
+        if (id && count === 6) {
+          const project = { instances: { live: { authoring: { records: { ticket } } } } }
+          const updates = Reflect.get(window, 'recordEdits')(project, { ...spot, kind: ticket.kind, binding, instanceId: 'live' }, { text: '余 5 人' })
+          labels.push(spot.initialValue, updates[0].value.binding.baseline, updates[0].value.overrides.text)
+        }
+        dom.dispose()
+        root.remove()
+        return labels
+      }
+      return [show(false, 4), show(false, 6), show(true, 6)]
+    })
+    expect(result).toEqual([['余 4 席', '余 6 张'], ['余 5 张', '余 6 张'], ['余 5 席', '余 6 张', '余 5 席', '余 5 张', '余 5 人']])
   })
 }, 20_000)
 

@@ -1,4 +1,5 @@
 import type { ComponentAuthorBinding, ComponentAuthorRecord, ComponentAuthorScope, ComponentAuthorGeometryObservation, ComponentAuthorGeometry, ComponentAuthorSpotInput } from '../../shared/contracts/component-platform/runtime'
+import { captionFormat } from './workbookCaption'
 import { componentPaintStack } from './paintHit'
 import { htmlAuthorClasses } from '../../shared/html/htmlAuthorClasses'
 import { htmlImageLayout, htmlImageLayoutSource, htmlInlineImageStyle, type HtmlParagraphLayout } from '../../shared/html/htmlInlineImageStyle'
@@ -118,7 +119,7 @@ interface DomAuthorOptions {
  * dependencies explicit because the standalone document embeds this function. */
 function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   mutationRoots = authoringMutationRoots, cssAxes = splitCssAxes,
-  readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = htmlAuthorClasses, imageStyle = htmlInlineImageStyle,
+  readoutTail = webReadoutTail, unitFormat = captionFormat, blockAddress = textBlockAddress, authorClasses = htmlAuthorClasses, imageStyle = htmlInlineImageStyle,
   shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImageLayout) {
   type Container = Element | ShadowRoot
   type Path = ComponentAuthorBinding['path']
@@ -704,6 +705,22 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     // owned by its own original. Retain our painted node via previous below.
     const slot = record.binding.textSlot
     const nodes = new Set([...(slot ? [] : values.get(baseline) ?? []), ...(record.kind === 'image' && resolvedOverride !== undefined ? values.get(resolvedOverride) ?? [] : [])])
+    // A worksheet can feed a calculation with its own rounding or cap.
+    // Follow the live label in this field, never a projected cell value.
+    if (record.workbookReading && record.kind === 'text' && override !== undefined) {
+      const unit = unitFormat(baseline, override)
+      if (unit) {
+        if (values.size === 1) for (const [raw, group] of values) {
+          if (unit.display(raw) !== undefined) for (const node of group) nodes.add(node)
+        }
+        // When several fields share a structural address a different row
+        // with the old literal is not evidence that the reading moved.
+        if (values.size > 1 && nodes.size === 1) {
+          const current = pathFor(containerOf([...nodes][0]!))
+          if (current.some((step, i) => step.index !== record.binding.path[i]?.index)) return { status: 'unresolved' }
+        }
+      }
+    }
     // A renamed field may now have a sibling repeating its old caption.
     // A competing field at the old address contradicts a text-only move.
     if (record.kind === 'text' && !slot && nodes.size === 1 && values.size > 1 && !record.binding.context?.length) {
@@ -868,7 +885,10 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     const value = !contentBound || graphic(state.node) ? undefined : record.kind === 'text' ? record.overrides.text : record.overrides.src
     const original = state.content && valueOf(state.node) === state.content.applied ? state.content.original : authorValueOf(state.node)
     const tail = record.binding.textSlot ? readoutTail(record.binding, original ?? '') : ''
-    const content = value === undefined || tail === undefined ? undefined : record.kind === 'image' ? options.resolveResource?.(value) ?? value : value + tail
+    const unit = record.workbookReading && value !== undefined && record.kind === 'text'
+      ? unitFormat(record.binding.baseline, value) : undefined
+    const content = value === undefined || tail === undefined ? undefined : record.kind === 'image' ? options.resolveResource?.(value) ?? value
+      : unit ? unit.display(original ?? '') : value + tail
     if (content !== undefined) {
       if (state.node.nodeType === 3) options.claimText?.(state.node as Text, content)
       const current = valueOf(state.node)
@@ -1429,7 +1449,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
         record: record ?? { ...previous.observation.record, overrides: {} },
         bindingStatus: resolved.node === node && resolved.status === 'bound' ? 'bound' : 'unresolved',
         initialValue: record?.kind === 'image' ? record.overrides.src ?? authorValueOf(node)
-          : resolved.status === 'bound' ? record?.overrides.text ?? (record?.binding.textSlot ? record.binding.baseline : authorValueOf(node)) : authorValueOf(node) }
+          : resolved.status === 'bound' && !record?.workbookReading ? record?.overrides.text ?? (record?.binding.textSlot ? record.binding.baseline : authorValueOf(node)) : authorValueOf(node) }
     }
     const container = containerOf(node)
     let binding: ComponentAuthorBinding = { kind: 'dom', path: pathFor(container), baseline: authorValueOf(node),
@@ -1873,7 +1893,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
 export function domAuthoringFactorySource(includeImageLayout = true, mode: 'edit' | 'playback' = 'edit'): string {
   // Ordinary HTML supplies this once in the consumer, only if needed.
   const layout = includeImageLayout ? htmlImageLayoutSource() : 'options.imageLayout??null'
-  const session = `(${mountDomRecords.toString()})(root,options,(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()}),${layout})`
+  const session = `(${mountDomRecords.toString()})(root,options,(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${captionFormat.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()}),${layout})`
   if (mode === 'playback') return `((root,options)=>${session}.playback)`
   return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),${session}))`
 }

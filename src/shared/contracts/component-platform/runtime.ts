@@ -138,6 +138,8 @@ export interface ComponentAuthorGeometry {
   width?: number; height?: number; rotation?: number
 }
 export interface ComponentAuthorRecord {
+  /** Published program address, observed by varying one reading. Never a write target. */
+  workbookReading?: { sheet: string; cell: string }
   kind: 'text' | 'image'
   scope?: ComponentAuthorScope
   binding: ComponentAuthorBinding
