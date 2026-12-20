@@ -245,8 +245,8 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         let patchValue = record.report.rawText
         if (request.change.kind === 'text') { overrides.text = request.change.value; patchValue = request.change.value }
         else if (request.change.kind === 'inline-image') {
-          const { src, alt, side, width } = request.change
-          overrides.inlineImage = { src, alt, side, width }
+          const { src, alt, side, width, free } = request.change
+          overrides.inlineImage = { src, alt, side, width, ...(free && { free }) }
         } else if (request.change.kind === 'image') {
           overrides.src = patchValue = imageUrl!
         } else if (request.change.kind === 'geometry') overrides.geometry = { ...overrides.geometry, ...request.change.geometry }

@@ -96,6 +96,14 @@ it('adds a dropped image to bound dynamic text as one undoable edit without rewr
   expect(current()).toBe(beforeDrop)
   await history('redo')
   expect(readHtmlAuthoringRecords(current()).story!.overrides).toEqual(overrides)
+  const free = { x: -112.5, y: 14 }
+  const moved = { ...target, rawText: overrides.text }
+  expect(await edit(moved, { ...drop, free })).toMatchObject({ status: 'applied' })
+  expect(session.read().undoDepth).toBe(3)
+  expect(readHtmlAuthoringRecords(current()).story!.overrides).toEqual({ text: overrides.text, inlineImage: { ...inlineImage, free } })
+  expect(extractHtmlAuthoringRecords(current()).source).toBe(source)
+  expect(await edit(moved, drop)).toMatchObject({ status: 'applied' })
+  expect(readHtmlAuthoringRecords(current()).story!.overrides).toEqual(overrides)
 })
 
 it('keeps one block transform across drags on different lines and still edits the hit line', async () => {

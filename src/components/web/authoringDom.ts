@@ -127,7 +127,8 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
   type Styled = HTMLElement | SVGElement
   // A button can retain its frame while the program replaces all its labels.
   type Applied = { node?: Target; element: Styled; content?: Property; attributes: Map<Element, Map<string, Property>>; styles: Styles;
-    illustration?: { image: HTMLImageElement; paragraph: HTMLParagraphElement; styles: Styles; layout?: HtmlParagraphLayout }
+    illustration?: { image: HTMLImageElement; paragraph: HTMLParagraphElement; styles: Styles; layout?: HtmlParagraphLayout;
+      free?: boolean; resize?: ResizeObserver }
     control?: { element: Styled; styles: Styles }; basis?: Element; resize?: ResizeObserver }
   type ValueIndex = Map<string, Target[]>
   type ScanLookup = { elements: Map<string, Container[]>; scopes: WeakMap<Element, ComponentAuthorScope>;
@@ -913,7 +914,8 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
   }
   const removeIllustration = (state: Applied) => {
     if (!state.illustration) return
-    const { image, paragraph, styles, layout } = state.illustration
+    const { image, paragraph, styles, layout, resize } = state.illustration
+    resize?.disconnect()
     layout?.destroy()
     image.remove()
     restoreStyles(paragraph, styles)
@@ -929,15 +931,41 @@ shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImage
     setAttribute(image, 'data-cw-inline-image', key)
     setAttribute(image, 'alt', value.alt)
     setAttribute(image, 'width', String(value.width))
-    if (item.layout && value.side !== 'both') { item.layout.destroy(); item.layout = undefined }
+    // The same image remains under its script-owned paragraph, even outside
+    // text flow. Never project another copy into later steps of the program.
+    let free = value.free
+    if (free && !item.resize && win.ResizeObserver) {
+      item.resize = new win.ResizeObserver(enqueue)
+      item.resize.observe(paragraph)
+      item.resize.observe(doc.documentElement)
+    } else if (!free && item.resize) {
+      item.resize.disconnect()
+      item.resize = undefined
+    }
+    if (free && doc.documentElement.clientWidth) {
+      // When a two-column page collapses, a position beside the paragraph
+      // can lie entirely off-screen. Reuse its wrap until that space returns.
+      const box = paragraph.getBoundingClientRect(), scale = box.width / paragraph.offsetWidth || 1
+      const left = box.left + win.scrollX + (paragraph.clientLeft + free.x) * scale
+      if (left < 0 || left + Math.min(value.width * scale, box.width * .42) > doc.documentElement.clientWidth) free = undefined
+    }
+    if (item.layout && (free || value.side !== 'both')) { item.layout.destroy(); item.layout = undefined }
+    if (item.free !== !!free) { restoreStyles(paragraph, styles); item.free = !!free }
     // While centred the layout owns the live position, including its narrow
     // fallback. A refresh must not reset it or start a second observer.
     if (!item.layout) {
-      const css = { height: 'auto', ...imageStyle(value.side) }
+      const css = free
+        ? { position: 'absolute', left: free.x + 'px', top: free.y + 'px', height: 'auto', 'max-width': '42%', margin: '0' }
+        : { height: 'auto', ...imageStyle(value.side) }
       setAttribute(image, 'style', Object.entries(css).map(([name, style]) => name + ':' + style).join(';'))
     }
     setAttribute(image, 'src', options.resolveResource?.(value.src) ?? value.src)
     if (image.parentElement !== paragraph) paragraph.prepend(image)
+    if (free) {
+      if (win.getComputedStyle(paragraph).position === 'static')
+        applyStyles(paragraph, styles, { position: 'relative' }, undefined, 'text')
+      return
+    }
     // Contain tall floats without turning a hidden paragraph back on.
     if (!state.styles.has('display') && win.getComputedStyle(paragraph).display === 'block')
       applyStyles(paragraph, styles, { display: 'flow-root' }, undefined, 'text')

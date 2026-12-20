@@ -143,8 +143,9 @@ export interface ComponentAuthorRecord {
   binding: ComponentAuthorBinding
   overrides: {
     text?: string; src?: string; style?: Record<string, string>; geometry?: ComponentAuthorGeometry
-    /** Floats with the bound paragraph while its original text is mounted. Width in CSS pixels. */
-    inlineImage?: { src: string; alt: string; side: 'left' | 'right' | 'both'; width: number }
+    /** Free coordinates are in the bound paragraph's padding box. Keep its
+     * reading order and wrap side for layouts too narrow for the free position. */
+    inlineImage?: { src: string; alt: string; side: 'left' | 'right' | 'both'; width: number; free?: { x: number; y: number } }
   }
 }
 /** Observed border box in its actual DOM parent; the parent map excludes the object itself. */

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type RefObject } from 'react'
+import { invertMatrix, transformPoint, type AffineMatrix } from '../../../core/components/geometry'
 import { placeHtmlImage, type HtmlImagePlacement } from '../../../shared/html/htmlImagePlacement'
 import type { HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
@@ -15,7 +16,8 @@ import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 
 type Point = { x: number; y: number }
 type Move = { rect: HtmlElementProbe['rect']; grab: Point; start: Point }
-  & ({ node: HtmlSourceNode; inlineKey?: undefined } | { node?: undefined; inlineKey: string })
+  & ({ node: HtmlSourceNode; inlineKey?: undefined } | { node?: undefined; inlineKey: string
+    anchor?: { target: HtmlTargetReport; parentToViewport: AffineMatrix; scroll: number } })
 type ParagraphDrop = { rect: HtmlElementProbe['rect']; side: 'left' | 'right' | 'both' }
   & ({ paragraph: HtmlSourceNode } | { target: HtmlTargetReport })
 type Guide = { point: Point; move?: Move; pending?: boolean; blocked?: boolean; paragraph?: ParagraphDrop }
@@ -93,9 +95,12 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
   }, [drag])
   const locate = async (point: Point, move?: Move): Promise<ParagraphDrop | undefined> => {
     const hits = await broker.current?.inspect([point], true)
-    const probe = hits?.find(item => item.path.at(-1)?.name === 'p')
+    // A free illustration still has its paragraph as a DOM ancestor. A
+    // short move over the original image need not be over its text lane.
+    const probe = hits?.find(({ path, rect }) => path.at(-1)?.name === 'p' && (!move?.inlineKey ||
+      point.x >= rect.x && point.x < rect.x + rect.width && point.y >= rect.y && point.y < rect.y + rect.height))
     if (!probe) {
-      if (move?.inlineKey) throw new Error('请拖到原段落内。')
+      if (move?.inlineKey && !move.anchor) throw new Error('未能定位原段落，请重新拖入图片。')
       return
     }
     // Use the same reading lanes for source paragraphs and redrawable ones.
@@ -138,11 +143,17 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
       const [wrap, file] = await Promise.all([locate(point, move), transfer && !move ? readDroppedImage(transfer, media) : undefined])
       if (broker.current !== current) return
       focus()
-      if (wrap && 'target' in wrap) {
+      const anchor = !wrap && move?.inlineKey ? move.anchor : undefined
+      const target = wrap && 'target' in wrap ? wrap.target : anchor?.target
+      if (target) {
         const inline = move?.inlineKey ? analysis.authoring.authoringRecords[move.inlineKey]?.overrides.inlineImage : file
-        if (!inline || 'side' in inline && inline.side === wrap.side) return
+        if (!inline || wrap && 'side' in inline && !inline.free && inline.side === wrap.side) return
+        const side = wrap?.side ?? ('side' in inline ? inline.side : undefined)
+        if (!side) return
+        const free = anchor && move ? transformPoint(invertMatrix(anchor.parentToViewport),
+          { x: point.x - move.grab.x, y: y - anchor.scroll - move.grab.y }) : undefined
         const { src, alt, width } = inline
-        const result = await current.insertInlineImage(wrap.target, committed.revision, { src, alt, width, side: wrap.side })
+        const result = await current.insertInlineImage(target, committed.revision, { src, alt, width, side, ...(free && { free }) })
         if (result.status === 'rejected') throw new Error('未能定位原段落，请重新拖入图片。')
         issue(null)
         return
@@ -150,7 +161,7 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
       const image = move?.node ?? file
       if (!image) return
       const scale = file ? Math.min(1, view.width / file.width) : 1
-      const placement = wrap ?? {
+      const placement = wrap && 'paragraph' in wrap ? wrap : {
         x: Math.max(0, Math.round(point.x - (move?.grab.x ?? file!.width * scale / 2))),
         y: Math.max(0, Math.round(y - (move?.grab.y ?? file!.height * scale / 2))),
         width: move?.rect.width,
@@ -189,9 +200,12 @@ export function useHtmlImageDrop({ enabled, frame, broker, analysis, committed, 
     // Chromium can send the final release back to the pressed frame. In
     // that case only use the actual drag position seen by the host overlay.
     if (!origin) { finish(cancelled ? undefined : hostPoint.current); return }
-    const { image: { rect }, inlineKey, x, y } = origin
+    const { image: { rect, drag, textTarget }, inlineKey, x, y } = origin
+    const owner = textTarget?.geometry?.textBlock?.authorKey ?? textTarget?.authoring?.authorKey
+    const anchor = inlineKey && drag?.authorKey === inlineKey && owner === inlineKey && textTarget?.bindingStatus === 'bound'
+      ? { target: textTarget, parentToViewport: drag.parentToViewport, scroll: scroll.current.scroll } : undefined
     const move = inlineKey && analysis.authoring.authoringRecords[inlineKey]?.overrides.inlineImage
-      ? { inlineKey, start: origin, rect, grab: { x: x - rect.x, y: y - rect.y } }
+      ? { inlineKey, start: origin, rect, anchor, grab: { x: x - rect.x, y: y - rect.y } }
       : movingImage(resolveHtmlProbe(analysis, origin.image), rect, origin, origin.paragraphFloat)
     hostPoint.current = undefined
     if (move) setDrag({ ...move, pointerId: origin.pointerId })

@@ -19,6 +19,7 @@ export function htmlAuthorRead(source: string, draft = false) {
     ...(overrides.text !== undefined && { baseline: binding.baseline, text: overrides.text }),
     ...(overrides.inlineImage && { baseline: binding.baseline, inlineImage: {
       alt: overrides.inlineImage.alt, width: overrides.inlineImage.width, side: overrides.inlineImage.side,
+      ...(overrides.inlineImage.free && { free: overrides.inlineImage.free }),
     } }),
     style: overrides.style, geometry: overrides.geometry, ...(overrides.src && { imageReplaced: true }),
   }))

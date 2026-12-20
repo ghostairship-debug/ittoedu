@@ -757,6 +757,18 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   })
   let selectingText: { node: Text; handle: string; anchor: number } | undefined
   let previewClick: MouseEvent | undefined
+  const paragraphTarget = (element: Element) => {
+    // Keep the original node and its full value, including text beside an image.
+    let text: Text | undefined
+    for (const child of element.childNodes) {
+      if (!isText(child) || !child.data.trim()) continue
+      const run = paragraphTextRun(child)
+      if (run && run.fragments[0] !== child) continue
+      if (text) return
+      text = child
+    }
+    if (text) return report(text, true) ?? undefined
+  }
   const inspect = (points: HtmlPointProbeRequest['points'], ancestors: boolean, layers = false) => {
     if (ancestors) inspected = undefined
     return readAuthoring(() => probeHtmlElements(doc, points, ancestors, tracking.isRuntimeNode,
@@ -765,18 +777,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         const markup = tracking.markupOf(element)
         if (markup) inspected = element
         return markup
-      }, element => {
-        // Keep the original node and its full value, including text beside an image.
-        let text: Text | undefined
-        for (const child of element.childNodes) {
-          if (!isText(child) || !child.data.trim()) continue
-          const run = paragraphTextRun(child)
-          if (run && run.fragments[0] !== child) continue
-          if (text) return
-          text = child
-        }
-        if (text) return report(text, true) ?? undefined
-      }, layers))
+      }, paragraphTarget, layers))
   }
   const onClick = (event: MouseEvent) => {
     if (!visible || !loadId || event.button !== 0) return
@@ -1021,6 +1022,21 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const image = inspect([{ x, y }], false)[0]
     const inlineKey = target.getAttribute('data-cw-inline-image')
     if (!image || image.dynamic && !inlineKey || image.path.at(-1)?.name !== 'img') return
+    const parent = target.parentElement
+    if (inlineKey && parent?.localName === 'p') {
+      // An empty drop point has no text of its own. Capture the actual owner
+      // and the projected top-left of an image at its local (0, 0).
+      const matrix = frameFacts.viewportLinearMatrix(parent)
+      if (matrix) {
+        const rect = parent.getBoundingClientRect()
+        const bounds = frameFacts.transformRect({ x: 0, y: 0, width: parent.offsetWidth, height: parent.offsetHeight }, matrix)
+        const origin = frameFacts.transformRect({ x: parent.clientLeft, y: parent.clientTop, width: target.offsetWidth, height: target.offsetHeight }, matrix)
+        matrix[4] = rect.x - bounds.x + origin.x
+        matrix[5] = rect.y - bounds.y + origin.y
+        image.drag = { authorKey: inlineKey, parentToViewport: matrix }
+        image.textTarget = paragraphTarget(parent)
+      }
+    }
     event.preventDefault()
     imagePress = event.pointerId
     send({ event: 'image-drag', origin: { x, y, image, pointerId: event.pointerId,
