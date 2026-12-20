@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
 import type { HtmlDevelopmentStatus, HtmlEntryStylePatch, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
+import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import { workbenchSelection } from '../../workbench/SelectionContextController'
 
 async function applyStyles(frame: HTMLIFrameElement, loadId: string, styles: NonNullable<HtmlDevelopmentStatus['styles']>,
@@ -16,7 +17,7 @@ async function applyStyles(frame: HTMLIFrameElement, loadId: string, styles: Non
 
 /** Source and preview keep separate toolbar instances. The tab owns one operation and one status check. */
 export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId: string, active: boolean,
-  composing: RefObject<boolean>, onChange: (next: HtmlDevelopmentStatus) => void, source: string, revision: number) {
+  composing: RefObject<boolean>, onChange: (next: HtmlDevelopmentStatus) => void, source: string, revision: number, documents: DocumentHostAPI | undefined = window.desktopAPI?.documents) {
   const { leaseId, documentId, development } = lease ?? {}
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState<string>()
@@ -44,6 +45,7 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
     if (!leaseId || !documentId || busy || !development && action !== 'status') return
     const ticket = ++request.current
     const manual = action !== 'status'
+    let unsubscribe: (() => void) | undefined
     try {
       if (manual) {
         setBusy(true)
@@ -55,6 +57,14 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
       const frame = action === 'styles' && workbenchSelection.targetView(documentId)?.root()
       if (action === 'styles' && !(frame instanceof HTMLIFrameElement)) throw new Error('请先切换到网页预览。')
       if (action === 'styles' && !inline) throw new Error('无法单独更新入口样式，请刷新当前稿。')
+      // Another tab can undo an imported stylesheet while Vite is transforming it.
+      // Compare only inputs the returned transform used, including an empty delta.
+      const changed = new Map<string, { epoch: string; revision: number } | null>()
+      if (action === 'styles') unsubscribe = documents?.subscribe(event => {
+        if (event.type === 'closed') { changed.set(event.documentId, null); return }
+        const { documentId, epoch, revision } = event.type === 'changed' ? event.snapshot : event.head
+        changed.set(documentId, { epoch, revision })
+      })
       const next = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.development', leaseId, tabId, action,
         ...(action === 'styles' && { entryRevision: revision }) })
       if (ticket !== request.current) return
@@ -65,6 +75,10 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
       if (frame instanceof HTMLIFrameElement && inline && next.styles && !next.issue && next.origin === development.origin) {
         for (const { id, css } of next.styles) pendingStyles.current.set(id, css)
         if (latestRevision.current !== revision) throw new Error('网页入口已变化，请按最新稿重新更新样式。')
+        if (next.styleInputs?.some(input => {
+          const head = changed.get(input.documentId)
+          return head === null || head && (input.epoch !== head.epoch || input.revision !== head.revision)
+        })) throw new Error('样式文件已变化，请按最新稿重新更新样式。')
         if (inline.length || pendingStyles.current.size) {
           await applyStyles(frame, lease!.loadId, Array.from(pendingStyles.current, ([id, css]) => ({ id, css })), inline)
           if (ticket !== request.current) return
@@ -84,9 +98,10 @@ export function useHtmlDevelopmentService(lease: HtmlPreviewLease | null, tabId:
     } catch (error) {
       if (ticket === request.current) setIssue(error instanceof Error ? error.message : String(error))
     } finally {
+      unsubscribe?.()
       if (manual && ticket === request.current) setBusy(false)
     }
-  }, [lease, leaseId, documentId, development, tabId, busy, composing, onChange, inline, source, revision])
+  }, [lease, leaseId, documentId, development, tabId, busy, composing, onChange, inline, source, revision, documents])
 
   // Listen during the first open too. A manifest can be written while the entry's assets are being collected.
   useEffect(() => {

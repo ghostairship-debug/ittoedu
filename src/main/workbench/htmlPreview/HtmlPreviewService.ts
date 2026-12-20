@@ -487,8 +487,8 @@ export class HtmlPreviewService implements HtmlPreviewHost {
         if (request.entryRevision !== undefined && sources.find(item => item.name === lease.entryName)?.revision !== request.entryRevision)
           return { ...session.status, issue: '网页入口已变化，请按最新稿重新更新样式。' }
         try {
-          const styles = await refreshDevelopmentStyles(session, lease.styles, sources)
-          return { ...session.status, styles }
+          const result = await refreshDevelopmentStyles(session, lease.styles, sources)
+          return { ...session.status, ...result }
         } catch (error) {
           return { ...session.status, issue: error instanceof Error ? error.message : '请检查样式后重试。' }
         }

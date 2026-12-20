@@ -231,6 +231,8 @@ export interface HtmlDevelopmentStatus {
   recognized?: boolean
   running: boolean
   styles?: { id: string; css: string }[]
+  /** Open stylesheets contributing to the current Vite copy, including imports. */
+  styleInputs?: Array<{ documentId: string; epoch: string; revision: number }>
   currentDraft?: boolean
   origin?: string
   issue?: string

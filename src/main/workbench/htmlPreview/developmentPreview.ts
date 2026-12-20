@@ -120,7 +120,9 @@ export async function refreshDevelopmentStyles(session: LocalDevelopment, names:
       await Promise.all(changes.map(([, { file, previous }]) => fs.writeFile(file, previous)))
     throw error
   }
-  return updates
+  const styleInputs = sources.filter(item => sheets.has(item.name.split(path.sep).join('/')))
+    .map(({ documentId, epoch, revision }) => ({ documentId, epoch, revision }))
+  return { styles: updates, styleInputs }
 }
 
 export async function developmentEntry(session: LocalDevelopment, source: string) {

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 import { HtmlDocumentEditor } from '../../src/renderer/documentFiles/html/HtmlDocumentEditor'
 import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
-import type { DocumentSnapshot } from '../../src/shared/workbench/document'
+import type { DocumentHostEvent, DocumentSnapshot, DocumentSnapshotHead } from '../../src/shared/workbench/document'
 import type { HtmlDevelopmentStatus, HtmlPreviewRequest } from '../../src/shared/workbench/htmlPreview'
 import type { WorkspaceFilesChange } from '../../src/shared/workbench/workspaceFiles'
 
@@ -12,7 +12,8 @@ const running = { running: true, origin: 'http://127.0.0.1:5178' }
 const stopped = { running: false }
 const button = (name: string) => screen.getByRole('button', { name })
 
-async function openEditor(initial?: HtmlDevelopmentStatus, source = '<main>项目</main>') {
+async function openEditor(initial?: HtmlDevelopmentStatus, source = '<main>项目</main>',
+  subscribe?: (handle: (event: DocumentHostEvent) => void) => () => void) {
   let development = initial, opens = 0
   let committed: DocumentSnapshot = { documentId: 'doc', epoch: 'epoch', revision: 1, dirty: false, saving: false,
     recoverable: true, undoDepth: 0, redoDepth: 0, binding: { kind: 'file', path: '/project/index.html', version: 'v1', bindingVersion: 1 },
@@ -27,7 +28,7 @@ async function openEditor(initial?: HtmlDevelopmentStatus, source = '<main>项�
       leaseId: `lease-${opens}`, loadId: `load-${opens}`, url: `courseware-preview://preview-${opens}.app/index.html` }
   })
   const listeners = new Set<(event: WorkspaceFilesChange) => void>()
-  vi.stubGlobal('desktopAPI', { workspaceFiles, onWorkspaceFilesChanged: (handler: (event: WorkspaceFilesChange) => void) => {
+  vi.stubGlobal('desktopAPI', { workspaceFiles, documents: subscribe && { subscribe, readAuthoringDrafts: async () => null }, onWorkspaceFilesChanged: (handler: (event: WorkspaceFilesChange) => void) => {
     listeners.add(handler)
     return () => listeners.delete(handler)
   } })
@@ -50,6 +51,33 @@ async function openEditor(initial?: HtmlDevelopmentStatus, source = '<main>项�
   })
   return { frame, change, opens: () => opens, ready, receive, changed, edit }
 }
+
+it('withholds a late imported stylesheet after undo and can deliver the pending transform on redo', async () => {
+  const draft = { ...running, currentDraft: true }
+  let event!: (event: DocumentHostEvent) => void
+  const unsubscribe = vi.fn()
+  const { frame, change, ready } = await openEditor(draft, undefined, cb => { event = cb; return unsubscribe })
+  ready()
+  const messages: unknown[] = []
+  vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation((...args: unknown[]) => {
+    if ((args[0] as { type: string }).type !== 'html-preview.styles') return
+    messages.push(args[0])
+    ;(args[2] as MessagePort[])[0]!.postMessage(true)
+  })
+  const inputs = (revision: number) => [{ documentId: 'colors', epoch: 'sheet', revision }]
+  const pink = [{ id: 'theme.css', css: 'body{color:pink}' }]
+  let finish!: (value: HtmlDevelopmentStatus) => void
+  change.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockResolvedValueOnce({ ...draft, styles: [], styleInputs: inputs(3) })
+  await act(async () => { fireEvent.click(button('更新样式')) })
+  event({ type: 'state', head: inputs(2)[0] as DocumentSnapshotHead })
+  await act(async () => { finish({ ...draft, styles: pink, styleInputs: inputs(1) }) })
+  expect(messages).toEqual([])
+  expect(screen.getByRole('alert')).toHaveTextContent('样式文件已变化')
+  expect(unsubscribe).toHaveBeenCalledOnce()
+  fireEvent.click(button('更新样式'))
+  await waitFor(() => expect(messages).toEqual([expect.objectContaining({ styles: pink })]))
+})
 
 it('keeps a current draft live across source edits and advances styles only on a frame receipt', async () => {
   const draft = { ...running, currentDraft: true }

@@ -171,7 +171,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     if (composing.current) deferredReload.current = lease.leaseId
     else reloadPreview.current?.()
   }, [lease])
-  const service = useHtmlDevelopmentService(lease, tabId, active, composing, serviceChanged, committedSource, revision)
+  const service = useHtmlDevelopmentService(lease, tabId, active, composing, serviceChanged, committedSource, revision, documents)
   // The tab owns the live frame across first save. Main replaces obsolete loads on open.
   const openedLease = useRef<HtmlPreviewLease | null>(null)
   const liveDraft = useRef<{ loadId: string; revision: number } | null>(null)

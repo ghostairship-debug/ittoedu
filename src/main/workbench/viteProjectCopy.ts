@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { DocumentHostService } from './DocumentHostService'
 import { isContainedPath } from './htmlPreview/htmlPreviewProtocol'
 
-export type ProjectSource = { name: string; source: string; revision: number; dirty: boolean }
+export type ProjectSource = { documentId: string; epoch: string; name: string; source: string; revision: number; dirty: boolean }
 
 function insideProject(root: string, file: string) {
   return isContainedPath(root, file) && !path.relative(root, file).split(path.sep).some(part => part === 'node_modules' || part === '.git')
@@ -18,7 +18,7 @@ export async function captureProjectSources(host: DocumentHostService, root: str
   return project().flatMap(item => {
     const { binding, model, revision, dirty } = host.registry.get(item.documentId).read()
     if (binding.kind !== 'file' || (model.kind !== 'text' && model.kind !== 'markdown')) return []
-    return [{ name: path.relative(root, binding.path), source: model.source, revision, dirty }]
+    return [{ documentId: item.documentId, epoch: item.epoch, name: path.relative(root, binding.path), source: model.source, revision, dirty }]
   })
 }
 

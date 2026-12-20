@@ -67,10 +67,10 @@ it('keeps the current preview entry and modules together until an explicit draft
     captureProjectSources: async () => {
       const { model } = snapshot()
       if (model.kind !== 'text') throw new Error('expected text')
-      return [{ name: 'index.html', source: model.source, revision: step, dirty: true },
-        { name: 'theme.css', source: '@import "./palette.css";body{color:' + color + '}', revision: step, dirty: true },
-        { name: 'palette.css', source: ':root{--probe-accent:' + accent + '}', revision: step, dirty: true },
-        { name: 'step.ts', source: `export const step: number = ${step}`, revision: step, dirty: true }]
+      return [{ documentId: 'doc', epoch: 'e', name: 'index.html', source: model.source, revision: step, dirty: true },
+        { documentId: 'theme.css', epoch: 'e', name: 'theme.css', source: '@import "./palette.css";body{color:' + color + '}', revision: step, dirty: true },
+        { documentId: 'palette.css', epoch: 'e', name: 'palette.css', source: ':root{--probe-accent:' + accent + '}', revision: step, dirty: true },
+        { documentId: 'step.ts', epoch: 'e', name: 'step.ts', source: `export const step: number = ${step}`, revision: step, dirty: true }]
     },
     networkPolicy: policy, networkOwner: () => owner, currentMainFrame: () => ({ ...owner, webContentsId: 1 }),
   })
@@ -104,7 +104,9 @@ it('keeps the current preview entry and modules together until an explicit draft
       const changed = await styles()
       expect(changed.styles, changed.issue).toEqual([{ id: expect.stringMatching(/\/theme\.css$/), css: expect.stringContaining(accent) }])
     }
-    expect((await styles()).styles).toEqual([])
+    const unchanged = await styles()
+    expect(unchanged.styles).toEqual([])
+    expect(unchanged.styleInputs).toEqual(['theme.css', 'palette.css'].map(documentId => ({ documentId, epoch: 'e', revision: step })))
     expect(await fs.readFile(path.join(root, 'palette.css'), 'utf8')).toContain('#63325a')
     expect(await fs.readFile(path.join(root, 'theme.css'), 'utf8')).toContain('black')
     step = 7
