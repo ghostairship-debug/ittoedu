@@ -153,6 +153,26 @@ async function selectedNotice(documents: DocumentHostService) {
   return { original, source, session, references, direct }
 }
 
+it('keeps a named job tool local to that request when no job was started', async () => {
+  await loadBuiltinComponentSource('guoling.html-program')
+  const project = createBlankProgramProject(), id = project.rootIds[0]!
+  project.instances[id]!.data = { html: '<h1>画展</h1>' }
+  const { send, documents, requests } = await fixture([
+    { name: 'tools.load', input: { names: ['job.wait'] } },
+    { name: 'tools.load', input: { names: ['view.observe'] } }, '工具已就绪。'])
+  const unused = async (): Promise<never> => { throw Error('No job should be run') }
+  documents.tools.configureHostServices({ jobs: { status: unused, wait: unused, logs: unused, cancel: unused } })
+  const { documentId, epoch, revision } = await documents.internalAPI.create({ kind: 'course-v10', project,
+    resources: { assets: {}, components: {} } }, '画展.glx')
+  await send('看看这份作品。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }],
+    selection: [{ kind: 'course-instance', surfaceId: id, instanceId: id }] }] })
+  expect(requests).toHaveLength(3)
+  for (const request of requests.slice(1)) {
+    expect(toolsIn(request)).toContain(modelToolWireName('job.wait'))
+    for (const name of ['job.cancel', 'job.status', 'job.logs']) expect(toolsIn(request)).not.toContain(modelToolWireName(name))
+  }
+})
+
 it('carries a selected whole program with its source and canvas edits, without selecting its text', async () => {
   await loadBuiltinComponentSource('guoling.html-program')
   const project = createBlankProgramProject(), id = project.rootIds[0]!

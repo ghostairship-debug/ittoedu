@@ -234,6 +234,7 @@ interface ActiveRun {
   copySource?: string
   namedDiscovery?: boolean
   programCatalog?: boolean
+  priorProgramJob?: boolean
   programEdit?: ProgramEditSelection
   programRoutes?: ProgramRouteBase
   programSelector?: string | string[]
@@ -664,7 +665,7 @@ const programPreview = z.union([
 ])
 function programEditingTools(tools: ModelToolDefinition[], selection: readonly ToolTarget[], scripts: boolean, active?: ActiveRun,
   base = active?.programEdit, routes = active?.programRoutes, readOnly = active?.permission === 'read-only',
-  hasPriorJob = active?.tools.some(tool => tool.name.startsWith('job.'))) {
+  hasPriorJob = active?.priorProgramJob) {
   const expanded = (name: string) => active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? '')
   const jobs = hasPriorJob || active?.record.tools.some(tool => tool.call.name === 'compute.run')
   const preview = active && active.documentNames.size > 1
@@ -3355,11 +3356,13 @@ export class ExecutionEngine {
         }
       }
       const programCatalog = !!(!textOnly && ordinaryProgram && reference && 'webEntry' in reference && reference.webEntry)
+      // A loaded job command is not evidence of a job. Keep the same
+      // continuation fact when the author expands individual tools.
+      const priorProgramJob = programCatalog && verifiedLineage?.some(run => continuationReads.includes(run.runId)
+        && run.tools.some(tool => tool.call.name === 'compute.run' && tool.result?.kind === 'read'))
       if (programCatalog) {
-        const hasPriorJob = verifiedLineage?.some(run => continuationReads.includes(run.runId)
-          && run.tools.some(tool => tool.call.name === 'compute.run' && tool.result?.kind === 'read'))
         tools = programEditingTools(tools, single?.selection ?? [], !!(reference && 'projectScripts' in reference && reference.projectScripts), undefined,
-          programEdit, programRoutes, permission === 'read-only', hasPriorJob)
+          programEdit, programRoutes, permission === 'read-only', priorProgramJob)
         const sourceHint = reference.selection.some(item => 'focus' in item)
           ? 'focus 是所选实例，related 是线索。' : 'webEntry 指向当前网页，related 是线索。'
         automatic[0] = { role: 'system', content: permission === 'read-only'
@@ -3509,7 +3512,7 @@ export class ExecutionEngine {
       if (this.closing) throw new Error('应用正在关闭；已保留准备记录，未发送模型请求')
       const active: ActiveRun = { record, affinityConversationId, contextScale: 1, forceCompaction: false, contextMessages: [], contextImageSources: new Map(),
         glxGuidanceDisclosed: focusedEdit || programCatalog || stableSystem.some(message => message.content === GLX_EXPERIENCE_GUIDANCE),
-        textOnly, workspaceInput, deliveredReplies, openingCatalog, htmlCatalog, copySource, submittedPage, htmlTarget: htmlCatalog ? reference?.target : undefined, fieldCatalog, officeCatalog, programCatalog, namedDiscovery, programEdit, programSelector, programRoutes, currentDocumentFacts: initialDocumentFacts,
+        textOnly, workspaceInput, deliveredReplies, openingCatalog, htmlCatalog, copySource, submittedPage, htmlTarget: htmlCatalog ? reference?.target : undefined, fieldCatalog, officeCatalog, programCatalog, priorProgramJob, namedDiscovery, programEdit, programSelector, programRoutes, currentDocumentFacts: initialDocumentFacts,
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, assemblyReadRoots, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, loadedHostNames,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
