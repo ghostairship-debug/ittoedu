@@ -67,7 +67,7 @@ describe('container navigation through the existing owner', () => {
     expect(directory.map(target => [target.kind, target.id])).toEqual([['heading', 'title'], ['heading', 'section'], ['heading', 'sub']])
     expect(navigation.read().progress).toMatchObject({ stepIndex: 0, stepCount: 3, stepName: '引言' })
     expect(await navigation.execute({ type: 'step.next' })).toBe(true)
-    expect(goToInstance).toHaveBeenLastCalledWith('section', expect.any(AbortSignal))
+    expect(goToInstance).toHaveBeenLastCalledWith('section', expect.any(AbortSignal), { kind: 'chapter' })
     expect(navigation.read().progress).toMatchObject({ stepIndex: 1, stepCount: 3, stepName: '正文' })
     // Manual scrolling changes the same reading position used by buttons.
     active = 'sub'
@@ -296,6 +296,26 @@ describe('container navigation through the existing owner', () => {
       for (const id of project.rootIds) elements.get(id)?.remove()
     }
   })
+})
+
+it.each([false, true])('lets the native update finish when the transition times out before the callback (cancelled: %s)', async cancelled => {
+  const root = document.createElement('div'), action = new AbortController(), commit = vi.fn(async () => true)
+  let resume!: () => void
+  const release = new Promise<void>(resolve => { resume = resolve })
+  Object.defineProperty(document, 'startViewTransition', { configurable: true, value: (update: () => Promise<void>) => {
+    const updateCallbackDone = release.then(update)
+    return { ready: Promise.reject(new DOMException('Transition timed out', 'TimeoutError')),
+      updateCallbackDone, finished: updateCallbackDone, skipTransition() {} }
+  } })
+  try {
+    const result = presentNavigationTransition(root, { effect: 'fade', durationMs: 100 }, commit, action.signal)
+      .finally(() => action.abort())
+    await Promise.resolve()
+    if (cancelled) action.abort()
+    resume()
+    expect(await result).toBe(!cancelled)
+    expect(commit).toHaveBeenCalledTimes(cancelled ? 0 : 1)
+  } finally { Reflect.deleteProperty(document, 'startViewTransition') }
 })
 
 it('keeps local transition cancellation off the document and sibling container', async () => {

@@ -98,13 +98,20 @@ export async function presentNavigationTransition(
   active.set(document, current); signal.addEventListener('abort', current.abort, { once: true })
   try {
     native = document.startViewTransition(async () => {
-      if (signal.aborted) return
+      if (signal.aborted || cleaned) return
       accepted = await commit()
     })
     // Observe every native promise even if cancellation races readiness.
     void native.finished.catch(() => {}); void native.updateCallbackDone.catch(() => {})
-    await native.ready
-    if (!accepted || signal.aborted) { native.skipTransition(); return false }
+    // Snapshot capture may time out before the browser invokes the update.
+    // Keep the navigation alive for that same callback, without replaying it.
+    try { await native.ready }
+    catch {
+      if (signal.aborted || cleaned) return false
+      await native.updateCallbackDone
+      return accepted && !signal.aborted && !cleaned
+    }
+    if (!accepted || signal.aborted || cleaned) { native.skipTransition(); return false }
     for (const [kind, track] of [['old', outgoing], ['new', incoming]] as const) {
       animations.push(html.animate(track.keyframes.map(frame => ({ ...frame })), { ...timing(track), pseudoElement: `::view-transition-${kind}(${name})` }))
     }
