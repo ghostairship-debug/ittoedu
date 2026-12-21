@@ -281,3 +281,23 @@ it('applies the PDF image mode before and after extraction without losing a blan
   expect(refs).toEqual(prior)
   expect(screen.getByLabelText('notes.pdf页范围')).toBeVisible()
 })
+
+it('previews a local video as a source without offering page extraction or inline transfer', async () => {
+  const f = await fixture(); let refs: InputAttachmentReference[] = []
+  render(<Harness api={f.api} changed={next => { refs = next }} />)
+  const bytes = await fs.readFile('tests/fixtures/r18CommonTasks/materials/motion.webm')
+  const video = new File([Uint8Array.from(bytes).buffer], '校运会.webm', { type: 'video/webm' })
+  fireEvent.paste(screen.getByLabelText('聊天'), { clipboardData: { files: [video], items: [], getData: () => '' } })
+  await waitFor(() => expect(refs).toHaveLength(1))
+  expect(refs[0]).toMatchObject({ representationId: 'original-file', delivery: 'source' })
+  fireEvent.click(screen.getByText('校运会.webm'))
+  expect(screen.queryByText('提取内容')).toBeNull()
+  expect(screen.queryByText('直接发送所选表示到本轮')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '预览材料内容' }))
+  const player = await screen.findByLabelText('校运会.webm')
+  expect(player.tagName).toBe('VIDEO')
+  expect(player).toHaveAttribute('controls')
+  expect(player).toHaveAttribute('src', 'blob:fixture')
+  fireEvent.click(screen.getByRole('button', { name: '关闭预览' }))
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:fixture')
+})

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { attachmentSnapshotSchema, type AttachmentReader, type AttachmentSnapshot, type AttachmentRepresentation, type AttachmentExtractor, type AttachmentPageRange } from '../../../shared/workbench/attachments'
+import { fileResourceMime } from '../../../shared/document/fileResourceMime'
+import { attachmentMediaType, attachmentSnapshotSchema, type AttachmentReader, type AttachmentSnapshot, type AttachmentRepresentation, type AttachmentExtractor, type AttachmentPageRange } from '../../../shared/workbench/attachments'
 import { prepareImageResource } from '../admittedImageResource'
 import { getImageDecoder, ImageDecoderUnavailableError } from '../imageDecoder'
 import { MATERIAL_EXTRACTION_LIMITS } from '../../../shared/materialExtraction'
@@ -202,6 +203,7 @@ export class AttachmentService implements AttachmentReader {
     const digest = hash(bytes), blobRef = { digest, byteLength: bytes.length }
     const provenance = { originalDigest: digest, originalByteLength: bytes.length, complete: true, downsampled: false }
     const representations: AttachmentRepresentation[] = [], gaps: AttachmentSnapshot['gaps'] = []
+    const playable = attachmentMediaType(path.extname(name) && fileResourceMime(name)) ?? attachmentMediaType(declared)
     let mediaType = imageType(bytes)
     if (mediaType) {
       if (declared && declared !== mediaType && declared !== 'application/octet-stream') throw new AttachmentError('media-type-mismatch', '图片声明类型与真实字节不匹配')
@@ -219,6 +221,11 @@ export class AttachmentService implements AttachmentReader {
       mediaType = bytes.toString('ascii', 0, 5) === '%PDF-' ? 'application/pdf' : 'application/zip'
       representations.push({ id: 'original-file', kind: 'file', mediaType, blobRef, provenance: { ...provenance, producer: 'original-v1' } })
       gaps.push({ code: 'extraction-unavailable', message: '原件已保存。可直接作为参考，也可先提取内容再选择发送方式。' })
+    } else if (bytes.length && playable) {
+      // Preserve the selected original. Decoding and playback belong to the
+      // same media consumers as file import, never to document extraction.
+      mediaType = playable
+      representations.push({ id: 'original-file', kind: 'file', mediaType, blobRef, provenance: { ...provenance, producer: 'original-v1' } })
     } else {
       let text: string
       try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); if (text.includes('\0')) throw new Error('binary') }

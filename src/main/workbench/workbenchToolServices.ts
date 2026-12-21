@@ -9,7 +9,7 @@ import { preparePortableHtml } from './htmlImport/preparePortableHtml'
 import type { ToolRunGrant } from '../../shared/workbench/tools'
 import type { AgentFileContext } from '../../core/tools/AgentFileTools'
 import { AgentFileOutcomeUnknown } from '../../core/tools/AgentFileTools'
-import { dispatchMaterialTool, readMaterialImageSource, readRunMaterial } from './execution/MaterialReadTools'
+import { dispatchMaterialTool, readMaterialResource, readRunMaterial } from './execution/MaterialReadTools'
 import { attachmentsDesktopService } from './attachments/attachmentsDesktopService'
 import type { ExportBuildReply, ExportBuildProgress, ExportBuildRequest } from '../../shared/workbench/toolPorts'
 import type { ModelConnectionSnapshot } from '../../shared/workbench/modelProvider'
@@ -537,10 +537,10 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
         return readRunMaterial(attachments, ids, runId, name, raw,
           source => host.agentFiles.readCurrentMaterial(fileContext(runId), source), deliverySignals.get(runId)?.signal)
       },
-      readResource: async ({ runId, resourceId }) => {
+      readResource: async ({ runId, resourceId, purpose }) => {
         const ids = materialIds.get(runId)
         if (!ids) throw new Error('材料读取任务已停止')
-        return readMaterialImageSource((await attachmentsDesktopService()).attachments, ids, resourceId, deliverySignals.get(runId)?.signal)
+        return readMaterialResource((await attachmentsDesktopService()).attachments, ids, resourceId, deliverySignals.get(runId)?.signal, purpose)
       },
     },
     projectFiles: createProjectFileServices(host),

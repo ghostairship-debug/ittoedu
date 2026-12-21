@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { AttachmentSnapshot, InputAttachmentReference } from '../../../shared/workbench/attachments'
+import { originalMedia, type AttachmentSnapshot, type InputAttachmentReference } from '../../../shared/workbench/attachments'
 import { isOfficeReference, officeAttachmentPreview } from '../../../shared/workbench/officeAttachmentPreview'
 import { candidateSummary, regionSummary, type VisualRegion } from '../../../shared/workbench/visualRegion'
 import { AttachmentThumbnail } from './AttachmentThumbnail'
@@ -90,7 +90,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
   const [imageModes, setImageModes] = useState<Record<string, 'auto' | 'all'>>({})
   const [extracting, setExtracting] = useState<{ name: string; loaded: number; total: number } | null>(null)
   const [previewSelection, setPreviewSelection] = useState<Record<string, string>>({})
-  const [preview, setPreview] = useState<{ name: string; text?: string; url?: string } | null>(null)
+  const [preview, setPreview] = useState<{ name: string; text?: string; url?: string; mediaType?: string } | null>(null)
   const current = useRef(value), change = useRef(onChange), live = useRef(true), request = useRef<string | null>(null), previewURL = useRef<string | null>(null), composing = useRef(false)
   current.current = value; change.current = onChange
   useEffect(() => {
@@ -307,13 +307,13 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     }
     const image = snapshot.representations.find(rep => rep.kind === 'image' && selected.some(ref => ref.representationId === rep.id))
     const text = snapshot.representations.find(rep => rep.kind === 'text' && selected.some(ref => ref.representationId === rep.id))
-    const representation = snapshot.representations.find(rep => rep.id === previewSelection[snapshot.id] && selected.some(ref => ref.representationId === rep.id)) ?? image ?? text
+    const representation = snapshot.representations.find(rep => rep.id === previewSelection[snapshot.id] && selected.some(ref => ref.representationId === rep.id)) ?? image ?? text ?? originalMedia(snapshot)
     if (!representation) { setPreview({ name: snapshot.name, text: '原件已保存。先提取后可预览将要发送的表示。' }); return }
     const read = await api!.readRepresentation(snapshot.id, representation.id)
     if (!live.current) return
     if (previewURL.current) URL.revokeObjectURL(previewURL.current)
-    previewURL.current = representation.kind === 'image' ? URL.createObjectURL(new Blob([Uint8Array.from(read.bytes).buffer], { type: representation.mediaType })) : null
-    setPreview({ name: snapshot.name, ...(previewURL.current ? { url: previewURL.current } : { text: new TextDecoder().decode(read.bytes).slice(0, 10000) }) })
+    previewURL.current = representation.kind !== 'text' ? URL.createObjectURL(new Blob([Uint8Array.from(read.bytes).buffer], { type: representation.mediaType })) : null
+    setPreview({ name: snapshot.name, ...(previewURL.current ? { url: previewURL.current, mediaType: representation.mediaType } : { text: new TextDecoder().decode(read.bytes).slice(0, 10000) }) })
   })
   const details = <AttachmentDetails value={value}>{groups => <>
     {typeof children === 'function' ? busy && <div className="attachment-composer__status"><span role="status">正在处理附件… {request.current && <button type="button" onClick={cancelExtraction}>取消</button>}</span></div>
@@ -341,7 +341,8 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
         <button type="button" disabled={busy || disabled} onClick={() => apply(current.current.filter(ref => ref.attachmentId !== id))}>移除附件</button>
       </div>
       const pending = snapshot.representations.some(rep => rep.kind === 'file')
-      const extractable = pending || Boolean(snapshot.derivedFrom && snapshot.coverage)
+      const media = originalMedia(snapshot)
+      const extractable = (pending && !media) || Boolean(snapshot.derivedFrom && snapshot.coverage)
       const sourceId = snapshot.derivedFrom ?? id
       const selected = groups.get(id)!
       const options = !pending && selected.length > 1 ? new Map(snapshot.representations.map(rep => [rep.id, rep])) : null
@@ -349,7 +350,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       const region = selected[0]?.region
       const preview = !region && selected[0]?.role !== 'target' && isOfficeReference(snapshot)
       const automaticText = selected.some(ref => !ref.delivery && ref.representationId === 'original-text')
-      const deliveryLabel = preview ? '普通助手开场可附文字预览，其余按需读取' : sourceOnly ? '供助手按需读取'
+      const deliveryLabel = media ? '保留媒体原件，本轮只附文件信息' : preview ? '普通助手开场可附文字预览，其余按需读取' : sourceOnly ? '供助手按需读取'
         : automaticText ? '随本轮发送，超出上下文时按需读取' : pending ? '原件目录' : `本轮直接发送 · ${selected.length} 个表示`
       return <details key={sourceId} className="attachment-composer__reference">
         <summary title={`${snapshot.source.pathHint ?? snapshot.name} · ${snapshot.source.kind === 'workspace' ? '工作空间文件' : '附件'} · ${deliveryLabel}`}>
@@ -394,8 +395,12 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     {error && <div role="alert">{error}</div>}
     {preview && <div role="dialog" aria-label={`附件预览：${preview.name}`} style={{ border: '1px solid #94a3b8', padding: 10, marginTop: 8 }}>
       <strong>{preview.name}</strong><button type="button" onClick={() => { if (previewURL.current) URL.revokeObjectURL(previewURL.current); previewURL.current = null; setPreview(null) }}>关闭预览</button>
-      {preview.url ? <img src={preview.url} alt={preview.name} style={{ maxWidth: '100%', maxHeight: 300 }} /> : <pre style={{ whiteSpace: 'pre-wrap', maxHeight: 300, overflow: 'auto' }}>{preview.text}</pre>}
-      <small>预览来自所选快照表示；文本预览最多显示 10000 字符，不改变实际发送内容。</small>
+      {preview.url && preview.mediaType?.startsWith('video/') ? <video controls src={preview.url} aria-label={preview.name} style={{ maxWidth: '100%', maxHeight: 300 }} />
+        : preview.url && preview.mediaType?.startsWith('audio/') ? <audio controls src={preview.url} aria-label={preview.name} style={{ maxWidth: '100%' }} />
+        : preview.url ? <img src={preview.url} alt={preview.name} style={{ maxWidth: '100%', maxHeight: 300 }} /> : <pre style={{ whiteSpace: 'pre-wrap', maxHeight: 300, overflow: 'auto' }}>{preview.text}</pre>}
+      <small>{preview.mediaType?.startsWith('audio/') || preview.mediaType?.startsWith('video/')
+        ? '本机播放所选原件。可在消息里指定要用的时段。'
+        : '预览来自所选快照。文本预览最多显示 10000 字符，不改变实际发送内容。'}</small>
     </div>}
   </>}</AttachmentDetails>
   return <div className="attachment-composer"

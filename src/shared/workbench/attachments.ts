@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { SUPPORTED_AUDIO_MIME_TYPES, SUPPORTED_VIDEO_MIME_TYPES } from '../constants'
 import { visualRegionSchema } from './visualRegion'
 import type { ModelChatMessage, ModelSelection, ModelToolDefinition } from './modelProvider'
 import type { ToolTarget } from './tools'
@@ -39,6 +40,13 @@ export const attachmentSnapshotSchema = z.object({
 }).strict()
 export type AttachmentSnapshot = z.infer<typeof attachmentSnapshotSchema>
 export type AttachmentRepresentation = z.infer<typeof attachmentRepresentationSchema>
+const playableTypes = new Set<string>([...SUPPORTED_AUDIO_MIME_TYPES, ...SUPPORTED_VIDEO_MIME_TYPES])
+export const attachmentMediaType = (mime?: string) => mime && playableTypes.has(mime) ? mime : undefined
+export function originalMedia(snapshot: AttachmentSnapshot) {
+  const file = snapshot.representations[0]
+  return file?.kind === 'file' && attachmentMediaType(file.mediaType) ? file : undefined
+}
+
 export const inputAttachmentReferenceSchema = z.object({ attachmentId: z.uuid(), representationId: z.string().min(1), role: z.enum(['reference', 'target']).optional(), delivery: z.enum(['source', 'inline']).optional(), region: visualRegionSchema.optional() }).strict()
 export type InputAttachmentReference = z.infer<typeof inputAttachmentReferenceSchema>
 export interface AttachmentReader {

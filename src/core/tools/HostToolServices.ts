@@ -63,7 +63,7 @@ export interface HostToolServices {
   materials?: {
     admit(runId: string, sourceIds: readonly string[]): Promise<void>
     read(runId: string, name: MaterialToolName, input: unknown): Promise<ToolResult>
-    readResource(input: { runId: string; resourceId: string }): Promise<{ mimeType: string; bytes: Uint8Array }>
+    readResource(input: { runId: string; resourceId: string; purpose?: 'image' | 'media' }): Promise<{ mimeType: string; bytes: Uint8Array; filename?: string }>
   }
   artifacts?: {
     portableHtml?(group: ComponentProjectFileInput): Promise<Uint8Array>
@@ -1358,7 +1358,7 @@ export class HostToolCoordinator {
       || /^(?:workspace-image:|material:|mcp:)/.test(source)
   }
   /** Existing resource owners validate the source; application still registers bytes in its one canonical transaction. */
-  private async readResourceSource(runId: string, source: string): Promise<HostMediaInput | null> {
+  private async readResourceSource(runId: string, source: string, purpose: 'image' | 'media' = 'image'): Promise<HostMediaInput | null> {
     if (source.startsWith('media:')) {
       if (!this.services.media?.readResource) throw new Error('此媒体资源的读取服务尚未接通')
       return this.services.media.readResource(runId, source.slice(6))
@@ -1372,8 +1372,13 @@ export class HostToolCoordinator {
     const generated = await this.readGeneratedImageReference(runId, source)
     if (generated) return generated
     let file: { bytes: Uint8Array; mimeType: string } | undefined, filename: string | undefined
-    if (source.startsWith('material:')) file = await this.readObservationResource({ runId, resourceId: source })
-    else if (source.startsWith('mcp:')) file = await this.readMcpResource(runId, source.slice(4))
+    if (source.startsWith('material:')) {
+      this.serviceRun(runId)
+      if (!this.services.materials) throw new Error('材料服务尚未接入')
+      const item = await this.services.materials.readResource({ runId, resourceId: source, purpose })
+      file = item
+      if (!item.mimeType.startsWith('image/')) filename = item.filename
+    } else if (source.startsWith('mcp:')) file = await this.readMcpResource(runId, source.slice(4))
     else {
       const reference = resolveJobArtifactSource(source)
       if (reference?.kind === 'compute') {
@@ -1396,7 +1401,7 @@ export class HostToolCoordinator {
   }
   async readMediaSource(runId: string, source: string): Promise<HostMediaInput> {
     this.serviceRun(runId)
-    const file = await this.readResourceSource(runId, source) ?? await this.authority.readRunImage?.(runId, source)
+    const file = await this.readResourceSource(runId, source, 'media') ?? await this.authority.readRunImage?.(runId, source)
       ?? await this.services.mediaFiles?.read(runId, source)
     this.serviceRun(runId)
     if (!file) throw new Error('所选媒体来源不可读取')

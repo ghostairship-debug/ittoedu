@@ -8,6 +8,8 @@ import { afterEach, expect, it } from 'vitest'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
+import { dispatchMaterialTool, readMaterialResource } from '../../src/main/workbench/execution/MaterialReadTools'
 import { mediaFileInput } from '../../src/main/workbench/admittedMediaResource'
 import { createImageData } from '../../src/components/image/data'
 import { createAudioData, createVideoData } from '../../src/components/media/data'
@@ -41,7 +43,7 @@ function fixture() {
   }
   return { model: { kind: 'course-v10' as const, project, resources: { assets, components: {} } }, objects, slideId }
 }
-async function harness() {
+async function harness(clip?: { attachments: AttachmentService; id: string }) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-existing-media-')); roots.push(root)
   const { model, objects, slideId } = fixture(), filename = path.join(root, 'media.glx')
   await fs.writeFile(filename, driver.serialize(model))
@@ -51,12 +53,17 @@ async function harness() {
   const sources = { image: path.join(root, 'replacement.svg'), video: path.join(root, 'replacement.webm'), audio: path.join(root, 'replacement.wav') }
   for (const kind of ['image', 'video', 'audio'] as const) await fs.writeFile(sources[kind], replacement[kind])
   const host = new DocumentHostService(path.join(root, 'journal')), opened = await host.open(filename), session = host.registry.get(opened.documentId)
-  host.tools.configureHostServices({ mediaFiles: { read: async (runId, source) => {
+  const ids = new Set(clip ? [clip.id] : [])
+  host.tools.configureHostServices({ materials: clip && {
+    admit: async () => {},
+    read: async (_run, name, input) => ({ kind: 'read', data: (await dispatchMaterialTool(clip.attachments, ids, name, input)).data }),
+    readResource: ({ resourceId, purpose }) => readMaterialResource(clip.attachments, ids, resourceId, undefined, purpose),
+  }, mediaFiles: { read: async (runId, source) => {
     const access = host.tools.runFileAccess(runId)
     if (!access?.workspaceRoot) throw new Error('Missing workspace file grant')
     return mediaFileInput(await host.agentFiles.readCurrentMaterial({ runId, workspaceRoot: access.workspaceRoot, permission: access.permission }, source))
   } } })
-  await host.tools.beginRun({ runId: 'r', actor: 'agent', documents: [{ documentId: opened.documentId, writable: [{ kind: 'document' }] }], fileAccess: { permission: 'workspace', workspaceRoot: root } })
+  await host.tools.beginRun({ runId: 'r', actor: 'agent', materialIds: [...ids], documents: [{ documentId: opened.documentId, writable: [{ kind: 'document' }] }], fileAccess: { permission: 'workspace', workspaceRoot: root } })
   const issue = (target: ToolTarget, readOnly = false) => host.tools.issueTarget('r', opened.documentId, target, { readOnly })
   return { root, filename, model, objects, slideId, host, session, replacement, sources, issue,
     current: () => { const current = session.read().model; if (current.kind !== 'course-v10') throw new Error('Expected V10'); return current },
@@ -150,4 +157,36 @@ it('rejects forged, stale write, cross-document, readonly and wrong-type referen
   applied(await f.invoke('current-existing-image', 'media.apply', { target: await f.object('slide-image', f.slideId), asset: picture }))
   expect(f.current().project.instances['slide-image'].data).toMatchObject({ alt: 'Concurrent human alt' })
   expect(f.current().resources.assets[(f.current().project.instances['slide-image'].data as { assetId: string }).assetId]).toEqual(f.replacement.image)
+})
+
+it('uses an authorized video snapshot for a selected time range, retaining the complete clip after cold open', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-clip-')); roots.push(root)
+  const attachments = new AttachmentService({ directory: path.join(root, 'managed') })
+  const bytes = await fs.readFile('tests/fixtures/r18CommonTasks/materials/motion-blue.webm')
+  const sourceFile = path.join(root, '实拍.webm')
+  await fs.writeFile(sourceFile, bytes)
+  const snapshot = await attachments.receiveBytes({ name: '实拍.webm', bytes, source: { kind: 'drop', pathHint: sourceFile } })
+  const f = await harness({ attachments, id: snapshot.id })
+  await fs.writeFile(sourceFile, f.model.resources.assets.video)
+  const read = await f.invoke('read-clip', 'material.read', { attachmentId: snapshot.id })
+  expect(read).toMatchObject({ kind: 'read', data: { observation: 'index-only', wholeSourceRead: false,
+    media: { mimeType: 'video/webm', byteLength: bytes.length } } })
+  const { media } = (read as { data: { media: { source: string } } }).data
+  const source = media.source
+  await expect(readMaterialResource(attachments, new Set(), source, undefined, 'media')).rejects.toThrow('材料不在')
+  await expect(f.host.tools.readObservationResource('r', source)).rejects.toThrow('不是图片')
+  const target = await f.object('flow-video', 'flow')
+  applied(await f.invoke('play-clip', 'batch', { operations: [
+    { name: 'media.apply', input: { target, source } },
+    { name: 'object.update', input: { target, properties: { data: { startTime: 0.1, endTime: 0.4 } } } },
+  ] }))
+  const after = f.current()
+  const data = after.project.instances['flow-video'].data as { assetId: string }
+  expect(data).toMatchObject({ startTime: 0.1, endTime: 0.4, volume: 0.4 })
+  expect(after.project.assets[data.assetId]).toMatchObject({ filename: '实拍.webm', mimeType: 'video/webm' })
+  expect(Buffer.from(after.resources.assets[data.assetId])).toEqual(bytes)
+  expect(f.session.read().undoDepth).toBe(1)
+  expect(await f.reopen()).toEqual(after)
+  await f.undo()
+  expect(f.current().project.instances['flow-video'].data).toEqual(f.model.project.instances['flow-video'].data)
 })

@@ -15,7 +15,7 @@ import type { AttachmentIntakeFile } from '../../src/shared/workbench/attachment
 
 const electronState = vi.hoisted(() => ({ userData: '', selectedPaths: [] as string[] }))
 vi.mock('electron', () => ({
-  app: { getPath: () => electronState.userData, whenReady: async () => undefined, isPackaged: true, getAppPath: () => electronState.userData },
+  app: { getPath: () => electronState.userData, whenReady: async () => undefined, isPackaged: false, getAppPath: () => electronState.userData },
   dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [...electronState.selectedPaths] }) },
   shell: { trashItem: async () => undefined, showItemInFolder: () => undefined },
 }))
@@ -120,4 +120,27 @@ it('S08-T01 gives memory screenshot, selected image and resource-tree file disti
   expect(snapshots.map(item => item.representations[0] && 'width' in item.representations[0] ? item.representations[0].width : null)).toEqual([4, 5, 6])
   expect(await fs.readFile(localPath)).toEqual(localBytes)
   expect(await fs.readFile(workspacePath)).toEqual(workspaceBytes)
+})
+
+it.each([['实拍.webm', 'video/webm'], ['旁白.wav', 'audio/wav']])('keeps selected media %s as an authorized original', async (name, mediaType) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-media-source-')); roots.push(root)
+  const desktop = new AttachmentsDesktopService(path.join(root, 'managed')), filename = path.join(root, name)
+  const bytes = mediaType === 'video/webm' ? await fs.readFile('tests/fixtures/r18CommonTasks/materials/motion.webm')
+    : Buffer.from('524946463400000057415645666d74201000000001000100401f0000803e000002001000646174611000000000000000000000000000000000000000', 'hex')
+  await fs.writeFile(filename, bytes)
+  electronState.selectedPaths = [filename]
+  const [selected] = await desktop.operate({ type: 'select' }, owner) as AttachmentIntakeFile[]
+  const snapshot = await desktop.operate({ type: 'receive-granted', authorizationId: selected.authorizationId, requestId: randomUUID() }, owner) as AttachmentSnapshot
+  await fs.writeFile(filename, 'external file changed')
+  expect(snapshot.representations).toMatchObject([{ id: 'original-file', kind: 'file', mediaType }])
+  const original = await desktop.attachments.readOriginal(snapshot.id)
+  expect(Buffer.from(original.bytes)).toEqual(bytes)
+})
+
+it('keeps extensionless UTF-8 material named after a media extension readable as text', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-plain-source-')); roots.push(root)
+  const { attachments } = new AttachmentsDesktopService(path.join(root, 'managed'))
+  const snapshot = await attachments.receiveBytes({ name: 'mp3', bytes: Buffer.from('录音清单'), source: { kind: 'paste' } })
+  const text = await attachments.readRepresentation(snapshot.id, 'original-text')
+  expect(new TextDecoder().decode(text.bytes)).toBe('录音清单')
 })

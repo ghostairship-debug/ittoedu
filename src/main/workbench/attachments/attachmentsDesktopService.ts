@@ -75,7 +75,10 @@ export class AttachmentsDesktopService {
     this.retainWindow(window)
     switch (input.type) {
       case 'select': {
-        const result = await dialog.showOpenDialog(window, { title: '添加附件', properties: ['openFile', 'multiSelections'], filters: [{ name: '图片与文档', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'docx', 'pptx', 'xlsx', 'md', 'markdown', 'txt', 'csv'] }] })
+        const result = await dialog.showOpenDialog(window, { title: '添加附件', properties: ['openFile', 'multiSelections'], filters: [
+          { name: '图片、音视频与文档', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp3', 'wav', 'ogg', 'm4a', 'mp4', 'webm',
+            'pdf', 'docx', 'pptx', 'xlsx', 'md', 'markdown', 'txt', 'csv'] },
+        ] })
         return result.canceled ? [] : result.filePaths.map(filename => this.grant(filename, window))
       }
       case 'clipboard-files': {
