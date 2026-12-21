@@ -272,13 +272,33 @@ function mergeKeys(fields: Field[], candidates: Field[], reads?: ReturnType<type
   return reads.complete && lookedUp.some(f => candidates.includes(f)) ? lookedUp : [...new Set([...candidates, ...lookedUp])]
 }
 
+// In a dictionary the enclosing property identifies the record, including
+// after a source reorder. Keep its key inside the row's merge span.
+function dataEntries(node: AnyNode) {
+  if (node.type === 'ArrayExpression') return node.elements
+  if (node.type !== 'ObjectExpression') return
+  const names = new Set<string>()
+  for (const item of node.properties) {
+    if (item.type !== 'Property' || item.kind !== 'init' || item.value.type !== 'ObjectExpression') return
+    const name = property(item.key, item.computed)
+    if (!name || name === '__proto__' || names.has(name)) return
+    names.add(name)
+    // Leave nested lists to their own declarations.
+    if (item.value.properties.some(field => field.type === 'Property' &&
+      (field.value.type === 'ArrayExpression' || field.value.type === 'ObjectExpression'))) return
+  }
+  return node.properties
+}
+
 export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge = false) {
   const sources = spreadSources(ast)
   const canvas = canvasLists(ast)
   const groups: { model: ProgramDataRows; nodes: AnyNode[]; values: Map<string, Span>[]; offset: number; binding: string
     untrackedReads: boolean }[] = []
   for (const node of ast.nodes) {
-    if (node.type !== 'ArrayExpression' || !node.elements.length || ast.script(node).attribute) continue
+    const items = dataEntries(node)
+    if (!items?.length || ast.script(node).attribute) continue
+    const named = node.type === 'ObjectExpression'
     // A named call can wrap the actual array. Match its input for source
     // merging only. The result of the call need not expose the same records.
     const parent = ast.parent(node)
@@ -288,10 +308,12 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
     const rows: ProgramDataRows['rows'] = [], nodes: AnyNode[] = [], values: Map<string, Span>[] = []
     // An immediate map can redefine a lookup field on its result.
     const paired = canvas && (list.binding === canvas.drawing || list.binding === canvas.hit)
-    const reads = !wrapped && !list.external && (forMerge || paired) && parent?.type !== 'MemberExpression'
+    const reads = !named && !wrapped && !list.external && (forMerge || paired) && parent?.type !== 'MemberExpression'
       ? lookupKeys(ast, list.binding, canvas?.readers) : undefined
     let unresolved = false
-    for (const row of node.elements) {
+    for (const item of items) {
+      const name = item?.type === 'Property' ? property(item.key, item.computed) : undefined
+      const row = item?.type === 'Property' ? item.value : item
       if (row?.type !== 'ObjectExpression') break
       const editable = new Map<string, Field>(), entries = new Map<string, Span>()
       const add = (key: string, value: Scalar, node: AnyNode, source?: string, reading?: ProgramCell) => {
@@ -330,6 +352,12 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
         else add(key, value, item.value)
       }
       const fields = [...editable.values()]
+      if (name && item) {
+        rows.push({ id: JSON.stringify(['property', name]), title: name, fields })
+        nodes.push(item)
+        values.push(entries)
+        continue
+      }
       const label = ['title', 'name', 'label', 'caption'].map(key => fields.find(f => f.key === key)?.value).find(Boolean)
       const candidates = fields.filter(f => candidateKey(f.key))
       // A paired move transfers a change between lists, just as a merge
@@ -342,8 +370,8 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
       nodes.push(row)
       values.push(entries)
     }
-    if (rows.length !== node.elements.length || !forMerge && new Set(rows.map(row => row.id)).size !== rows.length ||
-      unresolved && !rows.some(row => row.fields.length)) continue
+    if (rows.length !== items.length || !forMerge && new Set(rows.map(row => row.id)).size !== rows.length ||
+      (named || unresolved) && !rows.some(row => row.fields.length)) continue
     // Key fields are deliberately not editable. Keep them visible when two
     // captions coincide; never present a syntax offset as a business key.
     const titles = new Set<string>(), repeated = new Set<string>()
@@ -352,11 +380,12 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
       titles.add(row.title)
     }
     for (const row of rows) if (repeated.has(row.title) && !row.id.startsWith('@')) row.title += ' · ' + row.id
-    const orderIssue = list.orderIssue || (unresolved ? '有些字段由程序生成。请在源码中核对顺序。' : checkOrder(list.binding, ast))
+    const orderIssue = named ? '按属性名定位，修改可用的字段。'
+      : list.orderIssue || (unresolved ? '有些字段由程序生成。请在源码中核对顺序。' : checkOrder(list.binding, ast))
     const model = { name: list.name, key: ast.key(node), rows, orderIssue,
       ...(ast.bindingAt(node, 'window') !== undefined && { localWindow: true }) }
     groups.push({ model, nodes, values, offset: ast.script(node).offset, binding: list.binding,
-      untrackedReads: forMerge && !reads?.complete })
+      untrackedReads: forMerge && !named && !reads?.complete })
   }
   if (canvas) suggestClickAreas(ast, groups, canvas)
   return groups

@@ -165,8 +165,11 @@ export function planProgramScriptMerge(base: string, local: string, remote: stri
     if (group.nodes[0].start + group.offset < b) continue
     // Identical declarations in different scopes cannot prove which copy
     // changed. A surviving sibling must never stand in for the edited one.
-    if (left.length !== 1 || right.length !== 1 || groups.filter(matches).length !== 1)
-      return conflict(base, local, remote)
+    if (left.length !== 1 || groups.filter(matches).length !== 1) return conflict(base, local, remote)
+    // A remote rewrite can turn a data table into ordinary code. With no
+    // local edits to its rows, leave it to the surrounding source merge.
+    if (!right.length && rows(base, group, 0).text === rows(local, left[0], 0).text) continue
+    if (right.length !== 1) return conflict(base, local, remote)
     const competing = competingRows(group, left[0], right[0])
     for (const [first, end] of sections(competing, group, left[0], right[0])) {
       const original = rows(base, group, first, end)

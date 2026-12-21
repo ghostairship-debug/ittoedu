@@ -4,6 +4,42 @@ import { planProgramScriptMerge } from '../../src/shared/html/programScriptMerge
 import { mergedDocumentSource } from '../../src/shared/document/sourceMerge'
 import { canvasRowInput } from '../../src/renderer/course/programCanvasRows'
 
+it('edits named records and follows their keys through reorder, even with identical fields', () => {
+  const base = 'const ratios={left:{value:12}, right:{value:12}}'
+  const [list] = inspectProgramDataRows(base, undefined, 'module')
+  expect(list.rows.map(row => row.title)).toEqual(['left', 'right'])
+  const edit = { kind: 'field' as const, group: list.key, id: list.rows[0].id, key: 'value', value: 19 }
+  const local = applyProgramDataEdit(base, edit, 'module')!
+  expect(local).toBe('const ratios={left:{value:19}, right:{value:12}}')
+  expect(applyProgramDataEdit(base, { kind: 'order', group: list.key, ids: list.rows.map(row => row.id).reverse() }, 'module')).toBeUndefined()
+  const next = 'const ratios={right:{value:12}, left:{value:12}}'
+  expect(applyProgramDataEdit(next, edit, 'module')).toBe('const ratios={right:{value:12}, left:{value:19}}')
+  const merge = planProgramScriptMerge(base, local, next)
+  expect(merge.conflicts).toEqual([])
+  expect(mergedDocumentSource(merge)).toBe('const ratios={right:{value:12}, left:{value:19}}')
+  expect(planProgramScriptMerge(base, local, next.replace('left:{value:12}', 'left:{value:8}')).conflicts).toHaveLength(1)
+  for (const key of ['left', '[which]', '__proto__']) {
+    expect(inspectProgramDataRows(base.replace('right', key), undefined, 'module')).toEqual([])
+  }
+})
+
+it('keeps independent properties editable beside a calculation or a linked cell', () => {
+  const base = 'const options={west:{count:2}, east:{count:3}}'
+  const [list] = inspectProgramDataRows(base, undefined, 'module')
+  const target = { group: list.key, id: list.rows[0].id, key: 'count', value: 5 }
+  const computed = base.replace('count:3', 'count:total()')
+  const local = applyProgramDataEdit(base, { ...target, kind: 'field' }, 'module')!
+  const merge = planProgramScriptMerge(base, local, computed)
+  expect(merge.conflicts).toEqual([])
+  expect(mergedDocumentSource(merge)).toBe(computed.replace('count:2', 'count:5'))
+  const reading = { sheet: 'Sheet', cell: 'B2' }
+  const linked = applyProgramDataEdit(computed, { ...target, kind: 'cell', reading }, 'module')!
+  const [panel] = inspectProgramDataRows(linked, undefined, 'module')
+  expect(panel.rows[0].fields[0].reading).toEqual(reading)
+  expect(panel.rows[1].fields).toEqual([])
+  expect(applyProgramDataEdit(linked, { ...target, kind: 'cell', value: 2 }, 'module')).toBe(computed)
+})
+
 it('moves only the explicitly chosen axis of the keyed hit row after sorting, ignoring other uses and shadowed names', () => {
   const code = `const canvas=document.querySelector("canvas"), pen=canvas.getContext("2d")
     const zones=[{key:"a",x:10,y:55},{key:"b",x:10,y:55}]

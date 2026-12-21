@@ -12,6 +12,17 @@ const revise = (text: string) => text.replace(/\[(\{[^}]+\}),(\{[^}]+\})\]/g, '[
 const local = move(base), remote = revise(base), expected = revise(local)
 
 describe('returning a program copy', () => {
+  it('keeps an independent array edit when another declaration gains a nested list', () => {
+    const prior = 'const settings={a:{v:1},b:{v:2}};'
+    const next = 'const settings={a:{v:1},b:{v:2,options:[{id:"x",amount:5}]}};'
+    const plan = planProgramScriptMerge(prior + base, prior + local, next + remote)
+    expect(plan.conflicts).toEqual([])
+    expect(mergedDocumentSource(plan)).toBe(next + expected)
+    const collision = planProgramScriptMerge(prior + base, prior.replace('v:1', 'v:3') + local, next + remote)
+    expect(collision.conflicts.length).toBeGreaterThan(0)
+  })
+
+
   it('follows keyed rows inside source containers instead of transferring the first position', () => {
     const rows = '[{"code":"a","x":15},{"code":"b","x":15}]'
     const moved = rows.replace('15', '61')
