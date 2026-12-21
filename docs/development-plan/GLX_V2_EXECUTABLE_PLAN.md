@@ -235,10 +235,10 @@
 
 ### Stage 0B · 确定性底层摘核与执行层修复（可多线并行）
 
-- [ ] **0B-1 · 摘核解耦**：按第六章依赖表抽出 HTML 预览选区代理、JSX/Vue 标准模块编译与 Office 跨原件联动计算核心，剥离旧 `component-platform` / `CourseProject` 强耦合，更新 `build-electron.mjs` 等构建脚本。
-- [ ] **0B-2 · 跨轮图片 Prompt Cache 修复**：改造 `ResponsesTurn.ts:80` 与 `ExecutionModelImageProjection.ts:25-46`（已发历史不可变 + 仅新后缀去重 + 预算阈值集中重建），核查并同步受影响旧单测。
-- [ ] **0B-3 · Office 按需固定挂载 + 空白新建跃迁**：修复 `AgentFileService.ts:900` 的 `writable: false`，实现 `office.inspect` / `office.edit` 按真实授权对象固定挂载与 `file.write(mode="create")` 空白跃迁接续，解耦 `ExecutionEngine.ts:5194` 变更审查。
-- [ ] **0B-4 · 治理同步与现场收口**：更新 `docs/development-plan/NEXT_EXECUTION.md` 治理基调指向本方案；核查并回收已合入主线的遗留临时工作树 `c4a5`。
+- [x] **0B-1 · 摘核解耦**：按第六章依赖表抽出 HTML 预览选区代理、JSX/Vue 标准模块编译与 Office 跨原件联动计算核心，剥离旧 `component-platform` / `CourseProject` 强耦合，更新 `build-electron.mjs` 等构建脚本。（实证：`src/shared/html/preview/` 16 文件 + `src/shared/html/modules/` 7 文件 + `src/core/office/linkage/` 8 模块，直接零禁区引用；`tests/unit/stage0b/0b1aPreviewAndModuleDecouple.test.ts` 等 **11/11**、`tests/integration/stage0b/0b1bOfficeLinkageCore.test.ts` 及 10 个 `embedded*` 回归 **39/39**；间接类型引用 `htmlInlineImageStyle.ts→flowBilateralLayout.ts`、`officeFields.ts→project.ts` 记入 Stage 4 清场）
+- [x] **0B-2 · 跨轮图片 Prompt Cache 修复**：改造 `ResponsesTurn.ts:80` 与 `ExecutionModelImageProjection.ts:25-46`（已发历史不可变 + 仅新后缀去重 + 预算阈值集中重建），核查并同步受影响旧单测。（实证：`ExecutionEngine.ts` 已接 `compactObservationWindow` 预算重建钩子，`tests/integration/stage0b/0b2PromptCachePrefix.test.ts` 及相关投影单测全绿，校准 `tests/integration/ordinaryToolSupply.test.ts:2273-2282`）
+- [x] **0B-3 · Office 按需固定挂载 + 空白新建跃迁**：修复 `AgentFileService.ts:900` 的 `writable: false`，实现 `office.inspect` / `office.edit` 按真实授权对象固定挂载与 `file.write(mode="create")` 空白跃迁接续，解耦 `ExecutionEngine.ts:5194` 变更审查。（实证：`tests/integration/stage0b/0b3OfficeMountAndBlankTransition.test.ts` 等 6 套件含 `unifiedOfficeEngine.test.ts`、`unifiedOfficeAgentFiles.test.ts` 全绿，修复符号链接 `lstat` 顺序与 `officeCard` 兼容，校准 `unifiedOfficeEngine.test.ts:97-105`）
+- [x] **0B-4 · 治理同步与现场收口**：更新 `docs/development-plan/NEXT_EXECUTION.md` 治理基调指向本方案；核查并回收已合入主线的遗留临时工作树 `c4a5`。（实证：`c4a5` 已确认 17 文件全部合入 `main` 并从 `git worktree list` 注销、删除 `codex/guoling-acp-session-1221` 分支；仅剩系统句柄占用的空目录）
 
 ### Stage 1 · 受保护 `.glx v2` + 大媒体流式 + 跨原件画布联动 + 外接同稿
 

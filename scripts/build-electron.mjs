@@ -40,11 +40,14 @@ child.on('exit', async (code) => {
     try {
       // Standalone HTML embeds selected playback functions via toString().
       // Compact our module once, before a document is ever opened or saved.
-      const playback = path.join(output, 'components', 'web', 'authoringDom.js')
-      await build({
-        entryPoints: [playback], outfile: playback, allowOverwrite: true,
-        platform: 'node', target: 'es2022', minify: true, charset: 'utf8', sourcemap: 'linked',
-      })
+      const playback = path.join(output, 'shared', 'html', 'preview', 'authoringDom.js')
+      const legacy = path.join(output, 'components', 'web', 'authoringDom.js')
+      for (const file of existsSync(legacy) ? [playback, legacy] : [playback]) {
+        await build({
+          entryPoints: [file], outfile: file, allowOverwrite: true,
+          platform: 'node', target: 'es2022', minify: true, charset: 'utf8', sourcemap: 'linked',
+        })
+      }
       await writePixabayDefaultKey(output)
       const builtAt = new Date().toISOString()
       let revision = 'unversioned'

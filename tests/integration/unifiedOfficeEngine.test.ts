@@ -95,13 +95,13 @@ describe('Office references, editing cards and delegated Office operations', () 
     expect(final.status, JSON.stringify(final.failure)).toBe('completed')
     const cell = requests[1]!.messages.find(item => item.role === 'tool' && item.tool_call_id === 'cell')
     expect(JSON.parse(String(cell?.content))).toMatchObject({ kind: 'read', data: {
-      path: filename, focus, writable: false, binding: { fileVersion: draft.fileVersion },
+      path: filename, focus, writable: true, binding: { fileVersion: draft.fileVersion },
       object: { target, xml: expect.stringContaining('>125<') },
     } })
     expect(requests).toHaveLength(2)
     const names = requests[0]!.tools!.map(tool => tool.name)
     expect(names).toContain('file.read')
-    expect(names.some(name => name.startsWith('office.') || name === 'tools.load')).toBe(false)
+    expect(names.some(name => name === 'tools.load')).toBe(false)
     expect(requests[1]!.tools).toEqual(requests[0]!.tools)
     expect((await office.bindWorking(filename)).fileVersion).toBe(draft.fileVersion)
     expect(inspectOfficeContent(await fs.readFile(filename), 'xlsx')).toMatchObject({

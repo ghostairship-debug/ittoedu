@@ -67,8 +67,8 @@ import { createCourseFromHtml } from '../htmlImport/CreateCourseFromHtml'
 import { USER_QUESTION_TOOL, USER_QUESTION_USAGE_GUIDANCE, answerForModel, answerProblem, sameAnswer, userAnswerSchema, userQuestionInputSchema, userQuestionView, advancementModeForAnswer, type UserAnswer, type UserQuestionView } from '../../../shared/workbench/userQuestion'
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, isInsideRoot, type ApprovalDecision, type ApprovalView, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { modelGenerationRetry, waitForGenerationRetry } from './modelGenerationRetry'
-import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, filePatchEdit, filePatchEdits, namedFile, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileContext, type AgentFileService } from '../../../core/tools/AgentFileTools'
-import { isOfficeContentTool, officeContentSchemas } from '../../../core/tools/OfficeContentTools'
+import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, filePatchEdit, filePatchEdits, namedFile, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileContext, type AgentFileOutcome, type AgentFileService } from '../../../core/tools/AgentFileTools'
+import { isOfficeContentTool, officeContentSchemas, officeEditOperation, withOfficeTools } from '../../../core/tools/OfficeContentTools'
 import { taskNoteInputSchema, initialWorkingNote, continuedWorkingNote, prepareTaskNote } from '../../../core/tools/TaskNoteTools'
 import { artifactDeliverySource, delegationArtifactSource, hostArtifactSaveSchema, resolveArtifactSource, resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import { CourseV10Driver } from '../../../core/drivers/CourseV10Driver'
@@ -117,6 +117,7 @@ import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTa
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
 import { extendResponsesTurn, previousResponsesTurn, rememberResponsesTurn, responsesTurnScope, type ResponsesTurn } from './ResponsesTurn'
+import { compactObservationWindow } from './ExecutionModelImageProjection'
 import { htmlPageChanges } from './htmlPageChanges'
 import { executionAffinityConversation, executionAffinityIdentity } from './executionSessionAffinity'
 
@@ -219,6 +220,7 @@ interface ActiveRun {
   workspaceInput?: { source?: string }
   deliveredReplies?: Map<string, string>
   newWorkspace?: boolean
+  capabilityTransitioned?: boolean
   previewedPage?: boolean
   htmlBinding?: 'draft' | 'file'
   htmlFileAtSend?: { documentId: string; path: string; revision: number; target: string }
@@ -330,6 +332,7 @@ function artifactSave(call: ModelToolCall) {
   return call.name === 'artifact.save' || ordinaryToolEffect(call.name, call.input) === 'artifact-save'
 }
 function readOnlyCall(call: ModelToolCall, catalog?: ProfessionalCatalog) {
+  if (isOfficeContentTool(call.name)) return call.name === 'office.inspect'
   if (externalService(call)) return call.name === 'web.search' || call.name === 'web.open'
   if (isOrdinaryTool(call.name)) return ordinaryToolEffect(call.name, call.input) === null
   const registration = catalog?.toolRegistration(call.name)
@@ -800,6 +803,40 @@ export class ExecutionEngine {
       ...ordinaryTools.filter(tool => tool.name === USER_QUESTION_TOOL)]
     this.connections.set(id, { revision, tools })
     return tools
+  }
+  private async officeAccess(input: ExecutionStart, documents: DocumentSnapshot[], context: AgentFileContext) {
+    const files = this.options.files, { fileContext } = input
+    const access = context.permission === 'read-only' ? 'read' : 'write'
+    let readable = false
+    for (const { model, documentId } of documents) {
+      if (model.kind !== 'course-v10' || !Object.values(model.project.assets).some(asset =>
+        (asset.workbookVersion || asset.officeVersion) && model.resources.assets[asset.id])) continue
+      if (input.documents.find(doc => doc.documentId === documentId)?.writable.some(scope => scope.kind === 'document')) return access
+      readable = true
+    }
+    // Open tabs are discovery metadata. Only check bound paths and references.
+    const paths = new Set(context.boundPaths)
+    for (const ref of fileContext?.references ?? []) paths.add(ref.path)
+    for (const path of paths) {
+      if (!officeFileFormat({ path }) || !files?.preflightOffice) continue
+      const scope = await files.preflightOffice(context, 'office.inspect', { path }).catch(() => undefined)
+      if (!scope) continue
+      if (access === 'read' || scope.writable) return access
+      readable = true
+    }
+    return readable ? 'read' : undefined
+  }
+  // Only a successful host create/open can enter a new stable tool set.
+  // Stage 1 can handle a created .glx and project.edit at the same boundary.
+  private transitionWorkspace(active: ActiveRun, outcome: AgentFileOutcome) {
+    const opened = outcome.openedOffice
+    if (!opened) return
+    if (!active.boundPaths.includes(opened.path)) active.boundPaths.push(opened.path)
+    if (!active.newWorkspace || active.capabilityTransitioned) return
+    active.capabilityTransitioned = true
+    active.tools = withOfficeTools(active.tools, active.permission !== 'read-only' && opened.writable)
+    active.priorTurn = undefined
+    active.lastInput = undefined
   }
   /** Restore/open return formal snapshots without necessarily publishing a changed event. */
   observeDocumentSnapshot(observed: ReboundDocumentIdentity & Pick<DocumentSnapshot, 'documentId'>): Promise<void> {
@@ -3066,13 +3103,18 @@ export class ExecutionEngine {
       const planningStage = coursewarePlanningStage(frozen)
       const professional = !ordinaryRequest && !direct && !frozen.studioProposal && !textOnly
         ? new (await import('./professionalTools.js')).ProfessionalTools(this.options, runId, permission, frozen, toolProfile, !!inheritedWorkflow) : undefined
+      const office = ordinaryRequest && !textOnly && frozen.workspaceRoot
+        ? await this.officeAccess(frozen, documents, { runId, workspaceRoot: frozen.workspaceRoot, assemblyRoot,
+          readOnlyRoots, permission, boundPaths: fileReadPaths }) : undefined
+      const core = ordinaryRequest && !textOnly ? this.connectionTools(frozen.selection.connection) : []
       const tools = professional ? await professional.initial(preparationSignal)
-        : ordinaryRequest && !textOnly ? this.connectionTools(frozen.selection.connection) : []
+        : office ? withOfficeTools(core, office === 'write') : core
       if (professional && !options?.frozenReview) {
         const coursewareMethod = taskSkills.some(entry => entry.skill === 'orchestrate-courseware' && !entry.path && entry.result.kind === 'read')
         stableSystem.push(...await professional.guidance({ delegated: !!options?.delegatedBy, coursewareMethod, delivery: DELIVERY_GUIDANCE }))
       } else if (ordinaryRequest && !textOnly) stableSystem.push({ role: 'system', content: DELIVERY_GUIDANCE })
-      const newWorkspace = !!(ordinaryRequest && !textOnly && workspaceInput && !frozen.documents.length && !frozen.fileContext?.references.length)
+      const newWorkspace = !!(ordinaryRequest && !textOnly && frozen.workspaceRoot && this.options.files && !office
+        && !frozen.documents.length && !frozen.fileContext?.references.length)
       const reference = references.length === 1 ? references[0] : undefined
       const pagePath = pageAtSend?.binding.kind === 'file' && htmlBinding === 'file' ? pageAtSend.binding.path : undefined
       const responsesScope = ordinaryRequest && desktop && workspaceInput && (newWorkspace || pagePath) && (!history.length || suppliedHistory)
@@ -4463,6 +4505,19 @@ export class ExecutionEngine {
         const prepared = this.preparePayload(record.input.selection, joined.messages, tools,
           { key: 'conversation:' + active.affinityConversationId + ':main' }, preparation.tokens)
         if (fitsCurrent(prepared)) return { ...prepared, liveStart: joined.liveStart, history: joined.history }
+        const compacted = compactObservationWindow(active.priorTurn.messages)
+        if (compacted.messages.some((message, index) => message !== active.priorTurn!.messages[index])) {
+          const compactedTurn = { ...active.priorTurn, messages: compacted.messages, latest: compacted.latest }
+          const rebuilt = extendResponsesTurn(compactedTurn, projection.messages, tools, active.submittedPage?.update)
+          if (rebuilt) {
+            const rebuiltPrepared = this.preparePayload(record.input.selection, rebuilt.messages, tools,
+              { key: 'conversation:' + active.affinityConversationId + ':main' }, preparation.tokens)
+            if (fitsCurrent(rebuiltPrepared)) {
+              active.priorTurn = compactedTurn
+              return { ...rebuiltPrepared, liveStart: rebuilt.liveStart, history: rebuilt.history }
+            }
+          }
+        }
       }
       active.priorTurn = undefined
       active.lastInput = undefined
@@ -5127,7 +5182,7 @@ export class ExecutionEngine {
             } else if (isAgentFileTool(tool.call.name) && this.options.files && record.input.workspaceRoot) {
               if (filePreflight?.paths.length && ['file.create', 'file.write', 'file.patch'].includes(tool.call.name))
                 await this.options.changeReview?.prepareFileMutation({ runId: record.runId, callId: tool.callId,
-                  name: tool.call.name, paths: filePreflight.paths, toolInput: tool.call.input })
+                  name: create && officeFileFormat(create) ? 'office.create' : tool.call.name, paths: filePreflight.paths, toolInput: tool.call.input })
               const { name, input } = tool.call
               const draft = name === 'file.create' || create && !named ? sourceDraft.safeParse(input).data : undefined
               if (draft?.from && (draft.from !== active.htmlTarget || !active.copySource || draft.kind !== 'html'))
@@ -5151,6 +5206,7 @@ export class ExecutionEngine {
                 assertActive: () => { if (active.stopped || active.controller.signal.aborted) throw new Error('运行已停止，文件操作未提交') } },
               name, page && draft ? { ...draft, content: copy?.source ?? page.source } : input,
                 this.options.gateway.operationIdentity(record.runId, tool.callId))
+              this.transitionWorkspace(active, outcome)
               if (outcome.opened) {
                 const openedPath = (outcome.data as { path?: unknown }).path
                 const known = active.workspaceInput && (name === 'file.open' || name === 'file.read') && typeof openedPath === 'string'
@@ -5191,7 +5247,7 @@ export class ExecutionEngine {
                 await this.options.changeReview?.completeFileMutation({ runId: record.runId, callId: tool.callId, result: tool.result })
             } else {
               if (route) throw new Error('当前连接缺少所需的工作空间或工具服务。')
-              const officeMutation = !officeCard && isOfficeContentTool(tool.call.name) && active.professional?.registration(tool.call.name)?.effect === 'office-write'
+              const officeMutation = !officeCard && isOfficeContentTool(tool.call.name) && tool.call.name !== 'office.inspect'
               if (officeMutation && filePreflight?.paths)
                 await this.options.changeReview?.prepareFileMutation({ runId: record.runId, callId: tool.callId,
                   name: tool.call.name, paths: filePreflight.paths, toolInput: tool.call.input })
@@ -6602,7 +6658,10 @@ export class ExecutionEngine {
               }
             }
           } catch (error) { invalid = error instanceof Error ? error.message : '工具参数无效'; input ??= null }
-          return { callId, providerCallId: call.id, requestId, call: external ?? { name: call.name, input }, state: invalid ? 'returned' : 'pending',
+          // Resolve only a disclosed office.edit envelope, before journaling,
+          // so scope, approval and gateway admission all see the same operation.
+          const name = !invalid && active.ordinary && call.name === 'office.edit' ? officeEditOperation(input) : call.name
+          return { callId, providerCallId: call.id, requestId, call: external ?? { name, input }, state: invalid ? 'returned' : 'pending',
             ...(invalid ? { result: { kind: 'error' as const, code, message: invalid } } : {}) }
         })
         if (new Set(calls.map(call => call.providerCallId)).size !== calls.length) throw new Error('模型工具调用编号重复')

@@ -16,33 +16,48 @@ interface Capture { key: string; position: OriginalPosition; note?: ModelJsonObj
 const captures = new WeakMap<object, Capture>()
 function frameReference(position: OriginalPosition, same?: Capture): ModelJsonObject {
   const label = same ? '原图同已送捕获 ' + JSON.stringify(same.position) : '已消费的历史画面'
-  const ref = { type: 'text', text: label + '。原图按来源回读 ' + JSON.stringify({
+  return { type: 'text', text: label + '。原图按来源回读 ' + JSON.stringify({
     source: 'history', sourceId: position.sourceId, imageIndexes: [position.imageIndex] }) }
-  if (same) captures.set(ref, same)
-  return ref
 }
 
-/** With no predecessor this seals a completed turn. While appending to it,
- * reference a matching retained capture only in the new suffix. */
-export function observationWindow(messages: ModelChatMessage[], prior?: Capture) {
-  let latest = prior
-  const window = messages.slice()
+/** Read the last host image without rebuilding any part of the sent prefix. */
+export function latestObservationCapture(messages: readonly ModelChatMessage[]): Capture | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]!
-    if (!Array.isArray(message.content)) continue
+    const { content } = messages[i]!
+    if (!Array.isArray(content)) continue
+    for (let j = content.length - 1; j >= 0; j--) {
+      const part = content[j]
+      const frame = part && typeof part === 'object' && captures.get(part)
+      if (frame) return frame
+    }
+  }
+}
+
+/** Only a budget rebuild may replace images in a previously sent prefix. */
+export function compactObservationWindow(messages: readonly ModelChatMessage[]) {
+  const latest = latestObservationCapture(messages)
+  return { messages: foldObservations(messages, frame => frame !== latest), latest }
+}
+
+/** With a predecessor, only deduplicate new suffix images matching its pixels. */
+export function observationWindow(messages: readonly ModelChatMessage[], prior?: Capture) {
+  if (!prior) return compactObservationWindow(messages)
+  return { messages: foldObservations(messages, frame => frame.key === prior.key, prior), latest: prior }
+}
+
+function foldObservations(messages: readonly ModelChatMessage[], fold: (frame: Capture) => boolean, prior?: Capture) {
+  return messages.map(message => {
+    if (!Array.isArray(message.content)) return message
     let content: ModelJsonObject[] | undefined
     for (const part of message.content) {
       const frame = part && typeof part === 'object' && captures.get(part)
-      if (!frame) continue
-      latest ??= frame
-      if (!isImage(part) || (prior ? frame.key !== prior.key : frame.key === latest.key)) continue
+      if (!frame || !fold(frame)) continue
       content ??= message.content.slice() as ModelJsonObject[]
       content[content.indexOf(part as unknown as ModelJsonObject)] = frameReference(frame.position, prior)
       if (frame.note) content = content.filter(item => item !== frame.note)
     }
-    if (content) window[i] = { ...message, content }
-  }
-  return { messages: window, latest }
+    return content ? { ...message, content } : message
+  })
 }
 export interface ModelImageFacts {
   /** Identifies these derived pixels; it is not a new file or a read authority. */

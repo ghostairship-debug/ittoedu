@@ -7,7 +7,9 @@ import { assertAuthorRecordBinding } from '../../components/web/authoringRecords
 import { authorSpotPresentationEdits } from '../components/authoring/componentAuthorEdits'
 import { courseAuthorData } from './courseElementInsertion'
 import type { WorkbookRunner } from './embeddedWorkbook'
-import { bindWorkbookText, refreshWorkbookText, type WorkbookTextSelection } from './workbookText'
+import { bindWorkbookText, refreshWebTextFields as refreshFields, type WorkbookTextSelection } from '../office/linkage/textFields'
+import type { LinkageProjectSnapshot } from '../office/linkage/model'
+import { linkageEdits, linkageSnapshot } from './embeddedSourceLink'
 
 type Model = { project: CourseProjectV10; resources: DocumentResources }
 type TextChange = WorkbookTextSelection | { type: 'unlink' }
@@ -50,7 +52,7 @@ export async function planWebTextField(model: Model, spot: ComponentAuthorSpot, 
   if (record?.workbookField || !canBindWebText(spot, instance)
     || (record?.overrides.text ?? binding.baseline) !== initialValue)
     throw new Error('未能核对所选文字的来源，已保留原稿。')
-  const field = await bindWorkbookText(model, initialValue, change, run, version)
+  const field = await bindWorkbookText(linkageSnapshot(model), initialValue, change, run, version)
   const { prefix, lastValue, suffix } = field.text
   return [...authorSpotPresentationEdits(model.project, spot, { text: prefix + lastValue + suffix }),
     { type: 'authoring.set', instanceId, path: ['records', key, 'workbookField'], value: courseAuthorData(field) }]
@@ -61,27 +63,22 @@ export function webWorkbookFields(instances: ComponentInstance[], assetId: strin
     record.workbookField?.assetId === assetId ? [{ instance, key, record, field: record.workbookField }] : []))
 }
 
-/** Refresh the same record, including its moved address, in the workbook's
- * transaction. A hand-edited number takes precedence until explicitly relinked. */
+export function webTextStatus(project: CourseProjectV10): NonNullable<LinkageProjectSnapshot['textStatus']> {
+  const sources = new Map<ComponentInstance, ReturnType<typeof textSource>>()
+  return (id, key) => {
+    const instance = project.instances[id]
+    if (componentIsLocked(project, id)) return 'locked'
+    if (!sources.has(instance)) sources.set(instance, textSource(instance))
+    const record = instance.authoring?.records?.[key]
+    if (!record || !sources.get(instance)?.locateAuthorRecord(record, key)?.valueSpan) return 'detached'
+  }
+}
+
 export function refreshWebTextFields(project: CourseProjectV10, fields: ReturnType<typeof webWorkbookFields>,
   workbook: EmbeddedWorkbookResult['snapshot'], content?: WorkbookReferenceChange) {
-  const edits: ComponentEdit[] = [], notices: string[] = []
-  const sources = new Map<ComponentInstance, ReturnType<typeof textSource>>()
-  for (const { instance, key, record, field } of fields) {
-    const name = instance.name ?? '网页'
-    const text = record.overrides.text
-    const { ref, span, value } = refreshWorkbookText(name, field, text ?? '', workbook, content, notices)
-    let next = ref, overrides = record.overrides
-    if (!sources.has(instance)) sources.set(instance, textSource(instance))
-    const reason = !span || text === undefined ? '已手改' : componentIsLocked(project, instance.id) ? '已锁定'
-      : !sources.get(instance)?.locateAuthorRecord(record, key)?.valueSpan ? '未接回原文' : undefined
-    if (reason || !span) {
-      notices.push(name + ' · ' + ref.sheet + '!' + ref.cell + ' 的文字' + reason + '，保留当前内容。')
-    } else if (value !== span.lastValue || span !== ref.text) {
-      next = { ...ref, text: { ...span, lastValue: value } }
-      overrides = { ...overrides, text: span.prefix + value + span.suffix }
-    }
-    if (next !== field) edits.push(replaceRecord(instance.id, key, { ...record, overrides, workbookField: next }))
-  }
-  return { edits, notices }
+  const { edits, notices } = refreshFields({ textStatus: webTextStatus(project) },
+    fields.map(({ instance, key, field, record }) => ({
+      placement: { id: instance.id, name: instance.name }, key, field, text: record.overrides.text,
+    })), workbook, content)
+  return { edits: linkageEdits(project, edits), notices }
 }

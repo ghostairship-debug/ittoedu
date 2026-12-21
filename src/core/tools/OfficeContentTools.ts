@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { officeCreateContentSchema, officeAgentEditContentSchema } from '../../shared/workbench/officeFiles'
+import { officeCreateContentSchema, officeAgentEditContentSchema, officeFormatSchema } from '../../shared/workbench/officeFiles'
 import { officeAgentObjectEditSchema, officeObjectSourceTargetSchema } from '../../shared/workbench/officeObjectEdit'
 import { officeCandidateContentSchema } from '../../shared/workbench/officeCandidate'
 import { officeTableTargetSchema } from '../../shared/workbench/officeFields'
@@ -7,7 +7,7 @@ import { xlsxFindSchema } from '../../shared/workbench/xlsxProductivity'
 import { cellValue } from '../../shared/workbench/xlsxCreation'
 import { xlsxSelectionRectangles } from '../../shared/workbench/xlsxSelection'
 import type { OfficeCardTarget } from '../../shared/workbench/fileContext'
-import type { ModelJsonObject } from '../../shared/workbench/modelProvider'
+import type { ModelJsonObject, ModelToolDefinition } from '../../shared/workbench/modelProvider'
 
 const path = z.string().min(1).max(32767)
 const printPreview = z.union([z.boolean(), z.object({ pages: z.array(z.number().int().positive()).min(1) })])
@@ -29,7 +29,7 @@ const fieldEdit = z.strictObject({ format: z.enum(['docx', 'pptx']),
   field: z.looseObject({ action: z.enum(['bind', 'bindRange', 'relink', 'refresh', 'unlink']) }).describe('参数见 office.inspect 的 links。') })
 // Providers see the input side of the pipe. Show the edit envelope here
 // without repeating every format's full operation schema on every turn.
-const editContent = z.looseObject({}).refine(input => !('field' in input && 'edits' in input),
+const editContent = z.looseObject({ format: officeFormatSchema }).refine(input => !('field' in input && 'edits' in input),
   '请分开提交 edits 与 field。').pipe(z.union([officeAgentEditContentSchema, fieldEdit]))
   .describe('给出 format 和 edits 数组。例如 {format:"xlsx",edits:[{sheet:"清单",cell:"C5",value:12}]}。docx 改段用 {type:"paragraph",index:0,text:"…"}，pptx 改字用 {slide:0,shapeId:"…",text:"…"}。表格关联改用 format 和 field，参数见 office.inspect 的 links。')
 export const officeContentSchemas = {
@@ -53,6 +53,25 @@ export const officeContentSchemas = {
 } as const
 export type OfficeContentToolName = keyof typeof officeContentSchemas
 export const isOfficeContentTool = (name: string): name is OfficeContentToolName => Object.hasOwn(officeContentSchemas, name)
+
+// The wire has one editor. Native edits use the existing object/part validator,
+// version binding and selection checks before the Office owner commits them.
+export function officeEditOperation(input: unknown) {
+  const content = (input as { content?: unknown } | null)?.content
+  return content && typeof content === 'object' && ('target' in content || 'packagePart' in content)
+    ? 'office.deepEdit' : 'office.edit'
+}
+
+const ordinaryOfficeTools: ModelToolDefinition[] = [
+  { name: 'office.inspect', description: '读当前 Office 原件和草稿，核对修改位置。preview 取印样，Excel 可用 trial 试算或 find 查找。object 指定 format 和 target，或用 packageParts:true 列部件、packagePart 读原生 XML。',
+    inputSchema: z.toJSONSchema(officeContentSchemas['office.inspect'], { io: 'input', reused: 'ref' }) as ModelJsonObject },
+  { name: 'office.edit', description: '按最近读取或新建回执局部修改，保留手改。用 content.edits 或 field。深编仅限已打开草稿，先用 office.inspect 读对象或部件，再传 content={format,target,native}（PPT 对象用 edit 代替 native）或 {format,packagePart:{part},native}，native={path:[{name,index}],xml}。保存状态以 saved 为准。',
+    inputSchema: z.toJSONSchema(officeContentSchemas['office.edit'], { io: 'input' }) as ModelJsonObject },
+]
+export function withOfficeTools(core: ModelToolDefinition[], writable: boolean) {
+  return [...core, ...ordinaryOfficeTools.slice(0, writable ? 2 : 1)]
+}
+
 const cardMutationSchemas = new Map<string, ModelJsonObject>()
 
 // This shorthand has no destination of its own. It is only offered and

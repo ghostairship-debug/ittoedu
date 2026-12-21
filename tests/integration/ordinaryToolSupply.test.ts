@@ -2270,15 +2270,13 @@ it('keeps the Luna prefix within each turn, carrying only the last automatic pre
     documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
   })
   expect(requests).toHaveLength(9)
-  for (const i of [1, 2, 3, 4, 5, 7, 8])
+  for (const i of [1, 2, 3, 4, 5, 6, 7, 8])
     expect(requests[i].input.slice(0, requests[i - 1].input.length)).toEqual(requests[i - 1].input)
-  for (const { sourceId } of originals.slice(0, 2))
-    expect(parts(6).some(part => part.text?.includes(sourceId) && part.text.includes('imageIndexes'))).toBe(true)
-  expect(images(6).map(image => image.detail)).toEqual(['auto', 'high'])
-  expect(images(6)).toEqual(before.slice(2))
+  expect(images(6).map(image => image.detail)).toEqual(['auto', 'auto', 'auto', 'high'])
+  expect(images(6)).toEqual(before)
   expect(images(7)).toEqual(images(6))
   expect(JSON.stringify(requests[7].input.slice(requests[6].input.length))).toContain('current-5')
-  expect(images(8).slice(2).map(image => image.image_url)).toEqual([png(a), png(b)])
+  expect(images(8).slice(before.length).map(image => image.image_url)).toEqual([png(a), png(b)])
 })
 
 it('keeps an ordinary conversation prefix only within the same authority', async () => {

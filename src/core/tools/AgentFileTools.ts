@@ -5,7 +5,7 @@ import type { ExecutionPermissionMode } from '../../shared/workbench/executionPe
 import type { DocumentKind, DocumentResources, DocumentSnapshot } from '../../shared/workbench/document'
 import type { OfficeContentToolName } from './OfficeContentTools'
 import type { ExecutionFileContext } from '../../shared/workbench/fileContext'
-import { ordinaryTools } from './ordinaryTools'
+import { officeFileKinds, ordinaryTools } from './ordinaryTools'
 import { filePatchEdit, filePatchEdits } from './textPatchMatch'
 export { filePatchEdit, filePatchEdits }
 
@@ -24,6 +24,17 @@ export const sourceDraft = z.strictObject({ ...workspace, mode: z.literal('creat
   content: content.min(1), from, prepareParent })
 export const namedFile = z.object({ path: path.optional(), name: z.string().min(1), kind: z.enum(['markdown', 'text', 'html', 'course-v10']).optional(),
   prepareParent }).strict()
+export function officeFileFormat(input: { kind?: string; name?: string; path?: string }) {
+  const filename = (input.name ?? input.path)?.toLowerCase()
+  return officeFileKinds.find(format => format === input.kind) ?? officeFileKinds.find(format => filename?.endsWith('.' + format))
+}
+const createFile = namedFile.extend({ ...workspace, mode: z.literal('create'), name: namedFile.shape.name.optional(),
+  kind: z.enum([...namedFile.shape.kind.unwrap().options, ...officeFileKinds]).optional(), content: content.optional(), from })
+  .superRefine((input, ctx) => {
+    if (officeFileFormat(input)) {
+      if (input.content || input.from) ctx.addIssue({ code: 'custom', message: '新建空白 Office 文件请省略 content 和 from，再用 office.edit 修改。' })
+    } else if (input.content === undefined) ctx.addIssue({ code: 'custom', path: ['content'], message: '请提供正文。' })
+  }).transform(input => ({ ...input, content: input.content ?? '' }))
 export const agentFileSchemas = {
   'file.list': z.strictObject({ ...workspace, path: path.optional(), cursor: z.string().uuid().optional(), query: z.string().min(1).optional(), limit: z.number().int().min(1).optional() }),
   'file.open': z.object({ path }).strict(),
@@ -38,7 +49,7 @@ export const agentFileSchemas = {
   'file.grep': z.object({ ...workspace, view: htmlView, path: path.optional(), query: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
     cursor: z.string().uuid().optional(), limit: z.number().int().min(1).optional() }).strict(),
   'file.write': z.discriminatedUnion('mode', [
-    namedFile.extend({ ...workspace, mode: z.literal('create'), name: namedFile.shape.name.optional(), content, from }),
+    createFile,
     z.strictObject({ ...patchFile, mode: z.literal('replace'), content }),
   ]),
   'file.patch': z.union([filePatchEdit.extend(patchFile), filePatchEdits.extend(patchFile)]),
@@ -95,6 +106,8 @@ export interface AgentFileContext {
 }
 export interface AgentFileOutcome {
   data: unknown
+  /** Host-only event after binding an explicitly opened or newly created Office original. */
+  openedOffice?: { path: string; format: typeof officeFileKinds[number]; writable: boolean }
   /** Ephemeral Office print pages. Never part of the serialized tool receipt. */
   proofImages?: { page: number; bytes: Uint8Array }[]
   opened?: { documentId: string; kind: DocumentKind; name: string; writable: boolean }
@@ -111,7 +124,7 @@ export interface AgentFileService {
   preflightCreate(context: AgentFileContext, input: unknown): Promise<{ directory: string; outside: boolean }>
   preflightMutation(context: AgentFileContext, name: AgentFileMutationName, input: unknown): Promise<{ paths: string[]; outside: boolean }>
   execute(context: AgentFileContext, name: AgentFileToolName, input: unknown, operationId: string): Promise<AgentFileOutcome>
-  preflightOffice?(context: AgentFileContext, name: OfficeContentToolName, input: unknown): Promise<{ paths: string[]; outside: boolean }>
+  preflightOffice?(context: AgentFileContext, name: OfficeContentToolName, input: unknown): Promise<{ paths: string[]; outside: boolean; writable?: boolean }>
   executeOffice?(context: AgentFileContext, name: OfficeContentToolName, input: unknown, operationId: string): Promise<AgentFileOutcome>
 }
 export class AgentFileOutcomeUnknown extends Error { readonly code = 'tool-outcome-unknown' }

@@ -11,7 +11,7 @@ import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import path from 'node:path'
 import { promises as fs, realpathSync } from 'node:fs'
 import type { AgentFileContext, AgentFileMutationName, AgentFileOutcome, AgentFileService as AgentFilePort, AgentFileToolName } from '../../../core/tools/AgentFileTools'
-import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, namedFile, sourceDraft } from '../../../core/tools/AgentFileTools'
+import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, namedFile, sourceDraft } from '../../../core/tools/AgentFileTools'
 import { scopedArtifactParent } from './HostArtifactDeliveryService'
 import { officeContentSchemas, type OfficeContentToolName } from '../../../core/tools/OfficeContentTools'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
@@ -19,6 +19,7 @@ import type { ExecutionFileContext, ExecutionFileReference } from '../../../shar
 import { xlsxSelectionRectangles } from '../../../shared/workbench/xlsxSelection'
 import { cellName } from '../../../shared/workbench/xlsxCoordinates'
 import type { OfficeContentInspection, OfficeFormat } from '../../../shared/workbench/officeFiles'
+import { blankOfficeContent } from '../office/blankOfficeContent'
 import { chartFacts } from '../office/officeChartFacts'
 import { sketch } from '../../../shared/workbench/pptxCreation'
 import type { OfficeFileResult, OfficeFileService } from '../office/OfficeFileService'
@@ -86,6 +87,17 @@ class AgentFilePermissionError extends Error {
   readonly code = 'file-not-authorized'
 }
 
+// realpath loses both a linked filename and any junctions in its parents.
+async function inspectPath(wanted: string) {
+  const leaf = await fs.lstat(wanted)
+  let linked = leaf.isSymbolicLink()
+  for (let parent = path.dirname(wanted); parent !== path.dirname(parent); parent = path.dirname(parent))
+    if ((await fs.lstat(parent)).isSymbolicLink()) linked = true
+  const resolved = await fs.realpath(wanted)
+  const stat = leaf.isSymbolicLink() ? await fs.stat(resolved) : leaf
+  return { resolved, stat, linked: linked || !!path.relative(wanted, resolved) }
+}
+
 /** Main-only file tools. Paths are rechecked at use time, including symlink resolution. */
 export class AgentFileService implements AgentFilePort {
   private readonly pages = new FileBrowsePages()
@@ -119,6 +131,7 @@ export class AgentFileService implements AgentFilePort {
   }
   private readonly officeBindings = new Map<string, Map<string, {
     latest: FileArtifactBinding
+    createdHere?: boolean
     editedDraftVersion?: string
     printOnRead?: boolean
     observed: Map<string, FieldObservation>
@@ -172,7 +185,9 @@ export class AgentFileService implements AgentFilePort {
     return (await this.officeService()).verifyDraftSession(target)
   }
   private officeKey(filename: string): string { return process.platform === 'win32' ? filename.toLowerCase() : filename }
-  private rememberOfficeBinding(runId: string, binding: FileArtifactBinding, bytes?: Uint8Array, inspection?: OfficeContentInspection | OfficeObjectSourceInspection, printOnRead = false, editedDraft = false): void {
+  private rememberOfficeBinding(runId: string, binding: FileArtifactBinding, bytes?: Uint8Array,
+    inspection?: OfficeContentInspection | OfficeObjectSourceInspection,
+    { printOnRead, editedDraft, createdHere }: { printOnRead?: boolean; editedDraft?: boolean; createdHere?: boolean } = {}): void {
     let bindings = this.officeBindings.get(runId)
     if (!bindings) { bindings = new Map(); this.officeBindings.set(runId, bindings) }
     const key = this.officeKey(binding.path)
@@ -186,7 +201,8 @@ export class AgentFileService implements AgentFilePort {
     }
     // Reading another author's later edits must not grant permission to publish them.
     const editedDraftVersion = editedDraft ? binding.fileVersion : previous?.editedDraftVersion
-    bindings.set(key, { latest: binding, editedDraftVersion, observed, printOnRead, linkSources: previous?.linkSources })
+    bindings.set(key, { latest: binding, editedDraftVersion, observed, printOnRead, linkSources: previous?.linkSources,
+      createdHere: createdHere || previous?.createdHere })
   }
   private capturedOfficeSession(runId: string, filename: string): string | undefined {
     const key = this.officeKey(filename)
@@ -223,26 +239,33 @@ export class AgentFileService implements AgentFilePort {
   private async directory(context: AgentFileContext, raw?: string, allowOutside = false): Promise<{ directory: string; fallback: boolean }> {
     const preferred = startDirectory(context)
     const wanted = raw ? path.resolve(context.workspaceRoot, raw) : preferred.directory
-    let directory: string, fallback = false
-    try { directory = await fs.realpath(wanted) }
+    let target, fallback = false
+    try { target = await inspectPath(wanted) }
     catch (error) {
       if (raw || wanted === context.workspaceRoot || !error || typeof error !== 'object' || !('code' in error) || error.code !== 'ENOENT') throw error
-      directory = await fs.realpath(context.workspaceRoot); fallback = true
+      target = await inspectPath(context.workspaceRoot); fallback = true
     }
-    const stat = await fs.lstat(directory)
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('目标不是可访问文件夹')
+    const directory = target.resolved
+    if (target.linked || !target.stat.isDirectory()) throw new Error('目标不是可访问文件夹')
     if (!allowOutside && !await this.mayRead(context, directory)) throw new AgentFilePermissionError('当前权限不允许访问工作空间外文件夹')
     return { directory, fallback }
   }
-  private async filename(context: AgentFileContext, raw: string, access: 'read' | 'write' = 'read', preflight = false, officeBinary = false): Promise<string> {
-    const filename = await fs.realpath(path.resolve(context.workspaceRoot, raw))
-    const stat = await fs.lstat(filename)
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('目标不是可访问文件')
-    if (access === 'read' ? !await this.mayRead(context, filename) : !preflight && !this.mayWrite(context, filename))
+  private async fileTarget(context: AgentFileContext, raw: string, access: 'read' | 'write' | 'preflight', kind: 'source' | 'office') {
+    const { resolved: filename, linked, stat } = await inspectPath(path.resolve(context.workspaceRoot, raw))
+    if (linked && (access !== 'read' || kind !== 'office')) throw new AgentFilePermissionError('不能通过符号链接修改文件或打开源文。')
+    if (!stat.isFile()) throw new Error('目标不是可访问文件')
+    // The gateway holds the original frozen grant. A successful create adds
+    // read access to this exact Office file for this run, never to its directory.
+    const createdHere = kind === 'office' && this.officeBindings.get(context.runId)?.get(this.officeKey(filename))?.createdHere
+    const writable = !linked && this.mayWrite(context, filename)
+    if (access === 'read' ? !createdHere && !await this.mayRead(context, filename) : access === 'write' && !writable)
       throw new AgentFilePermissionError('当前权限不允许访问工作空间外文件')
-    if (officeBinary) officeFormat(filename)
+    if (kind === 'office') officeFormat(filename)
     else sourceFileKind(filename) // Binary and structured formats use their actual importers.
-    return filename
+    return { filename, writable }
+  }
+  private async filename(context: AgentFileContext, raw: string, access: 'read' | 'write' = 'read', preflight = false): Promise<string> {
+    return (await this.fileTarget(context, raw, preflight ? 'preflight' : access, 'source')).filename
   }
   /** Canonical path lookup for an existing authorized source; no content read or new grant. */
   async resolveReadPath(context: AgentFileContext, raw: string): Promise<string> {
@@ -323,16 +346,25 @@ export class AgentFileService implements AgentFilePort {
     } else if (name === 'file.write') {
       const input = agentFileSchemas[name].parse(raw)
       if (input.mode === 'create') {
-        if (!input.name && !input.path) {
+        const format = officeFileFormat(input)
+        if (!input.name && !input.path && !format) {
           sourceDraft.parse(input)
           return { paths: [], outside: false }
         }
-        const target = creationInput({ name: input.name ?? path.basename(input.path!), kind: input.kind,
-          path: input.name ? input.path : path.dirname(input.path!) })
-        if (createKind(target.name, target.kind) === 'course-v10' && input.content !== '')
-          throw new Error('新建果铃工程请传空正文，不能把普通源文写入工程归档')
-        const wanted = path.resolve(context.workspaceRoot, target.path ?? '.', target.name)
-        try { paths = [path.join((await this.directory(context, path.dirname(wanted), true)).directory, target.name)] }
+        const directory = input.path && !input.name ? path.dirname(input.path) : input.path
+        let filename = input.name ?? (input.path ? path.basename(input.path) : '新建')
+        if (format) {
+          if (!path.extname(filename)) filename += '.' + format
+          validateWorkspaceEntryName(filename)
+          if (officeFormat(filename) !== format || (input.kind && input.kind !== format)) throw new Error('Office 文件名与指定格式不符。')
+        } else {
+          const target = creationInput({ name: filename, kind: input.kind })
+          if (createKind(target.name, target.kind) === 'course-v10' && input.content !== '')
+            throw new Error('新建果铃工程请传空正文，不能把普通源文写入工程归档')
+          filename = target.name
+        }
+        const wanted = path.resolve(context.workspaceRoot, directory ?? '.', filename)
+        try { paths = [path.join((await this.directory(context, path.dirname(wanted), true)).directory, filename)] }
         catch (error) {
           if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
           if (input.prepareParent === false || !isInsideRoot(context.workspaceRoot, wanted))
@@ -382,9 +414,8 @@ export class AgentFileService implements AgentFilePort {
     return { paths, outside: paths.some(value => !this.inWriteRoot(context, value)) }
   }
   private async filenameOrDirectory(context: AgentFileContext, raw: string, forWrite: boolean): Promise<string> {
-    const value = await fs.realpath(path.resolve(context.workspaceRoot, raw))
-    const stat = await fs.lstat(value)
-    if (stat.isSymbolicLink() || !stat.isFile() && !stat.isDirectory()) throw new Error('目标不是可访问文件或文件夹')
+    const { resolved: value, stat, linked } = await inspectPath(path.resolve(context.workspaceRoot, raw))
+    if (linked || !stat.isFile() && !stat.isDirectory()) throw new Error('目标不是可访问文件或文件夹')
     if (forWrite ? !this.mayWrite(context, value) && !(context.permission !== 'read-only' && !isInsideRoot(context.workspaceRoot, value))
       : !await this.mayRead(context, value)) throw new AgentFilePermissionError('当前权限不允许访问工作空间外文件')
     return value
@@ -399,7 +430,8 @@ export class AgentFileService implements AgentFilePort {
         throw new Error('当前操作不能移动、重命名或删除包含只读资料的目录')
       if (!this.mayWrite(context, paths[i]!)) {
         if (this.readOnlyRoots(context).some(root => isInsideRoot(root, paths[i]!)))
-          throw new AgentFilePermissionError('这是只读原件，请保留原件并另建副本。')
+          throw new AgentFilePermissionError(this.inWriteRoot(context, paths[i]!) ? '这是只读原件，请保留原件并另建副本。'
+            : '工作空间外修改需要当前操作的明确批准。只读原件即使获批也不能覆盖，请另建副本。')
         throw new Error('工作空间外修改需要当前操作的明确批准')
       }
     }
@@ -567,12 +599,12 @@ export class AgentFileService implements AgentFilePort {
     context.assertActive?.()
     return { path: binding.path, name: path.basename(binding.path), version: binding.fileVersion, bytes }
   }
-  async preflightOffice(context: AgentFileContext, name: OfficeContentToolName, raw: unknown): Promise<{ paths: string[]; outside: boolean; sourcePath?: string }> {
+  async preflightOffice(context: AgentFileContext, name: OfficeContentToolName, raw: unknown): Promise<{ paths: string[]; outside: boolean; sourcePath?: string; writable?: boolean }> {
     if (name !== 'office.inspect' && context.permission === 'read-only') throw new Error('只读任务不能修改 Office 文件')
     let filename: string
     if (name === 'office.save') {
       const input = officeContentSchemas[name].parse(raw)
-      const sourcePath = await this.filename(context, input.path, input.action === 'copy' ? 'read' : 'write', true, true)
+      const { filename: sourcePath } = await this.fileTarget(context, input.path, input.action === 'copy' ? 'read' : 'preflight', 'office')
       filename = sourcePath
       if (input.action === 'copy') {
         const copyName = path.basename(input.destination)
@@ -590,7 +622,9 @@ export class AgentFileService implements AgentFilePort {
       filename = path.join((await this.directory(context, input.path, true)).directory, input.name)
     } else {
       const input = officeContentSchemas[name].parse(raw)
-      filename = await this.filename(context, input.path, name === 'office.inspect' ? 'read' : 'write', name !== 'office.inspect', true)
+      const target = await this.fileTarget(context, input.path, name === 'office.inspect' ? 'read' : 'preflight', 'office')
+      filename = target.filename
+      if (name === 'office.inspect') return { paths: [filename], outside: !this.inWriteRoot(context, filename), writable: target.writable }
       if ('content' in input && input.content && officeFormat(filename) !== input.content.format)
         throw new Error('Office 文件原格式与修改内容不符')
     }
@@ -661,7 +695,7 @@ export class AgentFileService implements AgentFilePort {
         context.assertActive?.()
         if (officeDraftSession(binding.fileVersion)) service.verifyDraftSession(binding)
         return { data: { path: filename, ...(result ? { preview: result.preview } : {}),
-          ...(calculation ? { trial: calculation } : {}), ...data, writable: this.mayWrite(context, filename) },
+          ...(calculation ? { trial: calculation } : {}), ...data, writable: scope.writable },
           ...(result && result.proofImages?.length ? { proofImages: result.proofImages } : {}) }
       }
       if (find && officeFormat(filename) !== 'xlsx') throw new Error('find 仅用于 XLSX 工作表。')
@@ -671,7 +705,7 @@ export class AgentFileService implements AgentFilePort {
         const result = await runFieldTool(this.host.files, service, context, binding, request, {})
         const { observedBytes, inspection } = result.officeResult
         if (!observedBytes) throw new Error('未取得关联目标版本，请重新读取文稿。')
-        this.rememberOfficeBinding(context.runId, binding, observedBytes, inspection, keepPending)
+        this.rememberOfficeBinding(context.runId, binding, observedBytes, inspection, { printOnRead: keepPending })
         const known = this.officeBindings.get(context.runId)!.get(this.officeKey(filename))!
         const sourceKey = fieldSourceKey(request)
         if (sourceKey && result.sourceVersion) (known.linkSources ??= new Map()).set(sourceKey, result.sourceVersion)
@@ -684,12 +718,12 @@ export class AgentFileService implements AgentFilePort {
         const source = await inspectOfficeObjectSourceOffThread(observedBytes, object)
         context.assertActive?.()
         if (officeDraftSession(binding.fileVersion)) service.verifyDraftSession(binding)
-        this.rememberOfficeBinding(context.runId, binding, observedBytes, source, keepPending)
+        this.rememberOfficeBinding(context.runId, binding, observedBytes, source, { printOnRead: keepPending })
         return inspect(observedBytes, { binding, object: source })
       }
       const { observedBytes, ...inspected } = await service.inspect(binding, officeFormat(filename), { actor: 'ai', assertActive: context.assertActive })
       const matches = find && inspected.inspection.format === 'xlsx' ? findXlsxMatches(inspected.inspection.sheets, find) : undefined
-      this.rememberOfficeBinding(context.runId, binding, observedBytes, inspected.inspection, keepPending)
+      this.rememberOfficeBinding(context.runId, binding, observedBytes, inspected.inspection, { printOnRead: keepPending })
       return inspect(observedBytes, matches ? { binding, matches } : inspected, inspected.inspection)
     }
     await this.requireMutationScope(context, scope.paths)
@@ -716,11 +750,12 @@ export class AgentFileService implements AgentFilePort {
       const editedDraft = saved.status === 'draft' && applied === true
       const data = { ...saved, path: saved.binding.path, saved: saved.status === 'saved',
         ...(previous ? { applied } : {}),
-        ...(editedDraft && { saveHint: '原件尚未保存。用户明确要求保存原件时用 office.save 的 action:"original"，另存新文件用 action:"copy" 和 destination，保留原稿。' }) }
+        ...(editedDraft && { saveHint: '修改已应用到当前草稿，原件尚未保存。' }) }
       // Only draft edits need a retained merge base. A proof consumes the pending
       // first print and uses the receipt bytes without another file read.
       if (!context.signal?.aborted) this.rememberOfficeBinding(context.runId, saved.binding,
-        saved.status === 'draft' || name === 'office.acceptCandidate' ? observedBytes : undefined, saved.inspection, printOnRead && !preview, editedDraft)
+        saved.status === 'draft' || name === 'office.acceptCandidate' ? observedBytes : undefined, saved.inspection,
+        { printOnRead: printOnRead && !preview, editedDraft })
       if (!preview) return { data }
       try {
         if (!observedBytes) throw new Error('缺少此次写入的印样快照')
@@ -841,10 +876,6 @@ export class AgentFileService implements AgentFilePort {
           async wanted => (await this.directory(context, wanted)).directory, input.cursor)
       return { data: { path: directory, ...page, homeMissingFallback: fallback } }
     }
-    if (name === 'file.open') {
-      const input = agentFileSchemas[name].parse(raw), filename = await this.filename(context, input.path)
-      return this.openFile(context, filename)
-    }
     if (name === 'file.observe') return this.observeFile(context, raw)
     if (name === 'file.versions' || name === 'file.archive') {
       const { operateWorkspaceVersions } = await import('../workspaceVersions.js')
@@ -886,21 +917,30 @@ export class AgentFileService implements AgentFilePort {
       return { data: { ...details, operation, ...(operation.status === 'success' && { path: destination }) } }
     }
     if (name === 'file.reconcile') return this.reconcileFile(context, raw)
-    if (name === 'file.read') {
-      const input = agentFileSchemas[name].parse(raw)
-      if (/\.(?:docx|xlsx|pptx)$/i.test(input.path)) {
-        const filename = await this.filename(context, input.path, 'read', false, true)
-        const references = this.capturedOfficeDrafts.get(context.runId)?.get(this.officeKey(filename))?.references ?? []
+    if (name === 'file.read' || name === 'file.open') {
+      const input = name === 'file.read' ? agentFileSchemas[name].parse(raw) : undefined
+      const requested = input?.path ?? agentFileSchemas['file.open'].parse(raw).path
+      // Host reopen uses an absolute binding. Relative workspace opens retain
+      // the source-file contract. The ordinary Office opener is file.read(detail=object).
+      if (officeFileFormat({ path: requested }) && (input || path.isAbsolute(requested))) {
+        const key = this.officeKey(path.resolve(context.workspaceRoot, requested))
+        const references = this.capturedOfficeDrafts.get(context.runId)?.get(key)?.references ?? []
         const pins = references.filter(reference => reference.pinned)
         const selected = pins.length ? pins : references
         const reference = selected.length === 1 ? selected[0] : undefined
-        const object = officeReadObject(officeFormat(filename), reference)
-        const result = await this.executeOffice(context, 'office.inspect', { path: filename, object, preview: false }, operationId)
-        return { data: { ...result.data as object, ...(reference?.focus && { focus: reference.focus }),
-          ...(selected.length > 1 && { references: selected }), writable: false } }
+        const object = officeReadObject(officeFormat(requested), reference)
+        const result = await this.executeOffice(context, 'office.inspect', { path: requested, object, preview: false }, operationId)
+        const data = result.data as { path: string; writable: boolean }
+        const format = officeFormat(data.path)
+        // detail=object is the ordinary wire's explicit file.open. Reading
+        // a reference alone must not change the run's capabilities.
+        const openedOffice = !input || input.detail === 'object'
+          ? { path: data.path, format, writable: data.writable } : undefined
+        return { openedOffice, data: { ...data, format, ...(reference?.focus && { focus: reference.focus }),
+          ...(selected.length > 1 && { references: selected }) } }
       }
-      const filename = await this.filename(context, input.path)
-      if (isNativeProjectFilename(filename)) return this.openFile(context, filename)
+      const filename = await this.filename(context, requested)
+      if (!input || isNativeProjectFilename(filename)) return this.openFile(context, filename)
       const document = input.detail === 'object' ? await this.openFile(context, filename) : undefined
       const page = await this.text.read(context, filename, input.limit, input.cursor, operationId, input.view, input.offset)
       return document ? { ...document, data: { ...document.data as object, ...page.data as object } } : page
@@ -908,8 +948,8 @@ export class AgentFileService implements AgentFilePort {
     if (name === 'file.grep') {
       const input = agentFileSchemas[name].parse(raw)
       const wanted = input.path ? path.resolve(context.workspaceRoot, input.path) : startDirectory(context).directory
-      const resolved = await fs.realpath(wanted), stat = await fs.lstat(resolved)
-      if (stat.isSymbolicLink()) throw new Error('搜索目标不能是符号链接')
+      const { resolved, stat, linked } = await inspectPath(wanted)
+      if (linked) throw new Error('搜索目标不能是符号链接')
       if (stat.isFile()) await this.filename(context, resolved)
       else if (stat.isDirectory()) await this.directory(context, resolved)
       else throw new Error('搜索目标不是文件或目录')
@@ -932,6 +972,18 @@ export class AgentFileService implements AgentFilePort {
       if (!filename) {
         const draft = sourceDraft.parse(input)
         return this.createDraft(context, context.htmlCopy ? { ...draft, content: context.htmlCopy.source } : draft, operationId)
+      }
+      if (input.mode === 'create' && officeFileFormat(input)) {
+        const directory = path.dirname(filename), format = officeFormat(filename)
+        if (scope.prepareParent) await scopedArtifactParent(context.workspaceRoot, directory, () => context.assertActive?.())
+        const root = await this.host.files.registerRoot(directory)
+        // Same blank package and exclusive writer as createBlankOfficeFile, without the desktop save dialog.
+        const { observedBytes, ...saved } = await (await this.officeService()).create({
+          workspaceId: root.workspaceId, targetDirectoryId: root.rootEntryId, name: path.basename(filename), operationId, exclusive: true,
+        }, blankOfficeContent(format), { actor: 'ai', assertActive: context.assertActive, signal: context.signal })
+        if (!context.signal?.aborted) this.rememberOfficeBinding(context.runId, saved.binding, observedBytes, saved.inspection, { createdHere: true })
+        const openedOffice = { path: saved.binding.path, format, writable: this.mayWrite(context, saved.binding.path) }
+        return { openedOffice, data: { ...saved, ...openedOffice, saved: true } }
       }
       if (input.mode === 'create' && isNativeProjectFilename(filename))
         return this.createBlankFile(context, { name: path.basename(filename), path: path.dirname(filename),

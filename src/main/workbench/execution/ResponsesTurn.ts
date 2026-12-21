@@ -3,7 +3,7 @@ import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workben
 import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { usesResponsesHistory } from '../../../shared/workbench/modelRouting'
-import { observationWindow } from './ExecutionModelImageProjection'
+import { latestObservationCapture, observationWindow } from './ExecutionModelImageProjection'
 import { contextMessageId, toolResultSourceId } from './ExecutionContextProjection'
 
 /** A disposable view of a completed request, scoped to its author, endpoint
@@ -16,7 +16,7 @@ export interface ResponsesTurn {
   definitions: string
   guidance: string
   sources: Set<string>
-  latest?: ReturnType<typeof observationWindow>['latest']
+  latest?: ReturnType<typeof latestObservationCapture>
 }
 
 export function responsesTurnScope(input: ExecutionStart) {
@@ -77,7 +77,7 @@ export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord,
       part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url'))
       sources.add(contextMessageId(record.runId, index))
   }
-  return { scope, history, ...observationWindow(messages), sources, definitions: JSON.stringify(tools),
+  return { scope, history, messages, latest: latestObservationCapture(messages), sources, definitions: JSON.stringify(tools),
     guidance: String(record.messages[0]!.content) } satisfies ResponsesTurn
 }
 

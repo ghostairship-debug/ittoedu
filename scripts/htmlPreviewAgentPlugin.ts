@@ -9,7 +9,7 @@ export function htmlPreviewAgentPlugin(): Plugin {
   let command: 'serve' | 'build' = 'build'
   const emit = async () => {
     await build({
-      entryPoints: [path.resolve(root, 'src/player/htmlPreview/htmlPreviewAgent.ts')],
+      entryPoints: [path.resolve(root, 'src/shared/html/preview/htmlPreviewAgent.ts')],
       outfile: path.resolve(root, outDir, 'html-preview-agent.iife.js'),
       bundle: true,
       format: 'iife',
