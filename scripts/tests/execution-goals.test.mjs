@@ -85,6 +85,28 @@ function fixture(t) {
   return { root, write, ok, reject, state, file, ppt, word, evidence }
 }
 
+test('AI-native tasks need an open condition or an existing regression, including direct verification and run', t => {
+  const f = fixture(t)
+  const task = { id: 'AI-NATIVE-EDIT', status: 'in_progress', goalRefs: ['PPT'] }
+  const save = patch => f.write('task.json', { ...task, ...patch })
+  f.reject(/criterionRef/, 'task', save({}))
+  f.reject(/criterionRef/, 'task', save({ criterionRef: 'WORD.preview' }))
+  f.reject(/criterionRef/, 'task', save({ status: 'verified', supportOnly: true, evidence: ['preview.json'] }))
+  f.reject(/criterionRef/, 'run', f.write('run.json', { taskId: task.id, command: [process.execPath, '-v'], timeoutMs: 5000 }))
+  assert.equal(f.state().tasks[task.id], undefined)
+  f.ok('task', save({ criterionRef: 'PPT.preview' }))
+  const [preview, edit] = f.ppt.criteria
+  f.ok('goals', f.write('accept.json', { goals: [{ id: 'PPT', criteria: [
+    { ...preview, status: 'verified', evidence: [f.evidence('PPT.preview')] }, edit,
+  ] }] }))
+  f.ok('task', save({ status: 'verified', evidence: ['preview.json'] }))
+  const revisit = { id: 'AI-NATIVE-REVISIT', criterionRef: 'PPT.preview' }
+  f.reject(/regressionEvidence/, 'task', save(revisit))
+  f.reject(/missing evidence/, 'task', save({ ...revisit, regressionEvidence: 'missing.json' }))
+  f.ok('task', save({ ...revisit, regressionEvidence: 'preview.json' }))
+  f.ok('goal-audit')
+})
+
 test('a verified preview stage retains coediting and Word goals; product closeout is rejected', t => {
   const f = fixture(t)
   f.ok('task', f.write('done.json', { id: 'preview', status: 'verified', evidence: ['preview.json'] }))

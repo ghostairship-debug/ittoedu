@@ -1,6 +1,6 @@
 # 果铃下一代工作台 · AI-native 模块递归式开发方案
 
-2026-12-20 · 依[最高纲领](../../../DEVELOPMENT.md#ai-native-最高原则)修订。按 [Ultra 直接开发与独立纠偏](../AI_NATIVE_RECURSIVE_GOAL.md#rounds)执行。实际进度见[当前状态](../CURRENT_STATUS.md)。旧五层回执保留在原范围内。
+2026-12-21 · 依[最高纲领](../../../DEVELOPMENT.md#source-identity)修订。按[当前未决结果](../NEXT_EXECUTION.md#active-frontier)选题，由 [Ultra 主窗口直接开发](../AI_NATIVE_RECURSIVE_GOAL.md#rounds)。实际进度见[当前状态](../CURRENT_STATUS.md)。旧五层回执保留在原范围内。
 
 ## 第一原则
 

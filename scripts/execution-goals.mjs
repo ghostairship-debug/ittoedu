@@ -33,6 +33,23 @@ export function requireTaskEvidence(root, evidence) {
   for (const reference of evidence) file(root, typeof reference === 'string' ? reference : reference.path)
 }
 
+// Check new work at admission, not during historical audits or recovery.
+export function checkTaskFocus(state, root, next) {
+  if (!state.goals || !next.id.startsWith('AI-NATIVE-') || !['in_progress', 'verified'].includes(next.status)) return
+  const previous = state.tasks[next.id]
+  if (next.status === 'verified' && previous?.status === 'verified') return
+  const ref = next.criterionRef
+  const goal = Array.isArray(next.goalRefs) && next.goalRefs.find(id => ref?.startsWith(id + '.'))
+  const condition = state.goals[goal]?.criteria.find(c => goal + '.' + c.id === ref)
+  if (next.supportOnly || !condition || condition.required === false)
+    fail(next.id + ': criterionRef must identify a required condition in goalRefs')
+  // A task can finish after its own evidence has just closed the condition.
+  const closing = next.status === 'verified' && previous?.status === 'in_progress' && previous.criterionRef === ref
+  if (condition.status === 'verified' && !closing && !nonempty(next.regressionEvidence))
+    fail(ref + ': already accepted, supply regressionEvidence for a reproduced failure')
+  if (next.regressionEvidence !== undefined) file(root, next.regressionEvidence)
+}
+
 function contract(goal) {
   return { source: goal.source, promise: goal.promise, kind: goal.kind,
     ...(goal.layer === undefined ? {} : { layer: goal.layer }),

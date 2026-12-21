@@ -3,7 +3,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { auditLayer, goalSummary, mergeGoals, requireTaskEvidence, validateGoals } from './execution-goals.mjs'
+import { auditLayer, checkTaskFocus, goalSummary, mergeGoals, requireTaskEvidence, validateGoals } from './execution-goals.mjs'
 import { publishVerifiedTask } from './execution-task-git.mjs'
 
 // Development state only. Recovery never replays commands or publishes changes.
@@ -197,6 +197,7 @@ async function run(inputFile) {
   atomicJson(specFile, spec)
   await update(state => {
     const item = task(state, spec.taskId)
+    checkTaskFocus(state, root, { ...item, status: 'in_progress' })
     if (Object.values(state.runs).some(r => r.taskId === spec.taskId && ['starting', 'running', 'orphaned'].includes(r.status))) throw new Error(`Task ${spec.taskId} already has an unresolved process; reconcile it first.`)
     item.status = 'in_progress'; item.updatedAt = now()
     item.nextAction = `Observe ${spec.statusFile}; do not replay this command before resolving its outcome.`
@@ -300,6 +301,7 @@ try {
       if (patch.status === 'verified' && Object.values(state.runs).some(r => r.taskId === patch.id && ['starting', 'running', 'orphaned'].includes(r.status))) throw new Error('Cannot verify with an unresolved process.')
       if (state.goals && !patch.supportOnly && !(patch.goalRefs ?? state.tasks[patch.id]?.goalRefs)?.length) throw new Error('New task updates must preserve linked goals, or explicitly declare supportOnly.')
       const item = task(state, patch.id)
+      checkTaskFocus(state, root, { ...item, ...patch })
       firstVerification = patch.status === 'verified' && item.status !== 'verified'
       Object.assign(item, patch, { updatedAt: now() })
       if (state.goals) validateGoals(state, root, { evidence: false })

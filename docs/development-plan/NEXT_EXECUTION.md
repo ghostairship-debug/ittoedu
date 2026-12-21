@@ -1,22 +1,23 @@
 # 当前开发入口
 
-2026-12-20　[最高纲领](../../DEVELOPMENT.md#ai-native-最高原则) · [当前实证与未完项](CURRENT_STATUS.md) · [接续与恢复](AI_NATIVE_RECURSIVE_GOAL.md#restore) · [全部工作包](ai-native/README.md) · [独立监督](AI_NATIVE_RECURSIVE_GOAL.md#course-review)
+2026-12-21　[最高纲领](../../DEVELOPMENT.md#ai-native-最高原则) · [当前实证与未完项](CURRENT_STATUS.md) · [接续与恢复](AI_NATIVE_RECURSIVE_GOAL.md#restore) · [全部工作包](ai-native/README.md) · [独立监督](AI_NATIVE_RECURSIVE_GOAL.md#course-review)
 
+<a id="active-frontier"></a>
 ## 现在先做什么
 
-**主窗口亲自贯通普通创作到独立交件。** 按[收敛目标](AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture)、[A1](ai-native/02-authoring.md#a1) 与 [V2](ai-native/08-acceptance.md#v2) 实施。标准源码与专业原件保真，软件承担通用解析、定位、写入和交付，AI 决定创作与修改。普通聊天讨论不改稿，要求修改必须看到实际交件。不增加模式、例行确认或搬运。
+**先处理手改串到另一场的真实错误，然后回到同稿创作、接手和再交。** 主窗口亲自负责这条路径。用户 12 月 21 日批准本轮纠偏。沿用[普通创作入口](ai-native/02-authoring.md#a1)、[来源与写入权限](../../DEVELOPMENT.md#source-identity)和[独立验收](AI_NATIVE_RECURSIVE_GOAL.md#course-review)。内置 Agent 与 ACP 的现行专项由原负责人在独立分支按原授权继续，主线不改其任务、写域和实发安排。
 
-1. **先守住当前稿和交件。** [已交回的同稿](../../output/ai-native-ultra/ordinary-boundary/真实接入与同稿.md)沿真实编辑、绑定输出和授权文件变化接入。按[已读基稿与手改](../../output/ai-native-ultra/ordinary-boundary/打开后手改.md)核对未存合并和整笔撤销。沿同一来源、版本、区间提供材料，改版后更新有效内容、撤下旧观察，恢复不重放。仅在有新失败时回到已验样稿。
-2. **沿实际交件核对接手成本。** [电台常规整件导出](../../output/ai-native-ultra/native-radio-review/README.md)和[出航首次拖动保存](../../output/ai-native-ultra/ordinary-boundary/首拖与再交件.md)已离线复验。[动态文字二次交付](../../output/ai-native-ultra/current-edit/读者网页和断模续改.md)已分开重放与编辑，[旧桥](../../output/ai-native-ultra/current-edit/结构/读者重放/旧稿直交.md)已沿直交出口复核。沿[真实范围](ai-native/06-engineering.md#native-delivery)保留行为、旧稿及必要依赖。[合并后手改回传](../../output/ai-native-ultra/late-review/a3-current/复验.md)已按原反例复验。[有效稿查找](../../output/ai-native-ultra/late-review/a3-current/查找独验.md)和[动态提示续改](../../output/ai-native-ultra/jump-next/feedback/west/续改中的实际回执.md)已核实单处位置与回执。[标准工程](../../output/ai-native-ultra/j04-framework-chain/author/同值接续.md)已核作者收到的未存差异和跨修订观察。从[第 27 版](../../output/ai-native-ultra/j04-framework-chain/author/limitCold-YEiCuy/双收/独收.md)已走到[原件直编](../../output/ai-native-ultra/j04-framework-chain/author/断模原件.md)与[通常出口](../../output/ai-native-ultra/j04-framework-chain/author/第31版通常交付.md)。[第 92 版](../../output/ai-native-ultra/j04-axis-handback/路口试算.md)已沿规则和改稿走到[第 114 版跨人再交](../../output/ai-native-ultra/j04-fresh-return/回接与复交.md)。[A3 换版续读](../../output/ai-native-ultra/j04-fresh-return/A3同稿与回执.md)已核。[M1 画面定位](../../output/ai-native-ultra/m1-direct-review/复核.md)保留手选原格与自动回源的区别。继续同稿的实例与共享文案、换场、讲演调序和专业多件联动。
-3. **检验创作与接手难度。** [一次轻量建议与回执](../../output/ai-native-ultra/ordinary-boundary/创作建议与交接回执.md)已接入。按[疑难辅助](ai-native/04-mapping.md#assistance)在正常授权创作中看作者是否自主整理，之后断模直改。分列首稿质量、请求与人工投入、整理收益和回归。不为比较提示版本额外发单。
-4. **持续生产和外部验证。** 在真实缺口上继续专业共编、换题和多件交接。G16 改按适档模型与[费用边界](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)验收，不强制 Luna 独作高难任务，不重跑旧组。
+1. **G24.M3 先消除错误迁移。** 运行 `node scripts/check-html-source-identity.mjs`。同一个容器在两场显示相同文字，第一场已有手改，改写作者源后，第二场不能被带改。修改没有参与展示的同文材料也不能动现稿。追到定位、重写和回放首次混用线索与绑定的位置，切断候选到提交的后备通道。保住同源自动接回、未证手改可恢复。以实际换场再返回、撤销、保存冷开和同稿独立交付验证受影响部分。脚本的正反例通过仅说明该反例已修。禁止按对象、数组、分支、函数等写法逐一增补。
+2. **G24.A2、P1、M3 和 J03 回到作者与接手者。** 从[现有作者证据](../../output/ai-native-ultra/author-current/复核.md)、[独核](../../output/ai-native-ultra/author-current/既有作者证据独核.md)及[交接](../../output/ai-native-ultra/author-current/取材与手改/本轮交接.md)判定还缺哪一段。分别核正常创作首轮实际获得的建议和能力、决定前可用且作者实际采用的相关材料及未存手改、同一作品遇阻后原作者自主找源或整理并由他人断模再改。可直接改就按实记直接编辑。不得造障碍、另起辅助轮、强迫工具或把脚本代演记成作者行为。第 166 版整件证据在原范围保留。局部修复、作者协助和 J03 联合结论各按实际范围签收。
+3. **其余未决项各有恢复条件。** G09、G14 共用 Windows 真实中文候选提交与 PPT 编辑、撤销、保存冷开的可用现场，合成事件不代签，不抢用户前台。G02、G16 待确有协作价值的重任务和同质独作对照，按首次合格、交齐、返工和接手总投入核算。G27.V3、V4、joint 及 J06 只补能改变质量、成本或迁移结论的独立证据，保留未报、首败、尾部、人工和裸 API 缺口。不得为补栏付费、强制协作或重复统计不改变结论的旧稿。
 
-- **局部问题并行解决。** 子智能体分别处理局部错写、专业编辑与独验，主窗口负责必要的接口和集成。程序调序、灯社、书店改表和普通段落图文回验沿用[已有回执](CURRENT_STATUS.md#接手现场)。不重复已验动作，不重发旧委托。
-- **独立对照。** [旧三方基线](../../output/ai-native-ultra/astra-three-1220/README.md)已结。[内置专项主树集成](../../output/ai-native-ultra/builtin-main-1220/主树集成.md)已离线复验。[整改后独验](../../output/ai-native-ultra/astra-three-post-1220/README.md)单题已结，内置、外接 ACP、独立 Codex 均交件，非缓存输入分别为 75,371、77,742、72,200。未验自主续作，首次完全合格时间未知。开发侧不实发、不补试。[外接自动更新](../../output/ai-native-ultra/acp-current/update/集成.md)只做离线验证。 [纸编与工作簿](../../output/ai-native-ultra/v1-recheck/README.md)均有三轮独立回执，保留两次人工取件、不同计时边界和真实用量。由独验按[第五节](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)推进未证的独立比较。[R4 双方中断](../../output/ai-native-ultra/independent-compare-r4/00/独验记录.md)，本题及依赖暂停。[R5 三轮实交与接手](../../output/ai-native-ultra/independent-compare-r5/README.md)已结，未证整体提速。保护封存题，不重发已结或未知请求。
+**执行与停止。** 开工明确哪条未决判据会因结果而改变，或给出受支持动作的真实回归及返回点。按[任务约束](AI_NATIVE_RECURSIVE_GOAL.md#rounds)登记。优先处理会丢稿、改错、不能运行或不能交付的实际错误。修好就回到父动作。缺必要材料、现场或授权时记明缺什么、谁能解除、恢复后首个动作，转其他可判定项。若均受阻就报告未完成并暂停扩展，不能拿相邻样稿、局部通过数或重复回放维持活动。
+
+**实发边界。** [三方首创和两轮续改](../../output/ai-native-ultra/astra-three-edit-1221/README.md)已结。独立外部对照继续允许，按[授权与范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)由独验核对具体委托。开发和监督不发产品模型请求。接手不重开已结、未知、暂停或专项离线组，不碰封存题。外部 LangGraph 研发停派。
 
 ## 需要从产品中退出的设计
 
-以下是开发任务，不是完成声明。保留既有可用入口和旧稿。每处替换时同步退出原决策分支，避免把规则挪到提示、技能、后台模型或新平台。按[模块递归](ai-native/09-execution.md#rounds)回到原稿验证。清单用于定位，并非逐条派工或新增验收门。
+以下仅供遇到相关失败时查找责任位置。保留既有可用入口和旧稿。每处替换时同步退出原决策分支，避免把规则挪到提示、技能、后台模型或新平台。按[模块递归](ai-native/09-execution.md#rounds)回到原稿验证。清单用于定位，并非逐条派工或新增验收门。
 
 | 当前责任处 | 清理与替代 | 最小可见结果 |
 |---|---|---|
@@ -38,3 +39,5 @@
 ### 按需证据索引
 
 [现行 Goal 及范围](AI_NATIVE_RECURSIVE_GOAL.md) · [旧目标去向](ai-native/10-decisions.md#goals) · [验收与成本](ai-native/08-acceptance.md) · [实物入口](../../output/ai-native-ultra/README.md) · [历史恢复](../archive/README.md)。旧项目计划和决策表通过 `git show 12e8af3f2:docs/development-plan/NEXT_EXECUTION.md` 查阅，原约束未被本次取代的继续有效。
+
+[旧三方基线](../../output/ai-native-ultra/astra-three-1220/README.md) · [整改后首创](../../output/ai-native-ultra/astra-three-post-1220/README.md) · [独立三轮](../../output/ai-native-ultra/v1-recheck/README.md) · [R4 中断](../../output/ai-native-ultra/independent-compare-r4/00/独验记录.md) · [R5 接手](../../output/ai-native-ultra/independent-compare-r5/README.md)。12 月 20 日的局部实证索引可查 `git show 534154549:docs/development-plan/NEXT_EXECUTION.md`。
