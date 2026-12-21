@@ -10,7 +10,7 @@ import type { HtmlPreviewEditContext } from '../../src/main/workbench/htmlPrevie
 import type { HtmlSourceEditCommand } from '../../src/shared/html/sourceEditCommands'
 import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html/htmlSourceStructure'
 import { applyHtmlSourceEdit, prepareHtmlSourceEdit } from '../../src/shared/html/htmlSourceEdits'
-import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, type HtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, refreshHtmlAuthoringConsumer, updateHtmlParagraphLayout, type HtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true, maxRetries: 3 }) })
@@ -109,6 +109,13 @@ it('preserves a standalone business script with the same id and keeps damaged au
   const edit = prepareHtmlSourceEdit(source, { type: 'data', target: data.address, path: [], value: { price: 8 } })
   expect(edit.ok && analyzeHtmlAuthoringRecords(edit.source).source).toBe(source.replace('"price":3', '"price":8'))
   expect(() => patchHtmlAuthoringRecords(source, {})).toThrow('作者数据区格式不完整')
+  const centered = source + '<p><img style="--flow-bilateral:1"></p>'
+  const placed = updateHtmlParagraphLayout(centered)
+  expect(placed).toContain('imageLayout.mount(img)')
+  expect(analyzeHtmlAuthoringRecords(placed).source).toBe(centered)
+  expect(inspectHtmlSource(placed).data[0]?.value).toEqual({ price: 3 })
+  expect(refreshHtmlAuthoringConsumer(placed)).toBe(placed)
+  expect(updateHtmlParagraphLayout(placed)).toBe(placed)
   for (const damaged of [source + '<style id="cw-html-authoring-consumer"></style>', source.replace('"price":3', '"version":1,"records":null')]) {
     expect(inspectHtmlSource(damaged).data).toEqual([])
     expect(() => analyzeHtmlAuthoringRecords(damaged).authoringRecords).toThrow('作者数据区格式不完整')

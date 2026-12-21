@@ -42,6 +42,15 @@ function standaloneProgramData(source: string, regions: ReturnType<typeof softwa
   } catch { return false } // Keep the existing diagnostic for damaged records.
 }
 
+// The paragraph solver runs independently and does not own any JSON on the page.
+function readableRegions(source: string, tokens?: () => readonly HtmlSourceToken[]) {
+  const regions = softwareRegions(source, tokens)
+  if (!regions.some(region => region.id === HTML_AUTHORING_DATA_ID)) return regions
+  const paired = regions.filter(r => r.id !== HTML_AUTHORING_CONSUMER_ID || r.name !== 'script'
+    || !parseHtmlStartTag(source, r.startTag.start)?.attributes.some(a => a.name === 'data-cw-layout-only'))
+  return standaloneProgramData(source, paired) ? regions.filter(r => r.id !== HTML_AUTHORING_DATA_ID) : regions
+}
+
 function recordsFromData(value: ReturnType<typeof JSON.parse>): HtmlAuthoringRecords {
   if (value === undefined) return {}
   if (value?.version !== 1 || !value.records || typeof value.records !== 'object' || Array.isArray(value.records)) {
@@ -67,8 +76,7 @@ export interface HtmlAuthoringAnalysis {
 /** A caller-owned pure analysis; no global cache or document/runtime state. */
 export function analyzeHtmlAuthoringRecords(source: string, tokens?: () => readonly HtmlSourceToken[]):
   HtmlAuthoringAnalysis & { readonly offsetStyle: boolean; readonly omitted: readonly { start: number; end: number }[] } {
-  const installed = softwareRegions(source, tokens)
-  const regions = standaloneProgramData(source, installed) ? [] : installed
+  const regions = readableRegions(source, tokens)
   let parsed = false, value: ReturnType<typeof JSON.parse>, clean: string | undefined
   let records: HtmlAuthoringRecords | undefined, sources: HtmlFrameSources | undefined
   const data = () => { if (!parsed) { value = authoringData(source, regions); parsed = true }; return value }
@@ -135,16 +143,20 @@ function paragraphLayoutSource(tokens: readonly HtmlSourceToken[], consumer = ''
     .replace(/<\/script/gi, '<\\/script')
 }
 
+function pagePlayback(tokens: readonly HtmlSourceToken[], consumer = '') {
+  const script = paragraphLayoutSource(tokens, consumer)
+  return script ? `<script id="${HTML_AUTHORING_CONSUMER_ID}"${consumer ? '' : ' data-cw-layout-only'}>${script}</script>` : ''
+}
+
 /** Static image placement needs only layout, not a new authoring record or an
  * extra frame bridge. Use the same removable consumer as other HTML edits. */
 export function updateHtmlParagraphLayout(source: string) {
   if (!source.includes('--flow-bilateral')) return source
   const tokens = scanHtmlSource(source).tokens
-  const regions = softwareRegions(source, () => tokens)
-  if (regions.some(r => r.id === HTML_AUTHORING_DATA_ID)) return refreshHtmlAuthoringConsumer(source, () => tokens)
+  const regions = readableRegions(source, () => tokens)
   const existing = regions.find(r => r.id === HTML_AUTHORING_CONSUMER_ID)
-  const script = paragraphLayoutSource(tokens)
-  const wrapper = script ? `<script id="${HTML_AUTHORING_CONSUMER_ID}">${script}</script>` : ''
+  if (existing && regions.some(r => r.id === HTML_AUTHORING_DATA_ID)) return refreshHtmlAuthoringConsumer(source, () => tokens)
+  const wrapper = pagePlayback(tokens)
   const end = tokens.findLast(token => token.kind === 'end-tag' && token.name === 'body')
   const at = existing?.full.start ?? end?.span.start ?? source.length
   return source.slice(0, at) + wrapper + source.slice(existing?.full.end ?? at)
@@ -216,7 +228,7 @@ function translationLayer(source: string, records: HtmlAuthoringRecords, tokens:
  * Refresh its body in the served copy, keeping the source session and records intact. */
 export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => readonly HtmlSourceToken[], options?: { editing: boolean }): string {
   if (!source.includes(HTML_AUTHORING_CONSUMER_ID) || !source.includes(HTML_AUTHORING_DATA_ID)) return source
-  const regions = softwareRegions(source, tokens)
+  const regions = readableRegions(source, tokens)
   const consumer = regions.find(region => region.id === HTML_AUTHORING_CONSUMER_ID)
   if (!consumer || !regions.some(region => region.id === HTML_AUTHORING_DATA_ID)) return source
   const data = authoringData(source, regions)
@@ -265,7 +277,10 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
   const translation = !Object.keys(sources).length && translationLayer(clean, records, cleanTokens)
   if (translation || pageRecordsOnly(records, sources)) {
     const at = cleanTokens().findLast(t => t.kind === 'end-tag' && t.name === 'body')?.span.start ?? clean.length
-    const layer = data + (translation || `<script id="${HTML_AUTHORING_CONSUMER_ID}">${paragraphLayoutSource(cleanTokens(), authoringConsumerSource('page'))}</script>`)
+    // A source rewrite can absorb the last override. Keep the binding for the
+    // next edit without installing a DOM observer in the delivered page.
+    const active = Object.values(records).some(record => Object.keys(record.overrides).length)
+    const layer = data + (translation || pagePlayback(cleanTokens(), active ? authoringConsumerSource('page') : ''))
     changes?.push({ from: at, to: at, inserted: layer.length })
     return clean.slice(0, at) + layer + clean.slice(at)
   }

@@ -1,7 +1,8 @@
 import { chromium } from 'playwright'
 import { expect, it, vi } from 'vitest'
 import * as scanner from '../../src/shared/html/htmlSourceScanner'
-import { analyzeHtmlAuthoringRecords, extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, readHtmlFrameSources, refreshHtmlAuthoringConsumer } from '../../src/shared/html/htmlAuthoringRecords'
+import { analyzeHtmlAuthoringRecords, extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, readHtmlFrameSources, refreshHtmlAuthoringConsumer, updateHtmlParagraphLayout } from '../../src/shared/html/htmlAuthoringRecords'
+import { reconcileHtmlRewrite } from '../../src/shared/html/htmlRewrite'
 import { htmlFrameAuthoringBootstrapSource } from '../../src/shared/html/htmlFrameAuthoring'
 import { sourceEditsFromChanges } from '../../src/shared/document/sourceMerge'
 import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
@@ -75,6 +76,24 @@ it('does not let prepared tokens bypass duplicate or invalid existing metadata d
   expect(() => patchHtmlAuthoringRecords(duplicate, { field: record }, { tokens: () => scanner.scanHtmlSource(duplicate).tokens })).toThrow('作者数据区重复')
   const invalid = saved.slice(0, data.content.start) + '{"version":1,"records":null}' + saved.slice(data.content.end)
   expect(() => patchHtmlAuthoringRecords(invalid, { field: record }, { tokens: () => scanner.scanHtmlSource(invalid).tokens })).toThrow('作者数据区格式不完整')
+})
+
+it('keeps a merged caption editable without playing back an empty override', () => {
+  const raw = '<html><head></head><body><p data-cw-author-key="field">Original</p></body></html>'
+  const paragraph = { tag: 'p', index: 0, attributes: { 'data-cw-author-key': 'field' } }
+  const caption = { ...record, binding: { ...record.binding, path: [record.binding.path[0], paragraph] } }
+  const saved = patchHtmlAuthoringRecords(raw, { field: caption })
+  const merged = reconcileHtmlRewrite(saved, raw.replace('Original', 'Changed')).source
+  const field = readHtmlAuthoringRecords(merged).field
+  expect(field).toMatchObject({ binding: { baseline: 'Changed' } })
+  expect(field.overrides).toEqual({})
+  expect(merged).not.toContain('cw-html-authoring-consumer')
+  const next = patchHtmlAuthoringRecords(merged, { field: { ...field, overrides: { text: 'Again' } } })
+  expect(next).toContain('cw-html-authoring-consumer')
+  const placed = updateHtmlParagraphLayout(merged.replace('</body>', '<p><img style="--flow-bilateral:1"></p></body>'))
+  expect(placed).toContain('imageLayout.mount(img)')
+  expect(placed).not.toContain('__cwHtmlAuthoringConsumer')
+  expect(readHtmlAuthoringRecords(placed).field).toEqual(field)
 })
 
 it('projects a source-bound offset once and keeps the same record editable in the preview', () => {
