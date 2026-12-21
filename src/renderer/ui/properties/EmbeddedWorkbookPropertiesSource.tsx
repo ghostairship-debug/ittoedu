@@ -111,8 +111,8 @@ export function EmbeddedOfficeSource({ source, name }: { source: WorkspaceSource
   const same = sameSource && mode === link?.mode && (!pinned || commit === link?.commit)
   const pause = sameSource && mode === 'manual' && link?.mode === 'live'
   const location = { path, ...(book && { embedded: book.embedded }), ...(pinned && { commit }) }
-  const selection = JSON.stringify([source.key, workspaceId, mode, path, bookKey(book), commit, link?.version, expanded,
-    expanded ? source.comparisonKey?.() ?? source.version : undefined])
+  const compared = expanded ? source.comparisonKey?.() ?? source.version : undefined
+  const selection = JSON.stringify([source.key, workspaceId, mode, path, bookKey(book), commit, link?.version, expanded, compared])
   const current = useRef(selection)
   current.current = selection
   const locallyEdited = source.locallyEdited || conflict === selection
@@ -164,13 +164,16 @@ export function EmbeddedOfficeSource({ source, name }: { source: WorkspaceSource
     : review ? (design ? '采用来源设计并更新关联' : format === 'docx' ? '按原段落编号更新' : '按原页码更新')
     : same ? '刷新' + object : link ? '更换关联' : '采用并关联'
   const mergeOffice = same && !pinned && (format === 'docx' || format === 'pptx')
-  const disabled = busy || loading || !path || !pause && (!!missing || locallyEdited && !overwrite && !mergeOffice)
+  // The previous link can be stale even when the selected copy is exactly the current workbook.
+  const sameWorkbook = workbook && !!expectedSourceVersion && expectedSourceVersion === compared
+  const needsOverwrite = locallyEdited && !sameWorkbook
+  const disabled = busy || loading || !path || !pause && (!!missing || needsOverwrite && !overwrite && !mergeOffice)
   const adopt = (byAddress = false) => {
-    const options = { overwrite, confirmView: byAddress ? 'address:' + review?.version : review?.version, ...(expectedSourceVersion && { expectedSourceVersion }) }
+    const options = { overwrite: overwrite && !sameWorkbook, confirmView: byAddress ? 'address:' + review?.version : review?.version, ...(expectedSourceVersion && { expectedSourceVersion }) }
     void apply(pause ? { action: 'pause' } : same ? { action: 'refresh', ...options }
       : { action: 'link', ...location, mode, ...options })
   }
-  const confirmOverwrite = locallyEdited && !pause && !(same && pinned) &&
+  const confirmOverwrite = needsOverwrite && !pause && !(same && pinned) &&
     <label className="property-hint"><input type="checkbox" checked={overwrite} disabled={busy}
       onChange={e => allow(e.target.checked)} /> 用来源替换工程内的{object}修改</label>
   const historyPicker = pinned && history.length > 0 && <label className="form-field">历史版本
@@ -250,6 +253,7 @@ export function EmbeddedOfficeSource({ source, name }: { source: WorkspaceSource
         {path && !same && !pause && !missing && <p className="property-hint">{page
           ? '采用后会替换本程序的 HTML 和依赖，网页中的脚本会随程序运行。可撤销。'
           : image ? '沿用画框、裁切和显示效果。图片比例改变时请检查构图。'
+          : sameWorkbook ? '工作簿与工程当前稿相同，只更新关联，可撤销。'
           : '采用后会替换内嵌' + object + '，并更新' + effects + '，可撤销。'}</p>}
         {source.compare && path && !missing && !pause &&
           <button type="button" className="secondary-button" disabled={busy || loading} onClick={() => void compare()}>

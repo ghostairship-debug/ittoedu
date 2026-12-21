@@ -58,13 +58,40 @@ it('offers retention or an explicit address update when a returned label is no l
   expect(h.apply).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'refresh', confirmView: review.version }))
 })
 
-it('loads other projects only on demand, requires an explicit workbook even with no loose Excel files and compares the chosen original', async () => {
+function mockComparisonDialog() {
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) { this.open = true }, close(this: HTMLDialogElement) { this.open = false },
   })
   vi.stubGlobal('desktopAPI', { embeddedWorkbook: async ({ bytes }: { bytes: Uint8Array }) => ({
     snapshot: { inspection: { sheets: [{ name: '报名', cells: [{ cell: 'B2', value: bytes[0] }] }] } },
   }) })
+}
+
+it('relinks a compared copy without authorizing any replacement of local workbook edits', async () => {
+  mockComparisonDialog()
+  const h = panel({ ...ordinary, path: '原稿.xlsx' })
+  const source = { ...h.source, version: 'reviewed', locallyEdited: true }
+  expand(source)
+  await screen.findByRole('option', { name })
+  change('来源工作簿', name)
+  h.compare.mockResolvedValueOnce({ format: 'xlsx', path: name, version: 'other',
+    current: Uint8Array.of(10), incoming: Uint8Array.of(12) })
+  await click('查看差异')
+  const dialog = within(await screen.findByRole('dialog', { name: '查看来源差异' }))
+  expect(dialog.getByRole('button', { name: '更换关联' })).toBeDisabled()
+  expect(dialog.getByRole('checkbox')).not.toBeChecked()
+  h.compare.mockResolvedValueOnce({ format: 'xlsx', path: name, version: 'reviewed',
+    current: Uint8Array.of(10), incoming: Uint8Array.of(10) })
+  await act(async () => { fireEvent.click(dialog.getByRole('button', { name: '重新查看差异' })) })
+  expect(dialog.queryByRole('checkbox')).toBeNull()
+  await act(async () => { fireEvent.click(dialog.getByRole('button', { name: '更换关联' })) })
+  expect(h.apply).toHaveBeenCalledWith(expect.objectContaining({
+    action: 'link', path: name, overwrite: false, expectedSourceVersion: 'reviewed',
+  }))
+})
+
+it('loads other projects only on demand, requires an explicit workbook even with no loose Excel files and compares the chosen original', async () => {
+  mockComparisonDialog()
   const h = panel()
   h.list.mockResolvedValue([])
   expand(h.source)
