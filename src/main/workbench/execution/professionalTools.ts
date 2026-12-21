@@ -32,7 +32,7 @@ const taskModeTool: ModelToolDefinition = { name: TASK_MODE,
 export const loadToolsSchema = z.object({ families: z.array(z.enum(toolFamilies)).max(toolFamilies.length).optional(),
   names: z.array(z.string().min(1)).optional() }).strict()
 export const loadToolsDefinition: ModelToolDefinition = { name: LOAD_TOOLS,
-  description: '空参数读取可用工具族目录；按 names 展开具体工具，或按 families 展开完整相关工具族，已有定义直接使用。披露不限制合法调用，不增加文档或文件授权；未知名称逐项诊断，有效项仍展开。资产库维护按需展开：asset.save（将组件存入库）、asset.import（导入组件归档）、asset.delete（删除库条目）。',
+  description: '空参数读取可用工具族目录；按 names 展开具体工具，或按 families 展开完整相关工具族，已有定义直接使用。工具见后续请求定义，不增加文档或文件授权；未知名称逐项诊断，有效项仍展开。资产库维护按需展开：asset.save（将组件存入库）、asset.import（导入组件归档）、asset.delete（删除库条目）。',
   inputSchema: z.toJSONSchema(loadToolsSchema) as ModelJsonObject }
 
 function disclosedToolName(name: string, current: readonly ModelToolDefinition[]) {
@@ -113,8 +113,6 @@ export class ProfessionalTools {
     const registered = new Set((await this.services.gateway.describe()).map(tool => tool.name))
     for (const name of this.host.keys()) if (initialHostToolVisible(name, 'general')) registered.add(name)
     for (const tool of this.tools) if (!this.host.has(tool.name)) registered.add(tool.name)
-    // WorkflowIntent emits this internal node for a new project. It is never a model definition.
-    if (this.services.files && this.input.workspaceRoot && this.permission !== 'read-only') registered.add('file.create')
     return registered
   }
 

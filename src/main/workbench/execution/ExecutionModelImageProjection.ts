@@ -10,6 +10,40 @@ interface ImagePart {
   image_url: { url: string; detail?: 'auto' | 'low' | 'high' }
 }
 interface OriginalPosition { sourceId: string; imageIndex: number }
+interface Capture { key: string; position: OriginalPosition; note?: ModelJsonObject }
+// Only parts produced from a host-marked automatic overview participate.
+// The tag never enters a provider request or grants access to a resource.
+const captures = new WeakMap<object, Capture>()
+function frameReference(position: OriginalPosition, same?: Capture): ModelJsonObject {
+  const label = same ? '原图同已送捕获 ' + JSON.stringify(same.position) : '已消费的历史画面'
+  const ref = { type: 'text', text: label + '。原图按来源回读 ' + JSON.stringify({
+    source: 'history', sourceId: position.sourceId, imageIndexes: [position.imageIndex] }) }
+  if (same) captures.set(ref, same)
+  return ref
+}
+
+/** With no predecessor this seals a completed turn. While appending to it,
+ * reference a matching retained capture only in the new suffix. */
+export function observationWindow(messages: ModelChatMessage[], prior?: Capture) {
+  let latest = prior
+  const window = messages.slice()
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!
+    if (!Array.isArray(message.content)) continue
+    let content: ModelJsonObject[] | undefined
+    for (const part of message.content) {
+      const frame = part && typeof part === 'object' && captures.get(part)
+      if (!frame) continue
+      latest ??= frame
+      if (!isImage(part) || (prior ? frame.key !== prior.key : frame.key === latest.key)) continue
+      content ??= message.content.slice() as ModelJsonObject[]
+      content[content.indexOf(part as unknown as ModelJsonObject)] = frameReference(frame.position, prior)
+      if (frame.note) content = content.filter(item => item !== frame.note)
+    }
+    if (content) window[i] = { ...message, content }
+  }
+  return { messages: window, latest }
+}
 export interface ModelImageFacts {
   /** Identifies these derived pixels; it is not a new file or a read authority. */
   resourceId: string
@@ -31,11 +65,12 @@ const isImage = (part: unknown): part is ImagePart => !!part && typeof part === 
 export class ExecutionModelImageProjection {
   private readonly cache = new WeakMap<object, { url: string; edge: number; value: Promise<ProjectedImage | null>;
     representation?: { position?: OriginalPosition; parts: ModelJsonObject[] } }>()
-  private readonly overviews = new WeakMap<object, ObservationViewport | undefined>()
+  private readonly overviews = new WeakMap<object, { viewport?: ObservationViewport; key: string }>()
   /** Only host captures. Supply the measured CSS viewport only for a full, isolated HTML preview. */
   markOverview(message: ModelChatMessage, viewport?: ObservationViewport) {
     if (Array.isArray(message.content)) for (const part of message.content)
-      if (isImage(part)) this.overviews.set(part.image_url, viewport)
+      if (isImage(part)) this.overviews.set(part.image_url, { viewport,
+        key: createHash('sha256').update(part.image_url.url).update(JSON.stringify(viewport ?? null)).digest('hex') })
   }
   private positions = new WeakMap<object, OriginalPosition>()
   private originals?: readonly ModelChatMessage[]
@@ -51,6 +86,8 @@ export class ExecutionModelImageProjection {
     signal?: AbortSignal
     /** Keep explicit attachment representations stable across turns. */
     originalMessages?: ReadonlySet<ModelChatMessage>
+    /** Earlier parts are replaced by an accepted compacted prefix. */
+    reuseFrom?: number
   }): Promise<ModelChatMessage[]> {
     input.signal?.throwIfAborted()
     if (input.originals !== this.originals || this.indexed > input.originals.length) {
@@ -65,7 +102,10 @@ export class ExecutionModelImageProjection {
       }
     }
     const result: ModelChatMessage[] = []
-    for (const message of messages) {
+    // Only match raw pixels still in this very window, in forward order.
+    // Appending a later capture cannot rewrite the reference or its first frame.
+    const seen = new Map<string, Capture>()
+    for (const [index, message] of messages.entries()) {
       input.signal?.throwIfAborted()
       if (!Array.isArray(message.content) || input.originalMessages?.has(message)) { result.push(message); continue }
       let changed = false
@@ -78,12 +118,25 @@ export class ExecutionModelImageProjection {
         // A low-detail preview is for the overall layout. Preserve the original
         // viewport and handles, and keep the full-resolution read address.
         const position = this.positions.get(part.image_url)
+        const overview = this.overviews.get(part.image_url)
+        let capture: Capture | undefined
+        if (position && overview && part.image_url.detail !== 'low' && index >= (input.reuseFrom ?? 0)) {
+          const same = seen.get(overview.key)
+          if (same && same.position.sourceId !== position.sourceId) {
+            content.push(frameReference(position, same))
+            changed = true
+            continue
+          }
+          capture = { key: overview.key, position }
+          seen.set(overview.key, capture)
+          captures.set(part, capture)
+        }
         const edge = part.image_url.detail === 'low' ? 768 : 2048
         let cached = this.cache.get(part.image_url)
         if (!cached || cached.url !== part.image_url.url || cached.edge !== edge) {
           const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\r\n]+)$/.exec(part.image_url.url)
           if (!match) { content.push(part as ModelJsonObject); continue }
-          const viewport = position && part.image_url.detail !== 'low' ? this.overviews.get(part.image_url) : undefined
+          const viewport = position && part.image_url.detail !== 'low' ? overview?.viewport : undefined
           const value = (this.options.prepare ?? prepareModelImage)(Buffer.from(match[2]!, 'base64'), match[1]!, input.signal, edge,
             this.overviews.has(part.image_url), viewport).catch(async error => {
             input.signal?.throwIfAborted()
@@ -126,6 +179,7 @@ export class ExecutionModelImageProjection {
         if (Buffer.byteLength(JSON.stringify(represented)) >= Buffer.byteLength(JSON.stringify([part]))) {
           content.push(part as ModelJsonObject); continue
         }
+        if (capture) captures.set(represented[1]!, { ...capture, note: represented[0] })
         cached.representation = { position, parts: represented }
         content.push(...represented)
         changed = true

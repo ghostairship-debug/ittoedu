@@ -1,0 +1,170 @@
+// @vitest-environment node
+import { expect, it } from 'vitest'
+import { agentFileReceipt, projectObservationResult } from '../../src/core/tools/modelToolResult'
+import { contextReadSchema, readContextMessage } from '../../src/main/workbench/execution/ContextReadTool'
+
+const read = { tool: 'file.read', input: { source: 'history', sourceId: 'run:current:tool:preview' } }
+const operation = { tool: 'file.read', input: { source: 'operation', ticket: 'call-123' } }
+const actionReceipt = { application: 'applied', observation: 'complete', dispatch: 'dispatched', goal: 'unverified',
+  trustedInputDispatched: true, hitPoint: { x: 30, y: 45 }, targetRect: { x: 0, y: 10, width: 54, height: 60 } }
+const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
+function frame(generation: number) {
+  const elements = Array.from({ length: 140 }, (_, index) => ({
+    handle: 'item-' + index, label: '选项 ' + index, role: 'button', tag: 'button', text: '选项 ' + index, editable: false,
+    rect: { x: 0, y: index * 20, width: 60, height: 20 },
+  }))
+  const data = { source: 'live-html-preview', generation, identity: { documentId: 'work', epoch: 'e', revision: 5,
+    leaseId: 'lease', loadId: 'render', runId: 'current', bindingVersion: 2, url: 'file:///work.html' },
+    viewport: { width: 800, height: 640 }, structure: ['初始内容'], elements, errors: [] as string[] }
+  return { kind: 'read' as const, data: { ...data, elementsPage: { offset: 0, total: 140, query: '' }, fullObservation: data } }
+}
+
+it('sends changed controls, new and removed text, and a direct path to the full captured list', () => {
+  const previous = frame(1), current = frame(2)
+  const last = current.data.elements.at(-1)!
+  last.label = '保存成功'
+  last.handle = 'new'
+  current.data.structure[0] = '已保存'
+  const result = { ...current, data: { ...current.data, actionReceipt } }
+  const original = structuredClone(result)
+  expect(bytes(projectObservationResult('view.observe', previous, { read }))).toBeLessThanOrEqual(6144)
+  const sent = projectObservationResult('view.check', result, { read, previous })
+  expect(bytes(sent)).toBeLessThanOrEqual(3072)
+  expect(sent).toMatchObject({ data: { actionReceipt, elements: [{ handle: 'new', label: '保存成功' }],
+    structure: ['已保存'], window: { since: 1, changed: 1, removedText: ['初始内容'], invalidated: ['item-139'] },
+    fullObservationSource: { read } } })
+  expect(result).toEqual(original)
+  const sourceId = read.input.sourceId + '#/data/fullObservation/elements'
+  let body = ''
+  do {
+    const page = readContextMessage({ role: 'tool', content: JSON.stringify(result) },
+      contextReadSchema.parse({ sourceId, offset: body.length, maxChars: 3000 }))
+    body += page.data.text
+    if (!page.data.truncated) break
+    expect(page.data.nextOffset).toBe(body.length)
+  } while (true)
+  expect(JSON.parse(body)).toEqual(current.data.elements)
+})
+
+it('does not carry a baseline into a new load or an explicit query, or compact requested full detail', () => {
+  const previous = frame(2), current = frame(3)
+  const result = { ...current, data: { ...current.data, actionReceipt } }
+  for (const change of [{ identity: { ...current.data.identity, loadId: 'new-load' } },
+    { viewport: { width: 500, height: 800 } }, { elementsPage: { query: '选项', offset: 0 } }]) {
+    const value = projectObservationResult('view.check', { ...result, data: { ...result.data, ...change } }, { previous, read: operation })
+    expect(value).toMatchObject({ data: { fullObservationSource: { read: operation }, elements: expect.arrayContaining([expect.objectContaining({ handle: 'item-0' })]) } })
+    expect(value).not.toHaveProperty('data.window.since')
+  }
+  expect(projectObservationResult('view.observe', current, { read, detail: 'high' })).toBeUndefined()
+  expect(projectObservationResult('file.read', current, { read })).toBeUndefined()
+  expect(projectObservationResult('view.observe', current, {})).toBeUndefined()
+})
+
+it('retains the final hit, a prior issue and an exact failure while omitting successful intermediate frames', () => {
+  const first = frame(2), last = frame(4)
+  first.data.errors.push('控件被遮挡')
+  const steps = [first, frame(3), last].map((result, index) => ({ index, tool: 'view.click', result }))
+  const check = { status: 'failed', observationStep: 2, initial: frame(1), steps: [...steps,
+    { index: 3, tool: 'view.input', result: { kind: 'error', code: 'blocked', message: '无法输入', data: {
+      actionReceipt: { ...actionReceipt, application: 'not_applied', trustedInputDispatched: false } } } }] }
+  const sent = projectObservationResult('view.check', { ...last, data: { ...last.data, check } }, { read })
+  expect(bytes(sent)).toBeLessThanOrEqual(3072)
+  expect(sent).toMatchObject({ data: { check: { status: 'failed', observationStep: 2, stepCount: 4,
+    steps: [{ index: 0, errors: ['控件被遮挡'] }, { index: 3, code: 'blocked', actionReceipt: {
+      application: 'not_applied', trustedInputDispatched: false, hitPoint: actionReceipt.hitPoint } }] } } })
+  expect(JSON.stringify(sent)).not.toContain('"fullObservation":')
+  expect(check.steps[0]!.result).toBe(first)
+})
+
+it('keeps unknown outcomes and their read source when diagnostics alone exceed the budget', () => {
+  const current = frame(2)
+  const result = { ...current, data: { ...current.data, errors: ['完整日志'.repeat(4000)],
+    actionReceipt: { ...actionReceipt, application: 'unknown', observation: 'failed' } } }
+  const sent = projectObservationResult('view.check', result, { read: operation })
+  expect(bytes(sent)).toBeLessThanOrEqual(3072)
+  expect(sent).toMatchObject({ data: { actionReceipt: { application: 'unknown', observation: 'failed' },
+    identity: current.data.identity, fullObservationSource: { read: operation }, partial: true } })
+})
+
+it('compares complete pages when a button outside the first page changes', () => {
+  const previous = frame(1), after = frame(2)
+  after.data.elements.at(-1)!.label = '最后一项已完成'
+  const result = { ...after, data: { ...after.data, elements: after.data.elements.slice(0, 120),
+    actionReceipt, check: { status: 'unverified', steps: [{ index: 0, tool: 'view.click', result: after }] } } }
+  expect(projectObservationResult('view.check', result, { read, previous })).toMatchObject({
+    data: { elements: [{ handle: 'item-139', label: '最后一项已完成' }], window: { total: 140, changed: 1, removed: 0 } },
+  })
+})
+
+it('keeps distinct controls in reading order after a dense grid, including unseen choices after a one-row query', () => {
+  const { data } = frame(1)
+  const cells = data.elements.slice(0, 117).map((item, i) => ({ ...item, role: 'gridcell', label: '格子 ' + i, text: '',
+    rect: { x: i % 13 * 24, y: Math.floor(i / 13) * 24, width: 24, height: 24 } }))
+  const elements = [...cells,
+    { ...cells[0]!, handle: 'next', role: 'button', text: '下一步', label: '下一步' },
+    { ...cells[0]!, handle: 'icon', role: 'button', label: '撤销' },
+    { ...cells[0]!, handle: 'name', role: 'textbox', tag: 'input', label: '名称', editable: true, value: '作者手改' }]
+  const snapshot = { ...data.fullObservation, elements }
+  const initial = { kind: 'read' as const, data: { ...snapshot, fullObservation: snapshot,
+    elementsPage: { query: '', offset: 0, total: elements.length } } }
+  const queried = { ...initial, data: { ...initial.data, elements: [cells[116]!],
+    elementsPage: { query: '格子 116', offset: 0, total: 1 } } }
+  const changed = { ...cells[116]!, handle: 'selected', label: '已选中' }
+  const after = { ...snapshot, generation: 2, elements: elements.map((item, i) => i === 116 ? changed : item) }
+  const action = { ...initial, data: { ...initial.data, ...after, fullObservation: after, actionReceipt } }
+  const first = projectObservationResult('view.observe', initial, { read })
+  const next = projectObservationResult('view.check', action, { previous: queried, read })
+  expect(next).toMatchObject({ data: { window: { since: 1, changed: 1 }, actionReceipt,
+    elements: expect.arrayContaining([expect.objectContaining({ handle: 'selected', label: '已选中' })]) } })
+  for (const result of [first, next]) {
+    expect(result).toMatchObject({ data: { fullObservationSource: { read, notice: expect.stringContaining('#/data/fullObservation/elements') } } })
+    if (result?.kind !== 'read') throw new Error('Expected a projected observation')
+    const { elements: rows } = result.data as { elements: { handle: string }[] }
+    expect(rows.slice(-3)).toMatchObject([{ handle: 'next', label: '下一步' }, { handle: 'icon', label: '撤销' },
+      { handle: 'name', editable: true, value: '作者手改' }])
+    expect(rows.map(row => row.handle)).not.toContain('item-115')
+  }
+  const sourceId = read.input.sourceId + '#/data/fullObservation/elements/115'
+  const item = readContextMessage({ role: 'tool', content: JSON.stringify(action) }, contextReadSchema.parse({ sourceId }))
+  expect(JSON.parse(item.data.text)).toEqual(cells[115])
+})
+
+it('suppresses only a known creation echo, leaving edits and cursors intact', () => {
+  const input = { mode: 'create', content: '原始草稿' }
+  const metadata = { writableTarget: 'current', authoring: { rawLength: 4 }, nextCursor: 'c' }
+  for (const field of ['text', 'markdown']) {
+    const create = (content: string, truncated: boolean) => ({ kind: 'read' as const,
+      data: { version: '1', target: 'doc', [field]: { ...metadata, content, truncated } } })
+    for (const [content, truncated] of [['原始草稿', false], ['原始', true]] as const) {
+      const result = create(content, truncated)
+      expect(agentFileReceipt('file.write', result, input)).toEqual({ kind: 'read', data: { version: '1', target: 'doc',
+        [field]: { ...metadata, truncated, inputPrefixChars: content.length } } })
+      expect(agentFileReceipt('file.read', result, input)).toBe(result)
+      expect(agentFileReceipt('file.write', result, { ...input, mode: 'replace' })).toBe(result)
+      expect(result.data[field]).toHaveProperty('content', content)
+    }
+    for (const edited of [create('原始', false), create('手改', true), create('原始手改', false)])
+      expect(agentFileReceipt('file.write', edited, input)).toBe(edited)
+  }
+})
+
+it('keeps the failed step and last observed step when a second click returns an oversized error', async () => {
+  const { executeViewCheck } = await import('../../src/core/tools/ViewActionTools')
+  const first = frame(2)
+  first.data.elements[0]!.label = '继续'
+  const blocked = { operationId: 'second-click', dispatch: 'dispatched', application: 'not_applied',
+    observation: 'not_requested', goal: 'unverified', reason: 'covered-element' }
+  const message = '点击被遮挡'.repeat(5000)
+  const result = await executeViewCheck({ detail: 'state', steps: [
+    { action: 'click', target: { label: '选项 0' }, expect: { label: '继续' } },
+    { action: 'click', target: { label: '继续' } },
+  ] }, async () => frame(1), async index => index === 0
+    ? { ...first, data: { ...first.data, actionReceipt } }
+    : { kind: 'error', code: 'preview-action-failed', message, data: { actionReceipt: blocked } }, () => null)
+  const sent = projectObservationResult('view.check', result, { read, detail: 'state' })
+  expect(bytes(sent)).toBeLessThanOrEqual(3072)
+  expect(sent).toMatchObject({ data: { actionReceipt: blocked, fullObservationSource: { read },
+    check: { status: 'failed', observationStep: 0, stepCount: 2,
+      steps: expect.arrayContaining([expect.objectContaining({ index: 1, tool: 'view.click', code: 'preview-action-failed' })]) } } })
+  expect(result).toHaveProperty('data.check.steps.1.result.message', message)
+})

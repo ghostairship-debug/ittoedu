@@ -23,8 +23,10 @@ import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionR
 import { executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
-import { observationModelMessage } from '../../src/main/workbench/execution/observationModelInput'
-import type { ObservationResult } from '../../src/shared/workbench/toolPorts'
+import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
+import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
 import type { AgentFileService } from '../../src/core/tools/AgentFileTools'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
@@ -1061,61 +1063,79 @@ it.each(['stop', 'steer'] as const)('preserves unexecuted length drafts before a
 
 
 it.each([false, true])('reads a stopped run exact full observation and original PNG from its retained tool source on Continue (clip=%s)', async clip => {
-  const waiting = deferred()
-  let phase = 0, turns = 0, sourceId = ''
+  const directory = await mkdtemp(path.join(tmpdir(), 'stopped-observation-'))
+  cleanups.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
+  const host = new DocumentHostService(path.join(directory, 'documents'))
+  const snapshot = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('原图回读'),
+    resources: { assets: {}, components: {} } }, 'preview.glx')
+  const images = new ObservationImageStore(directory)
   const png = await sharp({ create: { width: 3, height: 2, channels: 4, background: '#ff0000' } }).png().toBuffer()
   const imageDataUrl = `data:image/png;base64,${png.toString('base64')}`
+  let captures = 0, resourceId = ''
+  host.tools.configureHostServices({ observations: new ViewObservationService({
+    images, snapshot: id => host.internalAPI.read(id),
+    captureIsolated: async () => { throw new Error('已有交互观察，不应另行捕获') },
+    observeInteractive: async ({ runId, identity }) => {
+      captures++
+      const image = await images.put(runId, png, 3, 2)
+      resourceId = image.resourceId
+      return { source: 'isolated-published', identity, image, coverage: { width: 3, height: 2 },
+        structure: ['完整观察独有文字'], diagnostics: [], generation: 1,
+        elements: ['第一项', '第二项'].map((text, index) => ({ handle: `original-${index}`, tag: 'button',
+          role: '', label: text, text, editable: false, rect: { x: 2 * index, y: 0, width: 1, height: 1 } })) }
+    },
+  }) })
+  const waiting = deferred()
+  let turns = 0, sourceId = '', reread!: ModelRequest
   const provider: ModelProvider = { async *stream(request, options) {
     turns++
-    if (phase === 0 && turns === 1) yield response(request, '捕获一个裁剪观察', [{ name: 'view.observe', input: { target: 'fixture', purpose: 'diagnostic' } }])
-    else if (phase === 0) {
+    if (turns === 1) {
+      const refs = String(request.messages.find(message => String(message.content).startsWith('本次固定文档与权限'))!.content)
+      const [{ target }] = JSON.parse(refs.slice(refs.indexOf('：') + 1))
+      yield response(request, '观察当前页', [{ name: 'view.observe', input: { target, purpose: 'diagnostic',
+        ...(clip && { clip: { x: 0, y: 0, width: 1, height: 1 } }) } }])
+    } else if (turns === 2) {
       const receipt = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content))
       sourceId = receipt.data.fullObservationSource.sourceId
       expect(receipt.data).not.toHaveProperty('fullObservation')
+      expect(JSON.stringify(receipt)).not.toContain(png.toString('base64'))
       waiting.resolve()
       await new Promise<void>(resolve => options?.signal?.addEventListener('abort', () => resolve(), { once: true }))
-    } else if (turns === 1) yield response(request, '从同任务原始回执读取完整结构和原图', [{ name: 'context.read', input: { sourceId, maxChars: 20000, imageIndexes: [0] } }])
-    else {
-      const receipt = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content))
-      expect(receipt.data).toMatchObject({ sourceId, imagesPrepared: 1, images: [{ resourceId: 'original-png' }] })
-      const data = JSON.parse(receipt.data.text).data
-      expect((data.fullObservation ?? data).elements).toHaveLength(2)
-      expect(receipt.data.text).not.toContain(png.toString('base64'))
-      expect(request.messages.some(message => Array.isArray(message.content) && message.content.some(part => part && typeof part === 'object'
-        && !Array.isArray(part) && part.type === 'image_url' && (part.image_url as { url?: string })?.url === imageDataUrl))).toBe(true)
+    } else if (turns === 3) {
+      yield response(request, '从同任务原始回执读取完整结构和原图', [{ name: 'file.read',
+        input: { source: 'history', sourceId, maxChars: 20000, imageIndexes: [0] } }])
+    } else {
+      reread = request
       yield response(request, '原完整结构与原PNG已精确读回，未重新观察。')
     }
   } }
-  const h = await fixture(provider), snapshot = h.session.read(), execute = h.gateway.execute.bind(h.gateway)
-  vi.spyOn(h.gateway, 'execute').mockImplementation(async (runId, callId, call) => {
-    if (call.name !== 'view.observe') return execute(runId, callId, call)
-    const full = { source: 'live', identity: { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: 0, locationId: 'fixture-location' },
-      coverage: { width: 3, height: 2 }, structure: ['完整观察独有文字'], diagnostics: [], generation: 1,
-      image: { resourceId: 'original-png', mimeType: 'image/png', width: 3, height: 2, byteLength: png.byteLength }, imageDataUrl,
-      elements: [{ handle: 'original-one', text: '第一项' }, { handle: 'original-two', text: '第二项' }] }
-    const { imageDataUrl: _privatePixels, ...publicFull } = full
-    return { kind: 'read', data: clip ? { ...publicFull, image: { resourceId: 'cropped-png', mimeType: 'image/png', width: 1, height: 1 },
-      originalImage: full.image, elements: [full.elements[0]], fullObservation: full } : publicFull }
-  })
-  const resource = vi.spyOn(h.gateway, 'readObservationResource').mockRejectedValue(new Error('旧资源 owner 已清理'))
-  const first = await h.engine.start(h.input)
-  await waiting.promise
-  const stopped = (await h.engine.stop(first.runId))!
+  const engine = new ExecutionEngine({ provider, registry: host.registry, gateway: host.tools,
+    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  cleanups.push(() => engine.shutdown())
+  const first = await engine.start({ conversationId: 'conversation', taskId: 'observe', instruction: '查看当前页', selection,
+    documents: [{ documentId: snapshot.documentId, writable: [] }] })
+  await Promise.race([waiting.promise, engine.wait(first.runId).then(run => { throw new Error(JSON.stringify(run.failure ?? run.tools)) })])
+  const stopped = (await engine.stop(first.runId))!
   expect(stopped.status).toBe('stopped')
-  if (clip) expect(stopped.tools[0].result).toMatchObject({ kind: 'read', data: { fullObservation: { imageDataUrl } } })
-  else {
-    // Seed the carrier's original full-image message using the same host builder;
-    // ordinary captures already store these bytes once instead of in fullObservation.
-    const observation = (stopped.tools[0].result as Extract<NonNullable<typeof stopped.tools[0]['result']>, { kind: 'read' }>).data as ObservationResult
-    stopped.messages.push(observationModelMessage({ toolCallId: stopped.tools[0].providerCallId, target: 'fixture', observation, bytes: png }))
-    await new ExecutionRunStore(path.join(h.directory, 'runs')).save(stopped)
-  }
-  phase = 1; turns = 0
-  const resumed = await h.engine.resume(stopped.runId, { ...stopped.input, taskId: 'read-retained-observation' }), ended = await h.engine.wait(resumed.runId)
+  expect(stopped.tools.map(tool => tool.call.name)).toEqual(['view.observe'])
+  if (clip) expect(stopped.tools[0].result).toMatchObject({ kind: 'read', data: { image: { width: 1, height: 1 }, fullObservation: { imageDataUrl } } })
+  await expect(images.read(first.runId, resourceId)).rejects.toThrow()
+  const resource = vi.spyOn(host.tools, 'readObservationResource')
+  const resumed = await engine.resume(stopped.runId, { ...stopped.input, taskId: 'read-retained-observation' })
+  const ended = await engine.wait(resumed.runId)
   expect(ended.failure).toBeUndefined()
-  expect(ended.tools.map(tool => tool.call.name)).toEqual(['context.read'])
+  expect(ended.tools.map(tool => tool.call.name)).toEqual(['file.read'])
   expect(resource).not.toHaveBeenCalled()
-  expect(h.session.read().revision).toBe(0)
+  expect(captures).toBe(1)
+  const receipt = JSON.parse(String(reread.messages.filter(message => message.role === 'tool').at(-1)!.content))
+  expect(receipt.data).toMatchObject({ sourceId, imagesPrepared: 1, images: [{ resourceId }] })
+  const data = JSON.parse(receipt.data.text).data
+  expect((data.fullObservation ?? data).elements.map((item: { handle: string }) => item.handle)).toEqual(['original-0', 'original-1'])
+  expect(JSON.stringify(receipt)).not.toContain(png.toString('base64'))
+  expect(reread.messages.some(message => Array.isArray(message.content) && message.content.some(part => part && typeof part === 'object'
+    && !Array.isArray(part) && part.type === 'image_url' && (part.image_url as { url?: string })?.url === imageDataUrl
+    && (part.image_url as { detail?: string })?.detail === 'high'))).toBe(true)
+  expect((await host.internalAPI.read(snapshot.documentId)).revision).toBe(snapshot.revision)
 })
 
 

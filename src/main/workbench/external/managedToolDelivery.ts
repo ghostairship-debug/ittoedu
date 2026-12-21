@@ -1,7 +1,6 @@
 import { MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from '../../../core/tools/modelDeliveryBudget'
-import { viewCheckModelResult } from '../../../core/tools/modelToolResult'
+import { projectObservationResult, viewCheckModelResult } from '../../../core/tools/modelToolResult'
 import type { PreparedToolImage, ToolResult } from '../../../shared/workbench/tools'
-import { htmlObservationOverview } from '../execution/ExecutionContextProjection'
 import { prepareModelImage } from '../execution/ExecutionModelImageProjection'
 import type { HtmlActionObservation } from '../observation/HtmlActionService'
 
@@ -21,18 +20,9 @@ export function managedHtmlOverview(name: string, result: ToolResult) {
   return page
 }
 
-export function managedObservationText(result: ToolResult, page: Partial<HtmlActionObservation>, ticket?: string): ToolResult {
-  const overview = htmlObservationOverview(page)
-  if (!overview || result.kind !== 'read') return result
-  const fallback = 'check' in page ? { ...result, data: page } : result
-  const defaults = '省略的 currentUrl 与帧 URL 同 identity.url。元素默认 label=text、role 为空、editable=false。操作请用最新句柄。'
-  const data = { ...overview, defaults, ...(ticket && { originalRead: managedOperationRead(ticket, ['data']) }) }
-  const compact = { ...result, data }
-  // Only full, addressable pages can switch layout. On overflow let the
-  // existing budget expose omission paths into the original receipt.
-  if (!modelJsonFits(compact, MODEL_DELIVERY_BYTES)) return fallback
-  const { fullObservation: _full, ...original } = page as Partial<HtmlActionObservation> & { fullObservation?: unknown }
-  return modelJsonBytes(data) < modelJsonBytes(original) ? compact : fallback
+export function managedObservationResult(name: string, result: ToolResult, ticket: string, detail: unknown,
+  previous?: ToolResult, read: { tool: string; input: Record<string, unknown> } = managedOperationRead(ticket, ['data'])) {
+  return projectObservationResult(name, result, { detail, previous, read })
 }
 
 /** Keep the original metadata and a same-ticket address. A failed or larger
@@ -51,6 +41,6 @@ export async function managedObservationPreview(page: Partial<HtmlActionObservat
   if (!modelJsonFits({ ...receipt, kind: 'read', data: { ...data, modelImage } }, MODEL_DELIVERY_BYTES)) return
   const url = projected.image.image_url.url
   const encoded = url.slice(url.indexOf(',') + 1)
-  if (encoded.length + 2 * modelJsonBytes(modelImage) >= 4 * Math.ceil(image.bytes.byteLength / 3)) return
+  if (encoded.length + modelJsonBytes(modelImage) >= 4 * Math.ceil(image.bytes.byteLength / 3)) return
   return { modelImage, content: { type: 'image' as const, data: encoded, mimeType } }
 }

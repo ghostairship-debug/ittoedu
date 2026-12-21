@@ -1,3 +1,5 @@
+import type { ToolResult } from '../../../shared/workbench/tools'
+import type { ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
 import type { ModelChatMessage } from '../../../shared/workbench/modelProvider'
 import type { ObservationResult } from '../../../shared/workbench/toolPorts'
 import { createHash } from 'node:crypto'
@@ -14,16 +16,20 @@ export interface ObservationModelInput {
   detail?: 'auto' | 'low' | 'high'
 }
 
+function observationPng(image: ObservationResult['image'], bytes: Uint8Array): string {
+  if (image.mimeType !== 'image/png' || bytes.byteLength !== image.byteLength
+    || !Buffer.from(bytes.subarray(0, 8)).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
+    throw new Error('观察图像资源与回执不符')
+  return `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`
+}
+
 /** Caller appends these only after every tool receipt of the same assistant turn. */
 export function observationModelMessage(input: ObservationModelInput): ModelChatMessage {
   const { observation, bytes } = input
-  if (observation.image.mimeType !== 'image/png' || bytes.byteLength !== observation.image.byteLength
-    || !Buffer.from(bytes.subarray(0, 8)).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
-    throw new Error('观察图像资源与回执不符')
   const identity = observation.identity
   return { role: 'user', content: [
     { type: 'text', text: `工具 ${input.toolName ?? 'view.observe'} 的真实画面。toolCallId=${input.toolCallId}; ${input.checkStep === undefined ? '' : `check.steps[${input.checkStep}]; `}target=${input.target}; documentId=${identity.documentId}; epoch=${identity.epoch}; revision=${identity.revision}; locationId=${identity.locationId}; viewGeneration=${identity.viewGeneration ?? ''}; generation=${observation.generation ?? ''}; resourceId=${observation.image.resourceId}; source=${observation.source}。这是捕获时的画面；操作只使用最新观察回执的元素句柄。` },
-    { type: 'image_url', image_url: { url: `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`, detail: input.detail ?? 'auto' } },
+    { type: 'image_url', image_url: { url: observationPng(observation.image, bytes), detail: input.detail ?? 'auto' } },
   ] }
 }
 
@@ -47,6 +53,54 @@ export function appendObservationModelMessages(messages: ModelChatMessage[], obs
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 export const observationTools = ['view.observe', 'view.click', 'view.input', 'view.check', 'html.observe', 'html.navigate', 'html.click', 'html.input']
+
+/** Only the last usable frame is delivered as a message. Keep earlier captures
+ * in their own receipt before the preview releases its temporary resources. */
+export async function retainCheckImages(result: ToolResult,
+  read: (resourceId: string) => Promise<{ bytes: Uint8Array; mimeType: string }>): Promise<ToolResult> {
+  if (result.kind !== 'read' || !record(result.data)) return result
+  const check = result.data.check as ViewCheckReceipt | undefined
+  if (!check?.steps.length) return result
+  const delivered = record(result.data.image) ? result.data.image.resourceId : undefined
+  const retain = async (frame: ToolResult): Promise<ToolResult> => {
+    if (frame.kind !== 'read' || !record(frame.data) || frame.data.imageDataUrl) return frame
+    const image = frame.data.image as ObservationResult['image'] | undefined
+    if (!image || image.resourceId === delivered) return frame
+    try {
+      const { bytes, mimeType } = await read(image.resourceId)
+      if (mimeType !== image.mimeType) return frame
+      return { ...frame, data: { ...frame.data, imageDataUrl: observationPng(image, bytes) } }
+    } catch { return frame } // An unavailable capture cannot change a settled action.
+  }
+  const initial = check.initial && await retain(check.initial)
+  const steps = []
+  for (const step of check.steps) steps.push({ ...step, result: await retain(step.result) })
+  return { ...result, data: { ...result.data, check: { ...check, initial, steps } } }
+}
+
+export function retainedCheckImage(check: ViewCheckReceipt, resourceId: string): string | undefined {
+  for (const frame of [check.initial, ...check.steps.map(step => step.result)]) {
+    if (frame?.kind !== 'read' || !record(frame.data) || !record(frame.data.image)) continue
+    if (frame.data.image.resourceId === resourceId && typeof frame.data.imageDataUrl === 'string') return frame.data.imageDataUrl
+  }
+}
+
+// Clip originals are retained with the journal. Keep their bytes out of
+// textual rereads, including individual frames inside a view.check receipt.
+export function observationTextResult(result: ToolResult): ToolResult {
+  if (result.kind !== 'read' || !record(result.data)) return result
+  const { imageDataUrl: _image, ...data } = result.data
+  if (record(data.fullObservation) && 'imageDataUrl' in data.fullObservation) {
+    const { imageDataUrl: _pixels, ...facts } = data.fullObservation
+    data.fullObservation = facts
+  }
+  const check = data.check as ViewCheckReceipt | undefined
+  if (Array.isArray(check?.steps)) data.check = { ...check,
+    initial: check.initial && observationTextResult(check.initial),
+    steps: check.steps.map(step => ({ ...step, result: observationTextResult(step.result) })) }
+  return { ...result, data }
+}
+
 const observationWireNames = new Set(observationTools.flatMap(name => [name, modelToolWireName(name),
   `tool_${createHash('sha256').update(name).digest('hex').slice(0, 48)}`]))
 interface WorkingObservation {

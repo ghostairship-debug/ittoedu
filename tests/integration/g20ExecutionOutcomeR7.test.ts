@@ -9,7 +9,6 @@ import { AgentFileService } from '../../src/main/workbench/execution/AgentFileSe
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { TEXT_DEFINITION, textDataEdit } from '../../src/components/text/adapters'
 import { createTextComponentData } from '../../src/components/text/data'
-import { htmlImportReceiptResult } from '../../src/core/tools/HtmlImportTools'
 import { executionCompletionIssues, executionExitDecision, hasUnresolvedToolFailure, newFileDeliveryFacts, persistedToolWork, runEndSummary, serviceToolOutcome, toolFailed, unrecoveredReconcileRuntimeFailure } from '../../src/main/workbench/execution/executionOutcome'
 import { applicationEventFacts, committedFact } from '../../src/main/workbench/execution/executionToolFacts'
 import type { ContentApplyResult } from '../../src/core/contentApply/planning/types'
@@ -352,15 +351,10 @@ it('preserves ordinary unsaved editing and an intentionally empty new file witho
   expect(runEndSummary(stopped)).toContain('仅有创建回执、未见课件内容提交：lesson.h5lesson')
 })
 
-it('distinguishes a cancelled import from failure and still reports a committed operation first', () => {
-  expect(htmlImportReceiptResult({ operationId: 'cancel', status: 'cancelled', reason: 'stopped', pages: [] }))
-    .toMatchObject({ kind: 'error', code: 'html-import-cancelled' })
-  expect(serviceToolOutcome('html.import', htmlImportReceiptResult({ operationId: 'cancel', status: 'cancelled', reason: 'stopped', pages: [] })))
-    .toMatchObject({ status: 'stopped' })
+it('reads cancelled and committed HTML import history and preserves the delivery failure', () => {
+  expect(serviceToolOutcome('html.import', error('html-import-cancelled'))).toMatchObject({ status: 'stopped' })
   const applied = appliedLesson().result!
-  if (applied.kind !== 'document-operation' || applied.result.status !== 'applied') throw new Error('fixture')
-  expect(htmlImportReceiptResult({ operationId: 'done', status: 'applied', revision: 1, pages: [], commit: applied.result }))
-    .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+  expect(committedFact('html.import', applied)).toMatchObject({ documentId: 'lesson', status: 'applied' })
   const parent = { kind: 'read' as const, data: { status: 'imported', saved: false, import: applied, saveError: '目标路径暂不可写' } }
   expect(committedFact('course.createFromHtml', parent)).toMatchObject({ documentId: 'lesson', status: 'applied' })
   expect(persistedToolWork('course.createFromHtml', parent)).toBe(true)

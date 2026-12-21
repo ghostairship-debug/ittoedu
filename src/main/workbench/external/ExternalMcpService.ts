@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import path from 'node:path'
 import { z } from 'zod'
@@ -22,6 +23,7 @@ import type { LocalToolRunIntent, LocalToolRunPreview } from '../../../shared/wo
 import type { ConversationStore } from '../conversations/ConversationStore'
 import { executionContextCapabilityProfile, executionContextToolProfile } from '../execution/ExecutionContextProjection'
 import { pendingRewriteSource } from '../execution/AgentFileText'
+import { observationTextResult, observationTools } from '../execution/observationModelInput'
 import { continueDocumentTargets } from '../execution/continuationTargets'
 import { McpProtocolError, ResidentMcpServer, type ResidentMcpCall, type ResidentMcpClientInfo, type ResidentMcpHandler } from './ResidentMcpServer'
 import type { ResidentMcpSettingsStore } from './ResidentMcpSettings'
@@ -30,7 +32,7 @@ import type { AcpHandoffReadInput } from '../../../shared/workbench/acp'
 import type { TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
 import type { ExecutionStart } from '../../../shared/workbench/execution'
 import { acpHandoffReadSchema } from './acp/AcpHandoffFacts'
-import { managedHtmlOverview, managedObservationPreview, managedObservationText, managedOperationRead } from './managedToolDelivery'
+import { managedHtmlOverview, managedObservationPreview, managedObservationResult, managedOperationRead } from './managedToolDelivery'
 import { mcpObjectInputSchema } from './mcpObjectInputSchema'
 
 export interface ExternalApproval {
@@ -129,6 +131,7 @@ interface Session {
   /** Child receipts of composite calls (course.createFromHtml), keyed by their host-assigned call id. */
   children: Map<string, ToolResult>
   notices: string[]; listChanged: boolean
+  structuredContent?: boolean; refreshTools?: boolean; publishedTools?: readonly unknown[]
   /** Non-authoritative disclosure hint, frozen by the first precise workbench.state in this run; never a grant. */
   toolProfileFrozen: boolean
   toolProfile: InitialToolProfile; loadedHostFamilies: Set<string>; loadedHostNames: Set<string>
@@ -502,7 +505,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
     } finally { session.transitioning = false }
   }
 
-  initialize(client: ResidentMcpClientInfo): Promise<{ sessionId: string; instructions: string }> {
+  initialize(client: ResidentMcpClientInfo): ReturnType<ResidentMcpHandler['initialize']> {
     if (this.closing || this.state !== 'running') return Promise.reject(new McpProtocolError(-32001, '外部连接尚未启动或已停止'))
     const pending = this.serial(() => this.openSession(client, this.sessionGeneration))
     this.requests.add(pending)
@@ -515,7 +518,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
       operations: [], children: new Map(), notices: [], listChanged: false, toolProfileFrozen: false, toolProfile: 'general',
       loadedHostFamilies: new Set(), loadedHostNames: new Set(), authority: Promise.resolve(), transitioning: false, boundDocumentIds: [] }
   }
-  private async openSession(client: ResidentMcpClientInfo, generation: number): Promise<{ sessionId: string; instructions: string }> {
+  private async openSession(client: ResidentMcpClientInfo, generation: number): ReturnType<ResidentMcpHandler['initialize']> {
     if (this.closing || this.state !== 'running') throw new McpProtocolError(-32001, '外部连接尚未启动或已停止')
     const managedGeneration = this.managedGeneration
     const settings = await this.options.settings.read()
@@ -534,13 +537,16 @@ export class ExternalMcpService implements ResidentMcpHandler {
       throw new McpProtocolError(-32001, '外部连接已停止或更新，请重新连接')
     }
     session.listChanged = false
+    session.structuredContent = client.structuredContent === true
+    session.refreshTools = !this.managedAgent && client.listChanged === true
     this.sessions.set(session.sessionId, session)
     if (this.managedAgent) return { sessionId: session.sessionId, instructions: '' }
-    return { sessionId: session.sessionId, instructions: [
+    return { sessionId: session.sessionId, listChanged: session.refreshTools, instructions: [
       this.options.managedConversation
         ? `已连接到正在运行的果铃，本连接用于工作空间「${session.workspaceName}」（${session.workspaceRoot}）内的 ACP 任务。工具清单仅声明宿主已接通的能力；每轮工具调用仍受当前用户任务、权限和文档范围约束，空闲或撤权时不可执行。`
         : `已连接到正在运行的果铃。本会话绑定工作空间「${session.workspaceName}」（${session.workspaceRoot}），权限为「${permissionLabels[session.permission]}」，由果铃主进程执行。`,
-      '用 file.* 按路径在空间内打开、新建、读写文件与文档；打开后用返回的 target 句柄调用读取和编辑工具。tools.load({}) 发现可用能力，按 names 或 families 取得所需定义；固定工具表或旧参数的客户端可用 tools.call({name,input}) 调用规范工具。已有工具直接使用。',
+      '用 file.* 按路径在空间内打开、新建、读写文件与文档。已有工具直接使用。tools.load({}) 发现可用能力，按 names 或 families 展开。'
+        + (session.refreshTools ? '目录变化后通过 tools/list 刷新定义。' : '固定工具表或旧参数可用 tools.call({name,input}) 调用返回的规范工具。'),
       this.options.managedConversation
         ? '指定 Skill 随任务提供，缺失或需查方法时用 skills.read。普通创作可直接使用现有工具。采用图片时复用原图，可通过回复图片块或工作空间内的图片文件链接交回，无需再次生成。'
         : '任务指定 Skill 或需要查阅方法时，可在授权范围内用 skills.list 查看目录，用 skills.read 读取所需内容。',
@@ -559,6 +565,14 @@ export class ExternalMcpService implements ResidentMcpHandler {
     this.requests.add(stopping)
     void stopping.finally(() => this.requests.delete(stopping))
   }
+  private async professionalList(session: Session) {
+    await session.authority
+    const mode = this.options.managedConversation && !this.managedActive ? 'idle' : 'active'
+    const visible = await this.catalog(this.scope(session, true), mode)
+    return visible.map(tool => ({ name: tool.name, title: tool.label, description: tool.description,
+      inputSchema: mcpObjectInputSchema(tool.schema),
+      ...(tool.read ? { annotations: { readOnlyHint: true } } : {}) }))
+  }
   async request(sessionId: string, call: ResidentMcpCall): Promise<unknown> {
     const session = this.sessions.get(sessionId)
     if (!session) throw new McpProtocolError(-32001, '外部会话已结束，请重新连接')
@@ -566,13 +580,9 @@ export class ExternalMcpService implements ResidentMcpHandler {
     if (call.method === 'tools/list') {
       if (this.directTools) return { tools: this.directTools }
       session.listChanged = false
-      await session.authority
-      const mode = this.options.managedConversation && !this.managedActive ? 'idle' : 'active'
-      const scope = this.scope(session, true)
-      const visible = await this.catalog(scope, mode)
-      return { tools: visible.map(tool => ({ name: tool.name, title: tool.label, description: tool.description,
-        inputSchema: mcpObjectInputSchema(tool.schema),
-        ...(tool.read ? { annotations: { readOnlyHint: true } } : {}) })) }
+      const tools = await this.professionalList(session)
+      if (session.refreshTools) session.publishedTools = tools
+      return { tools }
     }
     if (call.method !== 'tools/call') throw new McpProtocolError(-32601, '不支持此 MCP 方法')
     if (this.options.managedConversation && !this.managedActive) throw new McpProtocolError(-32000, 'ACP 当前没有活动任务；领域工具权限尚未启用或已撤销')
@@ -580,24 +590,29 @@ export class ExternalMcpService implements ResidentMcpHandler {
     // ACKs arriving in the queue (or during approval) cannot inform an already submitted write.
     const sourceRevisions = session.sourceRevisions?.size ? new Map(session.sourceRevisions) : undefined
     // Keep each session's planning through commit together, so two calls do not plan the same document revision.
-    const pending = (this.toolQueues.get(session.sessionId) ?? Promise.resolve()).catch(() => undefined).then(() => this.callTool(session, call, sourceRevisions))
+    const pending = (this.toolQueues.get(session.sessionId) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      const result = await this.callTool(session, call, sourceRevisions)
+      if (session.refreshTools && session.listChanged && session.publishedTools && !session.stopped) {
+        session.listChanged = false
+        // A catalog failure must never turn an already committed write into an unknown result.
+        const tools = await this.professionalList(session).catch(() => { session.listChanged = true })
+        if (tools && !isDeepStrictEqual(tools, session.publishedTools)) {
+          session.publishedTools = tools
+          call.notify('notifications/tools/list_changed')
+        }
+      }
+      return result
+    })
     const tail = pending.then(() => undefined, () => undefined)
     this.toolQueues.set(session.sessionId, tail)
     void tail.finally(() => { if (this.toolQueues.get(session.sessionId) === tail) this.toolQueues.delete(session.sessionId) })
     this.requests.add(pending)
-    let result: unknown
-    try { result = await pending } finally { session.pending--; this.requests.delete(pending) }
-    if (!this.managedAgent && session.listChanged) { session.listChanged = false; call.notify('notifications/tools/list_changed') }
-    // Codex 0.170 CallToolResult::as_function_call_output_payload selects
-    // structuredContent *instead of* the content blocks, even for images.
-    // Keep its normal JSON envelope as the first text block alongside pixels.
-    if (this.managedAgent && this.options.managedConversation?.agentId === 'codex' && record(result)
-      && record(result.structuredContent) && Array.isArray(result.content) && result.content[0]?.type === 'text'
-      && result.content.length > 1) {
-      const { structuredContent, content, ...fields } = result
-      return { ...fields, content: [{ type: 'text', text: JSON.stringify(structuredContent) }, ...content.slice(1)] }
-    }
-    return result
+    const result = await pending.finally(() => { session.pending--; this.requests.delete(pending) })
+    // Codex 0.170 selects structuredContent instead of all image blocks.
+    const { content, structuredContent, isError } = result
+    if (session.structuredContent && !(this.options.managedConversation?.agentId === 'codex' && content.some(item => item.type === 'image')))
+      return result
+    return { isError, content: [{ type: 'text', text: JSON.stringify(structuredContent) }, ...content] }
   }
 
   private missingParent(name: string): boolean {
@@ -650,17 +665,21 @@ export class ExternalMcpService implements ResidentMcpHandler {
     return { name, kind, description, schema: inputSchema, read: ordinaryToolCapability(name) === 'read',
       label: isAgentFileTool(name) ? fileLabels[name] ?? name : name }
   }
-  private async resolveTool(scope: CallScope, name: string, input: unknown): Promise<HostTool | undefined> {
+  private async resolveTool(scope: CallScope, name: string, input: unknown, directResident: boolean): Promise<HostTool | undefined> {
     if (this.directTools || isOrdinaryTool(name)) {
       const tool = (this.directTools ?? this.options.gateway.ordinaryTools()).find(item => item.name === name)
-      return tool && this.coreTool(tool, input)
+      const core = tool && this.coreTool(tool, input)
+      // Only professional MCP hides writes when listing a read-only grant.
+      return !this.directTools && !core?.read && scope.permission === 'read-only' ? undefined : core
     }
     const service = serviceTools.find(tool => tool.name === name && (name !== 'handoff.read' || this.options.managedConversation?.readHandoff))
     if (service) return { ...service, kind: 'service', schema: {} }
     if (name === 'tools.load') return professionalLoadTool()
-    // Physical actions used by existing resident clients remain callable only
-    // outside ordinary ACP and have no new discovery entry.
     if (isAgentFileTool(name)) {
+      // Legacy headless clients attach and reconcile files directly. These names
+      // are not discoverable and do not belong to the ACP or tools.call surface.
+      const legacy = directResident && (name === 'file.open' || name === 'file.observe' || name === 'file.reconcile')
+      if (!legacy && !(await import('../../../core/tools/AgentFileExtensions.js')).agentFileRegistration(name)) return
       const label = fileLabels[name], read = !isAgentFileMutation(name)
       if (label && (read || scope.permission !== 'read-only')) return { name, description: '', schema: {}, read, label, kind: 'file' }
       return
@@ -671,7 +690,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
       read: definition.manual.group === 'read', label: definition.manual.label, kind: 'gateway' } : undefined
   }
 
-  private async callTool(session: Session, call: ResidentMcpCall, sourceRevisions?: SourceRevisions): Promise<unknown> {
+  private async callTool(session: Session, call: ResidentMcpCall, sourceRevisions?: SourceRevisions) {
     // A disconnected transport may settle before the owner finishes its write.
     // Consume a rejected delivery here; track records uncertainty once identity exists.
     void call.delivery.catch(() => undefined)
@@ -690,7 +709,6 @@ export class ExternalMcpService implements ResidentMcpHandler {
       name = envelope.data.name
       input = envelope.data.input
     }
-    const precision = (input as { detail?: unknown }).detail
     // Optional explicit replay identity is transport metadata, never part of a tool's input schema.
     const supplied = record(call.params._meta) ? call.params._meta['guoling/ticket'] : undefined
     // Client correlation text is not the host's operation identity. Non-string metadata carries no identity.
@@ -705,16 +723,15 @@ export class ExternalMcpService implements ResidentMcpHandler {
       if (prior.tool !== name || prior.digest !== callDigest(name, input))
         return this.reply(session, failure('operation-payload-mismatch', '原操作身份已用于其他参数；未执行。'))
       await this.retryDelivery(prior, call.delivery)
-      return this.reply(session, await prior.result!, prior.ticket, true, prior.tool, prior.runId, prior, precision)
+      return this.reply(session, await prior.result!, prior.ticket, true, prior.tool, prior.runId, prior, input)
     }
     if (!this.managedAgent && this.missingParent(name)) return this.reply(session, failure('service-unavailable', PARENT_TASK_REQUIRED))
-    const tool = await this.resolveTool(scope, name, input)
+    const tool = await this.resolveTool(scope, name, input, !this.options.managedConversation && call.params.name === name)
     this.assertActive(session, scope.runId)
     if (!tool) {
       if (this.managedAgent) return this.reply(session, failure('unknown-tool', '本连接不提供该工具，未执行。'))
       const tools = await this.catalog(scope)
       this.assertActive(session, scope.runId)
-      session.listChanged = true
       return this.reply(session, failure('unknown-tool', '未执行未知或当前不可用的工具。请使用回执中的实际工具名和参数，或通过 MCP tools/list 刷新本会话目录。',
         { requestedName: name, recovery: this.toolRecovery([name], tools) }))
     }
@@ -740,7 +757,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
       const result = await this.traced(session, scope, tool, ticket, input, () => this.execute(session, scope, tool, ticket, input, registration))
       // A compact state-only observation needs the same frozen readback as
       // a screenshot. Reading a ticket must never observe or act a second time.
-      const capture = this.managedAgent && precision !== 'low' && managedHtmlOverview(tool.name, result)
+      const capture = observationTools.includes(tool.name) && result.kind === 'read'
       let operation: Operation | undefined
       if (tool.name !== 'operation.read' && !(tool.name === 'file.read' && record(input) && input.source === 'operation')
         && (capture || modelJsonBytes(result) > MODEL_DELIVERY_BYTES)) {
@@ -749,7 +766,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
         session.operations.push(operation)
         this.track(operation, call.delivery)
       }
-      const reply = await this.reply(session, result, ticket, false, tool.name, scope.runId, operation, precision)
+      const reply = await this.reply(session, result, ticket, false, tool.name, scope.runId, operation, input)
       if (tool.kind === 'file' && tool.name === 'file.read' && session.sourceRevisions && session.runId === scope.runId)
         this.rememberSourceRead(session.sourceRevisions, result, reply.structuredContent.result, call.delivery)
       return reply
@@ -760,7 +777,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
       .find(item => item.runId === scope.runId && item.tool === tool.name && item.digest === digest && item.delivered === false && item.result) : undefined
     if (undelivered) {
       await this.retryDelivery(undelivered, call.delivery)
-      return this.reply(session, await undelivered.result!, undelivered.ticket, true, tool.name, scope.runId, undelivered, precision)
+      return this.reply(session, await undelivered.result!, undelivered.ticket, true, tool.name, scope.runId, undelivered, input)
     }
     const ticket = clientTicket === undefined ? randomUUID() : /^[A-Za-z0-9_.:-]{1,200}$/.test(clientTicket)
       ? clientTicket : `client:${createHash('sha256').update(clientTicket).digest('hex')}`
@@ -768,7 +785,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
     if (prior) {
       if (prior.tool !== tool.name || prior.digest !== digest) return this.reply(session, failure('operation-payload-mismatch', '操作身份已用于其他参数；未执行。'))
       await this.retryDelivery(prior, call.delivery)
-      return this.reply(session, await prior.result!, prior.ticket, true, tool.name, prior.runId, prior, precision)
+      return this.reply(session, await prior.result!, prior.ticket, true, tool.name, prior.runId, prior, input)
     }
     let deliveryContext: Operation['deliveryContext']
     if (this.options.managedConversation) {
@@ -783,7 +800,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
       .then(result => { operation.summary = summarize(tool.name, result); return result })
     session.operations.push(operation)
     this.track(operation, call.delivery, attempt)
-    return this.reply(session, await operation.result, ticket, false, tool.name, scope.runId, operation, precision)
+    return this.reply(session, await operation.result, ticket, false, tool.name, scope.runId, operation, input)
   }
   private deliveryRecord(operation: Operation, transportDelivery: 'unknown' | 'undelivered' | 'delivered'): Promise<unknown> {
     const context = operation.deliveryContext!
@@ -846,33 +863,44 @@ export class ExternalMcpService implements ResidentMcpHandler {
     if (failed) throw new Error(`ACP 操作记录未完整持久化（${failed.ticket}）；请核对原操作结果，不能重放：${String(failed.terminalError ?? failed.recordError)}`)
   }
   private async reply(session: Session, result: ToolResult, ticket?: string, replayed = false, toolName = '', runId = session.runId,
-    operation?: OperationScope, precision?: unknown) {
-    const page = this.managedAgent && precision !== 'low' && precision !== 'high' && managedHtmlOverview(toolName, result)
-    const projected = page ? managedObservationText(result, page, operation && ticket)
-      : this.managedAgent && toolName === 'view.check' ? viewCheckModelResult(result, true)
-      : this.managedAgent ? agentFileReceipt(toolName, result) : result
+    operation?: OperationScope, input?: unknown) {
+    const precision = record(input) ? input.detail : undefined
     const source = operation && ticket ? this.managedAgent ? managedOperationRead(ticket) : { tool: 'operation.read', input: { ticket } } : undefined
-    let publicResult = modelToolResult(toolName, projected, source)
-    const content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[] = []
+    const observe = operation && ticket && observationTools.includes(toolName) && result.kind === 'read'
+    const previous = observe && !replayed ? await session.operations.findLast(item => item.runId === runId && item.ticket !== ticket
+      && item.delivered && item.summary?.status === 'completed' && observationTools.includes(item.tool))?.result : undefined
+    const compact = observe && ticket ? managedObservationResult(toolName, result, ticket, precision, previous,
+      this.managedAgent ? undefined : { tool: 'operation.read', input: { ticket, path: ['data'] } }) : undefined
+    let publicResult = compact ?? modelToolResult(toolName,
+      this.managedAgent && toolName === 'view.check' ? viewCheckModelResult(result, true)
+        : this.managedAgent ? agentFileReceipt(toolName, result, input) : result, source)
+    const content: ({ type: 'text'; text: string } | {
+      type: 'image'; data: string; mimeType: string; _meta?: { 'codex/imageDetail': 'low' }
+    })[] = []
     if (replayed) content.push({ type: 'text', text: '这是原范围同一调用的正式回执，本次未重复执行。' })
     let imageMissing = false
     if (result.kind === 'read' && result.images?.length) {
       try {
         const images = await this.options.gateway.prepareResultImages(runId, result)
         this.assertActive(session, runId)
+        const page = this.managedAgent && precision !== 'low' && precision !== 'high' && precision !== 'full'
+          && managedHtmlOverview(toolName, result)
         const preview = page && !('modelDelivery' in publicResult) && operation && ticket && images.length === 1 && result.images[0]?.source === 'observation'
           && page.image?.resourceId === result.images[0].resourceId && await managedObservationPreview(page, images[0]!, ticket, publicResult)
         this.assertActive(session, runId)
         if (preview && publicResult.kind === 'read') {
           publicResult = { ...publicResult, data: { ...publicResult.data as object, modelImage: preview.modelImage } }
           content.push(preview.content)
-        } else for (const image of images) content.push({ type: 'image', data: Buffer.from(image.bytes).toString('base64'), mimeType: image.mimeType })
+        } else {
+          const low = precision === 'low' && toolName === 'view.observe' && this.managedAgent && this.options.managedConversation?.agentId === 'codex'
+          for (const image of images) content.push({ type: 'image', data: Buffer.from(image.bytes).toString('base64'),
+            mimeType: image.mimeType, ...(low && { _meta: { 'codex/imageDetail': 'low' } }) })
+        }
       } catch {
         imageMissing = true
         content.push({ type: 'text', text: '图片资源未能读取或授权已失效；本次结果只有身份元数据，不能据此声称已看见画面。' })
       }
     }
-    content.unshift({ type: 'text', text: JSON.stringify(publicResult) })
     for (const notice of session.notices.splice(0)) content.push({ type: 'text', text: notice })
     // An accepted background job is unfinished, but its MCP call succeeded. The
     // client must keep the session and query that job instead of treating it as a failed call.
@@ -890,14 +918,12 @@ export class ExternalMcpService implements ResidentMcpHandler {
     if (!allowManagedIdle && this.options.managedConversation && !this.managedActive) throw new Error('ACP 任务已停止，领域操作未提交')
     if (session.stopped || session.transitioning || session.runId !== runId || !this.sessions.has(session.sessionId)) throw new Error('外部会话已停止或已切换，操作未提交')
   }
-  /** Recovery is a view of the current authorized catalog, never an alias or a
-   * second registry. Return concrete schemas so clients which do not refresh
-   * list_changed notifications can still make their next call correctly. */
+  /** Unknown names give hints only. Full definitions require an explicit request. */
   private toolRecovery(names: readonly string[], tools: readonly HostTool[]) {
     const actions = new Set(names.map(name => name.split('.').at(-1)).filter(Boolean))
     return { catalog: { method: 'tools/list' }, tools: tools.filter(tool => tool.name === 'tools.load'
       || actions.has(tool.name) || actions.has(tool.name.split('.').at(-1)))
-      .map(tool => this.discoveredTool(tool)) }
+      .map(tool => ({ name: tool.name })) }
   }
   private discoveredTool(tool: HostTool) {
     return { name: tool.name, description: tool.description, inputSchema: mcpObjectInputSchema(tool.schema),
@@ -919,7 +945,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
           && item.workspaceId === scope.workspaceId && item.workspaceRoot === scope.workspaceRoot)
         if (!prior?.result) return failure('unknown-operation', '本连接当前授权范围没有该原票据结果；未执行原调用。')
         const original = await prior.result
-        let value: unknown = original
+        let value: unknown = observationTools.includes(prior.tool) ? observationTextResult(original) : original
         this.assertActive(session, runId)
         for (const key of request.path ?? []) {
           if (!value || typeof value !== 'object' || !Object.hasOwn(value, key))
@@ -930,11 +956,19 @@ export class ExternalMcpService implements ResidentMcpHandler {
         // The gateway rechecks resource ownership and length before transfer.
         const keys = request.path ?? []
         const frame = keys.at(-2) === 'images' && keys.at(-1) === 0
-          && (keys.length === 2 && managedHtmlOverview(prior.tool, original)
+          && (keys.length === 2 && observationTools.includes(prior.tool)
             || prior.tool === 'view.check' && keys[0] === 'data' && keys[1] === 'check'
               && (keys.length === 5 && keys[2] === 'initial'
                 || keys.length === 7 && keys[2] === 'steps' && typeof keys[3] === 'number' && keys[4] === 'result'))
-        const image = this.managedAgent && frame ? value as ToolResultImage | undefined : undefined
+        let image = frame ? value as ToolResultImage | undefined : undefined
+        // A GLX clip's images[0] is the crop. Only the same frozen capture can
+        // identify its unclipped PNG, never a caller-provided resource handle.
+        if (prior.tool === 'view.observe' && keys.length === 2 && keys[0] === 'data' && keys[1] === 'originalImage'
+          && original.kind === 'read' && record(original.data) && record(original.data.fullObservation)
+          && record(value) && isDeepStrictEqual(original.data.fullObservation.image, value)
+          && typeof value.resourceId === 'string' && value.mimeType === 'image/png' && typeof value.byteLength === 'number') {
+          image = { kind: 'image', source: 'observation', resourceId: value.resourceId, mimeType: value.mimeType, byteLength: value.byteLength }
+        }
         return { kind: 'read', ...(image && image.source === 'observation' && { images: [image] }), data: { ticket: prior.ticket,
           ...boundedModelValue(value, { path: request.path, offset: request.offset, limit: request.limit,
             maxBytes: MODEL_DELIVERY_BYTES - 2048 }), read: this.managedAgent ? managedOperationRead(prior.ticket, keys)
@@ -968,10 +1002,10 @@ export class ExternalMcpService implements ResidentMcpHandler {
         session.listChanged = true
         return { kind: 'read', data: { loaded: families.filter(family => tools.some(item => familyOfTool(item.name) === family)),
           tools: tools.filter(item => request.names?.includes(item.name) || !!familyOfTool(item.name) && families.includes(familyOfTool(item.name)!))
-            .map(item => this.discoveredTool(item)),
+            .map(item => session.refreshTools ? { name: item.name } : this.discoveredTool(item)),
           ...(request.names ? { unavailable } : {}),
           ...(unavailable.length ? { recovery: this.toolRecovery(unavailable.map(item => item.name), tools) } : {}),
-          available } }
+          ...(!session.refreshTools && { available }) } }
       }
       const core = isOrdinaryTool(tool.name)
       if (core) parseOrdinaryInput(tool.name, input)

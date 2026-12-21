@@ -268,11 +268,11 @@ export class HtmlActionService {
         || sameDocument && (context.lease.bindingVersion !== old.identity.bindingVersion
           || context.bindingPath !== old.context.bindingPath)) throw new Error('HTML 文档绑定与本次观察不一致')
       const previous = { generation: old.generation, cursors: new Map(old.cursors) }
-      this.retire(old, sameDocument)
+      this.retire(old)
       const identity = this.attach(runId, context, frameToken, previous)
       this.requireHtml(runId).previewViewport = input.viewport
       return identity
-    } catch (error) { if (invalidateHandles && this.runs.get(runId) === old) this.retire(old, true); throw error }
+    } catch (error) { if (invalidateHandles && this.runs.get(runId) === old) this.retire(old); throw error }
     finally { this.opening.delete(runId) }
   }
 
@@ -308,16 +308,13 @@ export class HtmlActionService {
     return identity
   }
 
-  private retire(session: ActionSession, retainImages = false): void {
+  private retire(session: ActionSession): void {
     session.stopped = true
     session.handles.clear()
     session.lastObservation = undefined
     session.cursors.clear()
     session.unsubscribeErrors()
     if (session.kind === 'published') this.options.published?.releaseContext?.(session.context)
-    // A newer revision retires action authority, not the task's captured source.
-    // Historical pixels remain readable until target ownership changes or Stop.
-    if (!retainImages) void this.options.images.clearRun(session.runId).catch(() => undefined)
     if (this.runs.get(session.runId) === session) this.runs.delete(session.runId)
   }
 
@@ -606,7 +603,7 @@ export class HtmlActionService {
           if (result.reason) facts.reason = result.reason
           if (result.blockedBy) facts.blockedBy = result.blockedBy
           if (result.reason === 'authoring-active' && session.kind === 'html') {
-            this.retire(session, true)
+            this.retire(session)
             throw new Error('该页面已切到人工编辑，未发送输入。请用 view.observe 重新观察当前稿后操作。')
           }
           throw new Error(result.reason === 'stale-element'
@@ -652,7 +649,8 @@ export class HtmlActionService {
   }
 
   async readResource(runId: string, resourceId: string): Promise<{ mimeType: string; bytes: Uint8Array }> {
-    this.require(runId)
+    // A captured frame belongs to the task even when its live preview has retired.
+    if (this.disposed || !this.runLifetimes.has(runId)) throw new Error('页面观察已停止或不存在')
     return this.options.images.read(runId, resourceId)
   }
 
@@ -702,8 +700,7 @@ export class HtmlActionService {
         previous.identity = context.identity
         session = previous
       } else {
-        if (previous) this.retire(previous, previous.identity.documentId === context.identity.documentId
-          && previous.identity.epoch === context.identity.epoch)
+        if (previous) this.retire(previous)
         session = { kind: 'published', runId, identity: context.identity, context, frameToken, generation: 0,
           handles: new Map(), cursors: new Map(), observationPageSize: 120,
           errors: [], actionReceipts: new Map(), unsubscribeErrors: () => {}, stopped: false, busy: false }
@@ -741,6 +738,7 @@ export class HtmlActionService {
     this.runLifetimes.delete(runId)
     const session = this.runs.get(runId)
     if (session) this.retire(session)
+    void this.options.images.clearRun(runId).catch(() => undefined)
     this.options.preview.releaseRun?.(runId)
     this.options.published?.releaseRun?.(runId)
   }

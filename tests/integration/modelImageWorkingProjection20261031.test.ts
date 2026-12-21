@@ -110,3 +110,47 @@ it('uses one stable overview at the captured viewport, with explicit access to t
   expect((await projection.project(originals, { runId: 'preview', originals }))[0]).toEqual(frame)
   expect(JSON.stringify(capture)).toContain(original)
 })
+
+it('references only a matching overview still in the submitted window and keeps each original addressable', async () => {
+  const png = await sharp({ create: { width: 640, height: 360, channels: 3, background: '#184659' } })
+    .png({ compressionLevel: 0 }).toBuffer()
+  const url = 'data:image/png;base64,' + png.toString('base64')
+  const projection = new ExecutionModelImageProjection()
+  const viewport = { width: 320, height: 180 }
+  const capture = (text: string, size = viewport, detail = 'auto'): ModelChatMessage => {
+    const message: ModelChatMessage = { role: 'user', content: [{ type: 'text', text },
+      { type: 'image_url', image_url: { url, detail } }] }
+    projection.markOverview(message, size)
+    return message
+  }
+  const originals = [capture('first'), capture('new handles'), capture('larger', { width: 480, height: 270 }),
+    capture('requested original', viewport, 'high')]
+  const raw = structuredClone(originals)
+  const input = { runId: 'preview', originals }
+  const first = await projection.project(originals.slice(0, 1), input)
+  const pair = await projection.project(originals.slice(0, 2), input)
+  expect(pair.slice(0, 1)).toEqual(first)
+  expect(pair[1].content).toEqual([{ type: 'text', text: 'new handles' },
+    { type: 'text', text: expect.stringContaining('run:preview:0') }])
+  const reference = (pair[1].content as Array<{ text: string }>)[1].text
+  expect(reference).toContain('run:preview:1')
+  expect(reference).toContain('"imageIndexes":[0]')
+
+  const all = await projection.project(originals, input)
+  expect(all.slice(0, 2)).toEqual(pair)
+  const sizeOf = async (frame: ModelChatMessage) => {
+    const parts = frame.content as Array<{ image_url?: { url: string } }>
+    const image = parts.find(part => part.image_url)!.image_url!
+    return sharp(Buffer.from(image.url.split(',')[1], 'base64')).metadata()
+  }
+  expect(await sizeOf(all[0])).toMatchObject(viewport)
+  expect(await sizeOf(all[2])).toMatchObject({ width: 480, height: 270 })
+  expect(all[3]).toEqual(raw[3])
+
+  // Both a sliced tail and a replaced prefix lose the frame behind the reference.
+  const [restored] = await projection.project(originals.slice(1), input)
+  expect(await sizeOf(restored)).toMatchObject(viewport)
+  expect(JSON.stringify(restored)).toContain('run:preview:1')
+  expect((await projection.project(originals, { ...input, reuseFrom: 1 }))[1]).toEqual(restored)
+  expect(originals).toEqual(raw)
+})

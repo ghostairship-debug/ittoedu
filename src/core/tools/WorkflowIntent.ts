@@ -101,7 +101,8 @@ function newProjectNode(id: string, label: string, destination: string, kind: 'p
   if (!/\.glx$/i.test(name)) throw new WorkflowIntentError(kind === 'program' ? 'program.create 需要新作品的 .glx 文件名。' : 'slides.create 需要新讲演的 .glx 文件名。')
   return { id: id + ':create-' + kind, label: label + (kind === 'program' ? ' · 新建互动作品' : ' · 新建讲演'),
     kind: 'tool', ...(after ? { needs: [after] } : {}),
-    call: { name: 'file.create', input: { kind: 'course-v10', path: parts.join('/') || '.', name, ...(parts.length ? { prepareParent: true } : {}) } } }
+    call: { name: 'file.write', input: { mode: 'create', kind: 'course-v10', content: '',
+      path: parts.join('/') || '.', name, ...(parts.length ? { prepareParent: true } : {}) } } }
 }
 
 // Inline authors and sealed workers share the same guarded create → apply → save receipts.

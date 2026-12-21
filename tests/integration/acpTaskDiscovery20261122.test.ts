@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv'
-import { ListToolsResultSchema } from '@modelcontextprotocol/sdk/types.js'
+import { CallToolResultSchema, ListToolsResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ConversationStore } from '../../src/main/workbench/conversations/ConversationStore'
 import { ExternalMcpService, type ExternalApproval } from '../../src/main/workbench/external/ExternalMcpService'
@@ -53,7 +53,7 @@ async function fixture(permission: ExecutionPermissionMode = 'workspace',
   cleanups.push(async () => { await service.close(); await host.settleSaveObservations() })
   await service.start()
   const connect = async () => {
-    const { sessionId, instructions } = await service.initialize({ name: 'frozen-client', version: '1' })
+    const { sessionId, instructions } = await service.initialize({ name: 'frozen-client', version: '1', structuredContent: true, listChanged: true })
     const notifications: string[] = []
     const invoke = async (name: string, input: Record<string, unknown> = {}, ticket?: string, delivered = true) =>
       await service.request(sessionId, { ...call(name, input, ticket, delivered), notify: method => notifications.push(method) }) as Reply
@@ -83,6 +83,8 @@ it('rejects hidden tools and the old bridge before approval, including when a de
     ['tools.load', { names: ['file.write'] }],
     ['tools.call', { name: 'file.write', input }],
     ['file.open', { path: 'hidden.txt' }],
+    ['file.observe', { path: 'hidden.txt' }],
+    ['file.reconcile', { path: 'hidden.txt', choice: 'disk' }],
     ['file.create', { name: 'hidden.txt', kind: 'text' }],
     ['delegate.agent', { goal: '核对', delivery: 'text' }],
     ['delegate.acp', { executor: { kind: 'acp', agentId: 'codex' }, goal: '核对', delivery: 'text' }],
@@ -289,7 +291,7 @@ it('locates the current author source precisely while keeping hand edits, contin
   const first = await call('file.read', { limit: 100 })
   expect(first.isError).toBe(false)
   const read = first.structuredContent.result.data
-  expect(JSON.parse(first.content[0].text!)).toEqual(first.structuredContent.result)
+  expect(first.content).toEqual([])
   expect(read).toMatchObject({ text: source.slice(0, 100), offset: 0, view: 'author', truncated: true,
     authoring: { edits: [{ key: 'label', text: 'Green Quay' }] } })
   expect((await call('file.grep', { query: 'Rural Harbour' })).structuredContent.result.data.matches).toHaveLength(1)
@@ -310,7 +312,7 @@ it('locates the current author source precisely while keeping hand edits, contin
   expect((await call('file.patch', { oldText: '4 pm', newText: '5 pm' })).structuredContent.result.data.status).toBe('applied')
   expect((await call('file.read', { offset, limit: 31 })).structuredContent.result.data.text).toContain('5 pm')
   expect(await fs.readFile(filename, 'utf8')).toBe(disk)
-  expect(Buffer.byteLength(first.content[0].text! + lookup.content[0].text!)).toBeLessThan(Buffer.byteLength(source.slice(0, 4000)))
+  expect(Buffer.byteLength(JSON.stringify([first, lookup]))).toBeLessThan(Buffer.byteLength(source.slice(0, 4000)))
 })
 
 it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview and original pixels to %s', async agentId => {
@@ -351,27 +353,34 @@ it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview an
   const result = wireResult(reply)
   const frame = reply.content.find(item => item.type === 'image')!
   expect(frame.mimeType).toBe('image/webp')
+  expect(frame).not.toHaveProperty('_meta')
   expect(await sharp(Buffer.from(frame.data!, 'base64')).metadata()).toMatchObject(viewport)
-  if (!agentId) expect(JSON.parse(reply.content[0].text!)).toEqual(result)
+  if (!agentId) expect(reply.content.map(item => item.type)).toEqual(['image'])
+  else expect(reply.content.filter(item => item.type === 'text')).toHaveLength(1)
   expect(result.data).toMatchObject({ diagnostics: ['possible overlap'], generation: 1, image: { resourceId: 'frame-1' },
     modelImage: { ...viewport, mimeType: 'image/webp', originalRead: {
       tool: 'file.read', input: { source: 'operation', ticket: expect.any(String), keys: ['images', 0] },
     } } })
-  expect(result.data.elements.at(-1)).toEqual(['1-19', 'button', 'Depart 19', 1.25, 760, 120, 32])
+  expect(result.data.elements.at(-1)).toMatchObject({ handle: '1-19', tag: 'button', text: 'Depart 19' })
   const { tool, input } = result.data.modelImage.originalRead
   const original = await client.invoke(tool, input)
   expect(original.content.find(c => c.type === 'image')).toMatchObject({ mimeType: 'image/png', data: bytes.toString('base64') })
+  expect(original.content.find(c => c.type === 'image')).not.toHaveProperty('_meta')
   expect(captures).toBe(1)
   const high = await observe({ detail: 'high' })
   expect(high.content.find(c => c.type === 'image')?.mimeType).toBe('image/png')
+  expect(high.content.find(c => c.type === 'image')).not.toHaveProperty('_meta')
   expect(wireResult(high).data.elements[0]).toMatchObject({ label: 'Depart 0', handle: '2-0', editable: false })
   const state = await observe({ detail: 'state' })
   expect(state.content.some(c => c.type === 'image')).toBe(false)
   expect(state.structuredContent.result.data.generation).toBe(3)
-  const reread = state.structuredContent.result.data.originalRead
+  const reread = state.structuredContent.result.data.fullObservationSource.read
   expect(reread).toMatchObject({ tool: 'file.read', input: { source: 'operation', ticket: state.structuredContent.ticket, keys: ['data'] } })
   const low = await observe({ detail: 'low' })
-  expect(low.content.find(c => c.type === 'image')?.mimeType).toBe('image/png')
+  const lowFrame = CallToolResultSchema.parse(low).content.find(c => c.type === 'image')
+  expect(lowFrame?.mimeType).toBe('image/png')
+  if (agentId === 'codex') expect(lowFrame?._meta).toEqual({ 'codex/imageDetail': 'low' })
+  else expect(lowFrame).not.toHaveProperty('_meta')
   const frozen = await client.invoke(reread.tool, reread.input)
   expect(frozen.structuredContent.result.data.value.elements.at(-1)).toMatchObject({
     handle: '3-19', label: 'Depart 19', editable: false, rect: { x: 1.25, y: 760, width: 120, height: 32 },

@@ -155,20 +155,17 @@ export function canonicalToolRegistration(name: string) { return canonicalToolRe
 type CallSchemas<T extends readonly { callSchema: z.ZodType }[]> = { [Index in keyof T]: T[Index]['callSchema'] }
 const mutationSchemas = canonicalMutationTools.map(tool => tool.callSchema) as unknown as CallSchemas<typeof canonicalMutationTools>
 export const mutationCallSchema = z.discriminatedUnion('name', mutationSchemas)
-export type MutationCall = z.infer<typeof mutationCallSchema>
-export const batchMutationCallSchema = mutationCallSchema
-export type BatchMutationCall = z.infer<typeof batchMutationCallSchema>
+export type BatchMutationCall = z.infer<typeof mutationCallSchema>
 function inputAccepts(schema: z.ZodType, key: string): boolean {
   if (schema instanceof z.ZodObject) return key in schema.shape
   if (schema instanceof z.ZodUnion) return schema.options.some(option => inputAccepts(option as z.ZodType, key))
   return false
 }
 /** Expand only fields owned by the selected canonical parser; paths and plural targets keep their meaning. */
-function batchSchema(operation: z.ZodType<MutationCall>) {
-  return z.object({ target: target.optional(), dependsOn: contentDependenciesSchema,
-    operations: z.array(z.object({ name: z.string(), input: z.record(z.string(), z.unknown()) }).strict()).min(1),
-  }).strict().transform((input, context) => {
-    const expanded = { operations: input.operations.map(call => {
+export const batchInputSchema = z.object({ target: target.optional(), dependsOn: contentDependenciesSchema,
+  operations: z.array(z.object({ name: z.string(), input: z.record(z.string(), z.unknown()) }).strict()).min(1),
+}).strict().transform((input, context) => {
+  const operations = input.operations.map(call => {
     const schema = canonicalToolRegistration(call.name)?.inputSchema
     if (!schema) return call
     const fields = { ...call.input }
@@ -180,24 +177,12 @@ function batchSchema(operation: z.ZodType<MutationCall>) {
         fields.dependsOn = [...new Set([...input.dependsOn, ...(fields.dependsOn as unknown[] | undefined ?? [])])]
     }
     return { ...call, input: fields }
-    }) }
-    const parsed = z.object({ operations: z.array(operation).min(1) }).strict().safeParse(expanded)
-    if (!parsed.success) { for (const issue of parsed.error.issues) context.addIssue({ ...issue }); return z.NEVER }
-    return parsed.data
   })
-}
-export const batchInputSchema = batchSchema(batchMutationCallSchema)
+  const parsed = z.object({ operations: z.array(mutationCallSchema).min(1) }).strict().safeParse({ operations })
+  if (!parsed.success) { for (const issue of parsed.error.issues) context.addIssue({ ...issue }); return z.NEVER }
+  return parsed.data
+})
 
-/** A run projects its batch from the same canonical mutation parsers. */
-export function batchInputSchemaFor(mutationNames: readonly string[]): z.ZodType {
-  const selected = mutationSchemas.filter(schema => mutationNames.includes(schema.shape.name.value))
-  if (!selected.length) throw new Error('批量工具至少需要一项可用修改')
-  const operation = selected.length === 1 ? selected[0] : z.union(selected as unknown as [z.ZodType, z.ZodType, ...z.ZodType[]])
-  return batchSchema(operation as z.ZodType<MutationCall>)
-}
-export function mutationNamesIn(names: readonly string[]): string[] {
-  return mutationSchemas.map(schema => schema.shape.name.value).filter(name => names.includes(name))
-}
 export function toolEffectNames(call: ModelToolCall): string[] {
   if (isOrdinaryTool(call.name)) return ordinaryToolEffectNames(call)
   if (call.name !== 'batch') return registeredEffectNames(toolRegistrations, call)

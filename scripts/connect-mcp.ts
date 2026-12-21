@@ -39,13 +39,13 @@ async function main(): Promise<void> {
   }
   try {
     if (connection.workspaceId) await call('workspace.switch', { workspaceId: connection.workspaceId })
-    const opened = await call('file.open', { path: filename })
+    const opened = await call('file.read', { path: filename, detail: 'object' })
     if (!('data' in opened) || !opened.data || typeof opened.data !== 'object' || !('target' in opened.data) || typeof opened.data.target !== 'string') {
-      throw new Error('file.open 未返回正式文档 target')
+      throw new Error('file.read 未返回正式文档 target')
     }
     const project = opened.data.target
     await call('tools.load', { families: ['content'] })
-    await call('project.list', { project })
+    await call('file.list', { project })
     if (options.has('--apply')) {
       const input: unknown = JSON.parse(await readFile(options.get('--apply')!, 'utf8'))
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('--apply 文件必须是 project.apply 的参数 JSON 对象')

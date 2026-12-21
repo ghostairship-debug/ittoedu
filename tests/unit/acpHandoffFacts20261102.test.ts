@@ -142,6 +142,35 @@ it('reopens a completed operation with its independent undelivered fact and clea
     assert.deepEqual(await f.events.snapshot('chosen'), before); // Readback neither replays nor rewrites the old outcome.
   });
 
+  it('pages historical observation facts without sending PNG bytes or rewriting the stored receipt', async () => {
+    const f = await fixture();
+    const image = { resourceId: 'original', mimeType: 'image/png', byteLength: 12000 };
+    const frame = { kind: 'read', data: { originalImage: image,
+      fullObservation: { image, imageDataUrl: 'data:image/png;base64,' + 'QUJD'.repeat(4000), elements: [{ text: 'Original' }] },
+      coverage: { width: 60, height: 90 } } };
+    const output = JSON.stringify(frame);
+    await f.append('clip', { toolName: 'view.observe', status: 'completed', output });
+    const stepFrame = { ...frame, data: { ...frame.data, imageDataUrl: 'data:image/png;base64,QQ==' } };
+    await f.append('batch', { toolName: 'view.check', status: 'completed',
+      output: JSON.stringify({ kind: 'read', data: { check: { initial: frame, steps: [{ index: 0, result: stepFrame }] } } }) });
+    await f.append('source', { toolName: 'file.read', status: 'completed', output });
+    const reader = f.fresh();
+    const item = (itemId: string) => ({ section: 'item' as const, runId: 'old-native-run', itemId });
+    const first = await reader.read({ ...item('clip'), limit: 80 }) as { text: string; next: HandoffPointer; notice: string };
+    assert.match(first.notice, /原连接/);
+    const tail = await reader.read({ ...first.next.input, limit: 6000 }) as { text: string; totalCharacters: number; hasMore: boolean };
+    const text = first.text + tail.text;
+    assert.equal(tail.totalCharacters, text.length); assert.equal(tail.hasMore, false);
+    const expected = { ...frame, data: { ...frame.data, fullObservation: { image, elements: [{ text: 'Original' }] } } };
+    assert.deepEqual(JSON.parse(text), expected);
+    const batch = await reader.read(item('batch')) as { text: string };
+    assert.deepEqual(JSON.parse(batch.text).data.check, { initial: expected, steps: [{ index: 0, result: expected }] });
+    const source = await reader.read(item('source')) as { text: string };
+    assert.equal(source.text, output.slice(0, 6000)); // Identically shaped authored JSON is not an observation.
+    const stored = (await f.events.snapshot('chosen')).items.find(record => record.itemId === 'clip')!;
+    assert.equal(new TextDecoder().decode(await f.events.readBlob('chosen', stored.data.outputRef!)), output);
+  });
+
   it('rejects another conversation, restricted reasoning and caller-selected conversation IDs', async () => {
     const f = await fixture([message('own', '当前任务')]);
     await f.conversations.createConversation({ workspaceId: 'space', conversationId: 'other' });

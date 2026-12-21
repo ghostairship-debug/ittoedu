@@ -60,7 +60,7 @@ const transportFacts = (f: ReturnType<typeof managedFixture>, ticket: string) =>
   f.events.filter(event => event.itemId === ticket && event.data.transportDelivery).map(event => event.data.transportDelivery);
 const startManaged = async (f: ReturnType<typeof managedFixture>) => {
   await f.service.start();
-  const { sessionId } = await f.service.initialize({ name: 'native', version: '1' });
+  const { sessionId } = await f.service.initialize({ name: 'native', version: '1', structuredContent: true });
   await f.service.activateManaged();
   return sessionId;
 };

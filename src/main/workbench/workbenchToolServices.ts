@@ -580,7 +580,6 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     jobs,
     ...(compute ? { compute } : {}),
     delegation: {
-      localAvailability: () => delegation.localAvailability(),
       nativeAvailable: () => delegation.nativeAvailable(),
       models: () => executionSettingsStore().then(store => store.availableDelegationModels()),
       availability: () => delegation.acpAvailability({ kind: 'acp', agentId: 'codex' }),

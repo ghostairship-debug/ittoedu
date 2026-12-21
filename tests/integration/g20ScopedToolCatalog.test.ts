@@ -10,7 +10,7 @@ import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEng
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { OpenAIChatProvider, modelToolWireName, serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
-import { workbenchServiceToolCatalog } from '../../src/core/tools/WorkbenchServiceTools'
+import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ToolTarget } from '../../src/shared/workbench/tools'
 import { toolFamilies } from '../../src/core/tools/ToolCatalog'
@@ -43,7 +43,17 @@ async function workspace() {
 const toolCall = (id: string, name: string, args: unknown) => ({ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } })
 const wire = (delta: unknown, finishReason: string) => `data: ${JSON.stringify({ id: 'fixture-response', model: 'fixture-model', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\ndata: [DONE]\n\n`
 
-it('sends a narrow Markdown catalog on every real HTTP turn and commits one canonical batch', async () => {
+function documentReference(messages: ModelRequest['messages']) {
+  const reference = messages.find(message => typeof message.content === 'string' && message.content.startsWith('本次固定文档与权限'))
+  const text = String(reference?.content)
+  return JSON.parse(text.slice(text.indexOf('：') + 1))[0]
+}
+
+const markdownGrants: ToolTarget[] = [
+  { kind: 'markdown-range', from: 0, to: 2 }, { kind: 'markdown-range', from: 3, to: 5 },
+]
+
+it('keeps the ordinary HTTP tools fixed and commits two authorized Markdown ranges in a single patch', async () => {
   const { directory, host } = await workspace()
   const session = await host.internalAPI.create({ kind: 'markdown', source: 'AA BB CC', resources: { assets: {}, components: {} } }, 'draft.md')
   const bodies: Array<{ data: any; bytes: number }> = []
@@ -51,11 +61,10 @@ it('sends a narrow Markdown catalog on every real HTTP turn and commits one cano
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk))
     const buffer = Buffer.concat(chunks), data = JSON.parse(buffer.toString('utf8'))
     bodies.push({ data, bytes: buffer.byteLength })
-    const references = JSON.parse(data.messages[1].content.split('：')[1])
-    const call = bodies.length === 1 ? toolCall('read-doc', 'read', { target: references[0].target })
-      : toolCall('edit-batch', 'batch', { operations: [
-        { name: 'text.replace', input: { target: references[0].writable[0].target, content: 'X' } },
-        { name: 'text.replace', input: { target: references[0].writable[1].target, content: 'YY' } },
+    const { target } = documentReference(data.messages)
+    const call = bodies.length === 1 ? toolCall('read-doc', modelToolWireName('file.read'), { target })
+      : toolCall('edit-ranges', modelToolWireName('file.patch'), { target, edits: [
+        { oldText: 'AA', newText: 'X' }, { oldText: 'BB', newText: 'YY' },
       ] })
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     response.end(bodies.length < 3
@@ -73,23 +82,47 @@ it('sends a narrow Markdown catalog on every real HTTP turn and commits one cano
     runs: new ExecutionRunStore(path.join(directory, 'runs')),
     events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   const start = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '先读再改两处', selection,
-    documents: [{ documentId: session.documentId, writable: [
-      { kind: 'markdown-range', from: 0, to: 2 }, { kind: 'markdown-range', from: 3, to: 5 },
-    ] }] })
+    documents: [{ documentId: session.documentId, writable: markdownGrants }] })
   const run = await engine.wait(start.runId)
-  expect(run.status).toBe('completed')
+  expect(run.status, JSON.stringify({ failure: run.failure, tools: run.tools.map(({ call, result }) => ({ call, result })) })).toBe('completed')
   expect(bodies).toHaveLength(3)
-  const wireNames = bodies[0].data.tools.map((tool: any) => tool.function.name)
-  // Services and engine controls are independent of the scoped document editing catalog.
-  const serviceAndControlNames = new Set([...workbenchServiceToolCatalog.map(tool => modelToolWireName(tool.name)),
-    ...['context.read', 'task.note', 'ask_user', 'tools.load', 'task.setMode', 'programmatic.execute', 'programmatic.read', 'workflow'].map(modelToolWireName)])
-  expect(wireNames.filter((name: string) => !serviceAndControlNames.has(name)).sort()).toEqual(['read', 'inspect', 'listChildren', modelToolWireName('text.replace'), modelToolWireName('text.format'), 'batch'].sort())
-  expect(bodies.map(body => body.data.tools.map((tool: any) => tool.function.name))).toEqual(Array(3).fill(wireNames))
-  const batch = bodies[0].data.tools.find((tool: any) => tool.function.name === 'batch')
-  expect(JSON.stringify(batch.function.parameters)).toContain('text.replace')
-  expect(JSON.stringify(batch.function.parameters)).not.toContain('document.insert')
+  const definitions = [...host.tools.ordinaryTools({ external: true }), ordinaryTools.find(tool => tool.name === 'ask_user')!]
+  const expected = definitions.map(({ name, description, inputSchema }) => ({
+    type: 'function', function: { name: modelToolWireName(name), description, parameters: inputSchema },
+  }))
+  expect(expected.length).toBeLessThanOrEqual(12)
+  for (const body of bodies) {
+    expect(body.data.tools).toEqual(expected)
+    expect(Buffer.byteLength(JSON.stringify(body.data.tools))).toBeLessThanOrEqual(15_000)
+  }
+  expect(run.tools).toMatchObject([
+    { call: { name: 'file.read' }, result: { kind: 'read', data: { text: 'AA BB CC' } } },
+    { call: { name: 'file.patch' }, result: { kind: 'document-operation', result: { status: 'applied' } } },
+  ])
   expect(run.requests.map((request, index) => request.payload?.serializedBytes === bodies[index].bytes)).toEqual([true, true, true])
-  expect((await host.internalAPI.read(session.documentId))).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'X YY CC' } })
+  const edited = await host.internalAPI.read(session.documentId)
+  expect(edited).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'X YY CC' } })
+  expect(await host.internalAPI.dispatch({ documentId: session.documentId, epoch: session.epoch, baseRevision: edited.revision,
+    actor: 'human', operationId: 'undo-both-ranges', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
+  expect(await host.internalAPI.read(session.documentId)).toMatchObject({ undoDepth: 0, redoDepth: 1, model: { source: 'AA BB CC' } })
+})
+
+it('rejects the whole patch if one range is outside the grant or the handle is read-only', async () => {
+  const { host } = await workspace()
+  const session = await host.internalAPI.create({ kind: 'markdown', source: 'AA BB CC', resources: { assets: {}, components: {} } }, 'draft.md')
+  const { documentId } = session
+  const runId = 'partial-grant'
+  await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId, writable: markdownGrants }] })
+  const patch = (id: string, target: string, second: string) => host.tools.executeOrdinary(runId, id, {
+    name: 'file.patch', input: { target, edits: [{ oldText: 'AA', newText: 'X' }, { oldText: second, newText: 'YY' }] },
+  })
+  const target = await host.tools.issueTarget(runId, documentId, { kind: 'document' })
+  const readOnly = await host.tools.issueTarget(runId, documentId, { kind: 'document' }, { readOnly: true })
+  expect(await patch('outside', target, 'CC')).toMatchObject({ kind: 'error', code: 'not-authorized' })
+  expect(await host.internalAPI.read(documentId)).toEqual(session)
+  expect(await patch('read-only', readOnly, 'BB')).toMatchObject({ kind: 'error', code: 'not-authorized' })
+  expect(await host.internalAPI.read(documentId)).toEqual(session)
+  await host.tools.stop(runId)
 })
 
 function currentProject() {
@@ -150,7 +183,8 @@ it('loads library maintenance from a focused catalog through the real Engine wit
   const documents = [{ documentId: initial.documentId, writable: [{ kind: 'document' as const }],
     selection: [{ kind: 'course-instance' as const, surfaceId: 'flow', instanceId: 'a' }] }]
   const started = await engine.start({ conversationId: 'library', taskId: 'library', instruction: '将所选组件存入库，导入给定归档，再删除库条目',
-    selection, documents, workspaceRoot: directory, permission: 'workspace' })
+    selection, documents, workspaceRoot: directory, permission: 'workspace' }, undefined, undefined,
+    { delegatedBy: { runId: 'parent', jobId: 'library' } })
   const result = await engine.wait(started.runId)
   expect(result.status, JSON.stringify(result.failure)).toBe('completed')
   expect(result.input.documents).toEqual(documents)
@@ -159,8 +193,7 @@ it('loads library maintenance from a focused catalog through the real Engine wit
   expect(observed[0].names).toEqual(expect.arrayContaining(['read', 'inspect', 'text.replace', 'project.apply', 'tools.load']))
   expect(observed[0].names).not.toContain('object.update')
   for (const name of maintenance) expect(observed[0].names).not.toContain(name)
-  expect(observed[1].names.filter(name => !observed[0].names.includes(name)).sort()).toEqual([...maintenance].sort())
-  expect(observed[1].names.slice(0, observed[0].names.length)).toEqual(observed[0].names)
+  expect(observed[1].names).toEqual([...observed[0].names, ...maintenance].sort((a, b) => a.localeCompare(b)))
   expect(observed.slice(1).map(value => value.names)).toEqual(Array(6).fill(observed[1].names))
   expect(new Set(observed[1].names).size).toBe(observed[1].names.length)
   expect(observed[1].definitionBytes).toBeGreaterThan(observed[0].definitionBytes)
@@ -225,11 +258,12 @@ it('projects current V10 grants without widening a frozen range or a deleted con
   expect(await host.internalAPI.read(initial.documentId)).toEqual(initial)
   await host.tools.beginRun({ runId: 'whole', actor: 'agent', documents: [{ documentId: initial.documentId, writable: [{ kind: 'document' }] }] })
   const whole = await host.tools.describeRun('whole'), wholeNames = whole.map(tool => tool.name)
-  expect(wholeNames).toEqual(expect.arrayContaining(['object.insert', 'object.update', 'batch']))
+  expect(wholeNames).toEqual(expect.arrayContaining(['object.insert', 'object.update']))
+  expect(wholeNames).not.toContain('batch')
   expect(wholeNames.some(name => name.startsWith('build.'))).toBe(false)
   expect(wholeNames).not.toContain('job.status')
   expect(wholeNames).not.toContain('compute.run')
-  expect(JSON.stringify(whole.find(tool => tool.name === 'batch')!.schema)).toContain('object.insert')
+  expect(await host.tools.resolveRunTool('whole', 'batch')).toBeNull()
   expect((await host.tools.describe()).map(tool => tool.name)).toEqual(expect.arrayContaining(wholeNames))
 
   await host.tools.beginRun({ runId: 'parent', actor: 'agent', documents: [{ documentId: initial.documentId,
@@ -259,7 +293,7 @@ it('discovers a deferred tool, sends its real schema on the next turn and execut
   const provider: ModelProvider = { async *stream(request) {
     const index = observed.length
     observed.push({ names: request.tools?.map(tool => tool.name) ?? [], bytes: Buffer.byteLength(JSON.stringify(request.tools)), payloadBytes: Buffer.byteLength(serializeModelRequest(request)) })
-    const reference = JSON.parse(String(request.messages[1].content).split('：')[1])[0]
+    const reference = documentReference(request.messages)
     yield complete(request, index, index < 2 ? { name: 'tools.load', input: { families: ['layout'], names: ['course.configure', 'not.a.tool'] } }
       : index === 2 ? { name: 'course.configure', input: { target: reference.target, settings: { title: '已发现并调用' } } } : undefined)
   } }
@@ -268,7 +302,8 @@ it('discovers a deferred tool, sends its real schema on the next turn and execut
   const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture',
     auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
   const grant = { documentId: session.documentId, writable: [{ kind: 'document' as const }] }
-  const started = await engine.start({ conversationId: 'c', taskId: 't', instruction: '查看当前组件插入工具', documents: [grant], selection, permission: 'workspace' })
+  const started = await engine.start({ conversationId: 'c', taskId: 't', instruction: '将当前课件改名为已发现并调用', documents: [grant], selection, permission: 'workspace' },
+    undefined, undefined, { delegatedBy: { runId: 'parent', jobId: 'configure' } })
   const result = await engine.wait(started.runId)
   expect(result.status).toBe('completed')
   expect(result.input.permission).toBe('workspace')
@@ -277,8 +312,8 @@ it('discovers a deferred tool, sends its real schema on the next turn and execut
   expect(observed[0].names).toEqual(expect.arrayContaining(['tools.load', 'object.insert', 'object.update', 'object.layout']))
   expect(observed[0].names).not.toContain('task.finish')
   expect(observed[0].names).not.toContain('course.configure')
-  expect(observed[1].names).toEqual(expect.arrayContaining(['course.configure', 'object.author']))
-  expect(observed[1].names.slice(0, observed[0].names.length)).toEqual(observed[0].names)
+  const added = ['course.configure', 'object.author', 'object.convert', 'object.place', 'surface.configure']
+  expect(observed[1].names).toEqual([...observed[0].names, ...added].sort((a, b) => a.localeCompare(b)))
   expect(observed.slice(1).map(value => value.names)).toEqual(Array(3).fill(observed[1].names))
   expect(observed[1].bytes).toBeGreaterThan(observed[0].bytes)
   expect(observed.slice(1).map(value => value.bytes)).toEqual(Array(3).fill(observed[1].bytes))
@@ -301,22 +336,26 @@ it('retains requested families through project creation and directly exposes sup
   } })
   await host.tools.beginRun({ runId: 'creation', actor: 'agent', documents: [],
     fileAccess: { workspaceRoot: directory, permission: 'workspace' } })
-  expect((await host.tools.describeRun('creation')).map(tool => tool.name)).not.toContain('document.export')
-  const available = await host.tools.loadToolFamilies('creation', ['layout', 'navigation', 'build'])
-  expect(available.some(item => item.family === 'build')).toBe(true)
+  const connected = host.tools.ordinaryTools()
+  expect(connected.map(tool => tool.name)).toEqual(expect.arrayContaining(['file.save', 'document.export']))
+  const available = await host.tools.loadToolFamilies('creation', ['layout', 'navigation'])
+  expect(available.map(item => item.family)).toEqual(expect.arrayContaining(['layout', 'navigation']))
+  expect(available.some(item => item.family === 'build')).toBe(false)
   const project = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('新作品'), resources: { assets: {}, components: {} } }, 'new.glx')
   await host.tools.attachRunDocument('creation', project.documentId, true, 'initialize')
-  expect((await host.tools.describeRun('creation')).map(tool => tool.name)).toEqual(expect.arrayContaining(['file.save', 'document.export', 'course.configure', 'surface.configure']))
+  expect((await host.tools.describeRun('creation')).map(tool => tool.name)).toEqual(expect.arrayContaining(['course.configure', 'surface.configure']))
+  expect(host.tools.ordinaryTools()).toEqual(connected)
 
   await host.tools.beginRun({ runId: 'unrequested', actor: 'agent', documents: [{ documentId: project.documentId, writable: [{ kind: 'document' }] }] })
   const direct = (await host.tools.describeRun('unrequested')).map(tool => tool.name)
-  expect(direct).toContain('document.export')
+  expect(direct).not.toContain('document.export')
+  expect(host.tools.ordinaryTools()).toEqual(connected)
   expect(direct).not.toContain('course.configure')
   await host.tools.beginRun({ runId: 'readonly-delivery', actor: 'agent', documents: [{ documentId: project.documentId, writable: [] }] })
-  await host.tools.loadToolFamilies('readonly-delivery', ['build', 'layout'])
-  expect((await host.tools.describeRun('readonly-delivery')).map(tool => tool.name)).toContain('document.export')
+  await host.tools.loadToolFamilies('readonly-delivery', ['layout'])
+  expect(host.tools.ordinaryTools()).toEqual(connected)
   const readonly = await host.tools.issueTarget('readonly-delivery', project.documentId, { kind: 'document' })
-  expect(await host.tools.execute('readonly-delivery', 'no-export-grant', { name: 'document.export', input: { target: readonly, format: 'html' } })).toMatchObject({ kind: 'error' })
+  expect(await host.tools.executeOrdinary('readonly-delivery', 'no-export-grant', { name: 'document.export', input: { target: readonly, format: 'html-offline' } })).toMatchObject({ kind: 'error', code: 'not-authorized' })
 })
 
 it('keeps creation available for an empty formal project while hiding unrelated long-tail schemas until discovery', async () => {
@@ -326,9 +365,10 @@ it('keeps creation available for an empty formal project while hiding unrelated 
   const first = await host.tools.describeRun('empty')
   expect(first.map(tool => tool.name)).toEqual(expect.arrayContaining(['object.insert', 'object.update']))
   expect(first.map(tool => tool.name)).not.toContain('object.author')
-  expect(JSON.stringify(first.find(tool => tool.name === 'batch')!.schema)).not.toContain('object.author')
+  expect(first.map(tool => tool.name)).not.toContain('batch')
   const resolved = await host.tools.resolveRunTool('empty', 'object.author')
   expect(resolved?.schema).toHaveProperty('properties')
-  expect((await host.tools.describeRun('empty')).map(tool => tool.name)).toContain('object.author')
-  expect(JSON.stringify((await host.tools.describeRun('empty')).find(tool => tool.name === 'batch')!.schema)).toContain('object.author')
+  const expanded = await host.tools.describeRun('empty')
+  expect(expanded.filter(tool => tool.name === 'object.author')).toEqual([resolved])
+  expect(expanded.filter(tool => tool.name !== 'object.author')).toEqual(first)
 })

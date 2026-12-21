@@ -280,12 +280,14 @@ describe('M28 HTML action sessions', () => {
     } finally { f.service.stopRun('report') }
   })
 
-  it('observes a newly authorized current HTML document without reusing old handles or an unknown action', async () => {
-    const f = fixture(), firstDoc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
+  it('retains original frames only within the task when switching documents without reusing handles or an unknown action', async () => {
+    const images = new ObservationImageStore()
+    const f = fixture({ images }), firstDoc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
     const first = await f.service.executeDocumentAction('switch-doc', firstDoc, { name: 'html.observe', input: {} })
     if (!('elements' in first)) throw new Error('Expected observation')
+    const clicked = await f.service.click('switch-doc', { operationId: 'click', handle: first.elements[0]!.handle })
     f.failNextAction()
-    await expect(f.service.click('switch-doc', { operationId: 'spent', handle: first.elements[0]!.handle })).rejects.toThrow('结果未知')
+    await expect(f.service.click('switch-doc', { operationId: 'spent', handle: clicked.elements[0]!.handle })).rejects.toThrow('结果未知')
     f.freshDocument()
     const otherDoc = { documentId: 'other', epoch: 'other-epoch', revision: 0 }
     await expect(f.service.executeDocumentAction('switch-doc', otherDoc, { name: 'html.click', input: { handle: first.elements[0]!.handle }, operationId: 'no-observe' })).rejects.toThrow('目标已变化')
@@ -294,9 +296,19 @@ describe('M28 HTML action sessions', () => {
     expect(second.identity.documentId).toBe('other')
     expect(() => f.service.click('switch-doc', { operationId: 'old-handle', handle: first.elements[0]!.handle })).toThrow('句柄已过期')
     expect(() => f.service.click('switch-doc', { operationId: 'spent', handle: second.elements[0]!.handle })).toThrow('不能重发')
-    await expect(f.service.readResource('switch-doc', first.image.resourceId)).rejects.toThrow('不存在')
-    expect(f.clicks()).toBe(1)
+    for (const frame of [first, clicked])
+      expect((await f.service.readResource('switch-doc', frame.image.resourceId)).bytes).toEqual(PNG)
+    await f.service.beginDocumentRun('other-run', otherDoc)
+    await expect(f.service.readResource('other-run', clicked.image.resourceId)).rejects.toThrow('不属于当前任务')
+    f.service.stopRun('other-run')
+    // A failed reload retires the live page but leaves the task's recorded frames accessible.
+    f.changeDependency()
+    await expect(f.service.restartDocumentRun('switch-doc', { ...otherDoc, revision: 1 })).rejects.toThrow('来源不匹配')
+    expect((await f.service.readResource('switch-doc', clicked.image.resourceId)).bytes).toEqual(PNG)
+    expect(f.clicks()).toBe(2)
     f.service.stopRun('switch-doc')
+    await expect(f.service.readResource('switch-doc', clicked.image.resourceId)).rejects.toThrow('已停止')
+    await expect(images.read('switch-doc', clicked.image.resourceId)).rejects.toThrow('不存在')
     await expect(f.service.executeDocumentAction('switch-doc', otherDoc, { name: 'html.observe', input: {} })).rejects.toThrow('已停止')
   })
   it('retires stale input and reloads at the same entry revision after a dependency edit', async () => {

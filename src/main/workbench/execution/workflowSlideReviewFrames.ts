@@ -95,7 +95,8 @@ export function completedSlideReviewEvidence(record: ExecutionRunRecord): Review
   if (applyTool?.result?.kind !== 'read' || apply?.commit !== 'committed' || !commit || apply.usability === 'unusable') return
   const assembled = applyTool.call.input as { project: string; firstPage: string; pagesFrom: string }
   const taskId = assembly.id.slice(0, -':slides'.length)
-  const creation = returnedTool(record, taskId + ':create-slides', 'file.create')
+  const creation = returnedTool(record, taskId + ':create-slides', 'file.write')
+    ?? returnedTool(record, taskId + ':create-slides', 'file.create') // persisted workflows
   const data = applyTool.result.data as { targets?: unknown[]; pageDiagnostics?: (ContentApplyDiagnostic & { path: string })[];
     playbackChecks?: Record<'reveal' | 'choice', PlaybackCheck> }
   if (!data.targets?.length || !data.playbackChecks) return

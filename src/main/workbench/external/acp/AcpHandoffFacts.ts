@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { isDeepStrictEqual } from 'node:util';
 import type { AcpHandoffReadInput, AcpStructuredHandoff } from '../../../../shared/workbench/acp';
 import type { ConversationRecord } from '../../../../shared/workbench/conversations';
 import type { ExecutionBlobRef, ExecutionItem, ExecutionProjection } from '../../../../shared/workbench/executionEvents';
 import { emptyAcpHandoff } from './AcpHandoff';
+import { observationTextResult, observationTools } from '../../execution/observationModelInput';
 
 const offset = z.number().int().nonnegative().optional();
 const source = z.literal('handoff').optional();
@@ -155,10 +157,24 @@ export class AcpHandoffFacts {
       const ref = item.data[`${field}Ref`];
       text = ref ? await this.blob(ref) : item.data[field] ?? '';
     }
+    // The stored clip owns its uncut PNG. Page the same text projection as
+    // live ticket reads, without modifying that receipt or any authored JSON.
+    let notice: string | undefined;
+    if (field === 'output' && item.source === 'external-mcp' && observationTools.includes(item.data.toolName ?? '')
+      && text.includes('"imageDataUrl"')) {
+      try {
+        const raw = JSON.parse(text);
+        const projected = observationTextResult(raw);
+        if (!isDeepStrictEqual(projected, raw)) {
+          text = JSON.stringify(projected);
+          notice = '交接只含历史观察记录和图片标识。原连接释放后，旧票据不能取回原图。';
+        }
+      } catch { /* Older non-JSON receipts remain readable as recorded. */ }
+    }
     const start = input.offset ?? 0, limit = input.limit ?? 6000;
     if (start > text.length) throw new Error('执行正文游标越界');
     const value = text.slice(start, start + limit), next = start + value.length;
-    return { conversationId: conversation.conversationId, ...workSummary(item), field, text: value,
+    return { conversationId: conversation.conversationId, ...workSummary(item), field, text: value, ...(notice && { notice }),
       offset: start, totalCharacters: text.length, hasMore: next < text.length,
       ...(next < text.length ? { next: handoffRead({ section: 'item', runId: item.runId, itemId: item.itemId, field, offset: next, limit }) } : {}) };
   }

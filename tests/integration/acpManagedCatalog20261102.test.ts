@@ -20,7 +20,7 @@ const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 const call = (name: string, args: Record<string, unknown> = {}): ResidentMcpCall => ({ requestId: 1, method: 'tools/call',
   params: { name, arguments: args }, delivery: Promise.resolve(true), notify: () => undefined })
-type Reply = { isError: boolean; structuredContent: { result: any } }
+type Reply = { isError: boolean; structuredContent: { ticket?: string; result: any } }
 
 async function fixture(channel: 'managed' | 'external' = 'managed', services?: (host: DocumentHostService) => HostToolServices,
   confirm: ExternalMcpServiceOptions['confirm'] = async () => { throw new Error('No approval expected inside workspace') }) {
@@ -56,7 +56,7 @@ async function fixture(channel: 'managed' | 'external' = 'managed', services?: (
   })
   cleanups.push(async () => { await service.close(); await host.settleSaveObservations() })
   await service.start()
-  const { sessionId } = await service.initialize({ name: 'actual-managed-host', version: '1' })
+  const { sessionId } = await service.initialize({ name: 'actual-managed-host', version: '1', structuredContent: true })
   const invoke = async (name: string, input: Record<string, unknown> = {}, delivery = Promise.resolve(true)) =>
     await service.request(sessionId, { ...call(name, input), delivery }) as Reply
   return { service, sessionId, invoke, host, workspace, allowWrites: () => { permission = 'workspace' } }
@@ -95,6 +95,20 @@ it('rejects undeclared web and image variants before local dispatch and keeps ar
   expect(deny).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: 'outside-workspace', paths: [destination] }))
   expect(execute).not.toHaveBeenCalled()
   expect(unused).not.toHaveBeenCalled()
+})
+
+it('omits an identical draft echo while the same operation ticket retains its full receipt', async () => {
+  const { service, invoke, allowWrites } = await fixture()
+  allowWrites()
+  await service.prepareManagedTask({ documents: [] })
+  const content = 'One fresh paragraph'
+  const created = await invoke('file.write', { mode: 'create', kind: 'text', content })
+  expect(created.isError, JSON.stringify(created)).toBe(false)
+  expect(JSON.stringify(created)).not.toContain(content)
+  expect(created.structuredContent.result.data.text).toMatchObject({ inputPrefixChars: content.length })
+  const receipt = await invoke('file.read', { source: 'operation', ticket: created.structuredContent.ticket,
+    keys: ['data', 'text', 'content'] })
+  expect(receipt.structuredContent.result.data.value).toBe(content)
 })
 
 it('uses the already bound page directly through MCP, renewing handles and protecting unsaved edits', async () => {

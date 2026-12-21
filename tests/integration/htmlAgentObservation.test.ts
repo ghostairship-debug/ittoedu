@@ -5,7 +5,7 @@ import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { executeViewCheck } from '../../src/core/tools/ViewActionTools'
 import { projectCurrentToolResult } from '../../src/main/workbench/execution/ExecutionContextProjection'
 import { retireSupersededObservationMessages } from '../../src/main/workbench/execution/observationModelInput'
-import { managedHtmlOverview, managedObservationText } from '../../src/main/workbench/external/managedToolDelivery'
+import { managedHtmlOverview, managedObservationResult } from '../../src/main/workbench/external/managedToolDelivery'
 import { HtmlActionService } from '../../src/main/workbench/observation/HtmlActionService'
 import { htmlActionScript, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
@@ -60,27 +60,31 @@ function state(generation = 1) {
     elementsPage: { query: '', offset: 0, limit: 120, total: 130, nextCursor: 'continue', generation } }
 }
 
-it('packs complete current rows before clipping and keeps raw addresses, reading order and feedback on retirement', () => {
+it('bounds both current views and keeps raw addresses, reading order and feedback on retirement', () => {
   const first = state(), raw = { kind: 'read' as const, data: { ...first, fullObservation: first } }
-  const name = 'view.observe', page = managedHtmlOverview(name, raw)!
+  const name = 'view.observe'
   const ordinary = modelToolResult(name, raw)
   expect(ordinary).toHaveProperty('modelDelivery')
-  const acp = modelToolResult(name, managedObservationText(raw, page, 'ticket'))
+  const acp = managedObservationResult(name, raw, 'ticket', 'state')
   const projected = builtin(raw.data)
   for (const receipt of [acp, projected]) {
     expect(receipt).not.toHaveProperty('modelDelivery')
     const data = JSON.parse(JSON.stringify(receipt)).data
     expect(data).not.toHaveProperty('fullObservation')
     expect(data).toMatchObject({ structure: first.structure, elementsPage: first.elementsPage })
-    expect(data.elements.map(([handle, tag, text, x, y, width, height, attr]: any[]) => ({
-      handle, tag, text, role: '', editable: false, label: text, rect: { x, y, width, height }, ...attr,
-    }))).toEqual(first.elements)
+    expect(Buffer.byteLength(JSON.stringify(receipt))).toBeLessThanOrEqual(6144)
+    expect(data.window).toMatchObject({ partial: true, total: 130 })
+    expect(data.elements.length).toBeLessThan(first.elements.length)
+    expect(data.elements.at(-1)).toMatchObject({ handle: 'e-1-119', label: '作者', value: '编辑1' })
+    for (const item of data.elements) expect(first.elements.find(element => element.handle === item.handle)).toMatchObject(item)
   }
-  expect(acp).toMatchObject({ data: { originalRead: { tool: 'operation.read', input: { ticket: 'ticket' } } } })
+  expect(acp).toMatchObject({ data: { fullObservationSource: {
+    read: { tool: 'file.read', input: { source: 'operation', ticket: 'ticket', keys: ['data'] } },
+  } } })
   expect(projected).toMatchObject({ data: { fullObservationSource: { sourceId } } })
   expect(managedHtmlOverview('operation.read', raw)).toBeUndefined()
   const huge = { ...first, structure: ['x'.repeat(30000)] }
-  expect(builtin(huge)).toMatchObject({ modelDelivery: { source: { sourceId } } })
+  expect(builtin(huge)).toMatchObject({ data: { fullObservationSource: { sourceId }, window: { partial: true } } })
   expect(builtin(huge)).not.toHaveProperty('data.elementColumns')
   expect(builtin(first, 'high')).toHaveProperty('modelDelivery')
   expect(builtin(first, 'full')).toHaveProperty('modelDelivery')
@@ -107,7 +111,7 @@ it('delivers only the current HTML controls after a check, retaining intermediat
       ...(index === 0 && { observationIssues: [issue] }) } }
   }, () => null)
   const built = projectCurrentToolResult({ callId: 'check', call: { name, input }, result: raw }, [], sourceId)
-  const acp = modelToolResult(name, managedObservationText(raw, managedHtmlOverview(name, raw)!, 'ticket'))
+  const acp = managedObservationResult(name, raw, 'ticket', 'state')
   for (const result of [built, acp]) {
     const data = JSON.parse(JSON.stringify(result)).data
     expect(data.check).toMatchObject({ status: 'failed', observationStep: 1, steps: [
@@ -115,7 +119,8 @@ it('delivers only the current HTML controls after a check, retaining intermediat
       { expectation: { status: 'mismatch', actual: '编辑2' }, actionReceipt: { application: 'applied' } },
     ] })
     expect(JSON.stringify(data.check)).not.toContain('elements')
-    expect(data.elements.at(-1)[0]).toBe('e-2-119')
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(3072)
+    expect(data.elements.at(-1)).toMatchObject({ handle: 'e-2-119', value: '编辑2' })
   }
   expect(raw).toHaveProperty('data.check.steps.0.result.data.elements')
 })

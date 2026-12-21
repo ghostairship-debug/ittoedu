@@ -5,7 +5,7 @@ import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
 import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, hasTextAlternatives, htmlOpenPreview, htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, programSelection, writtenPages } from './ordinaryReply'
 import { programSelectionContext } from './programSelectionContext'
-import { boundedModelValue } from '../../../core/tools/modelDeliveryBudget'
+import { boundedModelValue, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import { htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
 import type { PageSource } from '../../../shared/html/pageSources'
 import { programRecordExcerpts } from '../../../shared/html/programDataContext'
@@ -54,12 +54,12 @@ import type { ModelToolCall, ToolResult, ToolTarget } from '../../../shared/work
 import { readEditableTargetContent, readTarget } from '../../../core/tools/ToolTargets'
 import { executionContentOutputSchema } from '../../../shared/workbench/executionDesktop'
 import type { AttachmentService } from '../attachments/AttachmentService'
-import { projectExecutionContext, contextMessageId, contextSourceIndex, projectImagesForTextModel, initialHistorySources, ContextProjectionMetadata, projectCurrentToolResult, executionContextCapabilityProfile, executionContextToolProfile, toolResultSource } from './ExecutionContextProjection'
+import { projectExecutionContext, contextMessageId, toolResultSourceId, contextSourceIndex, projectImagesForTextModel, initialHistorySources, ContextProjectionMetadata, projectCurrentToolResult, executionContextCapabilityProfile, executionContextToolProfile, toolResultSource } from './ExecutionContextProjection'
 import type { ProfessionalTools } from './professionalTools'
 import { contextReadSchema, readContextMessage } from './ContextReadTool'
 import { deliveredReplyExcerpt, isFrozenHistorySource, pageHistoryAttachments } from './ConversationHistoryIndex'
 import { DisplayEventBuffer } from './DisplayEventBuffer'
-import { appendObservationModelMessages, type ObservationModelInput } from './observationModelInput'
+import { appendObservationModelMessages, observationTextResult, observationTools, retainCheckImages, retainedCheckImage, type ObservationModelInput } from './observationModelInput'
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import type { ImageJobTimingMark } from '../../../shared/workbench/images'
 import { coursewarePlanningStage, taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
@@ -67,7 +67,7 @@ import { createCourseFromHtml } from '../htmlImport/CreateCourseFromHtml'
 import { USER_QUESTION_TOOL, USER_QUESTION_USAGE_GUIDANCE, answerForModel, answerProblem, sameAnswer, userAnswerSchema, userQuestionInputSchema, userQuestionView, advancementModeForAnswer, type UserAnswer, type UserQuestionView } from '../../../shared/workbench/userQuestion'
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, isInsideRoot, type ApprovalDecision, type ApprovalView, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { modelGenerationRetry, waitForGenerationRetry } from './modelGenerationRetry'
-import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, filePatchEdit, filePatchEdits, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileService } from '../../../core/tools/AgentFileTools'
+import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, filePatchEdit, filePatchEdits, namedFile, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileService } from '../../../core/tools/AgentFileTools'
 import { isOfficeContentTool, officeContentSchemas } from '../../../core/tools/OfficeContentTools'
 import { taskNoteInputSchema, initialWorkingNote, continuedWorkingNote, prepareTaskNote } from '../../../core/tools/TaskNoteTools'
 import { artifactDeliverySource, delegationArtifactSource, hostArtifactSaveSchema, resolveArtifactSource, resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
@@ -212,6 +212,7 @@ interface ActiveRun {
   affinityConversationId: string
   responsesScope?: string
   priorTurn?: ResponsesTurn
+  priorSources?: ReadonlySet<string>
   contentOutput?: { targetHandle: string; originalText?: string }
   acknowledgedTaskStatus?: 'completed' | 'partial'
   textOnly?: boolean
@@ -292,7 +293,7 @@ function argumentDraftSource(sourceId: string) {
   if (!match || !Number.isSafeInteger(Number(match[3]))) return null
   try { return { runId: match[1]!, requestId: decodeURIComponent(match[2]!), index: Number(match[3]) } } catch { return null }
 }
-const toolResultSourceId = (runId: string, callId: string) => `run:${runId}:tool:${encodeURIComponent(callId)}`
+
 function capturedObservationPixels(record: ExecutionRunRecord, tool: ExecutionToolRecord, resourceId: string): string | undefined {
   for (const [index, message] of record.messages.entries()) {
     if (message.role !== 'user' || !Array.isArray(message.content)) continue
@@ -986,7 +987,13 @@ export class ExecutionEngine {
     if (contract) validateCreationTaskContract(definition, contract)
     const known = availableTools ?? await active.professional!.workflowToolNames()
     for (const node of definition.nodes) if (node.kind === 'tool') {
-      if (node.call.name === 'artifact.save' && plannedWorkflowProduct(definition, node)) node.call.name = 'file.save'
+      if (node.call.name === 'artifact.save' && known.has('file.save') && plannedWorkflowProduct(definition, node)) continue
+      // A checkpoint binds the original graph at this revision. Only an
+      // unchanged inherited creation may use its old physical-file owner.
+      if (node.call.name === 'file.create' && active.record.taskContinuedFrom && known.has('file.write')
+        && /^task:.+:create-(program|slides)$/.test(node.id) && namedFile.safeParse(node.call.input).data?.kind === 'course-v10'
+        && active.record.workflow?.definition.nodes.some(old => old.id === node.id && old.kind === 'tool'
+          && JSON.stringify(old.call) === JSON.stringify(node.call))) continue
       if (!known.has(node.call.name)) {
         // Providers spell dotted names differently. Accept only an exact alias
         // of this run's disclosed catalog, then persist the portable canonical name.
@@ -1037,7 +1044,7 @@ export class ExecutionEngine {
       const state = active.record.workflow!, creation = state.nodes[stage[1] + ':create-' + kind]
       const owner = creation?.runId && creation.runId !== active.record.runId ? sources.get(creation.runId) : undefined
       const receipt = owner?.tools.find(tool => tool.callId === creation.callId && tool.origin === 'host'
-        && tool.state === 'returned' && tool.call.name === 'file.create' && fileCreated(tool.call.name, tool.result))
+        && tool.state === 'returned' && fileCreated(tool.call.name, tool.result))
       if (creation?.status === 'succeeded' && receipt?.result?.kind === 'read') {
         const created = receipt.result.data as { documentId: string; target: string; writable: boolean }
         const binding = owner!.documentBindings?.[created.documentId]
@@ -1826,7 +1833,7 @@ export class ExecutionEngine {
     if (kind === 'slides' && !this.isInlineSlideAssembly(state, stage[1]!)) return
     const created = state.nodes[stage[1] + ':create-' + kind]
     const initial = created?.runId && sources.get(created.runId)?.tools.find(item =>
-      item.callId === created.callId && item.origin === 'host' && item.call.name === 'file.create')?.hostCreatedCourse
+      item.callId === created.callId && item.origin === 'host' && fileCreated(item.call.name, item.result))?.hostCreatedCourse
     const { project, target } = call.input as { project?: string; target?: string }
     const handle = call.name === 'project.apply' ? project : target
     if (!initial || !handle) throw new Error('未找到互动工程的初始版本，未装配或保存。')
@@ -1916,6 +1923,7 @@ export class ExecutionEngine {
               } else if (definition.kind === 'tool') call = { name: definition.call.name,
                 input: resolveWorkflowInput(definition.call.input, resolve) }
               else throw new Error('LangGraph 不执行旧主助手阶段')
+              if (record.taskContinuedFrom && call.name === 'artifact.save' && plannedWorkflowProduct(state.definition, definition)) call.name = 'file.save'
               call = await this.rebindCreationProject(active, call, definition.id, sources)
               if (definition.id === 'delivery:play' && call.name === 'view.check' && call.input && typeof call.input === 'object'
                 && Object.hasOwn(call.input, 'preparedEntryCheck')) {
@@ -3084,7 +3092,7 @@ export class ExecutionEngine {
         }
         automatic[0] = { role: 'system', content: (contentOutput && !single?.writable.some(scope => scope.kind === 'document')
           ? '仅修改此选区，外部脚本不在范围内。' : searchable
-          ? '可用 file.grep 多词定位，file.read 查作者稿，file.patch 的 edits 一次改多处。已知交互路径可用 view.check 实测。'
+          ? '沿用已给出的当前稿。缺少内容时可用 file.grep 定位或 file.read 补读，file.patch 的 edits 一次改多处。已知交互路径可用 view.check 实测。'
           : '以所附当前稿和选区为准。') }
       }
       const editingProgram = !!(!textOnly && ordinaryProgram && reference && 'webEntry' in reference && reference.webEntry)
@@ -3554,7 +3562,7 @@ export class ExecutionEngine {
     let modifies = capability === 'write' || capability === 'save' || effect === 'html-preview-action'
       || effect === 'document-edit' || effect === 'office-write'
     // These retained services have their own physical-file and preview owners.
-    if (!ordinary && !registration) modifies = isOfficeContentTool(name) && name !== 'office.inspect' || name === 'artifact.save' || name === 'task.delivery'
+    if (!ordinary && !registration) modifies = name === 'batch' || fileMutationNames.has(name) || isOfficeContentTool(name) && name !== 'office.inspect' || name === 'artifact.save' || name === 'task.delivery'
     if (active.approveAll || !modifies) return null
     if (active.permission === 'ask') return 'ask'
     if (fileMutationNames.has(name) && (!ordinary || ordinaryToolRoute(name, tool.call.input) === 'file') || isOfficeContentTool(name)) return null
@@ -4366,6 +4374,7 @@ export class ExecutionEngine {
     const textOnly = needsVisualAssistance(record.input)
     if (textOnly) projection.messages = projectImagesForTextModel(projection.messages, active.ordinary)
     const boundedThrough = record.compacted?.boundedThroughMessage
+    const rawMessages = projection.messages
     if (!textOnly) {
       // Keep the explicit representation selected in the composer stable.
       const manifest = record.initialPayload
@@ -4374,6 +4383,7 @@ export class ExecutionEngine {
       projection.messages = await active.modelImages.project(projection.messages, {
         runId: record.runId, originals: record.messages, signal: active.controller.signal,
         originalMessages: submitted ? new Set([submitted]) : undefined,
+        reuseFrom: boundedThrough ?? record.compacted?.fromMessage,
       })
     }
     // Replay the measured representation, including its image choices. Rebuilding
@@ -4517,7 +4527,10 @@ export class ExecutionEngine {
       const header = prefix(facts, start)
       let usingBounded = false
       let textLimit: number | undefined
-      let tail = projection.messages.slice(start)
+      // A cut can remove a duplicate frame's only visible predecessor.
+      const projectTail = (messages: ModelChatMessage[]) => active.modelImages.project(messages.slice(start),
+        { runId: record.runId, originals: record.messages, signal: active.controller.signal })
+      let tail = textOnly ? projection.messages.slice(start) : await projectTail(rawMessages)
       let candidate = [...header, ...tail], cost = measure(candidate)
       if (!fits(cost) || force && cost.tokens >= currentSize.tokens && cost.bytes >= currentSize.bytes) {
         usingBounded = true
@@ -4526,8 +4539,7 @@ export class ExecutionEngine {
         textLimit = Math.max(300, Math.min(8000, Math.floor(availableTokens / results / 1.5)))
         for (;;) {
           const bounded = projectWindow('bounded', textLimit).messages
-          tail = (textOnly ? projectImagesForTextModel(bounded, active.ordinary) : await active.modelImages.project(bounded,
-            { runId: record.runId, originals: record.messages, signal: active.controller.signal })).slice(start)
+          tail = textOnly ? projectImagesForTextModel(bounded, active.ordinary).slice(start) : await projectTail(bounded)
           candidate = [...header, ...tail]; cost = measure(candidate)
           if (fits(cost) || textLimit <= 300) break
           // Measure the actual adapter payload again: native arguments and tool
@@ -4590,7 +4602,7 @@ export class ExecutionEngine {
     defaultTarget ? (original, candidate) => this.options.gateway.sameEditTarget(active.record.runId, original, candidate) : undefined)
   }
 
-  private async preview(active: ActiveRun, requestId: string, event: Extract<ModelEvent, { type: 'tool.delta' }>): Promise<void> {
+  private async preview(active: ActiveRun, requestId: string, tools: ModelToolDefinition[], event: Extract<ModelEvent, { type: 'tool.delta' }>): Promise<void> {
     const stream: StreamingCall = active.streams.get(event.index) ?? { callId: `${requestId}:${event.index}`, raw: '', sequence: 0, progressCount: 0, seenDeltas: new Map(), editing: false }
     active.streams.set(event.index, stream)
     if (!Number.isSafeInteger(event.sequence) || event.sequence < 0) {
@@ -4621,7 +4633,7 @@ export class ExecutionEngine {
         label: stream.name ? `准备${timelineToolLabel(stream.name)}` : '准备操作', status: 'running',
         text: stream.name ? `正在准备${timelineToolLabel(stream.name)}…` : '正在生成内容…' }, 'snapshot')
     }
-    if (!active.professional || stream.name !== 'text.replace' || stream.invalid) return
+    if (stream.name !== 'text.replace' || stream.invalid || !tools.some(tool => tool.name === stream.name)) return
     try {
       let decoded: ReturnType<StreamingEditArguments['push']>
       if (!stream.parser) {
@@ -4932,31 +4944,26 @@ export class ExecutionEngine {
                 if (index >= 0) { identity = { runId: ancestor.runId, index }; input.sourceId = contextMessageId(ancestor.runId, index); break }
               }
               if (!identity) throw new Error('上下文引用无效，请使用宿主给出的 sourceId')
-              const knownHistory = isFrozenHistorySource(record.input.inputContext?.context, input.sourceId)
+              const knownHistory = active.priorSources?.has(input.sourceId)
+                || isFrozenHistorySource(record.input.inputContext?.context, input.sourceId)
               const source = lineage.find(candidate => candidate.runId === identity.runId)
                 ?? (knownHistory ? await this.options.runs.read(identity.runId) : null)
               if (!source || source.input.conversationId !== record.input.conversationId) throw new Error('该上下文不属于当前运行、明确继续链或宿主冻结的历史来源')
               const unfinished = draft ? source.requests.find(request => request.requestId === draft.requestId)?.argumentDrafts?.[draft.index] : undefined
               const originalTool = rawTool ? source.tools.find(tool => tool.callId === rawTool.callId
                 && tool.state === 'returned' && tool.result !== undefined) : undefined
-              let readableToolResult = originalTool?.result
-              if (readableToolResult?.kind === 'read' && readableToolResult.data && typeof readableToolResult.data === 'object') {
-                const data = readableToolResult.data as Record<string, unknown>, full = data.fullObservation
-                if (full && typeof full === 'object' && 'imageDataUrl' in full) {
-                  const { imageDataUrl: _pixels, ...observation } = full as Record<string, unknown>
-                  readableToolResult = { ...readableToolResult, data: { ...data, fullObservation: { ...observation,
-                    originalImageRead: { sourceId: input.sourceId, imageIndexes: [0] } } } }
-                }
-              }
+              const readableToolResult = originalTool?.result && observationTools.includes(originalTool.call.name)
+                ? observationTextResult(originalTool.result) : originalTool?.result
               // Resolve the public submitted script through the same owned
               // receipt as its result. Other host-side arguments stay private.
               const code = originalTool?.call.name === 'compute.run' && input.field?.path[0] === 'input'
                 ? (originalTool.call.input as { code?: unknown }).code : undefined
               const value = typeof code === 'string' ? { input: { code } } : readableToolResult
+              const pixelsOnly = rawTool && input.imageIndexes?.length && !input.field
+                && limit === undefined && readInput.maxChars === undefined && readInput.offset === undefined
               const message: ModelChatMessage | undefined = draft ? unfinished ? { role: 'assistant', content: unfinished.argumentsText } : undefined
-                : rawTool ? value ? { role: 'tool', content: JSON.stringify(value) } : undefined : source.messages[identity.index]
+                : rawTool ? value ? { role: 'tool', content: pixelsOnly ? '' : JSON.stringify(value) } : undefined : source.messages[identity.index]
               if (!message) throw new Error('该上下文位置不存在')
-              const read = readContextMessage(message, rawTool ? { ...input, imageIndexes: undefined } : input)
               const observationData = originalTool?.result?.kind === 'read' && originalTool.result.data && typeof originalTool.result.data === 'object'
                 ? originalTool.result.data as Record<string, unknown> : undefined
               const fullObservation = observationData?.fullObservation && typeof observationData.fullObservation === 'object'
@@ -4970,10 +4977,13 @@ export class ExecutionEngine {
               }) : []
               const proofImages = originalTool && isOfficeContentTool(originalTool.call.name) && originalTool.result?.kind === 'read'
                 ? originalTool.result.images ?? [] : []
-              const resources = [fullObservation?.image, fullObservation?.originalImage, observationData?.originalImage, ...checkImages, ...proofImages]
+              const resources = [fullObservation?.image ?? observationData?.image, fullObservation?.originalImage, observationData?.originalImage, ...checkImages, ...proofImages]
                 .filter((image): image is { resourceId: string; mimeType?: string; width?: number; height?: number } => !!image
                   && typeof image === 'object' && typeof (image as { resourceId?: unknown }).resourceId === 'string')
                 .filter((image, index, all) => all.findIndex(candidate => candidate.resourceId === image.resourceId) === index)
+              const images = rawTool && resources.map((image, index) => ({ index, ...image }))
+              const read = readContextMessage(message,
+                rawTool ? { ...input, imageIndexes: undefined } : input, images ? modelJsonBytes(images) : 0)
               if (rawTool && input.imageIndexes?.length) {
                 if (new Set(input.imageIndexes).size !== input.imageIndexes.length || input.imageIndexes.some(index => index >= resources.length))
                   throw new Error('图片索引无效或重复')
@@ -4981,14 +4991,15 @@ export class ExecutionEngine {
                 for (const index of input.imageIndexes) {
                   const retained = index === 0 && typeof fullObservation?.imageDataUrl === 'string'
                     && /^data:image\/png;base64,/.test(fullObservation.imageDataUrl) ? fullObservation.imageDataUrl
-                    : originalTool ? capturedObservationPixels(source, originalTool, resources[index]!.resourceId) : undefined
+                    : (check && retainedCheckImage(check, resources[index]!.resourceId))
+                      ?? (originalTool && capturedObservationPixels(source, originalTool, resources[index]!.resourceId))
                   if (retained) parts.push({ type: 'image_url', image_url: { url: retained } })
                   else {
                     const image = await this.options.gateway.readObservationResource(record.runId, resources[index]!.resourceId)
                     parts.push({ type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${Buffer.from(image.bytes).toString('base64')}` } })
                   }
                 }
-                read.modelMessage = { role: 'user', content: [{ type: 'text', text: `原观察的捕获时图片，不代表当前活动页，不恢复旧句柄或权限。来源=${input.sourceId}\n${read.data.text}` }, ...parts] }
+                read.modelMessage = { role: 'user', content: [{ type: 'text', text: `原观察的捕获时图片，不代表当前活动页，不恢复旧句柄或权限。来源=${input.sourceId}` }, ...parts] }
               }
               if (input.imageIndexes?.length && read.modelMessage && Array.isArray(read.modelMessage.content))
                 read.modelMessage = { ...read.modelMessage, content: read.modelMessage.content.map(part =>
@@ -4998,7 +5009,7 @@ export class ExecutionEngine {
               if (read.modelMessage && !record.input.visionSelection && !modelAcceptsImages(record.input.selection.connection.capabilities.vision))
                 throw new Error('当前冻结模型不支持图片；可读取文本来源，本轮没有发送图片')
               tool.result = { kind: 'read', data: { ...read.data,
-                ...(rawTool ? { images: resources.map((image, index) => ({ index, ...image })), imagesPrepared: input.imageIndexes?.length ?? 0 } : {}),
+                ...(images ? { images, imagesPrepared: input.imageIndexes?.length ?? 0 } : {}),
                 ...(unfinished ? { state: unfinished.state, toolName: unfinished.toolName,
                 notice: '这是未完整且未执行的工具参数前缀，只供恢复生成；不是调用、成功回执或新授权。' } : {}) } }
               if (read.modelMessage && tool.origin !== 'host') {
@@ -5261,7 +5272,7 @@ export class ExecutionEngine {
               tool.result = { ...tool.result, data: { ...tool.result.data as object, ...projectScriptDirectory(snapshot.model),
                 webEntry: projectEntryDirectory(snapshot.model) } }
             const binding = savedDocumentBinding(snapshot)
-            if (binding && tool.origin === 'host' && tool.call.name === 'file.create' && !tool.hostCreatedCourse)
+            if (binding && tool.origin === 'host' && fileCreated(tool.call.name, tool.result) && !tool.hostCreatedCourse)
               tool.hostCreatedCourse = { projectId: binding.projectId, fileVersion: binding.fileVersion, savedRevision: binding.savedRevision }
             if (binding) await this.recordDocumentBinding(record.runId, documentId, binding)
             // A following tool may delegate immediately, before prepareContext.
@@ -5305,6 +5316,8 @@ export class ExecutionEngine {
       && tool.result.data && typeof tool.result.data === 'object'
       ? (() => { const { timing: _timing, ...data } = tool.result!.data as Record<string, unknown>; return { kind: 'read' as const, data } })()
       : tool.result
+    if (tool.origin !== 'host' && tool.call.name === 'view.check' && tool.result?.kind === 'read')
+      tool.result = await retainCheckImages(tool.result, id => this.options.gateway.readObservationResource(record.runId, id))
     // A tool-based field edit can be pending while the author types. Show
     // both readings, without renewing the handle or retrying the mutation.
     if (tool.call.name === 'text.replace' && tool.origin !== 'host' && publicResult?.kind === 'error'
@@ -6195,7 +6208,6 @@ export class ExecutionEngine {
           : '已恢复先前确认的部分完成终态；原成果与未完成事项保留，未重复执行。', status: record.status })
         return
       }
-      const tools = active.tools
       // A single requested change can arrive in adjacent tool rounds. A new
       // user direction starts its own group. DocumentSession also splits on
       // intervening human edits, undo, another actor or a different run.
@@ -6233,7 +6245,8 @@ export class ExecutionEngine {
           break
         }
         const preparationStartedAt = this.now()
-        if (active.professional) await active.professional.refresh(active)
+        // Freeze this request's names before any callback (including tools.load) can refresh the catalog.
+        const tools = active.professional ? await active.professional.refresh(active) : active.tools
         const context = await this.prepareContext(active, tools), workingMessages = context.messages
         const liveMessages = context.liveStart ? workingMessages.slice(context.liveStart) : workingMessages
         const changedContentFacts = this.visibleChangedContentFacts(liveMessages)
@@ -6244,6 +6257,7 @@ export class ExecutionEngine {
           ? this.options.initialCompiler.finalize({ selection, messages: workingMessages, tools, manifest: record.initialPayload,
             sourceMessages: record.messages, sourceUserMessageIndex: record.initialUserMessageIndex,
             history: context.history, serialized: context.serialized }) : undefined
+        const sentTools = finalPayload?.tools ?? tools
         if (finalPayload) record.initialPayload = finalPayload.manifest
         const serialized = context.serialized
         const payloadDigest = createHash('sha256').update(serialized).digest('hex')
@@ -6295,7 +6309,7 @@ export class ExecutionEngine {
           onTiming: timing => { request.timing!.provider = { ...timing } } }
         const stream = context.prepared ? context.prepared.stream(requestId, streamOptions)
           : this.options.provider.stream({ requestId, selection,
-            messages: structuredClone(finalPayload?.messages ?? workingMessages), tools: finalPayload?.tools ?? tools,
+            messages: structuredClone(finalPayload?.messages ?? workingMessages), tools: sentTools,
             sessionAffinity: { key: `conversation:${active.affinityConversationId}:main` } }, streamOptions)
         for await (const event of stream) {
           const consumptionStartedAt = this.now()
@@ -6355,7 +6369,7 @@ export class ExecutionEngine {
                 readableTextStarted = true
                 await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'generating', requestId, label: '正在准备操作', lastReceivedAt: this.now(), receivedSource: 'data' })
               }
-              if (!record.input.directOutput && !active.textOnly) await this.preview(active, requestId, event)
+              if (!record.input.directOutput && !active.textOnly) await this.preview(active, requestId, sentTools, event)
             }
             else if (event.type === 'response.failed') {
               finishRequest(requestId, event.failure.outcome)
@@ -6443,10 +6457,11 @@ export class ExecutionEngine {
         // and its paired call have a different body, even on the same turn.
         active.rejectedBytes = undefined
         attempts = 0; logicalRoundId = this.id()
+        if (context.liveStart && active.priorTurn) active.priorSources = active.priorTurn.sources
         request.assistantMessageIndex = record.messages.length
         record.messages.push(structuredClone(completed.assistant)) // Native fields and signatures are carried unchanged.
         accepted = active.responsesScope && completed.finishReason === 'stop' && !completed.toolCalls.length
-          ? rememberResponsesTurn(active.responsesScope, record, context, tools, completed.assistant) : undefined
+          ? rememberResponsesTurn(active.responsesScope, record, context, sentTools, completed.assistant, active.priorTurn) : undefined
         if (completed.assistant.content && (record.input.directOutput !== 'html' || completed.finishReason !== 'stop'))
           await this.event(record, `${requestId}:text.delta`, 'text', { text: completed.assistant.content, status: 'completed',
           label: completed.finishReason === 'length' ? '未完成的回复' : '任务过程' })
@@ -6542,12 +6557,18 @@ export class ExecutionEngine {
         const calls: ExecutionToolRecord[] = completed.toolCalls.map((call, index) => {
           const streamed = [...active.streams.values()].find(stream => stream.id === call.id) ?? active.streams.get(index), callId = `${requestId}:${index}`
           let input: unknown, external: OrdinaryExternalCall | undefined, invalid = streamed?.invalid
+          let code = 'invalid-tool-arguments'
           try {
             if (streamed?.id && streamed.id !== call.id || streamed?.name && streamed.name !== call.name) throw new Error('完整调用与已展示的编辑身份不同')
             if (invalid) throw new Error(invalid)
-            const definition = active.tools.find(tool => tool.name === call.name)
-            if (!active.professional && !definition)
-              throw new Error('本连接未提供此工具，请使用当前工具。')
+            const definition = sentTools.find(tool => tool.name === call.name)
+            if (!definition) {
+              if (record.input.fileContext?.officeCard?.restrictToSelection && !officeCardAuxiliaryAllowed(call.name)) {
+                code = 'office-selection'
+                throw new Error('仅修改选区任务不能通过其他文件或文档写入工具绕过范围限制。')
+              }
+              throw new Error('本次请求未提供此工具，请使用当前工具。')
+            }
             if (call.name === 'text.replace') {
               const parser = streamed?.parser ?? this.editArguments(active, callId)
               input = parser.finish(call.argumentsText)
@@ -6558,7 +6579,7 @@ export class ExecutionEngine {
                 bindToolDefaults(active, current)
                 const service = ordinaryExternalCall(call.name, current.input)
                 if (service) {
-                  if (!active.ordinary || !definition || !supportsOrdinaryExternal(definition))
+                  if (!active.ordinary || !supportsOrdinaryExternal(definition))
                     throw new Error('本连接未提供该外部服务，未发送请求。')
                   external = service
                 } else input = parseOrdinaryInput(call.name, current.input)
@@ -6566,7 +6587,7 @@ export class ExecutionEngine {
             }
           } catch (error) { invalid = error instanceof Error ? error.message : '工具参数无效'; input ??= null }
           return { callId, providerCallId: call.id, requestId, call: external ?? { name: call.name, input }, state: invalid ? 'returned' : 'pending',
-            ...(invalid ? { result: { kind: 'error' as const, code: 'invalid-tool-arguments', message: invalid } } : {}) }
+            ...(invalid ? { result: { kind: 'error' as const, code, message: invalid } } : {}) }
         })
         if (new Set(calls.map(call => call.providerCallId)).size !== calls.length) throw new Error('模型工具调用编号重复')
         if (active.professional) for (const tool of calls) if (tool.state === 'pending' && !isOrdinaryTool(tool.call.name)) {

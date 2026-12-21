@@ -19,6 +19,7 @@ import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { complexPptxFixture } from '../helpers/officeComplexFixture20261103'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
+import type { ExecutionStart } from '../../src/shared/workbench/execution'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -57,7 +58,13 @@ async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices
   return { host, engine, workspace, lesson }
 }
 
-describe('Office content tools in the general execution engine', () => {
+// Native Office discovery and whole-file creation belong to a delegated worker.
+// A normal conversation and an explicit Office card exercise their own entry points below.
+function startOfficeWorker(engine: ExecutionEngine, input: ExecutionStart) {
+  return engine.start(input, undefined, undefined, { delegatedBy: { runId: 'office-parent', jobId: input.taskId } })
+}
+
+describe('Office references, editing cards and delegated Office operations', () => {
   it('reads a pinned Excel cell from the human draft with the ordinary file.read tool and no change to the original', async () => {
     const requests: ModelRequest[] = []
     const target = { sheet: '预算', cell: 'B2' }
@@ -123,7 +130,7 @@ describe('Office content tools in the general execution engine', () => {
     await fs.writeFile(path.join(f.lesson, 'budget.xlsx'), book.bytes)
     const model = structuredClone(selection)
     model.connection.capabilities.vision = vision
-    const started = await f.engine.start({ conversationId: 'conversation', taskId: 'inspect', instruction: '核对预算表。',
+    const started = await startOfficeWorker(f.engine, { conversationId: 'conversation', taskId: 'inspect', instruction: '核对预算表。',
       documents: [], workspaceRoot: f.workspace, permission: 'read-only', selection: model })
     const final = await f.engine.wait(started.runId)
     expect(final.status, JSON.stringify(final.failure)).toBe('completed')
@@ -185,11 +192,11 @@ describe('Office content tools in the general execution engine', () => {
       }
     } }, { materials: { readResource, admit: vi.fn(), read: vi.fn() } })
     await fs.writeFile(path.join(f.workspace, ppt), original)
-    const started = await f.engine.start({ conversationId: 'conversation', taskId: 'office-images', instruction: '把同一张图片插入文稿并替换演示稿中的图片。',
+    const started = await startOfficeWorker(f.engine, { conversationId: 'conversation', taskId: 'office-images', instruction: '把同一张图片插入文稿并替换演示稿中的图片。',
       documents: [], workspaceRoot: f.workspace, permission: 'workspace', selection })
     const final = await f.engine.wait(started.runId)
     expect(final.status, JSON.stringify(final.failure)).toBe('completed')
-    expect(readResource).toHaveBeenCalledWith({ runId: started.runId, resourceId: source })
+    expect(readResource).toHaveBeenCalledWith({ runId: started.runId, resourceId: source, purpose: 'image' })
     expect(JSON.stringify(final.tools).includes(bytes.toString('base64'))).toBe(false)
     const doc = inspectOfficeContent(await fs.readFile(path.join(f.workspace, word)), 'docx')
     if (doc.format !== 'docx') throw new Error('expected Word')
@@ -658,7 +665,7 @@ describe('Office content tools in the general execution engine', () => {
       if (committed) return Promise.reject(new Error('Injected saved-file reopening failure'))
       return read(...args)
     })
-    const started = await f.engine.start({ conversationId: 'conversation', taskId: 'office-lost-reopen', instruction: '新建 Word 文档并修改其正文。',
+    const started = await startOfficeWorker(f.engine, { conversationId: 'conversation', taskId: 'office-lost-reopen', instruction: '新建 Word 文档并修改其正文。',
       documents: [], workspaceRoot: f.workspace, conversationHome: { kind: 'folder', path: 'lesson' }, permission: 'workspace', selection })
     const final = await f.engine.wait(started.runId)
     expect.soft(final.status, JSON.stringify({ failure: final.failure, tools: final.tools.map(tool => tool.result) })).toBe('partial')
@@ -714,7 +721,7 @@ describe('Office content tools in the general execution engine', () => {
       return read(...args)
     })
     const execute = vi.spyOn(f.host.agentFiles, 'executeOffice')
-    const started = await f.engine.start({ conversationId: 'conversation', taskId: 'office-no-replay', instruction: '新建并修改 Word；结果未知时核对内容，但不要重放。',
+    const started = await startOfficeWorker(f.engine, { conversationId: 'conversation', taskId: 'office-no-replay', instruction: '新建并修改 Word；结果未知时核对内容，但不要重放。',
       documents: [], workspaceRoot: f.workspace, conversationHome: { kind: 'folder', path: 'lesson' }, permission: 'workspace', selection })
     const final = await f.engine.wait(started.runId)
     expect(final.status, JSON.stringify({ failure: final.failure, tools: final.tools.map(tool => tool.result) })).toBe('partial')
@@ -756,7 +763,7 @@ describe('Office content tools in the general execution engine', () => {
       } else yield complete(request)
     } }
     const f = await fixture(provider)
-    const started = await f.engine.start({ conversationId: 'conversation', taskId: 'office-content', instruction: '新建实验讨论 Word 文档，再完善预测问题。',
+    const started = await startOfficeWorker(f.engine, { conversationId: 'conversation', taskId: 'office-content', instruction: '新建实验讨论 Word 文档，再完善预测问题。',
       documents: [], workspaceRoot: f.workspace, conversationHome: { kind: 'folder', path: 'lesson' }, permission: 'workspace', selection })
     const final = await f.engine.wait(started.runId)
     expect(final.status, JSON.stringify({ failure: final.failure, tools: final.tools.map(tool => tool.result) })).toBe('completed')
@@ -787,7 +794,7 @@ describe('Office content tools in the general execution engine', () => {
     const f = await fixture(provider)
     const content = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [{ type: 'paragraph', text: '真实只读内容' }] })
     const filename = path.join(f.lesson, 'existing.docx'); await fs.writeFile(filename, content.bytes)
-    const started = await f.engine.start({ conversationId: 'conversation', taskId: 'office-readonly', instruction: '阅读现有 Word 文件。',
+    const started = await startOfficeWorker(f.engine, { conversationId: 'conversation', taskId: 'office-readonly', instruction: '阅读现有 Word 文件。',
       documents: [], workspaceRoot: f.workspace, permission: 'read-only', selection })
     const final = await f.engine.wait(started.runId)
     expect(final.status, JSON.stringify({ failure: final.failure, tools: final.tools.map(tool => tool.result) })).toBe('completed')

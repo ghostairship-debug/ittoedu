@@ -322,8 +322,15 @@ it('keeps the captured GLX frame in place and adds no pixels during state-only a
     expect(latest(requests[4]!).structure).toEqual(['clicks:1;value:kept;slider:0'])
     expect(latest(requests[5]!).check.status).toBe('passed')
     expect(latest(requests[6]!)).toMatchObject({ generation: 7, structure: ['clicks:1;value:kept;slider:7'] })
-    expect(frames(requests[6]!)).toHaveLength(2)
-    expect(frames(requests[6]!)[0]).toEqual(initial[0])
+    // The fixture captured the same pixels twice. Keep both originals and
+    // their new handles, without repeating the image or rewriting the prefix.
+    expect(frames(requests[6]!)).toEqual(initial)
+    const stored = final.messages.flatMap((message, index) => Array.isArray(message.content)
+      && message.content.some(part => part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url') ? [index] : [])
+    expect(stored).toHaveLength(2)
+    const tail = JSON.stringify(requests[6]!.messages.slice(initial[0]!.index + 1))
+    for (const index of stored) expect(tail).toContain('run:' + final.runId + ':' + index)
+    expect(tail).toContain(latest(requests[6]!).image.resourceId)
     expect([captures, f.mounts(), f.clicks()]).toEqual([2, 1, 1])
   } finally {
     await engine?.shutdown(); f.service.dispose()

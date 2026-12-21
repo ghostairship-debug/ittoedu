@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { observationModelMessage, retireSupersededObservationMessages } from '../../src/main/workbench/execution/observationModelInput'
+import { observationModelMessage, observationTextResult, retainCheckImages, retainedCheckImage,
+  retireSupersededObservationMessages } from '../../src/main/workbench/execution/observationModelInput'
+import type { ViewCheckReceipt } from '../../src/core/tools/ViewActionTools'
+import type { ToolResult } from '../../src/shared/workbench/tools'
 import { contextReadSchema, readContextMessage } from '../../src/main/workbench/execution/ContextReadTool'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import type { ObservationResult } from '../../src/shared/workbench/toolPorts'
@@ -20,6 +23,29 @@ function round(callId: string, observation: ObservationResult): ModelChatMessage
   { role: 'tool', tool_call_id: callId, content: JSON.stringify({ kind: 'read', data: observation }) },
   observationModelMessage({ toolCallId: callId, target: 'target', observation, bytes })]
 }
+
+it('keeps intermediate check images after release, without rereading the final frame or exposing pixels in text', async () => {
+  const frame = (index: number): ToolResult => ({ kind: 'read', data: capture(1, index, '状态' + index) })
+  const check: ViewCheckReceipt = { status: 'unverified', initial: frame(0), observationStep: 3,
+    steps: [frame(1), frame(2), { kind: 'read' as const, data: { detail: 'state' } }, frame(3)]
+      .map((result, index) => ({ index, tool: 'view.click', result })) }
+  const result: ToolResult = { kind: 'read', data: { ...capture(1, 3, '状态3'), check } }
+  const reads: string[] = []
+  const retained = await retainCheckImages(result, async id => {
+    reads.push(id)
+    if (id === 'image-1-2') throw new Error('already released')
+    return { bytes, mimeType: 'image/png' }
+  })
+  expect(reads).toEqual(['image-1-0', 'image-1-1', 'image-1-2'])
+  const stored: ViewCheckReceipt = JSON.parse(JSON.stringify(retained)).data.check
+  const original = 'data:image/png;base64,' + Buffer.from(bytes).toString('base64')
+  expect(retainedCheckImage(stored, 'image-1-0')).toBe(original)
+  expect(retainedCheckImage(stored, 'image-1-1')).toBe(original)
+  expect(retainedCheckImage(stored, 'image-1-2')).toBeUndefined()
+  expect(retainedCheckImage(stored, 'image-1-3')).toBeUndefined()
+  expect(observationTextResult(retained)).toEqual(result)
+  expect(JSON.stringify(result)).not.toContain('base64')
+})
 
 it('retires consumed pixels and controls when the actual document advances before another capture', () => {
   const first = round('seen', capture(1, 2, '第一版'))

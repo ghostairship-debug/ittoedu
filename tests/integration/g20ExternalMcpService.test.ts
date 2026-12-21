@@ -4,8 +4,11 @@ import { createServer, type Server } from 'node:net'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
+import sharp from 'sharp'
+import { CallToolResultSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { ViewObservationService, type ViewObservationServiceOptions } from '../../src/main/workbench/observation/ViewObservationService'
+import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { agentFileTools } from '../../src/core/tools/AgentFileExtensions'
 import { describeTools } from '../../src/core/tools/ToolCatalog'
@@ -68,7 +71,7 @@ function expectSameAuthorState(actual: DocumentSnapshot, expected: DocumentSnaps
     expect(actual[field], field).toEqual(expected[field])
 }
 
-it.each(['workspace', 'read-only'] as const)('recovers an unknown tool with the actual %s catalog and schema without executing an alias', async permission => {
+it.each(['workspace', 'read-only'] as const)('recovers an unknown tool with the actual %s names without sending unsolicited schemas or executing an alias', async permission => {
   const f = await fixture({ permission }), client = await f.connect('unknown-tool-recovery')
   const opened = data(await callTool(client, 'file.open', { path: 'notes.md' }))
   const before = f.host.registry.get(opened.documentId).read()
@@ -78,10 +81,11 @@ it.each(['workspace', 'read-only'] as const)('recovers an unknown tool with the 
   expect(rejected.isError).toBe(true)
   expect(rejected.structuredContent.result).toMatchObject({ kind: 'error', code: 'unknown-tool',
     data: { requestedName: 'text.read', recovery: { catalog: { method: 'tools/list' } } } })
-  const recovery = data(rejected).recovery.tools as Array<{ name: string; inputSchema: unknown }>
+  const recovery = data(rejected).recovery.tools as Array<{ name: string }>
   const read = recovery.find(tool => tool.name === 'read')!
   expect(read).toBeDefined()
-  expect(read.inputSchema).toEqual(listed.find(tool => tool.name === 'read')!.inputSchema)
+  expect(read).toEqual({ name: 'read' })
+  expect(JSON.stringify(recovery)).not.toContain('inputSchema')
   expect(recovery.every(tool => listed.some(actual => actual.name === tool.name))).toBe(true)
   expect(recovery.every(tool => tool.name === 'tools.load' || tool.name.split('.').at(-1) === 'read')).toBe(true)
   expect(execute).not.toHaveBeenCalled()
@@ -90,7 +94,8 @@ it.each(['workspace', 'read-only'] as const)('recovers an unknown tool with the 
   expect(JSON.stringify(data(resumed))).toContain('AAA BBB')
   const loaded = await callTool(client, 'tools.load', { names: ['text.read'] })
   expect(data(loaded)).toMatchObject({ unavailable: [{ name: 'text.read', code: 'unknown-tool' }],
-    recovery: { tools: expect.arrayContaining([expect.objectContaining({ name: 'read', inputSchema: read.inputSchema })]) } })
+    recovery: { tools: expect.arrayContaining([{ name: 'read' }]) } })
+  expect(JSON.stringify(data(loaded))).not.toContain('inputSchema')
   const listRejected = await callTool(client, 'tools.list')
   expect(listRejected.structuredContent.result).toMatchObject({ kind: 'error', code: 'unknown-tool',
     data: { recovery: { catalog: { method: 'tools/list' } } } })
@@ -99,8 +104,40 @@ it.each(['workspace', 'read-only'] as const)('recovers an unknown tool with the 
   expect(f.approvals).toEqual([])
 })
 
+it('keeps an undeclared client on one complete text envelope and an explicit frozen bridge', async () => {
+  const f = await fixture(), client = await f.connect('unknown', null)
+  const changed = vi.fn()
+  client.setNotificationHandler(ToolListChangedNotificationSchema, changed)
+  expect(client.getServerCapabilities()?.tools?.listChanged).toBe(false)
+  await client.listTools()
+  const text = async (name: string, args: Record<string, unknown>, ticket?: string) => {
+    const reply = CallToolResultSchema.parse(await client.callTool({ name, arguments: args,
+      ...(ticket && { _meta: { 'guoling/ticket': ticket } }) }))
+    expect(reply).not.toHaveProperty('structuredContent')
+    expect(reply.content[0]?.type).toBe('text')
+    const first = reply.content[0]!
+    if (first.type !== 'text') throw new Error('Missing MCP body')
+    return JSON.parse(first.text)
+  }
+  expect(JSON.stringify(await text('tools.load', {}))).not.toContain('inputSchema')
+  const loaded = await text('tools.load', { names: ['course.createFromHtml'] })
+  expect(loaded.result.data.tools[0]).toMatchObject({ name: 'course.createFromHtml', inputSchema: expect.any(Object),
+    invocation: { name: 'tools.call' } })
+  expect(JSON.stringify(loaded).match(/"inputSchema":/g)).toHaveLength(1)
+  const input = { mode: 'create', path: 'single.txt', content: 'once' }
+  const write = await text('tools.call', { name: 'file.write', input }, 'one')
+  expect(write).toMatchObject({ ticket: 'one', operationScope: { workspaceId: 'space', runId: expect.any(String) },
+    result: { kind: 'read', data: { saved: true, afterVersion: expect.any(String) } } })
+  expect(await text('file.write', input, 'one')).toMatchObject({ ...write, replayed: true })
+  expect((await text('file.write', { ...input, content: 'two' }, 'one')).result.code).toBe('operation-payload-mismatch')
+  expect(await readFile(path.join(f.root, input.path), 'utf8')).toBe('once')
+  expect(changed).not.toHaveBeenCalled()
+})
+
 it('loads exact names and families together over real MCP while diagnosing unavailable names individually', async () => {
   const f = await fixture(), client = await f.connect('exact-tool-discovery')
+  const changed = vi.fn()
+  client.setNotificationHandler(ToolListChangedNotificationSchema, changed)
   const document = await f.host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('Discovery'), resources: { assets: {}, components: {} } }, 'discovery.h5lesson')
   await f.host.internalAPI.save(document.documentId, path.join(f.workspace, 'discovery.h5lesson'))
   expect((await callTool(client, 'file.read', { path: 'discovery.h5lesson' })).isError).toBe(false)
@@ -121,6 +158,7 @@ it('loads exact names and families together over real MCP while diagnosing unava
   ]),
     unavailable: [{ name: 'another.unknown', code: 'unknown-tool' }] })
   expect((await client.listTools()).tools.some(tool => tool.name === 'interaction.update')).toBe(true)
+  expect(changed).not.toHaveBeenCalled()
 })
 
 it.each(['full', 'workspace', 'ask', 'read-only', 'stop', 'unknown'] as const)('prepares local MCP commands with the original ticket and preserves %s authority and receipts', async scenario => {
@@ -242,7 +280,7 @@ it('delivers every typed prepared image through the real MCP reply without decod
   const client = await f.connect('typed-preview-client')
   const reply = await client.callTool({ name: 'image.preview', arguments: { images: ['one', 'two'] } }) as unknown as ResidentToolReply
   expect(reply.isError).toBe(false)
-  expect(reply.content.filter(item => item.type === 'image')).toEqual([
+  expect(reply.content).toEqual([
     { type: 'image', data: 'AQI=', mimeType: 'image/png' },
     { type: 'image', data: 'AwQ=', mimeType: 'image/webp' },
   ])
@@ -251,13 +289,54 @@ it('delivers every typed prepared image through the real MCP reply without decod
   expect(legacyRead).not.toHaveBeenCalled()
 })
 
+it('puts pixels only in image blocks, with an addressable single text receipt on an unknown client', async () => {
+  const f = await fixture()
+  const project = createBlankCourseProjectV10('Frame')
+  const { documentId, epoch, revision } = await f.host.internalAPI.create({ kind: 'course-v10', project,
+    resources: { assets: {}, components: {} } }, 'frame.glx')
+  f.ui.state = { workspaceId: 'space', activeDocumentId: documentId, selection: { documentId, epoch, revision,
+    targets: [{ kind: 'course-surface', surfaceId: project.rootIds[0]! }] } }
+  const bytes = await sharp({ create: { width: 120, height: 80, channels: 3, background: '#205ca9' } }).png().toBuffer()
+  const structure = ['Header', 'large'.repeat(1600), 'Footer']
+  const capture = vi.fn<ViewObservationServiceOptions['captureIsolated']>(async ({ identity }) =>
+    ({ identity, structure, diagnostics: [], png: bytes, width: 120, height: 80 }))
+  const observations = new ViewObservationService({ images: new ObservationImageStore(), captureIsolated: capture,
+    snapshot: id => f.host.registry.get(id).drain() })
+  f.host.tools.configureHostServices({ observations })
+  const client = await f.connect('frozen-preview', null)
+  const invoke = async (name: string, args: Record<string, unknown>) => {
+    const reply = CallToolResultSchema.parse(await client.callTool({ name, arguments: args }))
+    expect(reply.isError, JSON.stringify(reply.content[0])).toBe(false)
+    expect(reply).not.toHaveProperty('structuredContent')
+    const [first, ...rest] = reply.content
+    if (first?.type !== 'text') throw new Error('Missing observation receipt')
+    expect(first.text).not.toContain('base64,')
+    expect(first.text).not.toContain(bytes.toString('base64'))
+    return { ...JSON.parse(first.text), blocks: rest }
+  }
+  const target = (await invoke('workbench.state', {})).result.data.selection.targets[0].target
+  const observed = await invoke('view.observe', { target, clip: { x: 0, y: 0, width: 20, height: 30 } })
+  expect(observed.blocks).toHaveLength(1)
+  expect(await sharp(Buffer.from(observed.blocks[0].data, 'base64')).metadata()).toMatchObject({ width: 20, height: 30 })
+  const { tool, input } = observed.result.data.fullObservationSource.read
+  expect({ tool, input }).toEqual({ tool: 'operation.read', input: { ticket: observed.ticket, path: ['data'] } })
+  const reread = await invoke(tool, input)
+  expect(reread.result.data.value.fullObservation.structure).toEqual(structure)
+  expect(reread.result.data.value.fullObservation).not.toHaveProperty('imageDataUrl')
+  expect((await invoke(tool, { ...input, path: ['images', 0] })).blocks).toEqual(observed.blocks)
+  expect((await invoke(tool, { ...input, path: ['data', 'originalImage'] })).blocks)
+    .toEqual([{ type: 'image', mimeType: 'image/png', data: bytes.toString('base64') }])
+  expect((await invoke(tool, { ...input, path: ['data', 'fullObservation', 'image'] })).blocks).toEqual([])
+  expect(capture).toHaveBeenCalledOnce()
+})
+
 it('keeps pending image jobs non-error on the real MCP transport without claiming completion or resending', async () => {
   const f = await fixture()
   // Control only the Gateway receipt; exercise the resident server, SDK envelope,
   // session, operation summaries and timeline used by an external image client.
   vi.spyOn(f.host.tools, 'resolveRunTool').mockImplementation(async (_run, name) => describeTools([name])[0] ?? null)
   let receipt: ToolResult = { kind: 'read', data: { job: 'image-pending', status: 'preparing', stopped: false, resources: [] } }
-  const execute = vi.spyOn(f.host.tools, 'execute').mockImplementation(async (_run, _operation, call) => call.name === 'image.status'
+  const execute = vi.spyOn(f.host.tools, 'execute').mockImplementation(async (_run, _operation, call) => call.name === 'file.read'
     ? { kind: 'read', data: { job: 'image-pending', status: 'ready', stopped: false, resources: [{ resource: 'ready-image' }] } } : receipt)
   const client = await f.connect('pending-image-client')
   const call = async (name: string, args: Record<string, unknown> = {}) =>
@@ -274,7 +353,7 @@ it('keeps pending image jobs non-error on the real MCP transport without claimin
   const imageEvent = timeline.items.find(item => item.type === 'tool' && item.data.toolName === 'image.edit')!
   expect(imageEvent.data).toMatchObject({ status: 'pending' })
   expect(imageEvent.data.error).toBeUndefined()
-  const status = await call('image.status', { job: data(pending).job })
+  const status = await call('file.read', { source: 'jobs', job: data(pending).job })
   expect(status.isError).toBe(false)
   expect(data(status)).toMatchObject({ job: 'image-pending', status: 'ready' })
   expect(execute.mock.calls.filter(call => call[2].name === 'image.edit')).toHaveLength(1)
@@ -303,9 +382,12 @@ it('serves the resident MCP protocol with the static file definitions, professio
   for (const tool of core) expect(listed.find(item => item.name === tool.name)!.inputSchema).toMatchObject(tool.inputSchema)
   for (const retired of ['file.open', 'file.create', 'file.observe', 'file.reconcile', 'file.search', 'project.list', 'project.read'])
     expect(names).not.toContain(retired)
-  for (const name of localOnly) {
+  for (const name of [...localOnly, 'file.create', 'batch']) {
     expect(names).not.toContain(name)
     expect((await callTool(client, name, {})).structuredContent.result).toMatchObject({ code: 'unknown-tool' })
+  }
+  for (const name of [...localOnly, 'file.create', 'batch', 'file.open', 'file.observe', 'file.reconcile']) {
+    expect((await callTool(client, 'tools.call', { name, input: {} })).structuredContent.result).toMatchObject({ code: 'unknown-tool' })
   }
   expect(data(await callTool(client, 'tools.load', { names: localOnly })).tools).toEqual([])
   expect(names).not.toContain('course.createFromHtml')
@@ -466,8 +548,10 @@ it.each(['workspace', 'read-only'] as const)('narrows only after explicit mapped
   f.ui.state = { workspaceId: 'space', activeDocumentId: document.documentId,
     selection: { documentId: document.documentId, epoch: document.epoch, revision: document.revision,
       targets: [{ kind: 'markdown-range', from: 4, to: 7 }] } }
-  const client = await f.connect('Explicit focus client'), changed = vi.fn()
-  client.setNotificationHandler(ToolListChangedNotificationSchema, changed)
+  const client = await f.connect('Explicit focus client', { listChanged: true, structuredContent: true })
+  expect(client.getServerCapabilities()?.tools?.listChanged).toBe(true)
+  const refreshes: ReturnType<typeof client.listTools>[] = []
+  client.setNotificationHandler(ToolListChangedNotificationSchema, () => { refreshes.push(client.listTools()) })
   const initial = (await client.listTools()).tools.map(tool => tool.name)
   expect(initial).toEqual(resident)
   expect(initial).toEqual(expect.arrayContaining(['file.read', 'tools.load', 'workbench.state']))
@@ -477,8 +561,8 @@ it.each(['workspace', 'read-only'] as const)('narrows only after explicit mapped
   expect(state.selection).toMatchObject({ documentId: document.documentId,
     targets: [{ kind: 'markdown-range', target: expect.any(String) }] })
   expect(state.activeDocument.writable).toBe(permission === 'workspace')
-  await vi.waitFor(() => expect(changed).toHaveBeenCalled())
-  const focused = (await client.listTools()).tools.map(tool => tool.name)
+  await vi.waitFor(() => expect(refreshes).toHaveLength(1))
+  const focused = (await refreshes[0]!).tools.map(tool => tool.name)
   expect(focused).toEqual(expect.arrayContaining(['read', 'inspect', 'listChildren', 'file.read', 'tools.load']))
   expect(focused).not.toContain('asset.search')
   expect(focused).not.toContain('project.read')
@@ -495,13 +579,20 @@ it.each(['workspace', 'read-only'] as const)('narrows only after explicit mapped
   const asset = await callTool(client, 'tools.load', { names: ['asset.search'] })
   expect(asset.isError).toBe(false)
   const assetSchema = describeTools(['asset.search'])[0]!.schema
-  expect(data(asset).tools).toEqual([expect.objectContaining({ name: 'asset.search',
-    inputSchema: mcpObjectInputSchema(assetSchema) })])
+  expect(data(asset).tools).toEqual([{ name: 'asset.search' }])
+  expect(JSON.stringify(asset)).not.toContain('inputSchema')
+  expect(asset.content).toEqual([])
+  await vi.waitFor(() => expect(refreshes).toHaveLength(2))
+  const refreshed = (await refreshes[1]!).tools
+  const definition = refreshed.find(tool => tool.name === 'asset.search')!
+  expect(definition.inputSchema).toEqual(mcpObjectInputSchema(assetSchema))
   // Both search modes remain constrained by the original union, with fields also visible to root-only clients.
-  expect(data(asset).tools[0].inputSchema).toMatchObject({ ...assetSchema, properties: {
+  expect(definition.inputSchema).toMatchObject({ ...assetSchema, properties: {
     query: { type: 'string', minLength: 1 }, packageId: { type: 'string', minLength: 1 },
   } })
-  const withAsset = (await client.listTools()).tools.map(tool => tool.name)
+  const withAsset = refreshed.map(tool => tool.name)
+  expect(data(await callTool(client, 'tools.load', { names: ['asset.search'] })).tools).toEqual([{ name: 'asset.search' }])
+  expect(refreshes).toHaveLength(2)
   expect(withAsset.filter(name => !beforeAsset.includes(name))).toEqual(['asset.search'])
   expect(withAsset.filter(name => name !== 'asset.search')).toEqual(beforeAsset)
   expect((await f.service.status()).sessions.find(session => session.clientName === 'Explicit focus client')!.permission).toBe(permission)

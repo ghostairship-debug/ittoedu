@@ -201,6 +201,21 @@ it.each(['ask', 'workspace'] as const)('requires a separate image grant under %s
   expect(h.documents.registry.list()).toHaveLength(0)
 })
 
+it('refuses retired provider calls and an undisclosed file creation inside a custom workflow', async () => {
+  const create = { name: 'file.create', input: { name: 'unrequested.glx', kind: 'course-v10' } }
+  const h = await desktop((_, i) => i === 0 ? [
+    create, { name: 'file.reconcile', input: {} }, { name: 'batch', input: { operations: [] } },
+    { name: 'workflow', input: { action: 'start', definition: { schemaVersion: 1, name: 'test',
+      nodes: [{ id: 'new', label: '新建', kind: 'tool', call: create }] } } },
+  ] : '未执行。')
+  const run = await h.send('/workflow 检查工具范围。', { orchestration: 'workflow', permission: 'ask' }, 'partial')
+  expect(parameters(h.bodies[0], 'workflow')).toBeDefined()
+  expect(run.tools).toHaveLength(4)
+  for (const tool of run.tools.slice(0, 3)) expect(tool.result).toMatchObject({ kind: 'error', code: 'invalid-tool-arguments' })
+  expect(run.tools[3].result).toMatchObject({ kind: 'error', message: expect.stringContaining('file.create') })
+  expect(h.documents.registry.list()).toEqual([])
+})
+
 it('rejects undisclosed service arguments and tool names without consulting the professional catalog', async () => {
   const h = await desktop((_, i) => i === 1 ? [
     { name: 'file.grep', input: { source: 'web', query: '公开资料' } },
@@ -263,6 +278,41 @@ it('reads a located source and creates one draft without a discovery turn', asyn
   expect(JSON.stringify(bodies[1])).not.toContain('project.read')
   expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { text: '开放日限额 9 席。' } })
   expect(documents.registry.list()).toMatchObject([{ binding: { kind: 'untitled' }, dirty: true, model: { source: page } }])
+})
+
+it.each([false, true])('sends one copy of a new draft and keeps the live target readable (concurrent edit=%s)', async handEdit => {
+  const draft = page.replace('开放日', '云鹤社开放日')
+  const current = handEdit ? draft.replace('云鹤社', '西园社手改') : draft
+  const receipt = (body: Body) => JSON.parse(String(body.messages.findLast(message => message.role === 'tool')!.content)).data
+  const { documents, send, bodies } = await desktop((body, i) => {
+    if (!i) return draftCall(draft)
+    if (i === 1) return { name: 'file.read', input: { target: receipt(body).target } }
+    return '已核对。'
+  })
+  if (handEdit) {
+    // Apply a real edit after creation but before the host captures its live handle and preview.
+    const complete = documents.tools.completeOpenedDocument.bind(documents.tools)
+    vi.spyOn(documents.tools, 'completeOpenedDocument').mockImplementationOnce(async (runId, opened, options) => {
+      const { documentId, epoch, revision } = documents.registry.get(opened.documentId).read()
+      await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: current } } })
+      return complete(runId, opened, options)
+    })
+  }
+  const run = await send('新建一份未保存的报名网页草稿，再读回全文核对。')
+  const [doc] = documents.registry.list()
+  const created = receipt(bodies[1])
+  expect(bodies).toHaveLength(3)
+  expectStaticTools(bodies)
+  expect(doc).toMatchObject({ dirty: true, binding: { kind: 'untitled' }, model: { source: current } })
+  expect(created).toMatchObject({ documentId: doc.documentId, saved: false, dirty: true, writable: true,
+    version: `document:${doc.documentId}:${doc.epoch}:${doc.revision}`, target: expect.any(String),
+    text: { writableTarget: expect.any(String) } })
+  expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { text: { content: current } } })
+  expect(run.tools[1].call).toEqual({ name: 'file.read', input: { target: created.target } })
+  expect(receipt(bodies[2])).toMatchObject({ text: current, offset: 0, truncated: false })
+  if (handEdit) expect(created.text.content).toBe(current)
+  expect(JSON.stringify(bodies[1].messages).match(/云鹤社开放日/g)).toHaveLength(1)
 })
 
 it('receives a page described by its intended use without treating the description as a read request', async () => {
@@ -2110,7 +2160,7 @@ it.each(['partial', 'partial with version', 'same response', 'full'])(
     expect(await readFile(filename, 'utf8')).toBe(original)
   })
 
-type Wire = { input: { role?: string; type?: string; output?: string; content?: { text?: string }[] }[]
+type Wire = { input: { role?: string; type?: string; output?: string; content?: { type?: string; text?: string; image_url?: string; detail?: string }[] }[]
   tools: { name: string }[]; prompt_cache_key?: string; instructions?: string }
 
 function nativeReply(i: number, answer: string | Call[]) {
@@ -2130,6 +2180,106 @@ function latestDocuments(request: Wire) {
 function latestTarget(request: Wire) {
   return latestDocuments(request)[0]?.target
 }
+
+it('keeps the Luna prefix and resolves only the submitted observation after the preview owner releases its pixels', async () => {
+  const png = await sharp({ create: { width: 120, height: 90, channels: 3, background: '#456789' } }).png({ compressionLevel: 0 }).toBuffer()
+  const path = 'preview.html', requests: Wire[] = []
+  let sourceId = '', captures = 0
+  const h = await desktop((body, i) => {
+    const request = body as unknown as Wire
+    requests.push(request)
+    if (i === 0) return nativeReply(i, [{ name: 'file.write', input: { path, mode: 'create', content: page } }])
+    if (i === 1 || i === 2) return nativeReply(i, [{ name: 'view.observe', input: { path } }])
+    if (i === 3) sourceId = JSON.parse(request.input.findLast(item => item.type === 'function_call_output')!.output!).data.fullObservationSource.sourceId
+    if (i === 4) return nativeReply(i, [{ name: 'file.read', input: { source: 'history', sourceId, imageIndexes: [0] } }])
+    if (i === 5) return nativeReply(i, [{ name: 'file.read', input: { source: 'history', sourceId: sourceId + '#/data/fullObservation/elements' } }])
+    return nativeReply(i, '已核对。')
+  }, 'gpt-6-luna')
+  const readResource = vi.fn(async () => ({ mimeType: 'image/png', bytes: png }))
+  enableDelivery(h, { htmlActions: {
+    execute: async (_, { documentId, epoch, revision }) => {
+      const elements = [{ handle: 'current-' + ++captures, text: '最后一个控件' }]
+      return { identity: { documentId, epoch, revision, loadId: 'preview', url: 'about:blank' },
+        image: { resourceId: randomUUID(), width: 120, height: 90, mimeType: 'image/png', byteLength: png.length },
+        generation: captures, title: '报名', source: 'isolated-html-preview', viewport: { width: 120, height: 90 },
+        structure: [], diagnostics: [], elementsPage: { total: 1 }, elements, fullObservation: { elements } }
+    }, readResource,
+  } })
+  const first = await h.send('创建报名网页，查看两次。')
+  expect(first.tools.map(t => t.call.name)).toEqual(['file.write', 'view.observe', 'view.observe'])
+  expect(sourceId).toBeTruthy()
+  const images = (i: number) => JSON.stringify(requests[i].input).match(/"type":"input_image"/g)?.length
+  expect(images(2)).toBe(1)
+  expect(images(3)).toBe(1)
+  expect(JSON.stringify(requests[3].input.slice(requests[2].input.length))).toContain('current-2')
+  readResource.mockRejectedValue(new Error('Original capture released'))
+  const { documentId, epoch, revision } = h.documents.registry.list()[0]!
+  const second = await h.send('复核上次原图和控件。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  for (const [i, request] of requests.slice(1).entries())
+    expect(request.input.slice(0, requests[i].input.length)).toEqual(requests[i].input)
+  expect(second.tools[0].result, JSON.stringify(second.tools.map(t => [t.call, t.result]).slice(0,2)).slice(0,900)).toMatchObject({ kind: 'read', data: { imagesPrepared: 1 } })
+  expect(readResource).toHaveBeenCalledTimes(2)
+  expect(images(5)).toBe(2)
+  const fresh = requests[5].input.slice(requests[4].input.length)
+  expect(JSON.stringify(fresh)).toContain('data:image/png;base64,' + png.toString('base64'))
+  expect(fresh.find(item => item.type === 'function_call_output')?.output).not.toContain('base64')
+  expect(JSON.stringify(fresh).match(/最后一个控件/g) ?? []).toHaveLength(0)
+  expect(second.tools[1].result).toMatchObject({ kind: 'read', data: { text: JSON.stringify([{ handle: 'current-2', text: '最后一个控件' }]) } })
+})
+
+it('keeps the Luna prefix within each turn, carrying only the last automatic preview and explicit high detail', async () => {
+  const [a, b, c] = await Promise.all(['#c13821', '#248644', '#385cba'].map(background =>
+    sharp({ create: { width: 96, height: 72, channels: 3, background } }).png({ compressionLevel: 0 }).toBuffer()))
+  const png = (bytes: Buffer) => 'data:image/png;base64,' + bytes.toString('base64')
+  const path = 'previews.html', requests: Wire[] = []
+  const parts = (i: number) => requests[i].input.flatMap(item => item.content ?? [])
+  const images = (i: number) => parts(i).filter(part => part.type === 'input_image')
+  const originals: { source: 'history'; sourceId: string; imageIndexes: number[] }[] = []
+  const h = await desktop((body, i) => {
+    requests.push(body as unknown as Wire)
+    if (i === 0) return nativeReply(i, [{ name: 'file.write', input: { path, mode: 'create', content: page } }])
+    if ([1, 2, 3, 6].includes(i)) return nativeReply(i, [{ name: 'view.observe', input: { path } }])
+    if (i === 4) return nativeReply(i, [{ name: 'view.observe', input: { path, detail: 'high' } }])
+    if (i === 7) return nativeReply(i, originals.slice(0, 2).map(input => ({ name: 'file.read', input })))
+    return nativeReply(i, '已核对。')
+  }, 'gpt-6-luna')
+  const captures = [a, b, c, a, c], resources = new Map<string, Buffer>()
+  let generation = 0
+  enableDelivery(h, { htmlActions: {
+    execute: async (_, identity) => {
+      const resourceId = randomUUID(), bytes = captures[generation++]
+      resources.set(resourceId, bytes)
+      return { identity: { ...identity, loadId: 'preview', url: 'about:blank' },
+        image: { resourceId, width: 96, height: 72, mimeType: 'image/png', byteLength: bytes.length },
+        generation, title: '报名', source: 'isolated-html-preview', viewport: { width: 96, height: 72 },
+        structure: [], diagnostics: [], elements: [{ handle: 'current-' + generation, text: '报名' }] }
+    },
+    readResource: async (_, id) => ({ mimeType: 'image/png', bytes: resources.get(id)! }),
+  } })
+  await h.send('创建报名页，依次查看三个画面，再看第一张的高清细节。')
+  expect(requests).toHaveLength(6)
+  for (const part of parts(5)) if (part.text?.includes('"originalRead"'))
+    originals.push(JSON.parse(part.text.slice(part.text.indexOf('{'))).originalRead)
+  expect(originals).toHaveLength(3)
+  const before = images(5)
+  expect(before.map(image => image.detail)).toEqual(['auto', 'auto', 'auto', 'high'])
+  expect(before[3].image_url).toBe(png(a))
+  resources.clear()
+  const { documentId, epoch, revision } = h.documents.registry.list()[0]!
+  await h.send('再看第三个画面，调取前两个画面的原图。', {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+  })
+  expect(requests).toHaveLength(9)
+  for (const i of [1, 2, 3, 4, 5, 7, 8])
+    expect(requests[i].input.slice(0, requests[i - 1].input.length)).toEqual(requests[i - 1].input)
+  for (const { sourceId } of originals.slice(0, 2))
+    expect(parts(6).some(part => part.text?.includes(sourceId) && part.text.includes('imageIndexes'))).toBe(true)
+  expect(images(6).map(image => image.detail)).toEqual(['auto', 'high'])
+  expect(images(6)).toEqual(before.slice(2))
+  expect(images(7)).toEqual(images(6))
+  expect(JSON.stringify(requests[7].input.slice(requests[6].input.length))).toContain('current-5')
+  expect(images(8).slice(2).map(image => image.image_url)).toEqual([png(a), png(b)])
+})
 
 it('keeps an ordinary conversation prefix only within the same authority', async () => {
   const packets: Wire[] = []

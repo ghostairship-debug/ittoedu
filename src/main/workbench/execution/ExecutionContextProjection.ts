@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import type { ToolResult, ToolTarget } from '../../../shared/workbench/tools'
 import { isCourseInstanceRange } from '../../../core/tools/ToolTargets'
 import type { ProgrammaticJournalEntry } from '../../../shared/workbench/programmatic'
-import { agentFileReceipt, contentApplyFact, exportFact, modelToolResult, operationFact, saveFact, viewCheckModelResult } from '../../../core/tools/modelToolResult'
+import { agentFileReceipt, contentApplyFact, exportFact, modelToolResult, operationFact, projectObservationResult, saveFact, viewCheckModelResult } from '../../../core/tools/modelToolResult'
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
 import { observationTools, retireSupersededObservationMessages, type ObservationDocument } from './observationModelInput'
 import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits, type ModelValueOmission } from '../../../core/tools/modelDeliveryBudget'
@@ -152,26 +152,6 @@ function projectToolCatalogResult(tool: ProgrammaticJournalEntry, records: reado
 
 type HtmlPage = Partial<import('../observation/HtmlActionService').HtmlActionObservation> & { fullObservation?: unknown; detail?: string }
 
-/** A self-contained table of the current controls. Keep the DOM reading order
- * in structure, including repeated labels and text outside the controls. */
-export function htmlObservationOverview(data: HtmlPage) {
-  if ((data.source !== 'live-html-preview' && data.source !== 'isolated-html-preview') || !data.elementsPage || data.elementsPage.detail === 'full'
-    || !data.identity?.url || !Array.isArray(data.elements)) return
-  const { fullObservation: _full, currentUrl, observationScope, elements, ...facts } = data
-  const url = data.identity.url
-  const items = elements.map(({ role, label, editable, ...element }) => ({ ...element,
-    ...(role !== '' && { role }), ...(label !== element.text && { label }), ...(editable !== false && { editable }) }))
-  const table = items.every(item => item.rect) && {
-    elementColumns: ['handle', 'tag', 'text', 'x', 'y', 'width', 'height', 'optional attributes (role, label, editable, value)'],
-    elements: items.map(({ handle, tag, text, rect, ...attributes }) => [handle, tag, text, rect.x, rect.y, rect.width, rect.height,
-      ...(Object.keys(attributes).length ? [attributes] : [])]),
-  }
-  return { ...facts, ...(currentUrl !== url && { currentUrl }),
-    ...(observationScope && { observationScope: { ...observationScope,
-      frames: observationScope.frames.map(({ url: frameUrl, ...frame }) => frameUrl === url ? frame : { ...frame, url: frameUrl }) } }),
-    ...(table && modelJsonBytes(table) < modelJsonBytes({ elements: items }) ? table : { elements: items }) }
-}
-
 const historyRead = (ordinary: boolean, sourceId: string) => ordinary
   ? { tool: 'file.read', input: { source: 'history', sourceId } }
   : { tool: 'context.read', input: { sourceId } }
@@ -181,26 +161,19 @@ export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records
   const read = ordinary ? 'file.read source=history' : 'context.read'
   const observation = observationTools.includes(tool.call.name)
   const precision = (tool.call.input as { detail?: string } | null)?.detail
-  const result = tool.call.name === 'view.check' ? viewCheckModelResult(tool.result, true) : tool.result
-  if (observation && precision !== 'high' && precision !== 'low' && precision !== 'full'
-    && result.kind === 'read' && result.data && !('modelDelivery' in result)) {
-    const data = result.data as HtmlPage
-    const overview = htmlObservationOverview(data)
-    if (overview) {
-      const action = data.actionReceipt
-      const afterAction = action?.application === 'applied' && action.observation === 'complete' && action.goal === 'unverified'
-        ? '动作已应用，回执包含动作后的观察。仅缺证据或状态变化时再观察。' : ''
-      const sourceNotice = !data.image ? '未截图。' + read + ' 读完整状态。' : read + ' 读完整观察，imageIndexes 取原图。'
-      const compact = { ...result, data: { ...overview, fullObservationSource: { sourceId,
-        notice: afterAction + '省略的 currentUrl 和帧 URL 同 identity.url。元素默认 label=text、role 为空、editable=false。操作用最新句柄。' + sourceNotice } } }
-      // Never attach a partial table's JSON paths to the original object rows.
-      if (modelJsonFits(compact, MODEL_DELIVERY_BYTES)) return modelToolResult(tool.call.name, compact, { sourceId })
-    }
+  if (observation) {
+    const index = records.findIndex(record => record.callId === tool.callId)
+    const previous = records.findLast((entry, i) => (index === -1 || i < index) && entry.result?.kind === 'read'
+      && observationTools.includes(entry.call.name) && (!('origin' in entry) || entry.origin !== 'host'))
+    const compact = projectObservationResult(tool.call.name, tool.result, { detail: precision,
+      previous: previous?.result, read: historyRead(ordinary, sourceId) })
+    if (compact) return compact
   }
+  const result = tool.call.name === 'view.check' ? viewCheckModelResult(tool.result, true) : tool.result
   let projected = modelToolResult(tool.call.name, tool.call.name === 'programmatic.execute'
     ? projectProgrammaticModelResult(tool, records)! : tool.call.name === 'project.apply'
       ? projectContentApplyNavigation(tool.result, sourceId) : tool.call.name === 'tools.load'
-        ? projectToolCatalogResult(tool, records, sourceId, familyOfTool)! : agentFileReceipt(tool.call.name, result), { sourceId })
+        ? projectToolCatalogResult(tool, records, sourceId, familyOfTool)! : agentFileReceipt(tool.call.name, result, tool.call.input), { sourceId })
   if (tool.call.name === 'compute.run' && projected.kind === 'read' && typeof (tool.call.input as { code?: unknown }).code === 'string') {
     projected = { ...projected, data: { ...projected.data as object,
       codeRead: historyRead(ordinary, sourceId + '#/input/code') } }
@@ -389,6 +362,7 @@ export function contextSourceIndex(sourceId: string): { runId: string; index: nu
   const matched = /^run:([^:]+):(\d+)$/.exec(sourceId), index = matched ? Number(matched[2]) : -1
   return matched && Number.isSafeInteger(index) && index >= 0 ? { runId: matched[1], index } : null
 }
+export const toolResultSourceId = (runId: string, callId: string) => `run:${runId}:tool:${encodeURIComponent(callId)}`
 export function toolResultSource(sourceId: string) {
   const match = /^run:([^:]+):tool:(.+)$/.exec(sourceId)
   if (!match) return null

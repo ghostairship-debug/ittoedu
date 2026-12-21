@@ -102,6 +102,7 @@ function readsArtifact({ call }: ExecutionRunRecord['tools'][number]) {
 async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: number) => Reply | Promise<Reply>,
   options: { openingCall?: ModelToolCall; inlineProgram?: { create: string; html: string | string[]; finish: true }; office?: boolean; skills?: SkillServicePort; initialCompiler?: PayloadCompiler; parent?: Pick<ExecutionStart, 'instruction' | 'context' | 'skills'>; maxChildTurns?: number;
     current?: { documents: ExecutionStart['documents']; firstReply(request: ModelRequest): Reply }
+    askApproval?: (event: ExecutionEvent) => Promise<'allow' | 'deny'>
     childVision?: ModelSelection['connection']['capabilities']['vision']; imageFixture?: Uint8Array;
     onExport?: (request: import('../../src/shared/workbench/toolPorts').ExportBuildRequest) => Promise<void> } = {}) {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'workflow-intent-native-'))
@@ -222,8 +223,14 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
       parentTurn = 0
       parentStep = throughTool ? (request, turn) => turn === 1 ? options.current?.firstReply(request) ?? { calls: [options.openingCall ?? { name: 'workflow', input: options.inlineProgram ? { action: 'start', program: options.inlineProgram } : { action: 'start', plan } }] }
         : follow?.(request, turn - 1) ?? {} : undefined
-      const unsubscribe = onQuestion && engine.subscribe(event => {
-        if (event.type !== 'tool' || event.data.toolName !== 'ask_user' || event.data.status !== 'waiting') return
+      const unsubscribe = (onQuestion || options.askApproval) && engine.subscribe(event => {
+        if (event.type !== 'tool') return
+        if (options.askApproval && event.data.status === 'approval') {
+          void options.askApproval(event).then(decision => engine.decide({ runId: event.runId, callId: event.itemId, decision }))
+            .catch(error => { providerErrors.push(error); void engine.stop(event.runId) })
+          return
+        }
+        if (!onQuestion || event.data.toolName !== 'ask_user' || event.data.status !== 'waiting') return
         void onQuestion(event).then(async () => {
           const currentDraft = await Promise.all((event.data.question?.currentDraft ?? []).map(async ({ documentId }) => {
             const current = await host.internalAPI.read(documentId)
@@ -234,7 +241,7 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
       })
       try {
         const record = await engine.start({ conversationId: 'parent', taskId: 'parent-task', instruction: 'Complete the declared tasks with the explicit materials.', ...options.parent,
-          selection, documents: options.current?.documents ?? [], permission: 'workspace', workspaceRoot,
+          selection, documents: options.current?.documents ?? [], permission: options.askApproval ? 'ask' : 'workspace', workspaceRoot,
           capabilityProfile: options.current ? 'glx' : 'general', nativeConcurrencyLimit: 2,
           ...studio, ...(definition ? { workflow: definition } : { orchestration: 'workflow' }) })
         const ended = await engine.wait(record.runId)
@@ -572,15 +579,19 @@ it('keeps the planning receipt and a shared runtime when scoped producers assemb
       expect(JSON.parse(skill.slice(skill.indexOf('\n') + 1))).toMatchObject({ result: { data: { path: productionPath, content: production } } })
       expect(contents.join('\n')).toContain(shared)
       if (archive) expect(contents.join('\n')).toContain('宿主接线的出口')
+      return { calls: [{ name: 'tools.load', input: { names: archive ? ['object.insert'] : ['object.insert', 'presentation.update'] } }] }
+    }
+    if (turn === 2) {
+      expect(request.tools?.map(tool => tool.name)).toContain('object.insert')
       return { calls: [{ name: 'object.insert', input: { target: writable.target, kind: 'text', text: archive ? archiveText : signalText,
         ...(archive ? { label: archiveText } : {}),
         width: 700, height: 100, x: 60, y: 80 } }] }
     }
-    if (!archive && turn === 2) {
+    if (!archive && turn === 3) {
       expect(request.messages.map(message => message.content).join('\n')).toContain('宿主接线使用的命名入口')
       return { calls: [{ name: 'presentation.update', input: { target: writable.target, action: 'add', title: ending } }] }
     }
-    expect(turn).toBe(archive ? 2 : 3)
+    expect(turn).toBe(archive ? 3 : 4)
     return {}
   }, { skills: new BundledSkillService(bundledSkills),
     parent: { instruction: '按策划制作场景并连接两幕。', skills: ['orchestrate-courseware'] } })
@@ -613,9 +624,11 @@ it('keeps the planning receipt and a shared runtime when scoped producers assemb
     if (turn === 5) {
       const created = latestResult(request)
       project = created.target
-      return { calls: [{ name: 'file.list', input: { source: 'project', project } }] }
+      return { calls: [{ name: 'tools.load', input: { names: ['project.apply'] } },
+        { name: 'file.list', input: { source: 'project', project } }] }
     }
     if (turn === 6) {
+      expect(request.tools?.map(tool => tool.name)).toContain('project.apply')
       const files = latestResult(request).files as Array<{ path: string; type: string }>
       archivePath = files.find(file => file.type === 'structure' && /^pages\/\d+-.+\.json$/u.test(file.path))!.path
       underlayPath = files.find(file => file.path === 'global/underlay.json')!.path
@@ -713,19 +726,24 @@ it('preserves an existing nested Markdown file and settles the original publicat
 it('retries the original planned output after a historical preflight refusal without rerunning the child', async () => {
   const h = await planningFixture(), saveId = `${planNode}:save`, blockedParent = path.join(h.workspaceRoot, '最后一帧')
   await h.seed('最后一帧', '占用了目录名的用户文件')
+  const run = LangGraphWorkflowHost.prototype.run
+  vi.spyOn(LangGraphWorkflowHost.prototype, 'run').mockImplementationOnce(async function (this: LangGraphWorkflowHost, options) {
+    const publication = options.workflow.definition.nodes.find(node => node.id === saveId)
+    if (publication?.kind !== 'tool') throw new Error('Missing original publication')
+    expect(publication.call.name).toBe('file.save')
+    publication.call.name = 'artifact.save'
+    return run.call(this, options)
+  })
   const first = await h.run(planning(), true)
   const original = first.workflow!.nodes[saveId]!, refused = first.tools.find(tool => tool.callId === original.callId)!
   expect(original.status).toBe('failed')
+  expect(refused.call.name).toBe('artifact.save')
+  expect(first.workflow!.definition.nodes.find(node => node.id === saveId)).toMatchObject({ call: { name: 'artifact.save' } })
   expect(refused.result).toMatchObject({ kind: 'error', code: 'artifact-not-published' })
   expect(await h.artifactReceipt(first.runId, refused.callId)).toBeNull()
   expect(h.readArtifact).not.toHaveBeenCalled()
   expect(await h.text('最后一帧')).toBe('占用了目录名的用户文件')
-  // Older plans and their original receipts both used artifact.save and a generic refusal code.
-  const legacy = first.workflow!.definition.nodes.find(node => node.id === saveId)
-  if (legacy?.kind !== 'tool') throw new Error('Missing original publication')
-  expect(legacy.call.name).toBe('file.save')
-  expect(publishesArtifact(refused)).toBe(true)
-  legacy.call.name = refused.call.name = 'artifact.save'
+  // Earlier builds recorded this identical preflight refusal under the generic code.
   if (refused.result?.kind !== 'error') throw new Error('Missing preflight error')
   refused.result.code = 'file-tool-failed'
   await h.runs.save(first)
@@ -735,6 +753,7 @@ it('retries the original planned output after a historical preflight refusal wit
   expect(ended.status, JSON.stringify({ failure: ended.failure, delivered })).toBe('completed')
   expect(delivered?.status).toBe('succeeded')
   expect(delivered?.callId).not.toBe(refused.callId)
+  expect(ended.workflow!.definition.nodes.find(node => node.id === saveId)).toMatchObject({ call: { name: 'artifact.save' } })
   expect(ended.tools.find(tool => tool.callId === delivered?.callId)?.call).toEqual({ name: 'file.save', input: refused.call.input })
   expect(ended.tools.filter(tool => tool.call.name === 'delegate.agent')).toHaveLength(0)
   expect(h.readArtifact).toHaveBeenCalledTimes(1)
@@ -912,7 +931,8 @@ it('creates, assembles and saves named Slides without asking the model for handl
   const result = await h.run({ tasks: [{ name: '呈现', task: '两幕讲演',
     output: { path: '呈现稿.md', slides: { create: '成品/植物.glx', save: true } } }] }, true)
   expect(result.workflow?.status, JSON.stringify(result.workflow?.nodes)).toBe('completed')
-  expect(result.tools.filter(t => t.call.name === 'file.create')).toHaveLength(1)
+  expect(result.tools.filter(t => t.call.name === 'file.write')).toMatchObject([{ origin: 'host', call: { input: {
+    mode: 'create', kind: 'course-v10', content: '', path: '成品', name: '植物.glx', prepareParent: true } } }])
   const saves = result.tools.filter(t => t.call.name === 'file.save')
   expect(saves.filter(publishesArtifact)).toHaveLength(1)
   expect(saves.filter(t => !publishesArtifact(t))).toHaveLength(1)
@@ -1233,7 +1253,7 @@ it('assembles and saves independent slides from a single workflow reply with no 
   const result = await h.run({ tasks: [] }, true)
   expect(result.status, JSON.stringify(result.workflow?.nodes ?? result.failure)).toBe('completed')
   expect(h.parentRequests).toBe(1)
-  expect(result.tools.map(t => t.call.name)).toEqual(['workflow','file.create','project.apply','file.save'])
+  expect(result.tools.map(t => t.call.name)).toEqual(['workflow','file.write','project.apply','file.save'])
   const file = await h.host.internalAPI.open(path.join(h.workspaceRoot, '课堂.glx'))
   if (file.model.kind !== 'course-v10') throw new Error('Missing course')
   const { project } = file.model
@@ -1282,7 +1302,7 @@ it('binds an editable XLSX and the program as one first draft before saving and 
   const result = await h.run({ tasks: [] }, true)
   expect(result.status, JSON.stringify(result.workflow?.nodes ?? result.failure)).toBe('completed')
   expect(h.parentRequests).toBe(1)
-  expect(result.tools.map(t => t.call.name)).toEqual(['workflow','file.create','project.apply','file.save','document.export'])
+  expect(result.tools.map(t => t.call.name)).toEqual(['workflow','file.write','project.apply','file.save','document.export'])
   const file = await h.host.internalAPI.open(path.join(h.workspaceRoot, '晚场余位.glx'))
   if (file.model.kind !== 'course-v10') throw new Error('Expected GLX')
   const { project } = file.model
@@ -1330,7 +1350,7 @@ it('accepts just the manuscript from opening chat and saves next to an existing 
   expect(h.parentRequests).toBe(1)
   expect(await fs.readFile(old, 'utf8')).toBe('已有原件')
   expect(await h.exists('亲子 _ 春游-2.glx')).toBe(true)
-  expect(result.tools.map(t => t.call.name)).toEqual(['workflow','file.create','project.apply','file.save'])
+  expect(result.tools.map(t => t.call.name)).toEqual(['workflow','file.write','project.apply','file.save'])
 }, 20000)
 
 it('saves the referenced author files from a chat entry and reuses the advertised source directory after reopen', async () => {
@@ -1528,7 +1548,7 @@ it.each(['program', 'slides', 'continue'] as const)('retries only a rejected off
     return { calls: [{ name: 'workflow', input: { action: 'retry', node, reason: '只补未写盘的离线网页' } }] }
   })
   const history = result.tools.map(tool => [tool.call.name, tool.result?.kind === 'error' ? tool.result.code : 'ok'])
-  expect(history).toEqual([['workflow', 'ok'], ['file.create', 'ok'], ['project.apply', 'ok'], ['file.save', 'ok'],
+  expect(history).toEqual([['workflow', 'ok'], ['file.write', 'ok'], ['project.apply', 'ok'], ['file.save', 'ok'],
     ['document.export', 'delivery-rejected'], ['workflow', 'ok'], ['document.export', 'ok']])
   const saved = result.tools.find(tool => tool.call.name === 'file.save')!.hostExpectedDocument!
   expect(builds).toEqual([saved.revision, saved.revision])
@@ -1567,6 +1587,25 @@ it('delivers the saved pair once and leaves a concurrent writer’s edits during
   expect(JSON.stringify(cold.model)).not.toContain('下周再用')
 }, 20_000)
 
+it('asks before a workflow creates a GLX and leaves no file after denial', async () => {
+  const create = '未批准.glx', approvals: string[] = []
+  const h = await fixture(() => { throw new Error('Unexpected worker') }, {
+    inlineProgram: { create, html: '<main>未授权</main>', finish: true },
+    askApproval: async event => {
+      expect(event.data.toolName).toBe('file.write')
+      expect(await h.exists(create)).toBe(false)
+      approvals.push(event.itemId)
+      return 'deny'
+    },
+  })
+  const result = await h.run({ tasks: [] }, true)
+  const write = result.tools.find(tool => tool.call.name === 'file.write')
+  expect(write).toMatchObject({ origin: 'host', result: { kind: 'error', code: 'user-denied' } })
+  expect(approvals).toEqual([write!.callId])
+  expect(result.tools.some(tool => ['project.apply', 'file.save'].includes(tool.call.name))).toBe(false)
+  expect(await h.exists(create)).toBe(false)
+}, 20_000)
+
 it('hands off a fresh inline GLX on its save receipt without a second model request', async () => {
   const h = await fixture(() => { throw new Error('Unexpected worker') }, {
     inlineProgram: {create:'乐园.glx',html:'<main><button>打开</button></main>',finish:true},
@@ -1576,7 +1615,7 @@ it('hands off a fresh inline GLX on its save receipt without a second model requ
   const result = await h.run({ tasks: [] }, true)
   expect(result.status, JSON.stringify(result.workflow?.nodes ?? result.failure)).toBe('completed')
   expect(result.tools.map(tool => [tool.call.name,tool.result?.kind === 'error' ? tool.result.message : 'ok'])).toEqual([
-    ['workflow','ok'],['file.create','ok'],['project.apply','ok'],['file.save','ok']])
+    ['workflow','ok'],['file.write','ok'],['project.apply','ok'],['file.save','ok']])
   expect(await h.exists('乐园.glx')).toBe(true)
   expect(h.parentRequests).toBe(1)
 }, 20000)
@@ -1641,7 +1680,7 @@ it('preserves an existing GLX when creating a new program at the same path', asy
 
 it.each([
   ['slides', 'created'], ['slides', 'assembled'], ['slides', 'replaced'],
-  ['program', 'created'], ['program', 'assembled'], ['program', 'replaced'],
+  ['program', 'created'], ['program', 'legacy-created'], ['program', 'assembled'], ['program', 'replaced'],
   ['program', 'dirty'], ['program', 'changed-on-disk'], ['program', 'edited-after-assembly'],
 ] as const)('continues the original %s project after a workflow interruption (%s)', async (kind, stage) => {
   const h = await fixture((_request, _brief, turn) => kind === 'slides'
@@ -1650,11 +1689,19 @@ it.each([
       { name: 'file.write', input: { path: '原稿.html', mode: 'create', content: '<main>来自原稿</main>' } },
     ] } : {})
   const id = workflowTaskIdentity(kind), filename = '原课件.glx', file = path.join(h.workspaceRoot, filename)
+  const createId = id + ':create-' + kind
+  const legacyCall = { name: 'file.create', input: { kind: 'course-v10', path: '.', name: filename } }
   const assembled = stage === 'assembled' || stage === 'edited-after-assembly'
   const boundary = id + (assembled ? ':' : ':create-') + kind
   // Interrupt only after the real host has persisted the node receipt, before the next node starts.
   const run = LangGraphWorkflowHost.prototype.run
   vi.spyOn(LangGraphWorkflowHost.prototype, 'run').mockImplementationOnce(async function (this: LangGraphWorkflowHost, options) {
+    if (stage === 'legacy-created') {
+      // Execute the old plan from its first checkpoint. Its receipt and persisted topology must agree.
+      const creation = options.workflow.definition.nodes.find(node => node.id === createId)
+      if (creation?.kind !== 'tool') throw new Error('Missing original creation node')
+      creation.call = structuredClone(legacyCall)
+    }
     const stop = new AbortController()
     await run.call(this, { ...options, signal: AbortSignal.any([stop.signal, options.signal]), executeNode: async (node, signal) => {
       await options.executeNode(node, signal)
@@ -1667,7 +1714,9 @@ it.each([
     : { path: '原稿.html', program: { create: filename, save: true } } }] }, true)
   expect(first.workflow?.nodes[boundary]?.status).toBe('succeeded')
   expect(first.workflow?.nodes[id + ':save-' + kind]?.status).toBe('pending')
-  const original = first.tools.find(tool => tool.call.name === 'file.create')!
+  const original = first.tools.find(tool => tool.callId === first.workflow!.nodes[createId]!.callId)!
+  expect(original).toMatchObject({ origin: 'host', call: stage === 'legacy-created' ? legacyCall : { name: 'file.write',
+    input: { mode: 'create', kind: 'course-v10', content: '', path: '.', name: filename } } })
   if (original.result?.kind !== 'read') throw new Error('Missing creation receipt')
   const created = original.result.data as { documentId: string; target: string }
   const binding = first.documentBindings![created.documentId]!
@@ -1693,7 +1742,7 @@ it.each([
       resources: { assets: {}, components: {} } }))
   }
   const ended = await h.resume(first)
-  expect(ended.tools.some(tool => publishesArtifact(tool) || ['delegate.agent', 'file.create', 'artifact.save'].includes(tool.call.name))).toBe(false)
+  expect(ended.tools.some(tool => publishesArtifact(tool) || ['delegate.agent', 'file.create', 'file.write', 'artifact.save'].includes(tool.call.name))).toBe(false)
   const cold = await new DocumentHostService(path.join(h.directory, 'verify')).open(file)
   if (cold.model.kind !== 'course-v10') throw new Error('Expected GLX')
   if (stage === 'replaced' || dirty || stage === 'changed-on-disk') {
@@ -1712,7 +1761,7 @@ it.each([
     expect(JSON.stringify(cold.model.project.instances)).not.toContain('来自原稿')
     return
   }
-  expect(ended.status, JSON.stringify(ended.workflow?.nodes)).toBe('completed')
+  expect(ended.status, JSON.stringify(ended.failure ?? ended.workflow?.nodes)).toBe('completed')
   expect(ended.tools.filter(tool => tool.call.name === 'project.apply')).toHaveLength(stage === 'assembled' ? 0 : 1)
   const saves = ended.tools.filter(tool => tool.call.name === 'file.save')
   expect(saves).toHaveLength(1)

@@ -51,12 +51,6 @@ export class LocalToolRunner {
     return executable
   }
 
-  /** Check the installed prerequisite only; the existing per-command boundary probe still owns execution. */
-  async availability(): Promise<{ available: boolean; reason?: string }> {
-    try { await this.sandboxPath(); return { available: true } }
-    catch (error) { return { available: false, reason: error instanceof Error ? error.message : '本地工具隔离边界不可用' } }
-  }
-
   async prepare(cwd: string, intent: LocalToolRunIntent): Promise<PreparedLocalCommand> {
     if (process.platform !== 'win32') throw new Error('当前已接入的本地工具隔离边界仅支持 Windows')
     if (!path.isAbsolute(cwd)) throw new Error('本地工具工作目录必须由宿主准备')

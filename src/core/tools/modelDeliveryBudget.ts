@@ -113,6 +113,20 @@ export function boundedModelValue(value: unknown, options: { maxBytes?: number; 
     ...(requestedEnd !== undefined && requestedEnd < total! ? { nextOffset: requestedEnd } : {}) }
   if (modelJsonFits(full, maxBytes)) return full
 
+  // An explicit array cursor advances past whole items only. If even one item
+  // cannot fit, keep the existing field-level preview for that item alone.
+  if (Array.isArray(selected) && selected.length > 1
+    && (options.path !== undefined || options.offset !== undefined || options.limit !== undefined)) {
+    const page = (count: number) => ({ ...full, value: selected.slice(0, count), complete: false, nextOffset: offset + count })
+    let low = 0, high = Math.min(64, selected.length - 1)
+    while (low < high) {
+      const count = Math.ceil((low + high) / 2)
+      if (modelJsonFits(page(count), maxBytes)) low = count
+      else high = count - 1
+    }
+    return low ? page(low) : boundedModelValue(value, { ...options, limit: 1 })
+  }
+
   // Reserve metadata within the available budget; the final encoded-size check remains exact.
   const make = (budget: number): ModelValuePage => {
     const omitted: ModelValueOmission[] = []

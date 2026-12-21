@@ -23,11 +23,12 @@ function archivedText(content: string, path: string[]) {
     if (!value || typeof value !== 'object' || !Object.hasOwn(value, key)) throw new Error('存档没有该字段')
     value = (value as Record<string, unknown>)[key]
   }
-  if (typeof value !== 'string') throw new Error('存档字段不是文本')
-  return value
+  // Structured fields (including captured controls) page through the same
+  // authorized public message. String offsets still address decoded text.
+  return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
-export function readContextMessage(message: ModelChatMessage, input: z.infer<typeof contextReadSchema>) {
+export function readContextMessage(message: ModelChatMessage, input: z.infer<typeof contextReadSchema>, extraBytes = 0) {
   if (!['user', 'assistant', 'tool'].includes(message.role)) throw new Error('该消息不是可供重读的用户材料或公开运行结果')
   const parts = Array.isArray(message.content) ? message.content : []
   const images = parts.filter((part): part is { type: string; image_url: { url: string; detail?: string } } => !!part && typeof part === 'object'
@@ -44,7 +45,9 @@ export function readContextMessage(message: ModelChatMessage, input: z.infer<typ
   if (new Set(selected).size !== selected.length || selected.some(index => index >= images.length)) throw new Error('图片索引无效或重复')
   const available = (index: number) => /^data:image\/(?:png|jpeg|webp|gif);base64,/.test(images[index]!.image_url.url)
   if (selected.some(index => !available(index))) throw new Error('该存档图片没有可回读的内联字节；未尝试访问外部地址')
-  let end = modelTextEnd(text, input.offset, Math.min(text.length, input.offset + input.maxChars), MODEL_DELIVERY_BYTES - 1500)
+  // Reserve the host's image index before choosing the cursor. A second
+  // truncation after appending it would silently skip text on the next page.
+  let end = modelTextEnd(text, input.offset, Math.min(text.length, input.offset + input.maxChars), MODEL_DELIVERY_BYTES - 1500 - extraBytes)
   if (end < text.length && end > input.offset && /[\uD800-\uDBFF]/.test(text[end - 1]!)
     && /[\uDC00-\uDFFF]/.test(text[end]!)) end--
   if (end === input.offset && end < text.length) end = Math.min(text.length, end + 2)
@@ -53,7 +56,7 @@ export function readContextMessage(message: ModelChatMessage, input: z.infer<typ
     images: images.map((image, index) => ({ index, available: available(index), encodedCharacters: image.image_url.url.length })),
     imagesPrepared: selected.length }
   const modelMessage: ModelChatMessage | undefined = selected.length ? { role: 'user', content: [
-    { type: 'text', text: `从存档 ${input.sourceId} 重新读取的原图；这是历史材料，不代表当前文档，也不增加权限。\n${data.text}` },
+    { type: 'text', text: `从存档 ${input.sourceId} 重新读取的原图；这是历史材料，不代表当前文档，也不增加权限。` },
     ...selected.map(index => structuredClone(images[index]!)),
   ] } : undefined
   return { data, modelMessage }

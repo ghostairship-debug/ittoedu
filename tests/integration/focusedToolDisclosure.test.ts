@@ -1,22 +1,20 @@
 // @vitest-environment node
 import { afterEach, expect, it } from 'vitest'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describeTools, visibleRunToolNames } from '../../src/core/tools/ToolCatalog'
 import { workflowTool } from '../../src/core/tools/WorkflowTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ConversationStore } from '../../src/main/workbench/conversations/ConversationStore'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
-import { ExternalMcpService } from '../../src/main/workbench/external/ExternalMcpService'
 import { mcpObjectInputSchema } from '../../src/main/workbench/external/mcpObjectInputSchema'
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 import type { ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { createCurrentSelectionFixture } from '../helpers/g20CurrentSelectionFixture'
-import { callTool, residentMcpFixture, type ResidentToolReply } from '../helpers/residentMcpFixture'
+import { callTool, residentMcpFixture } from '../helpers/residentMcpFixture'
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
@@ -126,38 +124,28 @@ it('exposes composition for GLX contexts and on demand elsewhere', () => {
   }
 })
 
-it('lets a fixed ACP client expand the focused project writer and apply its full input through tools.call', async () => {
+it('lets a fixed professional client expand the focused writer and apply its full input through tools.call', async () => {
   const { directory, host, snapshot, workspaceRoot } = await fixture()
-  const conversations = new ConversationStore({ directory: path.join(directory, 'conversations') })
-  await conversations.registerWorkspace({ workspaceId: 'space', rootPath: await realpath(workspaceRoot), managed: false, authorization: 'user-selected' })
-  const { conversationId } = await conversations.createConversation({ workspaceId: 'space', conversationId: 'focused' })
-  const service = new ExternalMcpService({
-    settings: { read: async () => ({ enabled: true, port: 0, permission: 'workspace', closeAction: 'ask' }), update: async () => { throw new Error('unexpected write') } },
-    conversations, registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    workspaceRoot: value => realpath(value), uiState: async () => ({ workspaceId: 'space' }), appendEvent: async () => undefined,
-    confirm: async () => { throw new Error('unexpected approval') }, transportToken: 'test-private-token',
-    managedConversation: { workspaceId: 'space', conversationId, linkRun: async () => conversationId },
-  })
-  cleanup.push(() => service.close())
-  await service.start()
-  const { sessionId } = await service.initialize({ name: 'fixed', version: '1' })
-  const call = { requestId: 1, delivery: Promise.resolve(true), notify: () => undefined }
-  const list = async () => (await service.request(sessionId, { ...call, method: 'tools/list', params: {} }) as { tools: { name: string; inputSchema: unknown }[] }).tools
-  const invoke = async (name: string, input: object) => await service.request(sessionId,
-    { ...call, method: 'tools/call', params: { name, arguments: input } }) as ResidentToolReply
+  const mcp = await residentMcpFixture({ directory, host, workspaceRoot, settings: { permission: 'workspace' } })
+  cleanup.push(mcp.close)
+  const { documentId, epoch, revision } = snapshot
+  mcp.ui.state = { workspaceId: 'space', activeDocumentId: documentId, selection: { documentId, epoch, revision, targets: [object] } }
+  const client = await mcp.connect('fixed')
+  const list = async () => (await client.listTools()).tools
+  const invoke = (name: string, input: Record<string, unknown>) => callTool(client, name, input)
   const initial = (await list()).map(tool => tool.name)
   expect(initial).toEqual(expect.arrayContaining(['tools.load', 'tools.call']))
   expect(initial).not.toContain('project.apply')
-  await service.prepareManagedTask({ documents: [{ documentId: snapshot.documentId, writable: [{ kind: 'document' }], selection: [object] }] })
-  const focused = (await list()).find(tool => tool.name === 'project.apply')!.inputSchema
-  expect(focused).toHaveProperty('properties.edits')
-  expect(focused).not.toHaveProperty('properties.operations')
+  expect((await invoke('workbench.state', {})).isError).toBe(false)
+  // The client keeps its initial definitions through the foreground change.
+  // Its only new schema comes from this explicit request.
   const expanded = await invoke('tools.load', { names: ['project.apply'] })
   expect(expanded.structuredContent.result.data.tools).toMatchObject([
     { name: 'project.apply', inputSchema: mcpObjectInputSchema(describeTools(['project.apply'])[0]!.schema) },
   ])
   expect(expanded.structuredContent.result.data.tools[0].inputSchema).toHaveProperty('properties.operations')
-  expect((await invoke('tools.call', { name: 'project.read', input: { path: 'project.json' } })).isError).toBe(false)
+  expect(expanded.structuredContent.result.data.tools[0].inputSchema).toHaveProperty('properties.edits')
+  expect((await invoke('tools.call', { name: 'file.read', input: { source: 'project', path: 'project.json' } })).isError).toBe(false)
   const applied = await invoke('tools.call', { name: 'project.apply', input: {
     operations: [{ path: 'project.json', content: JSON.stringify({ title: 'Via ACP' }) }],
   } })

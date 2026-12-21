@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
+import { modelToolResult } from '../../src/core/tools/modelToolResult'
+import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes } from '../../src/core/tools/modelDeliveryBudget'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { contextReadSchema, readContextMessage } from '../../src/main/workbench/execution/ContextReadTool'
@@ -92,4 +94,49 @@ it('uses the advertised source on every page of an escaped string and keeps whol
   const offset = message.content.indexOf('\\n')
   const raw = readContextMessage(message, contextReadSchema.parse({ sourceId: 'run:archived:0', offset, maxChars: 2 }))
   expect(raw.data.text).toBe('\\n')
+})
+
+it('reads every captured control across operation pages and keeps oversized fields addressable', () => {
+  const path = ['data', 'fullObservation', 'elements'], maxBytes = MODEL_DELIVERY_BYTES - 2048
+  const controls = Array.from({ length: 180 }, (_, i) => ({ handle: String(i), tag: 'button',
+    text: `第${i}项：` + '甲乙丙丁'.repeat(16), role: 'button', label: '查看', rect: { x: 22, y: i, width: 80, height: 40 } }))
+  const joined: unknown[] = []
+  let offset = 0
+  while (offset < controls.length) {
+    const page = boundedModelValue(controls, { path, offset, maxBytes })
+    expect(modelJsonBytes(page)).toBeLessThanOrEqual(maxBytes)
+    joined.push(...page.value as unknown[])
+    expect(joined.length).toBeGreaterThan(offset)
+    if (page.complete) break
+    expect(page.nextOffset).toBe(joined.length)
+    offset = page.nextOffset!
+  }
+  expect(joined).toEqual(controls)
+
+  const large = [controls[0], { text: '控件'.repeat(maxBytes) }, controls[2]]
+  const first = boundedModelValue(large, { path, maxBytes })
+  expect(first).toMatchObject({ value: [controls[0]], nextOffset: 1 })
+  const second = boundedModelValue(large, { path, offset: first.nextOffset, limit: 2, maxBytes })
+  expect(second.omitted).toContainEqual(expect.objectContaining({ path: [...path, 1, 'text'], type: 'string' }))
+  expect(second.nextOffset).toBe(2)
+  expect(modelJsonBytes(second)).toBeLessThanOrEqual(maxBytes)
+})
+
+it('advances the history cursor by the text actually sent alongside the captured image index', () => {
+  const images = Array.from({ length: 13 }, (_, index) => ({ index, resourceId: 'preview-' + index + '-' + 'a'.repeat(56),
+    width: 1400, height: 800, mimeType: 'image/png', byteLength: 52255 }))
+  const elements = Array.from({ length: 180 }, (_, index) => ({ handle: 'button-' + index, label: '图文'.repeat(45) }))
+  const message = { role: 'tool' as const, content: JSON.stringify({ data: { fullObservation: { elements } } }) }
+  const sourceId = 'run:preview:tool:click#/data/fullObservation/elements'
+  let text = ''
+  do {
+    const input = contextReadSchema.parse({ sourceId, offset: text.length })
+    const { data } = readContextMessage(message, input, modelJsonBytes(images))
+    const sent = modelToolResult('file.read', { kind: 'read', data: { ...data, images } })
+    expect(sent).not.toHaveProperty('modelDelivery')
+    text += data.text
+    if (!data.truncated) break
+    expect(data.nextOffset).toBe(text.length)
+  } while (true)
+  expect(JSON.parse(text)).toEqual(elements)
 })

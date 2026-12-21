@@ -87,7 +87,7 @@ it.each([
   { application: 'applied', observation: 'failed', goal: 'unverified', reuse: false },
   { application: 'unknown', observation: 'complete', goal: 'unverified', reuse: false },
   { application: 'applied', observation: 'complete', goal: 'mismatch', reuse: false },
-])('guides reuse only for the completed after-action observation ($application, $observation, $goal)', ({ reuse, ...facts }) => {
+])('keeps the exact after-action outcome and its retrieval address ($application, $observation, $goal)', ({ reuse, ...facts }) => {
   const actionReceipt = { dispatch: 'dispatched', ...facts }
   const tool = { callId: 'click', call: { name: 'view.click', input: { handle: 'button' } },
     result: { kind: 'read' as const, data: { actionReceipt, structure: ['灯塔已点亮'] } } }
@@ -96,7 +96,9 @@ it.each([
   const projected = projectCurrentToolResult(tool, [tool], sourceId)
   expect(projected).toMatchObject({ kind: 'read', data: { actionReceipt, structure: ['灯塔已点亮'],
     fullObservationSource: { sourceId } } })
-  expect(JSON.stringify(projected).includes('回执包含动作后的观察')).toBe(reuse)
+  expect(projected).toMatchObject({ data: { fullObservationSource: { read: { tool: 'context.read', input: { sourceId } } } } })
+  const sent = JSON.parse(JSON.stringify(projected)).data.actionReceipt
+  expect(sent.application === 'applied' && sent.observation === 'complete' && sent.goal === 'unverified').toBe(reuse)
   expect(tool.result).toEqual(before)
 })
 

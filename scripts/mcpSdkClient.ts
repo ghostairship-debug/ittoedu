@@ -20,7 +20,8 @@ export function readExplicitMcpConnection(value: unknown): ExplicitMcpConnection
 
 /** Closing this SDK connection detaches the client; it does not stop a shared resident host. */
 export async function connectExplicitMcp(connection: ExplicitMcpConnection, name = 'guoling-direct-sdk-example') {
-  const client = new Client({ name, version: '1' })
+  const client = new Client({ name, version: '1' },
+    { capabilities: { experimental: { guoling: { structuredContent: true } } } })
   const transport = new StreamableHTTPClientTransport(new URL(connection.endpoint))
   try { await client.connect(transport) }
   catch (error) {

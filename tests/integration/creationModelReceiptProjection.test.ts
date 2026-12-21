@@ -59,7 +59,7 @@ it('projects canonical receipts through public MCP and built-in messages while r
     const client = await mcp.connect('receipt-projection')
     await callTool(client, 'workbench.state')
     await callTool(client, 'tools.load', { families: ['content'] })
-    const read = await callTool(client, 'project.read', { path: 'theme.css' })
+    const read = await callTool(client, 'file.read', { source: 'project', path: 'theme.css' })
     expect(read.isError, JSON.stringify(read.structuredContent.result)).toBe(false)
     const externalCss = '.lesson { color: blue; }'
     const reply = await callTool(client, 'project.apply', { path: 'theme.css', content: externalCss })
@@ -68,7 +68,7 @@ it('projects canonical receipts through public MCP and built-in messages while r
     expect(external).toMatchObject({ kind: 'read', data: { commit: 'committed', receipt: { status: 'applied' } } })
     const expectedExternal = modelToolResult('project.apply', external)
     expect(reply.structuredContent.result).toEqual(expectedExternal)
-    expect(JSON.parse(reply.content[0]!.text!)).toEqual(expectedExternal)
+    expect(reply.content).toEqual([])
 
     let turns = 0
     const requests: ModelRequest[] = []
@@ -178,7 +178,7 @@ it.each(['committed', 'not_committed', 'unchanged', 'unknown'] as const)(
       const reply = await callTool(client, 'project.apply', { path: 'theme.css', content: '.fixture {}' })
       const expected = modelToolResult('project.apply', raw)
       expect(reply.structuredContent.result).toEqual(expected)
-      expect(JSON.parse(reply.content[0]!.text!)).toEqual(expected)
+      expect(reply.content).toEqual([])
 
       let turns = 0
       const provider: ModelProvider = { async *stream(request) {

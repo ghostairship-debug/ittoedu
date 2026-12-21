@@ -4,7 +4,7 @@ import type { ToolResult } from '../../shared/workbench/tools'
 import type { ExportReceipt, SaveReceipt } from '../../shared/workbench/toolPorts'
 import { agentFileMutationNames } from './AgentFileTools'
 import { publicOperationReceipt as projectReceipt, publicWriteToolResult } from './publicWriteReceipt'
-import { boundedToolResult, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from './modelDeliveryBudget'
+import { boundedModelValue, boundedToolResult, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from './modelDeliveryBudget'
 import { officeModelResult } from './officeModelResult'
 import type { ContentApplyDiagnostic, ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentObjectDraft } from '../contentApply/planning/types'
 import type { ComponentDefinition, ComponentEdit, ComponentImplementation } from '../../shared/contracts/component-platform'
@@ -214,6 +214,167 @@ export function viewCheckModelResult(result: ToolResult, includeIssues = false):
   return result
 }
 
+export interface ObservationProjection {
+  detail?: unknown
+  read?: { tool: string; input: Record<string, unknown> }
+  previous?: ToolResult
+}
+
+export const observationBytes = { initial: 6144, action: 3072 }
+
+/** Send the current frame once. The caller owns the unmodified receipt and its image bytes. */
+export function projectObservationResult(name: string, result: ToolResult, { detail, previous, read }: ObservationProjection): ToolResult | undefined {
+  if (!read || !/^(?:html|view)\.(?:observe|check|click|input|navigate)$/.test(name)
+    || detail === 'high' || detail === 'low' || detail === 'full'
+    || result.kind !== 'read' || !record(result.data) || 'modelDelivery' in result) return
+  const raw = result.data
+  if (record(raw.elementsPage) && raw.elementsPage.detail === 'full') return
+  const projected = name === 'view.check' ? viewCheckModelResult(result, true) : result
+  if (projected.kind !== 'read' || !record(projected.data)) return
+  const { images: _transport, ...page } = projected
+  const { fullObservation: _full, ...data } = projected.data
+  if (record(data.check) && Array.isArray(data.check.steps) && data.check.steps.length > 1) {
+    const { steps, ...check } = data.check
+    const problems = steps.filter((step, index) => index === steps.length - 1 || step.code || step.errors
+      || step.observationIssues || step.quickFacts || step.diagnostics || step.expectation && step.expectation.status !== 'matched')
+    data.check = { ...check, stepCount: steps.length, steps: problems }
+  }
+  const sourceId = typeof read.input.sourceId === 'string' ? read.input.sourceId : undefined
+  const nodes = record(raw.fullObservation) && Array.isArray(raw.fullObservation.elements)
+    ? ['data', 'fullObservation', 'elements'] : Array.isArray(raw.elements) ? ['data', 'elements'] : undefined
+  const field = read.tool === 'operation.read' ? 'path=' : 'keys='
+  const nodeRead = !nodes ? '' : (sourceId ? '全部控件可在 sourceId 后加 #/' + nodes.join('/') + '。'
+    : '全部控件用 ' + field + JSON.stringify(nodes) + '。') + (raw.elementsPage ? '按名称查当前页用 view.observe 的 query。' : '')
+  const fullObservationSource = { ...(sourceId && { sourceId }), read,
+    notice: '可按此来源读完整状态。' + nodeRead + (data.originalImage && !sourceId ? '裁剪前原图用 ' + field + '["data","originalImage"]。'
+      : data.image ? sourceId ? 'imageIndexes 取原图。' : '原图用 ' + field + '["images",0]。'
+      : data.detail === 'state' ? '本次未截图。' : '') }
+  const action = !!data.actionReceipt || !!data.check
+  const budget = action ? observationBytes.action : observationBytes.initial
+  const complete = { ...page, data: { ...data, fullObservationSource } }
+  if (modelJsonFits(complete, budget)) return complete
+  const prior = previous?.kind === 'read' && record(previous.data) ? previous.data : undefined
+  return compactObservation(page, data, prior, raw.fullObservation, fullObservationSource, budget)
+}
+
+type ObservationData = Record<string, unknown>
+type ObservationRead = Extract<ToolResult, { kind: 'read' }>
+
+// Only compare frames whose control handles share an actual preview load.
+// Missing evidence, a new document or an explicit page always gets a fresh window.
+function observationBasis(now: ObservationData, previous?: ObservationData) {
+  if (!previous || !record(now.identity) || !record(previous.identity) || !now.identity.loadId
+    || !now.identity.documentId || now.source !== previous.source || now.currentUrl !== previous.currentUrl
+    || now.pageIndex !== previous.pageIndex || typeof now.generation !== 'number' || typeof previous.generation !== 'number'
+    || now.generation <= previous.generation || JSON.stringify(now.viewport) !== JSON.stringify(previous.viewport)
+    || record(now.elementsPage) && (now.elementsPage.query || now.elementsPage.offset)) return
+  for (const key of ['documentId', 'epoch', 'revision', 'bindingVersion', 'runId', 'leaseId', 'loadId', 'url'])
+    if (now.identity[key] !== previous.identity[key]) return
+  return record(previous.fullObservation) ? previous.fullObservation : previous
+}
+
+function compactObservation(page: ObservationRead, data: ObservationData, previous: ObservationData | undefined,
+  snapshot: unknown, fullObservationSource: object, budget: number): ToolResult {
+  const { elements, structure, observationScope, renderedContent, runtimeDiagnostics, navigation,
+    currentUrl, identity, check, actionReceipt, image, ...facts } = data
+  const basis = actionReceipt && observationBasis(data, previous)
+  // Page boundaries may move after a click. Compare snapshots, never the first
+  // page against all previous controls (which would invalidate unseen handles).
+  const current = basis && record(snapshot) && Array.isArray(snapshot.elements) ? snapshot.elements : elements
+  const all = Array.isArray(current) ? current.filter(record) : []
+  const before = record(basis) && Array.isArray(basis.elements) ? basis.elements.filter(record) : undefined
+  const old = new Set(before?.map(element => JSON.stringify(element)))
+  const controls = before ? all.filter(element => !old.has(JSON.stringify(element))) : all
+  const lines = Array.isArray(structure) ? structure : []
+  const previousLines = record(basis) && Array.isArray(basis.structure) ? new Set(basis.structure) : undefined
+  const text = previousLines ? lines.filter(line => !previousLines.has(line)) : lines
+  const currentHandles = new Set(all.map(item => item.handle))
+  const removed = before?.filter(item => !currentHandles.has(item.handle)).map(item => item.handle)
+  const currentLines = new Set(lines)
+  const removedText = previousLines ? Array.from(previousLines).filter(line => !currentLines.has(line)) : []
+  const frames = record(observationScope) && Array.isArray(observationScope.frames) ? observationScope.frames : []
+  const issues = frames.filter(frame => frame.status !== 'observed' || frame.truncatedElements)
+  const selected: ObservationData[] = [], excerpts: string[] = []
+  const total = record(data.elementsPage) && typeof data.elementsPage.total === 'number' ? data.elementsPage.total : all.length
+  const compact = { ...page, data: { fullObservationSource, actionReceipt, check, identity, image,
+    ...facts, ...(record(identity) && currentUrl !== identity.url && { currentUrl }),
+    ...(issues.length && { incompleteFrames: issues }), ...(Array.isArray(runtimeDiagnostics) && runtimeDiagnostics.length && { runtimeDiagnostics }),
+    ...(navigation ? { navigation } : {}), structure: excerpts, elements: selected,
+    window: { total, ...(before && { since: previous!.generation, changed: controls.length,
+      removed: removed?.length, invalidated: removed?.slice(0, 8) }), partial: true } } }
+  // Only the final step can share the top-level hit. Keep all distinct outcomes.
+  if (record(check) && Array.isArray(check.steps) && record(actionReceipt) && actionReceipt.operationId) {
+    const last = check.steps.at(-1)
+    if (last?.actionReceipt?.operationId === actionReceipt.operationId) {
+      const { actionReceipt: _same, ...step } = last
+      compact.data.check = { ...check, steps: [...check.steps.slice(0, -1), step] }
+    }
+  }
+  let remaining = budget - modelJsonBytes(compact)
+  if (remaining < 0) {
+    // A huge diagnostic must not replace an unknown action or a failed
+    // step with a null nested preview. Reserve their identities first.
+    const { fullObservationSource: source, actionReceipt: hit, check: batch, identity: target, ...rest } = compact.data
+    const outcome = record(batch) && Array.isArray(batch.steps) ? {
+      status: batch.status, observationStep: batch.observationStep, stepCount: batch.stepCount,
+      steps: batch.steps.map(({ index, tool, code, expectation, diagnostics, errors, observationIssues, quickFacts }) => ({
+        index, tool, code, ...(expectation && { expectation: { status: expectation.status } }),
+        ...((diagnostics || errors || observationIssues || quickFacts) && { issues: true }),
+      })),
+    } : batch
+    const essential = { actionReceipt: hit, check: outcome, identity: target }
+    const envelope = { ...page, data: { fullObservationSource: source, partial: true, ...essential } }
+    const capacity = budget - modelJsonBytes(envelope) - 8
+    if (capacity < 0) return { ...page, data: { fullObservationSource: source, partial: true,
+      actionReceipt: hit, check: outcome } }
+    const preview = capacity >= 1024 && boundedModelValue(rest, { maxBytes: capacity, prioritizeScalars: true }).value
+    return record(preview) ? { ...envelope, data: { ...envelope.data, ...preview } } : envelope
+  }
+  if (removedText.length && modelJsonFits({ removedText }, Math.floor(remaining / 4))) {
+    Object.assign(compact.data.window, { removedText })
+    remaining = budget - modelJsonBytes(compact)
+  }
+  let textBudget = controls.length ? Math.floor(remaining / 3) : remaining
+  for (const line of text) {
+    if (typeof line !== 'string') continue
+    const size = modelJsonBytes(line) + 1
+    if (size > textBudget) continue
+    excerpts.push(line)
+    remaining -= size
+    textBudget -= size
+  }
+  // Reserve room for distinct controls before repeated labels and passive text.
+  // Sorting the candidates for admission never changes their reading order.
+  const seen = new Set<string>()
+  // A query returned only matching rows. Other handles from that raw capture
+  // have not reached the caller, even if their content is now unchanged.
+  const afterQuery = before && record(previous?.elementsPage) && (previous.elementsPage.query || previous.elementsPage.offset)
+  const changed = new Set(controls)
+  const choices = (afterQuery ? all : controls).map((control, index) => {
+    const { rect: _rect, ...item } = control
+    const text = typeof item.text === 'string' ? item.text.trim() : ''
+    const interactive = /^(button|a|input|select|textarea|summary|label)$/.test(String(item.tag))
+      || /^(button|link|checkbox|radio|switch|menuitem|tab|slider|option|gridcell|treeitem)$/.test(String(item.role))
+    const key = JSON.stringify([item.tag, item.role, text || (item.editable ? item.label : '')])
+    const priority = !changed.has(control) ? 6 : 0
+    const rank = item.editable ? 0 : !interactive ? 5 : (text ? 1 : 2) + (seen.has(key) ? 2 : 0)
+    seen.add(key)
+    if (item.label === item.text) delete item.text
+    if (!item.editable) delete item.editable
+    if (!item.role) delete item.role
+    return { item, index, priority: priority + rank }
+  })
+  const kept = new Map<number, ObservationData>()
+  for (const { item, index } of choices.sort((a, b) => a.priority - b.priority)) {
+    const size = modelJsonBytes(item) + 1
+    if (size > remaining) continue
+    kept.set(index, item)
+    remaining -= size
+  }
+  for (const index of [...kept.keys()].sort((a, b) => a - b)) selected.push(kept.get(index)!)
+  return compact
+}
+
 /** Model replies describe committed paths; normalized document values stay in the host receipt. */
 function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult {
   result = publicWriteToolResult(toolName, result)
@@ -312,8 +473,17 @@ function grepOverview(data: Record<string, unknown>) {
 
 /** Compact only the copy for an agent. Keep the transaction, exact notices
  * and public MCP contract intact for other consumers. */
-export function agentFileReceipt(name: string, result: ToolResult): ToolResult {
+export function agentFileReceipt(name: string, result: ToolResult, input?: unknown): ToolResult {
   if (result.kind !== 'read' || !record(result.data)) return result
+  if (name === 'file.write' && record(input) && input.mode === 'create' && typeof input.content === 'string') {
+    const field = record(result.data.text) ? 'text' : 'markdown'
+    const preview = result.data[field]
+    if (record(preview) && typeof preview.content === 'string' && preview.content.length
+      && (preview.truncated === true ? input.content.startsWith(preview.content) : input.content === preview.content)) {
+      const { content, ...metadata } = preview
+      return { ...result, data: { ...result.data, [field]: { ...metadata, inputPrefixChars: content.length } } }
+    }
+  }
   if (name === 'file.grep' && !('modelDelivery' in result)) {
     const data = grepOverview(result.data)
     const compact = data && { ...result, data }

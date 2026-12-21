@@ -3,7 +3,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 export type ResidentMcpListenResult =
   | { state: 'running'; port: number }
   | { state: 'port-in-use' | 'failed'; port: number; message: string }
-export interface ResidentMcpClientInfo { name: string; version: string; title?: string }
+export interface ResidentMcpClientInfo {
+  name: string; version: string; title?: string
+  /** Explicit MCP extension preferences, never inferred from a product name or SDK version. */
+  structuredContent?: boolean; listChanged?: boolean
+}
 export interface ResidentMcpCall {
   requestId: string | number
   method: string
@@ -15,7 +19,7 @@ export interface ResidentMcpCall {
 }
 /** Domain sessions, tools and authority live behind this port; the transport checks the local boundary and frames JSON-RPC. */
 export interface ResidentMcpHandler {
-  initialize(client: ResidentMcpClientInfo): Promise<{ sessionId: string; instructions: string }>
+  initialize(client: ResidentMcpClientInfo): Promise<{ sessionId: string; instructions: string; listChanged?: boolean }>
   terminate(sessionId: string): void
   request(sessionId: string, call: ResidentMcpCall): Promise<unknown>
 }
@@ -113,9 +117,14 @@ export class ResidentMcpServer {
       if (id === undefined || typeof params.protocolVersion !== 'string' || !record(params.capabilities) || !record(params.clientInfo)) return this.respond(response, 400, rpcError(id, -32602, 'MCP 初始化参数无效'))
       const version = VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0]
       const info = params.clientInfo
+      // tools.listChanged is a server capability. Only a client opting in to
+      // the corresponding refresh behavior can rely on notification-only delivery.
+      const experimental = params.capabilities.experimental
+      const guoling = record(experimental) && record(experimental.guoling) ? experimental.guoling : {}
       const client = { name: typeof info.name === 'string' && info.name.trim() ? info.name.trim() : '未命名客户端', version: typeof info.version === 'string' ? info.version : '',
+        structuredContent: version !== '2025-03-26' && guoling.structuredContent === true, listChanged: guoling.listChanged === true,
         ...(typeof info.title === 'string' && info.title.trim() ? { title: info.title.trim() } : {}) }
-      let opened: { sessionId: string; instructions: string }
+      let opened: Awaited<ReturnType<ResidentMcpHandler['initialize']>>
       let disconnected = response.destroyed
       const onClose = () => { disconnected = true }
       response.once('close', onClose)
@@ -125,7 +134,7 @@ export class ResidentMcpServer {
       response.off('close', onClose)
       response.once('close', () => { if (!response.writableFinished) { this.sessions.delete(opened.sessionId); void this.handler.terminate(opened.sessionId) } })
       this.sessions.set(opened.sessionId, { version, initialized: false, inflight: new Map() })
-      return this.respond(response, 200, { jsonrpc: '2.0', id, result: { protocolVersion: version, capabilities: { tools: { listChanged: true } },
+      return this.respond(response, 200, { jsonrpc: '2.0', id, result: { protocolVersion: version, capabilities: { tools: { listChanged: opened.listChanged === true } },
         serverInfo: { name: 'guoling', title: '果铃', version: '2.0.0' }, instructions: opened.instructions } }, { 'MCP-Session-Id': opened.sessionId })
     }
     if (!sessionId) return this.respond(response, 400, rpcError(id, -32600, '缺少 MCP-Session-Id'))

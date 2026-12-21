@@ -112,7 +112,6 @@ export interface HostToolServices {
     startSnapshot?(input: { runId: string; jobId: string; taskId: string; goal?: string } & HostTaskSourcePreparation): Promise<HostDelegationSnapshot>
     /** The native Engine route is independent of legacy local/Codex availability. */
     nativeAvailable?(): boolean
-    localAvailability?(): Promise<{ available: boolean; reason?: string }>
     models?(runId: string): unknown | Promise<unknown>
     prepareLocal?(input: { runId: string; jobId: string; taskId: string; intent: LocalToolRunIntent } & HostTaskSourcePreparation): Promise<LocalToolRunPreview>
     authorizeLocal?(input: { runId: string; jobId: string; taskId: string; intent: LocalToolRunIntent }): void | Promise<void>
@@ -292,15 +291,10 @@ export class HostToolCoordinator {
   private readonly approvedPaths = new Map<string, { runId: string; paths: readonly string[] }>()
   private readonly htmlResources = new Map<string, Set<string>>()
   private readonly officeProofs = new Map<string, Map<string, Uint8Array>>()
-  private localToolsAvailable?: boolean
   constructor(private services: HostToolServices, private readonly registry: DocumentRegistry, private readonly authority: HostAuthority) {}
-  configure(services: HostToolServices) { this.services = services; this.localToolsAvailable = undefined }
+  configure(services: HostToolServices) { this.services = services }
   async beginRun(grant: ToolRunGrant) {
     await this.services.beginRun?.(structuredClone(grant))
-    if (this.services.delegation?.localAvailability) {
-      const availability = await this.services.delegation.localAvailability().catch(() => ({ available: false }))
-      this.localToolsAvailable = availability.available
-    }
     this.runs.set(grant.runId, { grant: structuredClone(grant), stopped: false, computeJobs: new Set(), pendingCompute: new Set(), continuationReads: new Set(),
       delegationJobs: new Set(), pendingDelegation: new Set() })
   }
@@ -473,7 +467,7 @@ export class HostToolCoordinator {
       compute: !!this.services.compute, delegation: !!this.services.delegation, web: !!this.services.web,
       nativeDelegation: !!this.services.delegation?.startNative && (this.services.delegation.nativeAvailable?.() ?? true),
       acpDelegation: !!this.services.delegation?.startAcp,
-      localTools: !!this.services.delegation?.prepareLocal && this.localToolsAvailable !== false,
+      localTools: !!this.services.delegation?.prepareLocal,
       mcp: !!this.services.mcp, media: !!this.services.media, openImages: !!this.services.openImages, assetLibrary: !!this.services.assetLibrary }
   }
   describeSearch(runId: string) { return this.services.web?.describe?.(runId) }

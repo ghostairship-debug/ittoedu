@@ -3,7 +3,8 @@ import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workben
 import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { usesResponsesHistory } from '../../../shared/workbench/modelRouting'
-import { contextMessageId } from './ExecutionContextProjection'
+import { observationWindow } from './ExecutionModelImageProjection'
+import { contextMessageId, toolResultSourceId } from './ExecutionContextProjection'
 
 /** A disposable view of a completed request, scoped to its author, endpoint
  * and frozen history. Never a source of executable calls or document grants. */
@@ -14,6 +15,8 @@ export interface ResponsesTurn {
   history: Map<ModelChatMessage, string>
   definitions: string
   guidance: string
+  sources: Set<string>
+  latest?: ReturnType<typeof observationWindow>['latest']
 }
 
 export function responsesTurnScope(input: ExecutionStart) {
@@ -42,7 +45,7 @@ export function previousResponsesTurn(turn: ResponsesTurn | undefined, scope: st
 
 export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord, context: {
   messages: ModelChatMessage[]; history?: ReadonlyMap<ModelChatMessage, string>; liveStart?: number
-}, tools: ModelToolDefinition[], assistant: ModelChatMessage) {
+}, tools: ModelToolDefinition[], assistant: ModelChatMessage, prior?: ResponsesTurn) {
   const user = record.initialUserMessageIndex
   const final = record.requests.at(-1)?.assistantMessageIndex
   if (user === undefined || final === undefined || !assistant.nativeResponses || record.compacted || record.steering?.length
@@ -62,7 +65,19 @@ export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord,
   if (current === undefined || messages[current]?.role !== 'user' || history.has(messages[current]!)) return
   history.set(messages[current]!, contextMessageId(record.runId, user))
   history.set(assistant, contextMessageId(record.runId, final))
-  return { scope, history, messages, definitions: JSON.stringify(tools),
+  // Host-owned positions only, never parse references from authored text.
+  // Keep no run-wide read grant and no executable capabilities.
+  const sources = new Set(context.liveStart ? prior?.sources : undefined)
+  for (const tool of record.tools) if (tool.origin !== 'host' && tool.state === 'returned' && tool.result?.kind === 'read'
+    && (tool.call.name === 'view.observe' || tool.call.name === 'view.check'))
+    sources.add(toolResultSourceId(record.runId, tool.callId))
+  for (let index = record.initialMessageCount; index < final; index++) {
+    const message = record.messages[index]!
+    if (message.role === 'user' && Array.isArray(message.content) && message.content.some(part =>
+      part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url'))
+      sources.add(contextMessageId(record.runId, index))
+  }
+  return { scope, history, ...observationWindow(messages), sources, definitions: JSON.stringify(tools),
     guidance: String(record.messages[0]!.content) } satisfies ResponsesTurn
 }
 
@@ -78,11 +93,12 @@ export function extendResponsesTurn(turn: ResponsesTurn, messages: ModelChatMess
   // The shared delivery and editable-source instructions remain in the prefix.
   const previous = turn.guidance.split('\n\n')
   const current = guidance.split('\n\n').filter(part => !previous.includes(part))
-  current.push('新一轮按当前稿与本次授权执行。旧目标、句柄、工具回读标识和版本不沿用。')
+  current.push('新一轮按当前稿与本次授权执行。旧观察可按来源回读。旧目标、句柄、版本不沿用。')
   if (document.role === 'system') current.push(String(document.content))
+  const suffix = messages.slice(historyEnd)
   const next: ModelChatMessage[] = [...turn.messages,
     { role: 'developer', content: current.join('\n') },
     ...(document.role === 'user' ? [pageUpdate ?? document] : []),
-    ...messages.slice(historyEnd)]
+    ...(turn.latest ? observationWindow(suffix, turn.latest).messages : suffix)]
   return { messages: next, liveStart, history: turn.history }
 }

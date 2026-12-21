@@ -203,8 +203,6 @@ export class DelegationJobService {
     if (typeof jobId !== 'string' || !jobId) throw new DelegationJobError('invalid-job', '委派作业身份无效')
     return path.join(this.directory, digest(jobId))
   }
-  /** Local command prerequisites do not decide whether native delegation is available. */
-  localAvailability(): Promise<{ available: boolean; reason?: string }> { return this.localRunner.availability() }
   private stateFile(jobId: string): string { return path.join(this.folder(jobId), 'state.json') }
   subscribeChildren(listener: (job: DelegationJobSnapshot) => void): () => void {
     this.childListeners.add(listener)

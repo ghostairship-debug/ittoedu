@@ -44,8 +44,23 @@ describe('intent compilation using the existing workflow graph', () => {
   const script = '稿件/呈现稿.md'
   const slides = { project: 'document-1', firstPage: 'pages/01-第1页.json' }
   const reader = { name: '核对讲义', task: '根据已装配的作品核对讲义', after: [slideAuthor.name] }
+  it('creates named GLX files with the same file.write contract for programs and slides', () => {
+    const graph = compileWorkflowPlan({ tasks: [
+      { name: '互动', task: '制作互动', output: { path: 'index.html', program: { create: '互动.glx', save: true } } },
+      { ...slideAuthor, output: { path: script, slides: { create: '成品/海底.glx', save: true } } },
+    ] })
+    const program = workflowTaskIdentity('互动'), deck = workflowTaskIdentity(slideAuthor.name)
+    const created = graph.nodes.filter(node => node.kind === 'tool' && node.call.name === 'file.write')
+    expect(created).toMatchObject([
+      { id: program + ':create-program', needs: [program], call: { input: {
+        mode: 'create', kind: 'course-v10', content: '', path: '.', name: '互动.glx' } } },
+      { id: deck + ':create-slides', needs: [deck + ':save'], call: { input: {
+        mode: 'create', kind: 'course-v10', content: '', path: '成品', name: '海底.glx', prepareParent: true } } },
+    ])
+    expect(graph.nodes.some(node => node.kind === 'tool' && node.call.name === 'file.create')).toBe(false)
+  })
   it('seals the author reply and adopts the published manuscript before saving and checking its GLX', () => {
-    const check = { name: 'project.read', input: { project: slides.project, path: 'pages' } }
+    const check = { name: 'file.read', input: { source: 'project', project: slides.project, path: 'pages' } }
     const compiled = resolveWorkflowDefinition({ action: 'start', plan: { tasks: [
       { ...slideAuthor, output: { path: script, slides: { ...slides, assetBase: '照片', save: true } }, check }, reader,
     ] } })!

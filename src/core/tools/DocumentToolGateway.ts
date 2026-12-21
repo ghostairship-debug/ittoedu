@@ -1374,14 +1374,18 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   private async resolveEditSnapshot(runId: string, handleId: string, verifyFootprint = true) {
-    const run = this.run(runId)
-    if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
     const handle = this.handle(runId, handleId)
+    const snapshot = await this.drainEditTarget(handle)
+    return { snapshot, target: this.resolve(handle, snapshot, true, verifyFootprint) }
+  }
+
+  private async drainEditTarget(handle: Handle) {
+    const run = this.run(handle.runId)
+    if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
     await this.options.prepareInput?.(handle.documentId)
     const snapshot = await this.registry.get(handle.documentId).drain()
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
-    const target = this.resolve(handle, snapshot, true, verifyFootprint)
-    return { snapshot, target }
+    return snapshot
   }
 
   /** Host-only identity check for streamed argument aliases. Reads issue fresh handles;
@@ -2466,15 +2470,15 @@ export class DocumentToolGateway implements ToolGateway {
     this.authorizeDocument(run, snapshot)
     if (handle.epoch !== snapshot.epoch) throw new ToolError('stale-epoch', '目标会话已失效')
     if (write && !handle.writable) throw new ToolError('not-authorized', '目标不在本次任务的可写范围')
-    if (handle.conflicted && verifyFootprint) throw new ToolError('target-conflict', '目标内容已由其他操作改变；请 read 或 inspect 当前目标，核对新内容后继续本任务。')
+    if (handle.conflicted && verifyFootprint) throw new ToolError('target-conflict', '目标内容已由其他操作改变；用 file.read 读取当前目标，核对新内容后再改。')
     let target = !write && !verifyFootprint ? handle.recoveryTarget ?? handle.target : handle.target
     try {
       if (sourceField(target) && isSourceDocumentModel(snapshot.model)) target = mapSourceTarget(handle.source!, snapshot.model.source, target)
       if (verifyFootprint
         && targetFootprint(snapshot.model, target) !== handle.footprint) {
         throw new Error(targetFootprint(snapshot.model, target) === handle.expectedFootprint && handle.expectedFootprint !== handle.footprint
-          ? '本任务已修改目标内容；旧句柄不可续写。请 read 或 inspect 原句柄并使用返回的 data.target；同轮多项编辑请用 batch。'
-          : '目标内容已由其他操作改变；请 read 或 inspect 当前目标，核对新内容后继续本任务。')
+          ? '本任务已修改目标内容；旧句柄不可续写。用 file.read 读取原目标，按返回的 target 继续。同版多处文字可用 file.patch 的 edits。'
+          : '目标内容已由其他操作改变；用 file.read 读取当前目标，核对新内容后再改。')
       }
       readTarget(snapshot.model, target)
       if (write && !this.canWrite(run, snapshot, target)) throw new ToolError('not-authorized', '目标不在本次任务的可写范围')
@@ -3392,7 +3396,13 @@ export class DocumentToolGateway implements ToolGateway {
     const input = (call.name === 'file.patch' ? targetPatch : targetWrite).parse(call.input)
     const handle = this.handle(runId, input.target)
     const patch = !('content' in input)
-    const { snapshot, target } = await this.resolveEditSnapshot(runId, input.target, !patch || handle.target.kind !== 'document')
+    const snapshot = await this.drainEditTarget(handle)
+    // For a source patch the document identifies the version. Each matched
+    // range below must be writable before the single transaction can start.
+    const ranges = patch && handle.target.kind === 'document' && isSourceDocumentModel(snapshot.model)
+    if (ranges && (handle.readOnly || handle.lease !== this.run(runId).documentLeases.get(handle.documentId)))
+      throw new ToolError('not-authorized', '此句柄只读或本次写入授权已失效')
+    const target = this.resolve(handle, snapshot, !ranges)
     this.assertExpectedMutationDocument(snapshot, expectedDocument)
     if (input.expectedVersion && input.expectedVersion !== sourceDocumentVersion(snapshot))
       throw new ToolError('target-conflict', '文档版本已改变，请读取当前稿')
@@ -3409,7 +3419,7 @@ export class DocumentToolGateway implements ToolGateway {
         : [{ from: 0, to: source.length, text: input.content }]
       const handles = edits.map(({ from, to }) => {
         const range = { kind: 'markdown-range' as const, from, to }
-        if (handle.readOnly || !this.canWrite(this.run(runId), snapshot, range)) throw new ToolError('not-authorized', '修改超出本次授权范围')
+        if (!this.canWrite(this.run(runId), snapshot, range)) throw new ToolError('not-authorized', '修改超出本次授权范围')
         return this.capturedHandle(runId, snapshot, range, true)
       })
       return this.applyCanonicalMutations(runId, operationId, digest,

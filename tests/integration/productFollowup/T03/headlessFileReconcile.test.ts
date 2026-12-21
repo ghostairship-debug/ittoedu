@@ -55,15 +55,20 @@ it('headless public MCP compares real disk changes, reconciles disk or local the
       expect((await client.call('file.reconcile', { path: name, choice, expectedVersion: 'not-the-observed-version' })).isError).toBe(true)
       await fs.writeFile(filename, `External again ${name}\n`)
       expect((await client.call('file.reconcile', { path: name, choice })).isError).toBe(true)
-      expect(await fs.readFile(filename, 'utf8')).toBe(`External again ${name}\n`)
+      const beforeReconcile = await fs.readFile(filename, 'utf8')
+      expect(beforeReconcile).toBe(`External again ${name}\n`)
       expect((await client.call('file.observe', { path: name })).isError).toBe(false)
       const reconciled = await client.call('file.reconcile', { path: name, choice })
       expect(reconciled.isError, JSON.stringify(reconciled)).toBe(false)
-      expect(data(reconciled)).toMatchObject({ status: 'reconciled', saved: false, choice })
+      const expected = choice === 'disk' ? beforeReconcile : `Local ${name}\n`
+      expect(await fs.readFile(filename, 'utf8')).toBe(beforeReconcile)
+      expect(host.registry.get(data(reconciled).documentId).read()).toMatchObject({
+        model: { kind: 'markdown', source: expected }, dirty: choice === 'local',
+      })
+      expect(data(reconciled)).toMatchObject({ status: 'reconciled', saved: choice === 'disk', dirty: choice === 'local', choice })
       const saved = await client.call('file.save', { target: data(reconciled).target })
       expect(saved.isError, JSON.stringify(saved)).toBe(false)
       expect(data(saved)).toMatchObject({ status: 'saved', dirty: false })
-      const expected = choice === 'disk' ? `External again ${name}\n` : `Local ${name}\n`
       expect(await fs.readFile(filename, 'utf8')).toBe(expected)
       expect((await new DocumentHostService(path.join(directory, `cold-${choice}`)).open(filename)).model).toMatchObject({ kind: 'markdown', source: expected })
     }

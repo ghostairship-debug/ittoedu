@@ -36,8 +36,8 @@ export async function residentMcpFixture(input: {
   })
   const clients: Client[] = []
   const started = await service.start()
-  const connect = async (name = 'resident-test-client') => {
-    const client = new Client({ name, version: '1' })
+  const connect = async (name = 'resident-test-client', guoling: { structuredContent?: boolean; listChanged?: boolean } | null = { structuredContent: true }) => {
+    const client = new Client({ name, version: '1' }, guoling ? { capabilities: { experimental: { guoling } } } : undefined)
     await client.connect(new StreamableHTTPClientTransport(new URL(service.server.listeningPort ? `http://127.0.0.1:${service.server.listeningPort}/mcp` : started.endpoint)))
     clients.push(client)
     return client
